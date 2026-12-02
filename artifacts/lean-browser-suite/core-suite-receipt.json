@@ -1,0 +1,62 @@
+{
+  "files": [
+    "test/browser-check.ts",
+    "test/run-review-browser.ts",
+    "test/bug-feed-filter-browser.ts",
+    "test/fix-review-context-browser.ts",
+    "test/review-browser.ts",
+    "test/repair-browser.ts",
+    "test/session-expiry-browser.ts",
+    "test/token-dialog-browser.ts"
+  ],
+  "tasks": [
+    "test/browser-check.ts",
+    "test/run-review-browser.ts",
+    "test/bug-feed-filter-browser.ts",
+    "test/fix-review-context-browser.ts",
+    "test/review-browser.ts",
+    "test/repair-browser.ts",
+    "test/session-expiry-browser.ts",
+    "test/token-dialog-browser.ts"
+  ],
+  "taskInventory": [
+    "test/browser-check.ts",
+    "test/run-review-browser.ts",
+    "test/bug-feed-filter-browser.ts",
+    "test/fix-review-context-browser.ts",
+    "test/review-browser.ts",
+    "test/repair-browser.ts",
+    "test/session-expiry-browser.ts",
+    "test/token-dialog-browser.ts"
+  ],
+  "inventory": [
+    "test/browser-check.ts",
+    "test/run-review-browser.ts",
+    "test/bug-feed-filter-browser.ts",
+    "test/fix-review-context-browser.ts",
+    "test/review-browser.ts",
+    "test/repair-browser.ts",
+    "test/session-expiry-browser.ts",
+    "test/token-dialog-browser.ts"
+  ],
+  "delegated": [],
+  "shard": null,
+  "sourceSha": null,
+  "workflowSha": null,
+  "seed": 874632659,
+  "executionOrder": [
+    "test/review-browser.ts",
+    "test/browser-check.ts",
+    "test/repair-browser.ts",
+    "test/bug-feed-filter-browser.ts",
+    "test/session-expiry-browser.ts",
+    "test/fix-review-context-browser.ts",
+    "test/token-dialog-browser.ts",
+    "test/run-review-browser.ts"
+  ],
+  "cores": 12,
+  "concurrency": 4,
+  "databasesRemoved": true,
+  "elapsedMs": 19622.741375,
+  "passed": true
+}

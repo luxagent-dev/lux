@@ -59,6 +59,7 @@ const browser = [
         : []),
     ],
   ],
+  ["bun", ["run", "test:ui"]],
   ...(process.env.LUX_CI_TRACE_LANE === "unit"
     ? []
     : [["node", ["test/traces-browser.ts"]]]),

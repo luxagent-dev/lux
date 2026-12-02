@@ -29,7 +29,8 @@ permissions:
   actions: read
   checks: read
 env:
-  LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":8,"hosted":3}'
+  LUX_CI_UI_SCOPE: candidate
+  LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":2,"hosted":2}'
 jobs:
   prepare:
     environment: Production
@@ -228,12 +229,6 @@ jobs:
         shard:
           - 1
           - 2
-          - 3
-          - 4
-          - 5
-          - 6
-          - 7
-          - 8
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     env:
@@ -248,7 +243,7 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "8"
+      LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: "2"
       LUX_CI_REVIEW_CLI_LANE: unit
     steps:
@@ -291,7 +286,6 @@ jobs:
         shard:
           - 1
           - 2
-          - 3
     runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     env:
@@ -306,7 +300,7 @@ jobs:
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "3"
+      LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: "2"
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
@@ -634,9 +628,7 @@ jobs:
     steps:
       - *a1
       - *a2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.19.0
+      - uses: ./.github/actions/dependencies
       - run: mkdir -p test-results
       - uses: actions/download-artifact@v4
         with:

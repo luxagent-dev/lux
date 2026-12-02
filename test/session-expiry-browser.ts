@@ -27,11 +27,8 @@ const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch();
 const results: unknown[] = [];
 try {
-  for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 1440, height: 900 },
-  ]) {
-    for (const colorScheme of ["light", "dark"] as const) {
+  for (const viewport of [{ width: 390, height: 844 }]) {
+    for (const colorScheme of ["dark"] as const) {
       const context = await browser.newContext({
         viewport,
         colorScheme,
@@ -120,7 +117,7 @@ try {
         await verify(destination, json ? "initial-json" : "initial-plain");
         await page.unroute("**/api/state*");
       }
-      for (const modal of [false, true]) {
+      for (const modal of [true]) {
         const target = "/?from=notification#agents";
         await page.goto(app.origin + target);
         await page

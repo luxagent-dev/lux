@@ -1,0 +1,310 @@
+{
+  "scope": "Audit only; no source or Markdown edits; no test execution",
+  "existing_case_expansion": {
+    "hosted_browser_tasks": {
+      "count": 11,
+      "reference": "scripts/test-cases.mjs:38",
+      "cases": [
+        "admin",
+        "public",
+        "customer",
+        "history",
+        "token",
+        "named/openai/390",
+        "named/openai/1440",
+        "named/anthropic/390",
+        "named/anthropic/1440",
+        "named/google/390",
+        "named/google/1440"
+      ]
+    },
+    "named": {
+      "reference": "test/named-keys-journey.ts:29",
+      "full_lifecycles": 6,
+      "layout_audits": 62,
+      "reason": "3 providers x 2 widths x 5 ordinary states x 2 themes, plus two OpenAI-desktop recovery states"
+    },
+    "model_commands": {
+      "reference": "test/model-command-journey.ts:69",
+      "layout_audits": 24,
+      "reason": "6 command states x 2 widths x 2 themes, executed inside customer journey"
+    },
+    "api_token": {
+      "reference": "test/api-token-journey.ts:36",
+      "full_lifecycles": 2,
+      "provider_runs": 4,
+      "reason": "Full UI/API/MCP/CLI sequence repeated at 1440 and 390; two credential values/runs per width"
+    },
+    "auxiliary": [
+      {
+        "file": "test/admin-browser.ts:52",
+        "repetition": "Full search/details/custom range/outage/empty/partial sequence x 2 widths x 2 system themes"
+      },
+      {
+        "file": "test/run-link-browser.ts:47",
+        "repetition": "Public hashes, protected hashes, sign-in return and run view x 2 widths x 2 system themes"
+      },
+      {
+        "file": "test/diagnostics-browser.ts:111",
+        "repetition": "Pending and confirmed cleanup states x 2 widths x 2 system themes; rerun/no-resume checks x 2 widths"
+      },
+      {
+        "file": "test/finding-inbox-browser.ts:180",
+        "repetition": "Full filters/media/read/bulk partial failure/retry sequence at 390, 1440 and 320"
+      },
+      {
+        "file": "test/mobile-settings-journey.ts:29",
+        "repetition": "4 viewport/height combinations x 2 system themes; imported by workspace-navigation-browser.ts:166"
+      }
+    ]
+  },
+  "recommended_gate": [
+    {
+      "journey": "Create, save, start, stop",
+      "viewport": 1440,
+      "theme": "dark",
+      "preserve": [
+        "Create project and agent using real forms",
+        "Read saved record via API after reload",
+        "Missing provider key blocks admission",
+        "Invalid key keeps draft; retry saves",
+        "Start creates one admitted native run",
+        "Stop shows cleanup pending until confirmed",
+        "One delayed stale state reply cannot remove newly saved project or current run menu"
+      ],
+      "source": "test/hosted-browser.ts:962-1399"
+    },
+    {
+      "journey": "Credentials, billing and access",
+      "viewport": 1440,
+      "theme": "dark",
+      "preserve": [
+        "Save named provider key and select billing account",
+        "Temporary run override does not change saved agent payer",
+        "Key changed after review requires fresh confirmation and creates no run",
+        "Save one target API credential, select it and one input file in agent",
+        "Download one generated output with matching bytes",
+        "Lux API token shown once and revoked token denied"
+      ],
+      "sources": [
+        "test/named-keys-journey.ts:143-380",
+        "test/api-token-journey.ts:181-341",
+        "test/api-token-journey.ts:467-494",
+        "test/hosted-browser.ts:929-970"
+      ]
+    },
+    {
+      "journey": "Finding and fix",
+      "viewport": 1440,
+      "theme": "dark",
+      "preserve": [
+        "Open finding and reproduction media",
+        "Mark read and change queue state",
+        "Start saved fix check and see result",
+        "One bulk partial-failure/retry check if bulk mutation UI remains supported"
+      ],
+      "sources": [
+        "test/finding-inbox-browser.ts:290-442",
+        "test/fix-check.test.ts:329",
+        "test/repair-browser.ts",
+        "test/review-browser.ts"
+      ]
+    },
+    {
+      "journey": "Phone smoke",
+      "viewport": 390,
+      "height": 844,
+      "theme": "dark",
+      "preserve": [
+        "Bottom navigation reaches agents, findings and settings",
+        "Open/close settings with focus restoration",
+        "Open one editor; primary action reachable; no horizontal overflow",
+        "Open finding details/media; close returns to prior list"
+      ],
+      "sources": [
+        "test/mobile-settings-journey.ts:75-248",
+        "test/hosted-browser.ts:1554",
+        "test/finding-inbox-browser.ts:290"
+      ]
+    }
+  ],
+  "coverage_mapping": [
+    {
+      "remove_browser_repetition": "Named key lifecycle for Anthropic and Google, second viewport, theme loops",
+      "retain_api": [
+        "test/named-provider-keys.test.ts:21",
+        "test/provider-key-lifecycle.test.ts:25",
+        "test/model-selection.test.ts:20",
+        "test/provider-accounts.test.ts:3"
+      ],
+      "failures": [
+        "Wrong-provider/missing key fallback",
+        "Payer changes when defaults change",
+        "Run override mutates saved agent",
+        "Cleanup loses pinned key",
+        "Revision mismatch or late key invalidation",
+        "Tenant/scope leakage",
+        "Rejected replacement erases original"
+      ]
+    },
+    {
+      "remove_browser_repetition": "Full token lifecycle at phone width and repeated REST/MCP/CLI loops",
+      "retain_api": [
+        "test/api-credentials.test.ts:85",
+        "test/vault-delivery.test.ts:39",
+        "test/project-files.test.ts:44",
+        "test/native-execution.test.ts:133",
+        "test/native-execution.test.ts:227",
+        "test/native-repair.test.ts:18"
+      ],
+      "failures": [
+        "Secret metadata leak, wrong account/scope",
+        "Numeric/private host bypass",
+        "Unselected token/file delivery",
+        "Concurrent dispatch duplicates resources",
+        "Lost create reply or failed credential upload leaks vault",
+        "Stop/deletion races credential cleanup",
+        "Output file availability after session deletion",
+        "Custom hosted execution policies accepted"
+      ],
+      "gap": "Existing token journey is the clearest actual Next HTTP/MCP/CLI byte-for-byte generated-output path. Keep one desktop copy until that contract has a standalone HTTP owner; do not delete both copies outright."
+    },
+    {
+      "remove_browser_repetition": "Advanced model command matrix and model/provider permutations",
+      "retain_api": [
+        "test/model-commands.test.ts:32",
+        "test/model-defaults.test.ts:18",
+        "test/model-selection.test.ts:20"
+      ],
+      "failures": [
+        "Partial defaults overwrite unrelated budget",
+        "Read-only caller changes model",
+        "Unknown model accepted",
+        "API/MCP catalog drift",
+        "Changing agent model mutates historical run",
+        "Provider/session/saved price mismatch"
+      ]
+    },
+    {
+      "remove_browser_repetition": "Continuation limits, historical cleanup-state permutations, copy invariants in browser",
+      "retain_api": [
+        "test/continuation.test.ts:68",
+        "test/hosted-session.test.ts:28",
+        "test/account-allowances.test.ts:55",
+        "test/run-diagnostics.test.ts:61",
+        "test/agent-organization-http.ts:73"
+      ],
+      "failures": [
+        "Double reserve/settle",
+        "Continuation changes original assignment",
+        "Terminal state falsely reports cleanup complete",
+        "Archive/restore loses scheduling permissions",
+        "Copy carries active schedule"
+      ]
+    },
+    {
+      "remove_browser_repetition": "Admin search matrix and raw auth negative requests inside browser file",
+      "retain_api": [
+        "test/operator-logs.test.ts:19",
+        "test/operational-health-http.ts:141",
+        "test/hosted-http-fixture.ts:15"
+      ],
+      "failures": [
+        "Ordinary customer or forged metadata gains operator access",
+        "Missing CSRF permits admin mutation",
+        "Shared search quota bypass",
+        "Invalid JWT signature, expiry, azp, pending session or spoofed middleware headers accepted"
+      ],
+      "gap": "JWT negatives at hosted-browser.ts:419-479 exercise actual Next/Clerk verification. Extract them to hosted HTTP before removing customer browser block; handler-only hostedAPI tests cannot replace this proof."
+    },
+    {
+      "remove_browser_repetition": "Account-deletion webhook block in hosted browser",
+      "retain_api": [
+        "test/deletion-webhook-http.ts:1",
+        "test/deletion-webhook.ts:20",
+        "test/deleted-account-cleanup.test.ts:23",
+        "test/deleted-account-recovery-http.ts:93"
+      ],
+      "failures": [
+        "Bad signature accepted",
+        "Queued/creating/running/paused/stopping deletion fails",
+        "Usable key erased before uncertain cleanup",
+        "Non-operator cleanup acknowledgement",
+        "Missing idempotency key or replay duplicates work"
+      ]
+    },
+    {
+      "remove_browser_repetition": "Finding inbox filter/read/media/state matrices",
+      "retain_api": [
+        "test/fix-feed-api.ts:188",
+        "test/fix-feed-api.ts:211",
+        "test/fix-feed-api.ts:256",
+        "test/fix-feed-api.ts:338",
+        "test/finding-queue.test.ts:14",
+        "test/finding-reading.test.ts:15",
+        "test/fix-check.test.ts:121",
+        "test/repair-hosted.test.ts:20",
+        "test/review-hosted.test.ts:12"
+      ],
+      "failures": [
+        "Cross-account media leak",
+        "Invalid range handling",
+        "Read state shared across readers or conflated with review",
+        "Queue close/reopen lacks reason",
+        "Fix replay passes with missing final input or changed identity",
+        "Unbounded or unscoped repair/review job"
+      ]
+    }
+  ],
+  "browser_specific_failures": [
+    {
+      "failure": "Stale state reply overwrites newly saved project",
+      "reference": "test/hosted-browser.ts:977",
+      "disposition": "Keep once in create/save journey"
+    },
+    {
+      "failure": "Old Usage reply closes current run menu/replaces selected run",
+      "reference": "test/hosted-browser.ts:1262",
+      "disposition": "Keep once in focused browser state regression or fold into create/start/stop journey"
+    },
+    {
+      "failure": "Account save reload races second edit",
+      "reference": "test/hosted-browser.ts:688",
+      "disposition": "Keep once in settings-focused browser check when affected; API cannot prove disabled/loading/focus behavior"
+    },
+    {
+      "failure": "Changed payer key is not re-reviewed in UI",
+      "reference": "test/named-keys-journey.ts:307",
+      "disposition": "Keep once OpenAI desktop; all provider enforcement remains API covered"
+    },
+    {
+      "failure": "Sign-in loses protected hash/query return destination or loops",
+      "reference": "test/run-link-browser.ts:47",
+      "disposition": "Keep one desktop round trip; browser URL fragments do not reach HTTP server"
+    },
+    {
+      "failure": "Bulk partial failure retry repeats successes",
+      "reference": "test/finding-inbox-browser.ts:398",
+      "disposition": "Keep one representative desktop check unless covered by a replacement browser finding journey"
+    },
+    {
+      "failure": "Mobile sheet focus trap/scroll/close and primary-action reachability",
+      "reference": "test/mobile-settings-journey.ts:75",
+      "disposition": "Keep a small 390 phone smoke; extreme widths, short heights, zoom and theme comparisons belong in UI-on-change layout suite"
+    }
+  ],
+  "consumer_interfaces": {
+    "lean_gate": "One explicit stable list of semantic journeys, each once at a named viewport/theme. Keep API HTTP/dispatcher tests in a separate required suite. Do not make callers select provider/width/theme triples or discover legacy *_ONLY environment switches.",
+    "ui_on_change": "An explicit suite for presentation and affected UI interactions, selected when web/, app/ routes/components, global CSS, UI policy/assets or relevant fixture changes. Phone and desktop and both system schemes remain represented here. Seed saved state once, visit named states and check layout; do not re-save credentials or start provider runs for each visual permutation.",
+    "scheduler": "Keep task inventory, estimates, receipts and verifyCaseCoverage derived from the same manifest. scripts/test-cases.mjs:38 currently makes named provider/width product expansion mandatory; deleting package command files alone will not reduce those cases.",
+    "planner": "scripts/ci-plan.mjs:142 currently selects every browser file for any web/ change and conservatively all on app/ or config changes. Distinguish a constant lean gate from UI-on-change inventory explicitly; avoid hidden split-lane delegation deciding semantic coverage.",
+    "artifacts": "Each semantic journey receipt should record inputs, expected/actual persisted outcomes, command/environment, resource cleanup and a final screenshot. Layout receipts should identify source, width/theme/state and findings. No paid provider calls; synthetic vendor HTTP remains explicit.",
+    "existing_primitives": [
+      "scripts/test-suite.mjs",
+      "scripts/test-cases.mjs:21",
+      "scripts/test-cases.mjs:80",
+      "test/hosted-http-fixture.ts:15",
+      "test/hosted-browser.ts:155"
+    ]
+  }
+}

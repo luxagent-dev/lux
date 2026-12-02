@@ -1,0 +1,67 @@
+{
+  "scope": "Prune repeated browser execution while preserving selected critical journeys; no product source changes.",
+  "baseline": {
+    "source": "a76b9e7c1a0217d16e1597666ccf164ce5d165fa",
+    "coreBrowserFiles": 43,
+    "scheduledBrowserTasks": 62,
+    "hostedScheduledTasks": 19,
+    "browserShards": 8,
+    "hostedShards": 3,
+    "workflowJobs": 28
+  },
+  "result": {
+    "coreBrowserFiles": 8,
+    "scheduledCoreTasks": 8,
+    "uiSupplementFiles": 4,
+    "uiSupplementTasks": 10,
+    "hostedScheduledTasks": 10,
+    "browserShards": 2,
+    "hostedShards": 2,
+    "workflowJobs": 21,
+    "unitFiles": 207
+  },
+  "selection": "Critical browser journeys and all unit/hosted checks always run. The UI supplement is selected transitively against an exact verified candidate first parent. Unknown, deleted, global, shallow, manual, local, diagnostic, or legacy inputs retain the full supplement.",
+  "validation": {
+    "core": {
+      "receipt": "core-suite-receipt.json",
+      "passed": 8,
+      "elapsedMs": 19622.741375,
+      "concurrency": 4
+    },
+    "ui": {
+      "receipt": "optional-ui-suite-receipt.json",
+      "passed": 10
+    },
+    "hosted": {
+      "receipt": "hosted-suite-receipt.json",
+      "passed": 10,
+      "elapsedMs": 33014.2935,
+      "build": "real Next production build",
+      "services": "disposable PostgreSQL 17 + local in-memory S3 + synthetic provider transport"
+    },
+    "unit": {
+      "receipt": "unit-suite-receipt.json",
+      "passed": 621,
+      "skipped": 0,
+      "elapsedMs": 59598.282459,
+      "files": 207,
+      "services": "disposable PostgreSQL 17 + local in-memory S3"
+    },
+    "static": "lint, format and typecheck passed",
+    "ciContracts": "37 targeted contracts including omitted/duplicated/failed/foreign receipts, missing history, transitive UI selection, backend-only critical failure and legacy dependency-free gate",
+    "reviewCli": {
+      "command": "node test/review-browser.ts --cli-only",
+      "viewports": 2,
+      "states": 16,
+      "findings": 0,
+      "artifact": "artifacts/reviews/lintapple.json"
+    }
+  },
+  "limits": [
+    "Browser-only assertions listed as removed in the coverage maps are intentionally no longer guaranteed by those tests. Domain/API tests do not prove UI wiring.",
+    "Local fixture timings are not directly comparable with historical hosted hardware; hosted latency and cost gains await provider measurement.",
+    "The product ships dark mode. Both OS preferences are checked without enabling an unavailable light theme.",
+    "The first expanded local unit attempt used an incomplete S3 environment and failed; the fully configured run passed all 621."
+  ],
+  "repeat": "Use package test:browser/test:ui and the existing scripts/local.ts test-unit/test-hosted setup. Native local fixture runner and raw receipts are retained in local artifacts alongside this report."
+}

@@ -1,0 +1,68 @@
+{
+  "files": [
+    "test/hosted-browser.ts",
+    "test/run-link-browser.ts",
+    "test/fix-feed-api.ts",
+    "test/deletion-webhook-http.ts",
+    "test/operational-health-http.ts",
+    "test/deleted-account-recovery-http.ts",
+    "test/finding-inbox-browser.ts",
+    "test/agent-organization-http.ts"
+  ],
+  "tasks": [
+    "test/hosted-browser.ts#journey=customer",
+    "test/hosted-browser.ts#journey=token",
+    "test/hosted-browser.ts#journey=named",
+    "test/run-link-browser.ts",
+    "test/fix-feed-api.ts",
+    "test/deletion-webhook-http.ts",
+    "test/operational-health-http.ts",
+    "test/deleted-account-recovery-http.ts",
+    "test/finding-inbox-browser.ts",
+    "test/agent-organization-http.ts"
+  ],
+  "taskInventory": [
+    "test/hosted-browser.ts#journey=customer",
+    "test/hosted-browser.ts#journey=token",
+    "test/hosted-browser.ts#journey=named",
+    "test/run-link-browser.ts",
+    "test/fix-feed-api.ts",
+    "test/deletion-webhook-http.ts",
+    "test/operational-health-http.ts",
+    "test/deleted-account-recovery-http.ts",
+    "test/finding-inbox-browser.ts",
+    "test/agent-organization-http.ts"
+  ],
+  "inventory": [
+    "test/hosted-browser.ts",
+    "test/run-link-browser.ts",
+    "test/fix-feed-api.ts",
+    "test/deletion-webhook-http.ts",
+    "test/operational-health-http.ts",
+    "test/deleted-account-recovery-http.ts",
+    "test/finding-inbox-browser.ts",
+    "test/agent-organization-http.ts"
+  ],
+  "delegated": [],
+  "shard": null,
+  "sourceSha": null,
+  "workflowSha": null,
+  "seed": 874732511,
+  "executionOrder": [
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/29bba54eeeb5e3fb/case.mjs",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/863f9e43ac5d3de7/case.mjs",
+    "test/run-link-browser.ts",
+    "/Users/gavinmini/dev/worktrees/lux/lean-browser-suite/.cache/ci-cases/46b417d340bb60e9/case.mjs",
+    "test/finding-inbox-browser.ts",
+    "test/deleted-account-recovery-http.ts",
+    "test/operational-health-http.ts",
+    "test/agent-organization-http.ts",
+    "test/deletion-webhook-http.ts",
+    "test/fix-feed-api.ts"
+  ],
+  "cores": 12,
+  "concurrency": 2,
+  "databasesRemoved": true,
+  "elapsedMs": 33014.2935,
+  "passed": true
+}
