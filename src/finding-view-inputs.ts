@@ -8,6 +8,7 @@ export const findingViewQuerySchema = findingQueueQuerySchema
     pageSize: true,
     actionableOnly: true,
     includeClosed: true,
+    site: true,
   })
   .strict();
 export type FindingViewQuery = z.infer<typeof findingViewQuerySchema>;

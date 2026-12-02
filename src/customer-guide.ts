@@ -70,7 +70,7 @@ export const customerGuide = {
       "PUT",
       "/findings/views/{id}",
       "write",
-      "Save or replace your personal view using a client-generated UUID. Body: {name,query,workspaceOwner?}. Up to 50 per workspace and reader; names are unique ignoring case. Query uses finding search filters without pagination, workspaceOwner, actionableOnly or includeClosed. Review status controls whether closed findings are included.",
+      "Save or replace your personal view using a client-generated UUID. Body: {name,query,workspaceOwner?}. Up to 50 per workspace and reader; names are unique ignoring case. Query uses finding search filters without pagination, workspaceOwner, actionableOnly, site or includeClosed. Review status controls whether closed findings are included.",
     ],
     [
       "DELETE",
