@@ -895,6 +895,7 @@ export async function createLux(
       const files: Record<string, [string, string]> = {
         "/": ["web/index.html", "text/html"],
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
+        "/pause-nucleo.png": ["public/pause-nucleo.png", "image/png"],
         "/style.css": ["web/style.css", "text/css"],
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],

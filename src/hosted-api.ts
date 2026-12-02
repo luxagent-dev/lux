@@ -1,3 +1,4 @@
+import { changeRunBudget } from "./run-budget.ts";
 import {
   organizeAgent,
   agentOrganizationSchema,
@@ -2124,7 +2125,7 @@ async function handleHostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|cost|revision|trace|diagnostics))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -2185,6 +2186,8 @@ async function handleHostedAPI(
     }
     if (runMatch[2] === "continue" && method === "POST")
       return send(await continueRun(store, id, await jsonBody(request)), 201);
+    if (runMatch[2] === "budget" && method === "POST")
+      return send(await changeRunBudget(store, id, await jsonBody(request)));
     if (runMatch[2] === "control" && method === "POST") {
       const data = runControlSchema.parse(await jsonBody(request));
       return send(await command(store, id, data.command, data.message));

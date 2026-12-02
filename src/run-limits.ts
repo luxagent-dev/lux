@@ -15,6 +15,7 @@ export function hasFixedRunBudget(run: Run) {
 export function runCostLimit(run: Run) {
   return (
     run.prepaidBudgetCents ||
+    run.budgetCents ||
     run.continuation?.maxCostCents ||
     run.snapshot.agent.maxCostCents
   );

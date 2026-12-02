@@ -71,6 +71,14 @@ export class AgentsAPI {
     closed: (id: string) => Promise<void>;
   };
   async cleanupAttempt() {}
+  get supportsBudgetResume() {
+    return false;
+  }
+  async setBudget(_id: string, _maxCostCents: number): Promise<ManagedSession> {
+    throw new UnsupportedExecutionPolicy(
+      "This provider cannot continue a budget-paused session.",
+    );
+  }
   get providerName() {
     return "OpenAI";
   }

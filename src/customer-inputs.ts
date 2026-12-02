@@ -1,5 +1,6 @@
 import { agentOrganizationSchema } from "./agent-organization.ts";
 import { githubIssueInputSchema } from "./github-issue-inputs.ts";
+import { runBudgetSchema } from "./run-budget-inputs.ts";
 import {
   findingViewInputSchema,
   findingViewWorkspaceSchema,
@@ -83,6 +84,7 @@ export const verifyFixInputSchema = z
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
+  "POST /runs/{id}/budget": runBudgetSchema,
   "POST /findings/views/search": findingViewWorkspaceSchema,
   "PUT /findings/views/{id}": findingViewInputSchema,
   "DELETE /findings/views/{id}": findingViewWorkspaceSchema,

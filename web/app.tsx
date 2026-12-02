@@ -1,5 +1,6 @@
 "use client";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
+import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
 import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
 
@@ -3309,6 +3310,12 @@ function RunView(
   const setDisclosure = (name: string, open: boolean) =>
     setDisclosures((current) => ({ ...current, [name]: open }));
   const terminal = runFinished(run);
+  const showBudgetRecovery =
+    (!!run.budgetPause &&
+      (run.state === "paused" ||
+        Date.parse(run.budgetPause.expiresAt) <= Date.now())) ||
+    (!!run.budgetCents &&
+      ["queued", "running", "verifying", "pausing"].includes(run.state));
   const confirmedCount = detail.findings.filter(
     (finding) => finding.status === "confirmed",
   ).length;
@@ -3393,10 +3400,12 @@ function RunView(
     <>
       <div className="detail-head">
         <div>
-          <div className="run-outcome-heading">
-            <h2>{outcome}</h2>
-            <StatusBadge value={run.state} />
-          </div>
+          {!showBudgetRecovery ? (
+            <div className="run-outcome-heading">
+              <h2>{outcome}</h2>
+              <StatusBadge value={run.state} />
+            </div>
+          ) : null}
           <p className="run-target">{run.snapshot.project.origin}</p>
           {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
             <p>
@@ -3456,12 +3465,10 @@ function RunView(
           detail.evidenceExpired ? (
             <p className="hint">Evidence expired. Start a new run.</p>
           ) : null}
-          {canPause ? (
-            <Button variant="secondary" onClick={() => void control("pause")}>
-              Pause
-            </Button>
+          {canPause && !showBudgetRecovery ? (
+            <PauseButton onClick={() => void control("pause")} />
           ) : null}
-          {canResume ? (
+          {canResume && !run.budgetPause ? (
             <Button
               variant="secondary"
               disabled={Boolean(resumeBlocker)}
@@ -3527,7 +3534,7 @@ function RunView(
           />
         </DeferredContent>
       ) : null}
-      {run.error ||
+      {(!showBudgetRecovery && run.error) ||
       run.state === "blocked" ||
       (run.state === "paused" && resumeBlocker) ? (
         <section
@@ -3577,7 +3584,16 @@ function RunView(
           .
         </p>
       ) : null}
-      {detail.cost ? (
+      {showBudgetRecovery ? (
+        <RunBudgetRecovery
+          run={run}
+          cost={detail.cost}
+          request={request}
+          refresh={() => refresh()}
+          control={control}
+          startNew={() => start(run.agentId)}
+        />
+      ) : detail.cost ? (
         <RunCostSummary
           cost={detail.cost}
           open={disclosures.cost || false}

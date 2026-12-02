@@ -95,7 +95,7 @@ export function requiredScope(
   if (path.endsWith("/queued-start")) return "run";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
-    /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$/.test(
+    /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$|\/runs\/[^/]+\/budget$/.test(
       path,
     )
   )

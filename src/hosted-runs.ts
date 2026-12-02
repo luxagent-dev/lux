@@ -4,6 +4,7 @@ import { requireSelectedInputFiles } from "./project-files.ts";
 import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
+import { resumeBudgetRun } from "./run-budget.ts";
 import {
   nativeExecution,
   prepareNativeFix,
@@ -664,6 +665,8 @@ export async function command(
           await store.update("run", runId, {
             state: "stopping",
             stopReason: "Stopped by user",
+            budgetPause: undefined,
+            budgetResume: undefined,
           });
           await store.event(runId, "Stop requested.");
         }
@@ -680,6 +683,7 @@ export async function command(
         await store.event(runId, "Pause requested.");
       } else if (name === "resume") {
         ensure(run.state === "paused", "Only a paused run can resume.", 409);
+        if (run.budgetPause) return resumeBudgetRun(store, runId);
         ensure(
           (run.remainingMs ?? 0) > 0,
           "This run has no time remaining.",
@@ -984,6 +988,9 @@ export async function continueRun(
     await store.update("run", runId, {
       execution: local ? "local_worker" : "openai_hosted",
       continuation,
+      budgetCents: undefined,
+      budgetPause: undefined,
+      budgetResume: undefined,
       state: "queued",
       deadline: Date.now() + data.additionalMinutes * 60000,
       phase: candidate?.status === "candidate" ? "verify" : "explore",
