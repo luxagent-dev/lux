@@ -8012,7 +8012,7 @@
       "number": 728,
       "head": "592135a65f7006981c19909350d9be3d919a4d19",
       "devSha": "592135a65f7006981c19909350d9be3d919a4d19",
-      "phase": "merging",
+      "phase": "merged",
       "queuedAt": "2026-12-02T04:28:04.899Z",
       "requestedAt": "2026-12-02T04:27:38.000Z",
       "separateRelease": true,
@@ -8026,7 +8026,9 @@
         "branch": "lux-queue/candidate/728-592135a65f70-d25f9051d403"
       },
       "integrationRunId": 46810085006,
-      "integrationConclusion": "success"
+      "integrationConclusion": "success",
+      "mainSha": "febb7024872b22e1ec76a1bf564af3497d58f2df",
+      "mergedAt": "2026-12-02T04:32:02.902Z"
     }
   ],
   "release": null,
