@@ -19,6 +19,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID, createHash } from "node:crypto";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
+import { withDatabaseClient } from "./database-client.ts";
+import { log } from "./operational-logs.ts";
 import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -40,14 +42,17 @@ const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 export function database() {
   ensure(process.env.DATABASE_URL, "DATABASE_URL is required.", 503);
-  return (pool ||= new Pool({
+  if (pool) return pool;
+  pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     max: 5,
     connectionTimeoutMillis: 10000,
     statement_timeout: 10000,
     query_timeout: 12000,
     idleTimeoutMillis: 10000,
-  }));
+  });
+  pool.on("error", () => log.error("Idle database connection closed."));
+  return pool;
 }
 export class PostgresStore implements Storage {
   readonly owner: string;
@@ -73,26 +78,31 @@ export class PostgresStore implements Storage {
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
     if (this.context.getStore()) return fn();
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Serialize account commands and admission checks, not external test work.
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-        [this.owner],
-      );
-      const result = await this.context.run(client, async () => {
-        if (isCustomerOperation()) await requireAccountNotDeleted(this);
-        return fn();
-      });
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    return withDatabaseClient(this.pool, async (client) => {
+      try {
+        await client.query("BEGIN");
+        // Serialize account commands and admission checks, not external test work.
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [this.owner],
+        );
+        const result = await this.context.run(client, async () => {
+          if (isCustomerOperation()) await requireAccountNotDeleted(this);
+          return fn();
+        });
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        // A disconnected backend already rolled back. Preserve the operation's
+        // error if rollback cannot reach it; the client lease discards failures.
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          /* The original failure is authoritative. */
+        }
+        throw error;
+      }
+    });
   }
   knownFindings(runId: string, query: KnownFindingsQuery) {
     return this.transaction(() => readKnownFindings(this, runId, query));

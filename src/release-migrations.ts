@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { JWTVerifyGetKey } from "jose";
 import { database } from "./postgres.ts";
+import { withDatabaseClient } from "./database-client.ts";
 import { applyDatabaseMigrations } from "./database-migrations.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { log } from "./operational-logs.ts";
@@ -59,16 +60,13 @@ export async function verifyReleaseIdentity(
   return payload;
 }
 async function applyProductionMigrations() {
-  const client = await database().connect();
-  try {
-    await client.query("SELECT pg_advisory_lock(hashtextextended($1,0))", [
-      "lux-production-migrations",
-    ]);
-    await applyDatabaseMigrations(client, join(process.cwd(), "migrations"));
-  } finally {
-    // Closing this short-lived connection also releases its session lock on failure.
-    client.release(true);
-  }
+  return withDatabaseClient(
+    database(),
+    async (client) => {
+      await applyDatabaseMigrations(client, join(process.cwd(), "migrations"));
+    },
+    { close: true },
+  );
 }
 export async function releaseMigration(
   request: Request,

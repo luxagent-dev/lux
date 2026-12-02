@@ -2176,6 +2176,7 @@ function AgentView({
             agentId={id}
             request={request}
             revision={state.revision}
+            latestRunId={state.bounded ? undefined : runs[0]?.id || null}
           />
           {state.bounded ? (
             <PagedHistory<RunSummary>

@@ -10,6 +10,7 @@ import {
   type RunSummary,
 } from "./model.ts";
 import { StatusBadge } from "./ui.tsx";
+import { useHistoryRequest } from "./history.tsx";
 
 type Result =
   | { phase: "loading" }
@@ -21,46 +22,53 @@ export function AgentLatestResult({
   agentId,
   revision,
   request,
+  latestRunId,
 }: {
   agentId: string;
   revision?: string;
   request: RequestFn;
+  latestRunId?: string | null;
 }) {
   const [result, setResult] = useState<Result>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const requestPage = useHistoryRequest(request, revision);
   useEffect(() => {
     let current = true;
     // A new identity/retry loads; only this attempt may publish a response.
     setResult({ phase: "loading" });
-    void request<{ items: RunSummary[] }>("/api/history/search", "POST", {
-      kind: "run",
-      agentId,
-      pageSize: 1,
-    })
-      .then(async ({ items }) => {
-        const latest = items[0];
-        if (!current) return;
-        if (!latest) {
-          setResult({ phase: "empty" });
-          return;
-        }
-        const detail = await request<Detail>(`/api/runs/${latest.id}`);
-        if (current) setResult({ phase: "ready", detail });
-      })
-      .catch((cause: unknown) => {
-        if (current)
-          setResult({
-            phase: "error",
-            message:
-              cause instanceof Error
-                ? cause.message
-                : "Cannot load the latest result.",
-          });
-      });
+    const load = async () => {
+      const id =
+        latestRunId === undefined
+          ? (
+              await requestPage<RunSummary>({
+                kind: "run",
+                agentId,
+                pageSize: 25,
+              })
+            ).items[0]?.id
+          : latestRunId;
+      if (!current) return;
+      if (!id) {
+        setResult({ phase: "empty" });
+        return;
+      }
+      const detail = await request<Detail>(`/api/runs/${id}`);
+      if (current) setResult({ phase: "ready", detail });
+    };
+    void load().catch((cause: unknown) => {
+      if (current)
+        setResult({
+          phase: "error",
+          message:
+            cause instanceof Error
+              ? cause.message
+              : "Cannot load the latest result.",
+        });
+    });
     return () => {
       current = false;
     };
-  }, [agentId, revision, request, attempt]);
+  }, [agentId, latestRunId, requestPage, request, attempt]);
   const detail = result.phase === "ready" ? result.detail : undefined;
   const confirmed =
     detail?.findings.filter((finding) => finding.status === "confirmed") || [];
