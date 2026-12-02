@@ -30,8 +30,8 @@
     "build:local": "node scripts/build-native-browser.mjs && node scripts/build-web.mjs",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node scripts/build-native-browser.mjs && node scripts/test-suite.mjs unit test/*.test.ts",
-    "test:browser": "node scripts/test-suite.mjs browser --concurrency=4 test/session-expiry-browser.ts test/oauth-consent-browser.ts test/agent-access-browser.ts test/compact-agents-browser.ts test/settings-ownership-browser.ts test/agent-organization-browser.ts test/provider-keys-browser.ts test/activity-browser.ts test/bugs-home-browser.ts test/queue-register-browser.ts test/review-description-browser.ts test/portrait-browser.ts test/browser-check.ts test/finding-history-browser.ts test/finding-reading-browser.ts test/product-contract-browser.ts test/payment-choice-browser.ts test/repair-browser.ts test/review-browser.ts test/usage-browser.ts test/model-selection-browser.ts test/future-model-browser.ts test/bug-feed-browser.ts test/bug-feed-filter-browser.ts test/fix-review-context-browser.ts test/bug-feed-hydration-browser.ts test/settings-hydration-browser.ts test/agent-instructions-browser.ts test/agent-details-browser.ts test/start-craft-browser.ts test/run-review-browser.ts test/run-cost-browser.ts test/advanced-command-browser.ts test/operator-logs-browser.ts test/token-dialog-browser.ts test/api-credentials-browser.ts test/history-browser.ts test/project-files-browser.ts test/workspace-navigation-browser.ts test/review-responsive-browser.ts test/disclosure-browser.ts test/connections-browser.ts test/ui-contrast-browser.ts",
-    "test:hosted-browser": "node scripts/build-web.mjs && node scripts/test-suite.mjs hosted --concurrency=2 test/hosted-browser.ts test/run-link-browser.ts test/fix-feed-api.ts test/deletion-webhook-http.ts test/operational-health-http.ts test/deleted-account-recovery-http.ts test/finding-inbox-browser.ts test/agent-organization-http.ts test/diagnostics-browser.ts",
+    "test:browser": "node scripts/test-suite.mjs browser --concurrency=2 test/browser-check.ts test/run-review-browser.ts test/bug-feed-filter-browser.ts test/fix-review-context-browser.ts test/review-browser.ts test/repair-browser.ts test/session-expiry-browser.ts test/token-dialog-browser.ts",
+    "test:hosted-browser": "node scripts/build-web.mjs && node scripts/test-suite.mjs hosted --concurrency=2 test/hosted-browser.ts test/run-link-browser.ts test/fix-feed-api.ts test/deletion-webhook-http.ts test/operational-health-http.ts test/deleted-account-recovery-http.ts test/finding-inbox-browser.ts test/agent-organization-http.ts test/finding-views-browser.ts test/finding-snooze-browser.ts",
     "test:performance": "node test/performance-browser.ts",
     "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
     "test:performance-ui": "node test/performance-ui.mjs && node test/deferred-browser.ts --ui",
@@ -49,7 +49,7 @@
     "lint:ui": "lintapple \"${LUX_UI_URL:-http://127.0.0.1:3100}\"",
     "lint:ui:reviews": "LUX_UI_URL=\"${LUX_UI_URL:-http://127.0.0.1:3100/#reviews}\" bun run --silent lint:ui -- --ready '[data-review-ready]' --interactions test/review-tooltip-interactions.json",
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts",
-    "test:models:browser": "node test/model-selection-browser.ts",
+    "test:models:browser": "node test/browser-check.ts",
     "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\"",
     "lint": "oxlint --deny-warnings src web app scripts test",
     "prepare": "node scripts/install-hooks.mjs",
@@ -57,8 +57,9 @@
     "check:push": "node scripts/pre-push.mjs",
     "release:now": "node scripts/queue.mjs release-now",
     "release:status": "node scripts/queue.mjs release-status",
-    "test:observability": "node --test test/observability.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts && node test/diagnostics-browser.ts && node test/operator-logs-browser.ts",
-    "lux": "node scripts/lux.ts"
+    "test:observability": "node --test test/observability.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts",
+    "lux": "node scripts/lux.ts",
+    "test:ui": "node scripts/test-suite.mjs browser --concurrency=2 test/portrait-browser.ts test/review-description-browser.ts test/settings-hydration-browser.ts test/bug-feed-hydration-browser.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

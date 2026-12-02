@@ -1,0 +1,232 @@
+TAP version 13
+# Subtest: the real browser runners retain the full inventory across all three CI lanes
+ok 1 - the real browser runners retain the full inventory across all three CI lanes
+  ---
+  duration_ms: 500.474875
+  type: 'test'
+  ...
+# Subtest: the running workflow owns bounded partition counts across a pipeline upgrade
+ok 2 - the running workflow owns bounded partition counts across a pipeline upgrade
+  ---
+  duration_ms: 1.621917
+  type: 'test'
+  ...
+# Subtest: a release requires the exact union of every suite and standalone gate
+ok 3 - a release requires the exact union of every suite and standalone gate
+  ---
+  duration_ms: 0.873041
+  type: 'test'
+  ...
+# Subtest: PR selection follows transitive imports and includes browser runtime consumers
+ok 4 - PR selection follows transitive imports and includes browser runtime consumers
+  ---
+  duration_ms: 428.646375
+  type: 'test'
+  ...
+# Subtest: configuration, deleted sources, and unknown inputs select the full feedback suite
+ok 5 - configuration, deleted sources, and unknown inputs select the full feedback suite
+  ---
+  duration_ms: 411.9425
+  type: 'test'
+  ...
+# Subtest: a real error hidden from PR selection still fails the full queue command
+ok 6 - a real error hidden from PR selection still fails the full queue command
+  ---
+  duration_ms: 432.073791
+  type: 'test'
+  ...
+# Subtest: blobless checkout selection needs no old blobs or saved credentials
+ok 7 - blobless checkout selection needs no old blobs or saved credentials
+  ---
+  duration_ms: 374.057125
+  type: 'test'
+  ...
+# Subtest: UI selection follows rendered dependencies while backend changes keep only critical browsers
+ok 8 - UI selection follows rendered dependencies while backend changes keep only critical browsers
+  ---
+  duration_ms: 1447.052042
+  type: 'test'
+  ...
+# Subtest: integration selection keeps complete core, unit and hosted inventories and validates its immutable base
+ok 9 - integration selection keeps complete core, unit and hosted inventories and validates its immutable base
+  ---
+  duration_ms: 693.926625
+  type: 'test'
+  ...
+# Subtest: the previous dependency-free workflow can compute its complete UI inventory
+ok 10 - the previous dependency-free workflow can compute its complete UI inventory
+  ---
+  duration_ms: 85.521375
+  type: 'test'
+  ...
+# Subtest: the workflow matrix and receipt contract require the same complete partition count
+ok 11 - the workflow matrix and receipt contract require the same complete partition count
+  ---
+  duration_ms: 13.429208
+  type: 'test'
+  ...
+# Subtest: release selection proceeds immediately and completion wakes the controller
+ok 12 - release selection proceeds immediately and completion wakes the controller
+  ---
+  duration_ms: 7.080458
+  type: 'test'
+  ...
+# Subtest: independent validation starts before production artifacts and cannot omit receipts
+ok 13 - independent validation starts before production artifacts and cannot omit receipts
+  ---
+  duration_ms: 5.609417
+  type: 'test'
+  ...
+# Subtest: browser scheduling starts the measured longest file first
+ok 14 - browser scheduling starts the measured longest file first
+  ---
+  duration_ms: 240.016084
+  type: 'test'
+  ...
+# Subtest: functional journeys run once and UI permutations are covered exactly once
+ok 15 - functional journeys run once and UI permutations are covered exactly once
+  ---
+  duration_ms: 2.444375
+  type: 'test'
+  ...
+# Subtest: case selection preserves local full coverage and rejects an empty case
+ok 16 - case selection preserves local full coverage and rejects an empty case
+  ---
+  duration_ms: 0.207625
+  type: 'test'
+  ...
+# Subtest: hosted recurring cases own customer, token and one named-key journey
+ok 17 - hosted recurring cases own customer, token and one named-key journey
+  ---
+  duration_ms: 0.1195
+  type: 'test'
+  ...
+# Subtest: recorded case timings override file fractions and unknown cases stay balanced
+ok 18 - recorded case timings override file fractions and unknown cases stay balanced
+  ---
+  duration_ms: 0.237583
+  type: 'test'
+  ...
+# Subtest: the worker overlaps checks and every completed stage has a receipt
+ok 19 - the worker overlaps checks and every completed stage has a receipt
+  ---
+  duration_ms: 496.57175
+  type: 'test'
+  ...
+# Subtest: either failed lane stops its sibling and preserves the original exit result
+ok 20 - either failed lane stops its sibling and preserves the original exit result
+  ---
+  duration_ms: 3243.917083
+  type: 'test'
+  ...
+# Subtest: failed preflight starts no expensive work
+ok 21 - failed preflight starts no expensive work
+  ---
+  duration_ms: 89.124292
+  type: 'test'
+  ...
+# Subtest: an incomplete cache import requires a complete source build before native checks
+ok 22 - an incomplete cache import requires a complete source build before native checks
+  ---
+  duration_ms: 779.684666
+  type: 'test'
+  ...
+# Subtest: split core and browser gates preserve the complete gate
+ok 23 - split core and browser gates preserve the complete gate
+  ---
+  duration_ms: 1041.998208
+  type: 'test'
+  ...
+# Subtest: native worker checks overlap independent tests only after the image is ready
+ok 24 - native worker checks overlap independent tests only after the image is ready
+  ---
+  duration_ms: 392.275334
+  type: 'test'
+  ...
+# Subtest: native browser workers wait for hosted browsers without waiting for unit tests
+ok 25 - native browser workers wait for hosted browsers without waiting for unit tests
+  ---
+  duration_ms: 627.940459
+  type: 'test'
+  ...
+# Subtest: warm worker images wait for the production build before native browser checks
+ok 26 - warm worker images wait for the production build before native browser checks
+  ---
+  duration_ms: 373.44325
+  type: 'test'
+  ...
+# Subtest: isolated runtime checks overlap hosted checks and propagate native failure
+ok 27 - isolated runtime checks overlap hosted checks and propagate native failure
+  ---
+  duration_ms: 745.025584
+  type: 'test'
+  ...
+# Subtest: native failure and late unit failure keep the complete gate failed
+ok 28 - native failure and late unit failure keep the complete gate failed
+  ---
+  duration_ms: 858.20625
+  type: 'test'
+  ...
+# Subtest: separate runtime, unit and browser jobs retain every required command
+ok 29 - separate runtime, unit and browser jobs retain every required command
+  ---
+  duration_ms: 1737.00625
+  type: 'test'
+  ...
+# Subtest: production integration requires every partition before issuing its source receipt
+ok 30 - production integration requires every partition before issuing its source receipt
+  ---
+  duration_ms: 11.829708
+  type: 'test'
+  ...
+# Subtest: manual main validation cannot check another branch or bypass queued candidate admission
+ok 31 - manual main validation cannot check another branch or bypass queued candidate admission
+  ---
+  duration_ms: 141.315958
+  type: 'test'
+  ...
+# Subtest: worker archive overlaps native checks and export failure blocks the gate
+ok 32 - worker archive overlaps native checks and export failure blocks the gate
+  ---
+  duration_ms: 644.395334
+  type: 'test'
+  ...
+# Subtest: the independent unit lane owns one complete trace browser check
+ok 33 - the independent unit lane owns one complete trace browser check
+  ---
+  duration_ms: 549.588291
+  type: 'test'
+  ...
+# Subtest: unit validation runs the complete review CLI audit after its browser fixtures
+ok 34 - unit validation runs the complete review CLI audit after its browser fixtures
+  ---
+  duration_ms: 608.235459
+  type: 'test'
+  ...
+# Subtest: unit browser checks overlap tests and runtime owns its retained browser journey
+ok 35 - unit browser checks overlap tests and runtime owns its retained browser journey
+  ---
+  duration_ms: 956.811416
+  type: 'test'
+  ...
+# Subtest: runtime-owned browser checks overlap independent hosted and native fixtures after image load
+ok 36 - runtime-owned browser checks overlap independent hosted and native fixtures after image load
+  ---
+  duration_ms: 518.91425
+  type: 'test'
+  ...
+# Subtest: local browser verification includes optional UI and propagates its failure
+ok 37 - local browser verification includes optional UI and propagates its failure
+  ---
+  duration_ms: 679.619125
+  type: 'test'
+  ...
+1..37
+# tests 37
+# suites 0
+# pass 37
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 14594.8775

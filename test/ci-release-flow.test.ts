@@ -14,6 +14,12 @@ test("the workflow matrix and receipt contract require the same complete partiti
     workflow.env?.LUX_CI_PARTITION_COUNTS,
   );
   assert.equal(counts.unit, 6);
+  assert.equal(workflow.env.LUX_CI_UI_SCOPE, "candidate");
+  assert(
+    workflow.jobs.gate.steps.some(
+      (step: any) => step.uses === "./.github/actions/dependencies",
+    ),
+  );
   for (const name of ["unit", "browser", "hosted"]) {
     assert.equal(
       workflow.jobs[name].strategy.matrix.shard.length,

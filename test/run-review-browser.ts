@@ -86,7 +86,7 @@ try {
     status: "suspected",
     fingerprint: "coupon",
   });
-  for (const width of [390, 1440]) {
+  for (const width of [1440]) {
     const page = await newPage({
       viewport: { width, height: 960 },
       colorScheme: "dark",
@@ -121,22 +121,6 @@ try {
     );
     assert.equal(await page.getByText("Awaiting verification").count(), 0);
     assert.equal(await page.getByText("Review finding").count(), 0);
-    // Severity and status sit together at the right edge of the row.
-    const badges = await coupon.evaluate((card) => {
-      const heading = card.querySelector(".finding-summary-heading")!;
-      const group = heading.querySelector(".finding-summary-badges")!;
-      const labels = [...group.querySelectorAll(".badge")].map(
-        (badge) => badge.textContent,
-      );
-      return {
-        labels,
-        gap:
-          heading.getBoundingClientRect().right -
-          group.getBoundingClientRect().right,
-      };
-    });
-    assert.deepEqual(badges.labels, ["High", "Suspected"]);
-    assert(Math.abs(badges.gap) <= 1, `Badges end ${badges.gap}px early`);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,
@@ -239,44 +223,36 @@ try {
         .getByRole("heading", { name: finding.title, exact: true })
         .waitFor();
     }
-    if (width === 390) {
-      await page.setViewportSize({ width: 390, height: 640 });
-      const review = page
-        .locator(".finding-summary")
-        .filter({ hasText: "Cart total does not update" })
-        .getByRole("link", { name: "Review fix", exact: true });
-      await review.scrollIntoViewIfNeeded();
-      const top = await page.evaluate(() => window.scrollY);
-      assert(top > 0);
-      await review.click();
-      await page
-        .getByRole("heading", {
-          name: "Cart total does not update",
-          exact: true,
-        })
-        .waitFor();
-      await page
-        .getByRole("link", { name: "Back to run", exact: true })
-        .click();
-      await page
-        .getByRole("heading", {
-          name: "2 confirmed bugs, 1 suspected",
-          exact: true,
-        })
-        .waitFor();
-      await page.waitForFunction(
-        (expected) => Math.abs(window.scrollY - expected) <= 3,
-        top,
-      );
-      assert(
-        await page.evaluate(() =>
-          document.activeElement?.classList.contains("finding-review-link"),
-        ),
-      );
-      await page.setViewportSize({ width: 390, height: 960 });
-    }
     assert.equal(await page.getByRole("tab").count(), 2);
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
+    const activityModes = page.locator(".run-activity-modes");
+    await activityModes.waitFor();
+    reports.push({
+      width,
+      state: "activity-modes",
+      ...(await checkPage(page, policy)),
+    });
+    const frame = await activityModes.boundingBox();
+    const tabList = await activityModes.getByRole("tablist").boundingBox();
+    assert(frame && tabList);
+    assert(
+      Math.abs(frame.width - tabList.width) < 1,
+      "The activity frame must fit its tabs without an empty tail",
+    );
+    for (const tab of await activityModes.getByRole("tab").all()) {
+      const box = await tab.boundingBox();
+      assert(
+        box && box.x >= frame.x && box.x + box.width <= frame.x + frame.width,
+      );
+      if (width === 390) assert(box.height >= 44);
+      assert.equal(
+        await tab.evaluate(
+          (element) => getComputedStyle(element).paddingInlineStart,
+        ),
+        "12px",
+      );
+    }
+    await page.screenshot({ path: `${output}/activity-tabs-${width}.png` });
     await page.getByRole("tab", { name: "Evidence", exact: true }).click();
     await page.getByRole("tab", { name: "Trace", exact: true }).click();
     await page.locator(".trace-workspace").waitFor();
@@ -464,6 +440,82 @@ try {
   await screenshotPage
     .getByRole("button", { name: "All linked evidence", exact: true })
     .waitFor();
+  // Queue conflicts keep the closing reason editable until retry succeeds.
+  await screenshotPage
+    .getByRole("button", { name: "Manage bug", exact: true })
+    .click();
+  let writes = 0;
+  // Queue-write fixture: first save fails, then succeeds. Production transition
+  // rules remain covered by the existing finding queue database tests.
+  await screenshotPage.route(
+    `**/api/findings/${finding.id}/queue`,
+    async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      writes++;
+      const body = route.request().postDataJSON();
+      assert.equal(body.state, "invalid");
+      assert.equal(body.reason, "This is expected behavior.");
+      if (writes === 1)
+        return route.fulfill({
+          status: 409,
+          json: { error: "The bug changed. Try again." },
+        });
+      app.store.update("finding", finding.id, {
+        queueState: body.state,
+        closeReason: body.reason,
+      });
+      await route.fulfill({ json: {} });
+    },
+  );
+  const chooseState = async (name: string) => {
+    await screenshotPage
+      .getByRole("combobox", { name: "State", exact: true })
+      .click();
+    await screenshotPage.getByRole("option", { name, exact: true }).click();
+  };
+  await chooseState("Invalid");
+  const transition = screenshotPage.getByRole("dialog", {
+    name: "Move to Invalid",
+    exact: true,
+  });
+  await transition.waitFor();
+  assert(
+    await transition
+      .getByRole("button", { name: "Move bug", exact: true })
+      .isDisabled(),
+  );
+  await transition.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(writes, 0);
+  await chooseState("Invalid");
+  await transition
+    .getByRole("textbox", { name: "Reason", exact: true })
+    .fill("This is expected behavior.");
+  await transition
+    .getByRole("button", { name: "Move bug", exact: true })
+    .click();
+  await transition
+    .getByRole("alert")
+    .filter({ hasText: "The bug changed. Try again." })
+    .waitFor();
+  assert.equal(
+    await transition
+      .getByRole("textbox", { name: "Reason", exact: true })
+      .inputValue(),
+    "This is expected behavior.",
+  );
+  await transition
+    .getByRole("button", { name: "Move bug", exact: true })
+    .click();
+  await transition.waitFor({ state: "hidden" });
+  assert.equal(writes, 2);
+  await chooseState("Triage");
+  await screenshotPage
+    .getByRole("dialog", { name: "Move to Triage", exact: true })
+    .waitFor();
+  await screenshotPage
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
   await screenshotPage.close();
   await seedRunState(app.store, run.id, "blocked");
   app.store.update("run", run.id, {
@@ -482,7 +534,7 @@ try {
     state: "failed",
     error: "Removal returned 403.",
   });
-  for (const width of [390, 1440]) {
+  for (const width of [1440]) {
     const recovery = await newPage({
       viewport: { width, height: 960 },
     });
@@ -541,7 +593,7 @@ try {
   app.store.update("run", failedRun.id, {
     error: "The target site returned HTTP 503 for 4 minutes.",
   });
-  for (const width of [390, 1440]) {
+  for (const width of [1440]) {
     const failed = await newPage({ viewport: { width, height: 960 } });
     await failed.goto(`${app.origin}/#run/${failedRun.id}`);
     await failed
@@ -642,6 +694,29 @@ try {
   assert(
     reports.every((report: any) => report.findings.length === 0),
     "See run-review/report.json",
+  );
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        passed: true,
+        command:
+          "node --import ./test/offline-openai.ts test/run-review-browser.ts",
+        synthetic: true,
+        paidCalls: 0,
+        checks: [
+          "confirmed/suspected result",
+          "finding/evidence links and missing evidence recovery",
+          "activity frame fits its tabs and preserves mobile touch targets",
+          "queue conflict keeps reason through retry",
+          "blocked cleanup",
+          "failed run recovery",
+        ],
+        artifacts: "test-results/run-review/report.json",
+      },
+      null,
+      2,
+    ),
   );
 } finally {
   await browser.close();

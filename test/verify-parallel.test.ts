@@ -66,6 +66,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
  if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
  if(mode==='runtime-delegated-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('delegated-started');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));}
  if(mode==='unit-fails')process.exit(7);
+ if(mode==='ui-fails'&&args.join(' ')==='run test:ui')process.exit(14);
  if(args.join(' ')==='run test'&&mode.startsWith('native-')){
   await wait('native-finished');mark('unit-finished');
   if(mode==='native-late-unit-fails')process.exit(7);
@@ -177,7 +178,7 @@ if(!['browser','unit'].includes(process.env.VERIFY_SUITE))await wait('worker-sta
 test("the worker overlaps checks and every completed stage has a receipt", async () => {
   const result = await verify("pass");
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.receipt.stages.length, 12);
+  assert.equal(result.receipt.stages.length, 13);
   assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
   assert(
     result.events.indexOf("check run test") <
@@ -411,10 +412,7 @@ test("production integration requires every partition before issuing its source 
   assert.equal(jobs.test.needs, undefined);
   assert.equal(jobs.test.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.deepEqual(jobs.unit.strategy.matrix.shard, [1, 2, 3, 4, 5, 6]);
-  assert.deepEqual(
-    jobs.browser.strategy.matrix.shard,
-    [1, 2, 3, 4, 5, 6, 7, 8],
-  );
+  assert.deepEqual(jobs.browser.strategy.matrix.shard, [1, 2]);
   assert.deepEqual(jobs.test.strategy.matrix.shard, [1, 2, 3, 4]);
   assert.deepEqual(
     [...jobs.gate.needs].sort(),
@@ -559,7 +557,7 @@ test("unit validation runs the complete review CLI audit after its browser fixtu
 });
 
 // Independent unit/browser fixtures must overlap without dropping either owner.
-test("unit browser checks overlap tests and runtime owns the delegated heavy browser files", async () => {
+test("unit browser checks overlap tests and runtime owns its retained browser journey", async () => {
   const environment = {
     LUX_CI_REVIEW_CLI_LANE: "unit",
     LUX_CI_TRACE_LANE: "unit",
@@ -573,7 +571,7 @@ test("unit browser checks overlap tests and runtime owns the delegated heavy bro
     runtime.events.some(
       (event: string) =>
         event.includes("browser-unit") &&
-        event.includes("test/model-selection-browser.ts"),
+        event.includes("test/browser-check.ts"),
     ),
   );
 });
@@ -584,4 +582,17 @@ test("runtime-owned browser checks overlap independent hosted and native fixture
   });
   assert.equal(result.status, 0, result.stderr);
   assert(result.receipt.stages.every((stage: any) => stage.exitCode === 0));
+});
+
+test("local browser verification includes optional UI and propagates its failure", async () => {
+  const passing = await verify("pass", "browser");
+  assert.equal(passing.status, 0, passing.stderr);
+  assert(passing.events.includes("check run test:ui"));
+  const failed = await verify("ui-fails", "browser");
+  assert.equal(failed.status, 14, failed.stderr);
+  assert.equal(
+    failed.receipt.stages.find((stage: any) => stage.args.includes("test:ui"))
+      ?.state,
+    "failed",
+  );
 });

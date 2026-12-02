@@ -1,3 +1,10 @@
+import { findingQueueQuerySchema } from "./finding-query.ts";
+import {
+  snoozedUntilSchema,
+  isFindingSnoozed,
+} from "./finding-snooze-inputs.ts";
+import { snoozeDeadline, changeSnooze } from "./finding-snooze.ts";
+export { findingQueueQuerySchema } from "./finding-query.ts";
 import { siteOrigins } from "./site.ts";
 import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -34,26 +41,9 @@ export const defaultWorkflow = [
   { key: "invalid", name: "Invalid", category: "canceled" as const },
   { key: "duplicate", name: "Duplicate", category: "canceled" as const },
 ];
-export const findingQueueQuerySchema = z
-  .object({
-    search: z.string().trim().max(200).default(""),
-    state: z.string().max(40).optional(),
-    priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
-    severity: z.enum(["low", "medium", "high", "critical"]).optional(),
-    projectId: z.string().uuid().optional(),
-    site: z.string().trim().min(1).max(300).optional(),
-    assigneeId: z.string().max(200).optional(),
-    page: z.number().int().min(1).max(10000).default(1),
-    pageSize: z.number().int().min(1).max(100).default(50),
-    includeClosed: z.boolean().default(false),
-    actionableOnly: z.boolean().default(false),
-    unreadOnly: z.boolean().default(false),
-    feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
-    workspaceOwner: z.string().max(200).optional(),
-  })
-  .strict();
 export const findingQueueUpdateSchema = z
   .object({
+    snoozedUntil: snoozedUntilSchema.optional(),
     state: z
       .string()
       .regex(/^[a-z][a-z0-9_]{0,39}$/)
@@ -134,6 +124,9 @@ export async function listFindingQueue(
   const unreadFilter = (readerIndex: number) =>
     `AND (NOT $${readerIndex + 1}::boolean OR data#>>ARRAY['readBy',$${readerIndex}::text] IS NULL)`;
   const origins = query.site ? siteOrigins(query.site) : null;
+  const now = new Date().toISOString();
+  const snoozeFilter = (index: number) =>
+    `AND ($${index}::text='all' OR (coalesce(data->>'snoozedUntil','') > $${index + 1}::text)=($${index}::text='snoozed'))`;
   const siteFilter = (index: number) =>
     `AND ($${index}::text[] IS NULL OR data->>'projectId' IN (
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
@@ -151,7 +144,7 @@ export async function listFindingQueue(
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
          AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)}`,
+         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)}`,
       [
         store.owner,
         query.projectId || "",
@@ -166,6 +159,8 @@ export async function listFindingQueue(
         reader,
         query.unreadOnly,
         origins,
+        query.snooze,
+        now,
       ],
     ),
     store.query(
@@ -179,7 +174,7 @@ export async function listFindingQueue(
        AND ($6::text IS NULL OR data->>'severity'=$6)
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)}
+       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)}
      ORDER BY CASE WHEN $12::boolean THEN data->>'createdAt' ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
        coalesce(data->>'updatedAt',data->>'createdAt') DESC,id DESC
      LIMIT $10 OFFSET $11`,
@@ -199,6 +194,8 @@ export async function listFindingQueue(
         reader,
         query.unreadOnly,
         origins,
+        query.snooze,
+        now,
       ],
     ),
     store
@@ -333,6 +330,12 @@ export async function updateFindingQueue(
     if (nextState.category === "open" && currentState.category !== "open")
       ensure(reason, "Add a reason before you reopen this finding.");
     const changes: Partial<Finding> = {};
+    const deadline = snoozeDeadline(
+      finding,
+      input.snoozedUntil,
+      nextState.category === "open",
+    );
+    if (deadline !== finding.snoozedUntil) changes.snoozedUntil = deadline;
     if (input.state) changes.queueState = nextState.key;
     if (input.priority) changes.priority = input.priority;
     if (input.assigneeId !== undefined) {
@@ -358,6 +361,7 @@ export async function updateFindingQueue(
     )
       changes.closeReason = undefined;
     const updated = await store.update("finding", id, changes);
+    await changeSnooze(store, finding, updated, actor);
     const items = Object.entries(changes).filter(
       ([key, value]) => finding[key as keyof Finding] !== value,
     );
@@ -381,7 +385,12 @@ export async function updateFindingQueue(
     }
     const recipient =
       input.assigneeId === undefined ? finding.assigneeId : input.assigneeId;
-    if (recipient && recipient !== actor && items.length) {
+    if (
+      recipient &&
+      recipient !== actor &&
+      items.length &&
+      !isFindingSnoozed(updated)
+    ) {
       await store.query(
         `INSERT INTO lux_finding_notifications(owner,id,recipient_user_id,finding_id,actor_user_id,kind)
          VALUES($1,$2,$3,$4,$5,$6)`,
@@ -431,10 +440,10 @@ export async function findingNotifications(
     `SELECT n.id,n.owner AS "workspaceOwner",n.finding_id AS "findingId",n.actor_user_id AS "actorUserId",n.kind,
        n.created_at AS "createdAt",n.read_at AS "readAt",f.data->>'title' AS title
      FROM lux_finding_notifications n JOIN lux_records f ON f.owner=n.owner AND f.kind='finding' AND f.id=n.finding_id
-     WHERE n.recipient_user_id=$2 AND n.owner IN (
+     WHERE n.recipient_user_id=$2 AND n.created_at<=now() AND coalesce(f.data->>'snoozedUntil','')<=$3 AND n.owner IN (
        SELECT $1::text UNION SELECT owner FROM lux_finding_team_members WHERE user_id=$2
      ) ORDER BY n.created_at DESC LIMIT 100`,
-    [store.owner, userId],
+    [store.owner, userId, new Date().toISOString()],
   );
   return result.rows;
 }

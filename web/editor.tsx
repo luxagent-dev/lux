@@ -926,28 +926,40 @@ export function EditorDialog({
               ) : null}
               {state.hosted || editingExisting ? (
                 <>
-                  <label className="model-choice">
-                    Model
-                    <select
-                      aria-label="Model"
-                      value={selectedModel}
-                      disabled={saving}
-                      onChange={(event) => {
-                        const next = event.target.value as ModelId;
-                        if (
-                          modelProvider(next) !== modelProvider(selectedModel)
-                        )
-                          update("providerKeyId", null);
-                        update("model", next);
-                      }}
-                    >
-                      {MODEL_IDS.map((id) => (
-                        <option key={id} value={id}>
-                          {MODELS[id].name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="model-pricing">
+                    <label className="model-choice">
+                      Model
+                      <select
+                        aria-label="Model"
+                        aria-describedby="editor-model-rates"
+                        value={selectedModel}
+                        disabled={saving}
+                        onChange={(event) => {
+                          const next = event.target.value as ModelId;
+                          if (
+                            modelProvider(next) !== modelProvider(selectedModel)
+                          )
+                            update("providerKeyId", null);
+                          update("model", next);
+                        }}
+                      >
+                        {MODEL_IDS.map((id) => (
+                          <option key={id} value={id}>
+                            {MODELS[id].name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div id="editor-model-rates">
+                      <p className="hint">
+                        ${rates.input / 1000000} input and $
+                        {rates.output / 1000000} output per million tokens.
+                      </p>
+                      {rates.pricingNote ? (
+                        <p className="hint">{rates.pricingNote}.</p>
+                      ) : null}
+                    </div>
+                  </div>
                   {state.hosted ? (
                     <ProviderKeySelect
                       model={selectedModel}
@@ -1025,15 +1037,6 @@ export function EditorDialog({
                   </>
                 }
               />
-              <Disclosure className="agent-model-rates" label="Model rates">
-                <p className="hint">
-                  ${rates.input / 1000000} input and ${rates.output / 1000000}{" "}
-                  output per million tokens.
-                </p>
-                {rates.pricingNote ? (
-                  <p className="hint">{rates.pricingNote}.</p>
-                ) : null}
-              </Disclosure>
               <Collapsible.Root
                 open={optionsOpen}
                 onOpenChange={setOptionsOpen}

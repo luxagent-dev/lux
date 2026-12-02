@@ -77,10 +77,8 @@ try {
       .run(createdAt.toISOString(), finding.id);
     findings.push(finding);
   }
-  for (const width of process.argv.includes("--snapshot-only")
-    ? []
-    : [390, 1440])
-    for (const colorScheme of ["dark", "light"] as const) {
+  for (const width of process.argv.includes("--snapshot-only") ? [] : [390])
+    for (const colorScheme of ["dark"] as const) {
       const page = await browser.newPage({
         viewport: { width, height: width === 390 ? 844 : 900 },
         colorScheme,

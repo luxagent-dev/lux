@@ -61,6 +61,24 @@ export const customerGuide = {
     'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
   operations: [
     [
+      "POST",
+      "/findings/views/search",
+      "read",
+      "List your personal saved views in an authorized finding workspace. Body: {workspaceOwner?}. Shared links contain filters and never grant access.",
+    ],
+    [
+      "PUT",
+      "/findings/views/{id}",
+      "write",
+      "Save or replace your personal view using a client-generated UUID. Body: {name,query,workspaceOwner?}. Up to 50 per workspace and reader; names are unique ignoring case. Query uses finding search filters without pagination, workspaceOwner, actionableOnly, site or includeClosed. Review status controls whether closed findings are included.",
+    ],
+    [
+      "DELETE",
+      "/findings/views/{id}",
+      "write",
+      "Delete your personal saved view. Body: {workspaceOwner?}. Repeated deletion succeeds and existing filter links keep working.",
+    ],
+    [
       "GET",
       "/models",
       "read",
@@ -582,7 +600,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, snooze (active, snoozed or all; active by default), workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
       "GET",
@@ -606,7 +624,7 @@ export const customerGuide = {
       "PUT",
       "/findings/{id}/queue",
       "write",
-      "Update queue state, priority, assigneeId, or reason. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
+      "Update queue state, priority, assigneeId, reason, or snoozedUntil (ISO timestamp or null). Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
     ],
     [
       "GET",

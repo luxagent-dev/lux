@@ -1,5 +1,9 @@
 import { agentOrganizationSchema } from "./agent-organization.ts";
 import {
+  findingViewInputSchema,
+  findingViewWorkspaceSchema,
+} from "./finding-view-inputs.ts";
+import {
   savedProviderKeySchema,
   providerKeyChoiceSchema,
 } from "./provider-key-inputs.ts";
@@ -77,6 +81,9 @@ export const verifyFixInputSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /findings/views/search": findingViewWorkspaceSchema,
+  "PUT /findings/views/{id}": findingViewInputSchema,
+  "DELETE /findings/views/{id}": findingViewWorkspaceSchema,
   "PUT /projects/{id}/files": uploadSchema,
   "DELETE /projects/{id}/files": deleteFileSchema,
   "POST /operator/logs/search": logSearchSchema,

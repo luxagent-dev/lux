@@ -69,6 +69,7 @@ export function requiredScope(
     [
       "/history/search",
       "/findings/search",
+      "/findings/views/search",
       "/findings/team",
       "/findings/workflow",
     ].includes(path)
@@ -77,6 +78,7 @@ export function requiredScope(
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
   if (path.endsWith("/reviews/decision")) return "review";
   if (method === "GET") return "read";
+  if (/^\/findings\/views\/[^/]+$/.test(path)) return "write";
   if (path.endsWith("/account/evidence-retention") && method === "PUT")
     return "cleanup";
   if (

@@ -1,4 +1,6 @@
 "use client";
+import { FindingSnoozeDialog } from "./finding-snooze.tsx";
+import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
 
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
@@ -2605,6 +2607,7 @@ function FindingView({
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [linearOpen, setLinearOpen] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const closeActions = () => {
@@ -2719,6 +2722,19 @@ function FindingView({
               >
                 Download report
               </LinkButton>
+              {workflow.find(
+                (item) => item.key === (finding.queueState || "triage"),
+              )?.category === "open" ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    closeActions();
+                    setSnoozeOpen(true);
+                  }}
+                >
+                  Snooze finding
+                </Button>
+              ) : null}
               {finding.status === "confirmed" ? (
                 <Button
                   variant="ghost"
@@ -2742,6 +2758,11 @@ function FindingView({
             </Collapsible.Panel>
           </Collapsible.Root>
         </header>
+        {isFindingSnoozed(finding) ? (
+          <p className="finding-snooze-until">
+            Snoozed until {date(finding.snoozedUntil!)}.
+          </p>
+        ) : null}
         <FindingContent
           finding={finding}
           evidence={runDetail?.evidence}
@@ -2801,6 +2822,17 @@ function FindingView({
             evidence={runDetail.evidence}
             request={request}
             refresh={() => refresh(true)}
+          />
+        ) : null}
+        {snoozeOpen ? (
+          <FindingSnoozeDialog
+            finding={finding}
+            request={request}
+            saved={() => refresh(true)}
+            close={() => {
+              setSnoozeOpen(false);
+              requestAnimationFrame(() => actionsTrigger.current?.focus());
+            }}
           />
         ) : null}
         {linearOpen && finding.status === "confirmed" ? (
@@ -2887,8 +2919,11 @@ function FindingView({
                 activity.map((event) => (
                   <div className="queue-activity-row" key={event.id}>
                     <span>
-                      {event.kind.replaceAll("_", " ")}:{" "}
-                      {String(event.toValue ?? "cleared")}
+                      {event.kind === "snoozedUntil"
+                        ? event.toValue
+                          ? `Snoozed until ${date(String(event.toValue))}`
+                          : "Snooze ended"
+                        : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
                     </span>
                     <span className="sub">
                       {event.reason || event.actor || event.actorUserId} ·{" "}

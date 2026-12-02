@@ -182,6 +182,15 @@ import {
 } from "./schedule.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import {
+  findingViews,
+  saveFindingView,
+  deleteFindingView,
+} from "./finding-views.ts";
+import {
+  findingViewInputSchema,
+  findingViewWorkspaceSchema,
+} from "./finding-view-inputs.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
@@ -724,6 +733,30 @@ async function handleHostedAPI(
     return send(await setWebhookMention(store, await jsonBody(request, 256)));
   if (path === "/api/findings/workspaces" && method === "GET")
     return send(await findingWorkspaces(store, userId, inviteEmail));
+  const findingViewId = path.match(
+    /^\/api\/findings\/views\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (
+    (path === "/api/findings/views/search" && method === "POST") ||
+    (findingViewId && ["PUT", "DELETE"].includes(method))
+  ) {
+    const input = (
+      method === "PUT" ? findingViewInputSchema : findingViewWorkspaceSchema
+    ).parse(await jsonBody(request));
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      input.workspaceOwner || null,
+      userId,
+      access,
+    );
+    if (!findingViewId) return send(await findingViews(workspace, userId));
+    return send(
+      method === "PUT"
+        ? await saveFindingView(workspace, userId, findingViewId, input)
+        : await deleteFindingView(workspace, userId, findingViewId),
+    );
+  }
   if (path === "/api/findings/search" && method === "POST") {
     const input = await jsonBody(request);
     const workspace = await requireFindingWorkspace(
@@ -1243,8 +1276,16 @@ async function handleHostedAPI(
       openaiKey,
       launch,
     ] = await Promise.all([
-      workspaceHistory(store, { kind: "project", pageSize: 100 }),
-      workspaceHistory(store, { kind: "agent", pageSize: 100 }),
+      workspaceHistory(
+        store,
+        { kind: "project", pageSize: 100 },
+        { includeRelated: false },
+      ),
+      workspaceHistory(
+        store,
+        { kind: "agent", pageSize: 100 },
+        { includeRelated: false },
+      ),
       workspaceHistory(store, { kind: "run", pageSize: 80 }),
       workspaceHistory(store, { kind: "finding", pageSize: 100 }),
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
@@ -2070,6 +2111,8 @@ async function handleHostedAPI(
     if (runMatch[2] === "revision" && method === "GET") {
       const result = await store.query(
         `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
+          data->>'nativeLastReconciledAt' AS native_reconciled,
+          data->>'nativeReconciliationFailures' AS native_failures,
           (SELECT max(sequence)::text FROM lux_records
            WHERE owner=$1 AND ((kind='run' AND id=$2) OR
              (kind IN ('event','evidence','finding','coverage','resource')

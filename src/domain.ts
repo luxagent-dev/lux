@@ -545,6 +545,7 @@ export interface Run extends RecordBase {
   repairResult?: RepairResult;
   repairPublishing?: boolean;
   repairFeedbackAttemptedId?: number;
+  repairFeedbackCheckedAt?: number;
   agentId: string;
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment";
   scheduled?: boolean;
@@ -834,6 +835,7 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  snoozedUntil?: string;
   readBy?: Record<string, string>;
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;

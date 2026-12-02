@@ -1,0 +1,46 @@
+{
+  "sourceSha": null,
+  "workflowSha": null,
+  "files": [
+    {
+      "file": "test/review-browser.ts",
+      "elapsedMs": 3114.787917,
+      "passed": true
+    },
+    {
+      "file": "test/browser-check.ts",
+      "elapsedMs": 6687.356625,
+      "passed": true
+    },
+    {
+      "file": "test/bug-feed-filter-browser.ts",
+      "elapsedMs": 8003.848334,
+      "passed": true
+    },
+    {
+      "file": "test/repair-browser.ts",
+      "elapsedMs": 8835.327042,
+      "passed": true
+    },
+    {
+      "file": "test/session-expiry-browser.ts",
+      "elapsedMs": 9021.338041,
+      "passed": true
+    },
+    {
+      "file": "test/token-dialog-browser.ts",
+      "elapsedMs": 4259.201208,
+      "passed": true
+    },
+    {
+      "file": "test/fix-review-context-browser.ts",
+      "elapsedMs": 10145.497084,
+      "passed": true
+    },
+    {
+      "file": "test/run-review-browser.ts",
+      "elapsedMs": 10780.989459,
+      "passed": true
+    }
+  ]
+}
