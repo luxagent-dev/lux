@@ -225,6 +225,34 @@ try {
     }
     assert.equal(await page.getByRole("tab").count(), 2);
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
+    const activityModes = page.locator(".run-activity-modes");
+    await activityModes.waitFor();
+    reports.push({
+      width,
+      state: "activity-modes",
+      ...(await checkPage(page, policy)),
+    });
+    const frame = await activityModes.boundingBox();
+    const tabList = await activityModes.getByRole("tablist").boundingBox();
+    assert(frame && tabList);
+    assert(
+      Math.abs(frame.width - tabList.width) < 1,
+      "The activity frame must fit its tabs without an empty tail",
+    );
+    for (const tab of await activityModes.getByRole("tab").all()) {
+      const box = await tab.boundingBox();
+      assert(
+        box && box.x >= frame.x && box.x + box.width <= frame.x + frame.width,
+      );
+      if (width === 390) assert(box.height >= 44);
+      assert.equal(
+        await tab.evaluate(
+          (element) => getComputedStyle(element).paddingInlineStart,
+        ),
+        "12px",
+      );
+    }
+    await page.screenshot({ path: `${output}/activity-tabs-${width}.png` });
     await page.getByRole("tab", { name: "Evidence", exact: true }).click();
     await page.getByRole("tab", { name: "Trace", exact: true }).click();
     await page.locator(".trace-workspace").waitFor();
@@ -679,6 +707,7 @@ try {
         checks: [
           "confirmed/suspected result",
           "finding/evidence links and missing evidence recovery",
+          "activity frame fits its tabs and preserves mobile touch targets",
           "queue conflict keeps reason through retry",
           "blocked cleanup",
           "failed run recovery",
