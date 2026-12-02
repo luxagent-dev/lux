@@ -7991,11 +7991,19 @@
       "number": 726,
       "head": "0b09f4ef7845e7b4123ebd094790db7072500920",
       "devSha": "0b09f4ef7845e7b4123ebd094790db7072500920",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-02T04:19:48.872Z",
       "requestedAt": "2026-12-02T04:19:24.000Z",
       "separateRelease": true,
-      "checkId": 143214394632
+      "checkId": 143214394632,
+      "base": "d25f9051d403e67887778cdbb78404d687a282d7",
+      "candidate": {
+        "sha": "7208664f68b236d09aa4cadf84ac8a24bc557543",
+        "tree": "4b2707066424b20461be33621f8a537fcca74ea4",
+        "base": "d25f9051d403e67887778cdbb78404d687a282d7",
+        "head": "0b09f4ef7845e7b4123ebd094790db7072500920",
+        "branch": "lux-queue/candidate/726-0b09f4ef7845-d25f9051d403"
+      }
     }
   ],
   "release": null,
