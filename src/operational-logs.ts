@@ -14,8 +14,10 @@ export interface LogContext {
   traceId?: string;
   spanId?: string;
   service?: string;
+  method?: string;
 }
 const context = new AsyncLocalStorage<LogContext>();
+export const currentLogContext = () => context.getStore();
 export function withLogContext<T>(fields: LogContext, work: () => T): T {
   const previous = context.getStore();
   const next = { ...previous, ...fields };
@@ -182,11 +184,11 @@ export class OperationalLogger {
         this.bytes = 0;
         if (this.lost) {
           const dropped = this.lost;
-          this.lost = 0;
-          this.output(
-            this.record("warn", "logs.dropped", { dropped }),
-            dropped,
-          );
+          const summary = this.record("warn", "logs.dropped", { dropped });
+          if (this.admits(summary)) {
+            this.lost = 0;
+            this.output(summary, dropped);
+          }
         }
       }
       const event = this.record(level, message, detail);
@@ -212,13 +214,7 @@ export class OperationalLogger {
         }
         event.message = Buffer.from(event.message).subarray(0, 512).toString();
       }
-      const size = Buffer.byteLength(JSON.stringify(event));
-      if (
-        size > 3500 ||
-        this.used >= ceiling(this.options.maxEventsPerMinute, 1000, 1000) ||
-        this.bytes + size >
-          ceiling(this.options.maxBytesPerMinute, 262144, 1048576)
-      ) {
+      if (!this.admits(event)) {
         this.drop(1);
         return;
       }
@@ -226,6 +222,23 @@ export class OperationalLogger {
     } catch {
       this.drop(1);
     }
+  }
+  private admits(event: LogEvent) {
+    // Reserve 20% for errors inside the existing total budget, including at
+    // very small limits. Routine traffic cannot consume this reserve.
+    const fraction = event.level === "error" ? 1 : 0.8;
+    const size = Buffer.byteLength(JSON.stringify(event));
+    return (
+      size <= 3500 &&
+      this.used <
+        Math.floor(
+          ceiling(this.options.maxEventsPerMinute, 1000, 1000) * fraction,
+        ) &&
+      this.bytes + size <=
+        Math.floor(
+          ceiling(this.options.maxBytesPerMinute, 262144, 1048576) * fraction,
+        )
+    );
   }
   private record(level: LogLevel, message: string, detail?: unknown): LogEvent {
     // Preserve a stack prefix when metadata or forwarded errors exceed a line.
@@ -284,8 +297,10 @@ export class OperationalLogger {
     this.write(line, event.level);
     if (this.state !== "direct" && !this.forwarding) return;
     if (
-      this.queue.length >= 256 ||
-      this.queuedBytes + Buffer.byteLength(line) > 262144
+      this.queue.length >=
+        Math.floor(256 * (event.level === "error" ? 1 : 0.8)) ||
+      this.queuedBytes + Buffer.byteLength(line) >
+        Math.floor(262144 * (event.level === "error" ? 1 : 0.8))
     ) {
       this.drop(1);
       return;

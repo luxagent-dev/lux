@@ -50,7 +50,7 @@ import {
   logSearchSchema,
   admitOperationalQuery,
 } from "./operator-logs.ts";
-import { withLogContext } from "./operational-logs.ts";
+import { withLogContext, currentLogContext } from "./operational-logs.ts";
 import { log } from "./operational-logs.ts";
 import { agentPatchSchema, agentCopySchema } from "./domain.ts";
 import {
@@ -275,6 +275,29 @@ export async function jsonBody(request: Request, limit = 128000) {
     throw new UserError("Invalid JSON.");
   }
 }
+// Start at the transport boundary, before authentication or body parsing. An
+// internal hostedAPI call inherits this ID instead of inventing a second one.
+export function requestDiagnostics(
+  request: Request,
+  work: () => Response | Promise<Response>,
+) {
+  const requestId = randomUUID();
+  return withLogContext({ requestId, method: request.method }, async () => {
+    let response: Response;
+    try {
+      response = await work();
+    } catch (error) {
+      response = failure(error);
+    }
+    const headers = new Headers(response.headers);
+    headers.set("X-Lux-Request-Id", requestId);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  });
+}
 export function failure(error: unknown) {
   const missingTable =
     typeof error === "object" &&
@@ -294,9 +317,12 @@ export function failure(error: unknown) {
         ? 400
         : 500;
   const serverFailure = status >= 500 && !(cause instanceof OpenAIKeyError);
-  if (serverFailure) log.error("Hosted request failed", cause);
+  if (serverFailure) log.error("Hosted request failed", error);
   return Response.json(
     {
+      ...(currentLogContext()?.requestId
+        ? { requestId: currentLogContext()!.requestId }
+        : {}),
       ...(cause instanceof OpenAIKeyError ||
       cause instanceof ProviderKeyRequiredError ||
       cause instanceof DatabaseMigrationError ||
@@ -329,13 +355,15 @@ export async function hostedAPI(
 ): Promise<Response> {
   const path = new URL(request.url).pathname;
   const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
-  return withLogContext({ owner, requestId: randomUUID() }, () =>
-    observe("api.request", { runId, method: request.method }, async () => {
-      const store = sharedStore || new PostgresStore(owner);
-      await requireCurrentSchema(store);
-      await requireAccountNotDeleted(store);
-      return handleHostedAPI(request, owner, access, store, identity);
-    }),
+  return withLogContext(
+    { owner, requestId: currentLogContext()?.requestId || randomUUID() },
+    () =>
+      observe("api.request", { runId, method: request.method }, async () => {
+        const store = sharedStore || new PostgresStore(owner);
+        await requireCurrentSchema(store);
+        await requireAccountNotDeleted(store);
+        return handleHostedAPI(request, owner, access, store, identity);
+      }),
   );
 }
 async function handleHostedAPI(
