@@ -61,6 +61,12 @@ export const customerGuide = {
     'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
   operations: [
     [
+      "POST",
+      "/diagnostics/browser",
+      "write",
+      "Submit one browser diagnostic using only the declared fields. No raw messages, page content, or full URLs are accepted. Reports share account and platform limits. Send once; do not retry.",
+    ],
+    [
       "GET",
       "/findings/{id}/github-issue",
       "read",

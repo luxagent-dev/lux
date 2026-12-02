@@ -66,6 +66,7 @@ import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
 import { observe } from "./observability.ts";
+import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
 import {
@@ -425,6 +426,11 @@ async function handleHostedAPI(
       403,
     );
   }
+  if (path === "/api/diagnostics/browser" && method === "POST")
+    return send(
+      await receiveBrowserDiagnostic(await jsonBody(request, 8192), store),
+      202,
+    );
   if (
     path === "/api/operator/logs" ||
     path === "/api/operator/logs/open" ||
