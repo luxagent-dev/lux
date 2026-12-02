@@ -8164,11 +8164,19 @@
       "number": 732,
       "head": "4605de65018836e5acfb2ef992627df907c55531",
       "devSha": "4605de65018836e5acfb2ef992627df907c55531",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-02T15:32:14.430Z",
       "requestedAt": "2026-12-02T15:31:40.000Z",
       "separateRelease": false,
-      "checkId": 143583293544
+      "checkId": 143583293544,
+      "base": "febb7024872b22e1ec76a1bf564af3497d58f2df",
+      "candidate": {
+        "sha": "67fdd424e7c1ea2211d3606dd31d1374ffd08511",
+        "tree": "f3797cca01c1e4b241fe95e8b9e828250b0d305f",
+        "base": "febb7024872b22e1ec76a1bf564af3497d58f2df",
+        "head": "4605de65018836e5acfb2ef992627df907c55531",
+        "branch": "lux-queue/candidate/732-4605de650188-febb7024872b"
+      }
     }
   ],
   "release": null,
