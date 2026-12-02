@@ -278,6 +278,7 @@ test(
       async () => {
         const bug = {
           title: "Checkout fails",
+          severity: "medium",
           surface: "https://example.test/checkout",
           impact: "Cannot buy",
           expected: "Loads",

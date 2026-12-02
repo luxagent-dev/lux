@@ -1,4 +1,8 @@
 import {
+  verificationStatus,
+  saveVerificationSettings,
+} from "./verification-settings.ts";
+import {
   organizeAgent,
   agentOrganizationSchema,
 } from "./agent-organization.ts";
@@ -1108,6 +1112,19 @@ async function handleHostedAPI(
       return send(await updateRegression(store, regressionId, input));
     });
   }
+  const verificationProject = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/verification$/,
+  )?.[1];
+  if (verificationProject && method === "GET")
+    return send(await verificationStatus(store, verificationProject));
+  if (verificationProject && method === "PUT")
+    return send(
+      await saveVerificationSettings(
+        store,
+        verificationProject,
+        await jsonBody(request),
+      ),
+    );
   const repairProject = path.match(
     /^\/api\/projects\/([a-f0-9-]{36})\/repairs$/,
   )?.[1];

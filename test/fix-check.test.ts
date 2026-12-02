@@ -404,7 +404,10 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("link", { name: /Login failure/ }).click();
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page.getByRole("button", { name: "Verify fix", exact: true }).click();
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Start verification", exact: true })
+      .click();
     await page
       .getByRole("heading", { name: "Checking the fix", level: 2 })
       .waitFor();
@@ -413,12 +416,10 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.goto(f.origin + "/#findings");
     await page.getByRole("link", { name: /Login failure/ }).click();
     await page.getByRole("button", { name: "Actions", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Verify fix", exact: true })
-      .waitFor();
+    await page.getByRole("button", { name: "Verify", exact: true }).waitFor();
     assert.equal(
       await page
-        .getByRole("button", { name: "Verify fix", exact: true })
+        .getByRole("button", { name: "Verify", exact: true })
         .isDisabled(),
       true,
     );
@@ -433,7 +434,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
     );
     await page.getByRole("button", { name: "Actions", exact: true }).click();
     await page
-      .getByRole("link", { name: "Latest fix check", exact: true })
+      .getByRole("link", { name: "Latest verification", exact: true })
       .click();
     await page.getByRole("heading", { name: "Assertion result" }).waitFor();
     assert.equal(f.requests.length, 2);
@@ -506,7 +507,7 @@ test("Fix review binds the saved procedure and limits without replaying it", asy
     const prepared = await prepareFix(f.store, f.finding.id);
     const review = fixReview(prepared);
     assert.equal(f.requests.length, before);
-    assert.equal(review.maxMinutes, 10);
+    assert.equal(review.maxMinutes, 3);
     assert.equal(review.maxActions, 40);
     assert.equal(review.sourceRunId, f.source.id);
     assert.equal(
@@ -521,7 +522,7 @@ test("Fix review binds the saved procedure and limits without replaying it", asy
     f.store.update("run", f.source.id, {
       snapshot: {
         ...f.source.snapshot,
-        agent: { ...f.source.snapshot.agent, maxMinutes: 5 },
+        agent: { ...f.source.snapshot.agent, maxMinutes: 2 },
       },
     });
     assert.notEqual(

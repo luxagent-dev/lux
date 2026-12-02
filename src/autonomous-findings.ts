@@ -2,7 +2,7 @@ import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
 import { z } from "zod";
 import { ensure, fingerprint, redact } from "./domain.ts";
-import type { Run } from "./domain.ts";
+import type { Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
 import type { Storage } from "./storage.ts";
@@ -15,6 +15,7 @@ export const autonomousReportSchema = z
         z
           .object({
             title: z.string().trim().min(1).max(200),
+            severity: z.enum(["none", "low", "medium", "high", "critical"]),
             surface: text,
             impact: text,
             expected: text,
@@ -31,6 +32,13 @@ export const autonomousReportSchema = z
   })
   .strict();
 
+type ReportFinding = z.infer<typeof autonomousReportSchema>["findings"][number];
+function worthwhileAssessment(
+  finding: ReportFinding,
+): finding is ReportFinding & { severity: Finding["severity"] } {
+  return finding.severity !== "none";
+}
+
 export function parseAutonomousReport(answer: string) {
   const trimmed = answer.trim();
   const fenced = /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(trimmed);
@@ -40,9 +48,10 @@ export function parseAutonomousReport(answer: string) {
 export function autonomousReportText(
   report: z.infer<typeof autonomousReportSchema>,
 ) {
+  const findings = report.findings.filter(worthwhileAssessment);
   return [
-    ...(report.findings.length
-      ? report.findings.map(
+    ...(findings.length
+      ? findings.map(
           (finding) =>
             `${finding.title}\n${finding.impact}\nSuggested fix: ${finding.suggestedFix}`,
         )
@@ -70,7 +79,7 @@ export async function saveAutonomousFindings(
     string,
     { runId: string; kind: string; url?: string }
   >();
-  for (const finding of report.findings) {
+  for (const finding of report.findings.filter(worthwhileAssessment)) {
     for (const id of finding.evidenceIds || []) {
       let observation = observations.get(id);
       if (!observation) {
@@ -128,10 +137,9 @@ export async function saveAutonomousFindings(
   return store.transaction(async () => {
     const saved: BugSuggestion[] = [];
     const occurrences = await store.forRun("finding", run.id);
-    for (const input of report.findings.slice(
-      0,
-      run.snapshot.agent.maxFindings,
-    )) {
+    for (const input of report.findings
+      .filter(worthwhileAssessment)
+      .slice(0, run.snapshot.agent.maxFindings)) {
       const fingerprintValue = fingerprint(
         input,
         run.snapshot.project.id,
@@ -183,7 +191,7 @@ export async function saveAutonomousFindings(
           ...finding,
           runId: run.id,
           projectId: run.snapshot.project.id,
-          severity: prior?.severity || "medium",
+          severity: input.severity,
           status: prior ? "duplicate" : "suspected",
           ...(prior
             ? {

@@ -74,7 +74,9 @@ async function lockWorkspace(store: PostgresStore) {
   ]);
 }
 
-export async function getFindingWorkflow(store: PostgresStore) {
+export async function getFindingWorkflow(
+  store: PostgresStore,
+): Promise<{ states: WorkflowState[] }> {
   const result = await store.query(
     "SELECT states FROM lux_finding_workflows WHERE owner=$1",
     [store.owner],

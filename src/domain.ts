@@ -1,3 +1,4 @@
+import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import type { NativeCheck } from "./native-execution.ts";
@@ -460,6 +461,9 @@ export interface RecordBase {
 export type Project = ProjectInput &
   RecordBase & {
     findingRevision?: number;
+    verificationSettings?: VerificationSettings;
+    verificationEnabledAt?: string;
+    verificationReservedCents?: number;
     repairSettings?: RepairSettings;
     repairEnabledAt?: string;
   };
@@ -835,6 +839,8 @@ export const assertionComparisonSchema = z
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
   readBy?: Record<string, string>;
+  verificationAutoAttemptedAt?: string;
+  verificationRunId?: string;
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;
   runId: string;

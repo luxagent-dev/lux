@@ -97,7 +97,7 @@ try {
     assert.equal((await saved).status(), 200);
     await page
       .locator(".queue-facts")
-      .getByText(status, { exact: true })
+      .getByText(status === "Confirmed" ? "Reported" : status, { exact: true })
       .waitFor();
     const trigger = page.getByRole("button", {
       name: "Bug history and grouping",
@@ -118,7 +118,7 @@ try {
     await page.setViewportSize({ width, height: 960 });
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
-      .getByRole("button", { name: "Suspected bugs", exact: true })
+      .getByRole("button", { name: "Reported bugs", exact: true })
       .waitFor();
     await page
       .getByRole("link", { name: suspected.title, exact: true })
@@ -126,7 +126,7 @@ try {
     await page
       .locator(".finding-summary")
       .filter({ hasText: suspected.title })
-      .getByText("Suspected", { exact: true })
+      .getByText("Reported", { exact: true })
       .waitFor();
     await page
       .getByRole("link", { name: suspected.title, exact: true })

@@ -1,3 +1,4 @@
+import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { toolCallPhase } from "./tools.ts";
 import type { NativeFixPreparation } from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
@@ -103,7 +104,11 @@ export class Runner {
     this.executor = new Executor(store);
   }
   async startFix(findingId: string): Promise<Run> {
-    const fix = await prepareFix(this.store, findingId);
+    const finding = await this.store.get("finding", findingId);
+    const source = await this.store.get("run", finding.runId);
+    const fix = nativeExecution(source)
+      ? await prepareNativeFix(this.store, findingId)
+      : await prepareFix(this.store, findingId);
     return this.startRun(fix.snapshot.agent.id, false, fix);
   }
   async startRun(
@@ -408,7 +413,7 @@ export class Runner {
     return `${testingInstructions(run.snapshot.agent.systemPrompt)}
 Use the supplied tools for target access and saved evidence. Test meaningful user journeys; choose your own investigation strategy.
 Before reporting a candidate, establish the expected behavior and save an observation that violates it. Reproduce it with a fresh identity in this session, read known_findings, and call verdict. A duplicate is not a new finding. Do not claim independent review by another agent.
-Stop after ${run.snapshot.agent.maxFindings} distinct reproduced findings. When no useful testing remains, use finish with an honest summary of what was tested and its limits. Use report_blocker for missing access; never invent a finding.
+Stop after ${run.snapshot.agent.maxFindings} distinct worthwhile reproduced findings with meaningful user impact. When no useful testing remains, use finish with an honest summary of what was tested and its limits. Use report_blocker for missing access; never invent a finding.
 Use {{login:username}} and {{login:password}} only as complete browser fill or JSON/form field values. Approved software commands and target scope are enforced by the supplied tools. Use disposable data and verify cleanup.
 Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;

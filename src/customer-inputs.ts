@@ -1,3 +1,4 @@
+import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
 import {
   savedProviderKeySchema,
@@ -119,6 +120,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": verifyFixInputSchema,
   "POST /findings/{id}/repair": repairRequestSchema,
+  "PUT /projects/{id}/verification": verificationSettingsSchema,
   "PUT /projects/{id}/repairs": repairSettingsSchema,
   "POST /findings/{id}/regression": empty,
   "PUT /regressions/{id}": regressionSettingsSchema,

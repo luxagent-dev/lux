@@ -1,3 +1,4 @@
+import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
 import { log } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
@@ -187,6 +188,19 @@ async function dispatchCurrent(
       await startQueuedRun(new PostgresStore(row.owner), row.id);
     } catch (error) {
       log.error("A queued start needs another attempt.", error);
+    }
+  }
+  if (startWork) {
+    const verificationOwners = await pool.query(
+      "SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND data#>>'{verificationSettings,enabled}'='true' AND coalesce((data->>'verificationReservedCents')::int,0)<(data#>>'{verificationSettings,totalBudgetCents}')::int LIMIT 10",
+    );
+    for (const row of verificationOwners.rows) {
+      if (Date.now() - started > 10000) break;
+      try {
+        await enqueueAutomaticVerification(new PostgresStore(row.owner));
+      } catch (error) {
+        log.error("Automatic verification admission needs review.", error);
+      }
     }
   }
   if (startWork) {

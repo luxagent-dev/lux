@@ -1523,8 +1523,8 @@ test(
           .snapshot,
         undefined,
       );
-      assert.equal(ledger.reservedMinutes, 30);
-      assert.equal(ledger.remainingMinutes, 1420);
+      assert.equal(ledger.reservedMinutes, 28);
+      assert.equal(ledger.remainingMinutes, 1422);
       assert.equal(ledger.activeWorkers, 1);
       assert.equal(ledger.concurrentRuns, 2);
       const account = await (

@@ -1,3 +1,10 @@
+import {
+  verificationStatus,
+  saveVerificationSettings,
+} from "../src/verification-settings.ts";
+import { prepareNativeFix, nativeExecution } from "../src/native-execution.ts";
+import { fixReview, prepareFix } from "../src/fix-check.ts";
+import { verifyFixInputSchema } from "../src/customer-inputs.ts";
 import { projectSite, siteHost } from "../src/site.ts";
 import { organizeAgent } from "../src/agent-organization.ts";
 import { futureModelSettings } from "../src/agent-model-settings.ts";
@@ -558,12 +565,41 @@ export async function createLux(
         const fixFinding = path.match(
           /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
         )?.[1];
-        if (fixFinding && request.method === "POST") {
-          z.object({})
-            .strict()
-            .parse(await body(request));
-          return send(response, 201, await runner.startFix(fixFinding));
+        if (fixFinding && ["GET", "POST"].includes(request.method || "")) {
+          const finding = store.get("finding", fixFinding);
+          const source = store.get("run", finding.runId);
+          const prepared = await (nativeExecution(source)
+            ? prepareNativeFix(store, fixFinding)
+            : prepareFix(store, fixFinding));
+          if (request.method === "GET")
+            return send(response, 200, fixReview(prepared));
+          const input = verifyFixInputSchema.parse(await body(request));
+          fixReview(prepared, input.revision);
+          return send(
+            response,
+            201,
+            await runner.startRun(prepared.snapshot.agent.id, false, prepared),
+          );
         }
+        const verificationProject = path.match(
+          /^\/api\/projects\/([a-f0-9-]{36})\/verification$/,
+        )?.[1];
+        if (verificationProject && request.method === "GET")
+          return send(
+            response,
+            200,
+            await verificationStatus(store, verificationProject),
+          );
+        if (verificationProject && request.method === "PUT")
+          return send(
+            response,
+            200,
+            await saveVerificationSettings(
+              store,
+              verificationProject,
+              await body(request),
+            ),
+          );
         if (path === "/api/projects" && request.method === "POST") {
           const input = projectSchema.parse(await body(request));
           return send(

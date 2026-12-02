@@ -162,9 +162,7 @@ try {
         animations: "disabled",
       });
       assert(
-        await currentCard
-          .getByText("Needs verification", { exact: true })
-          .isVisible(),
+        await currentCard.getByText("Reported", { exact: true }).isVisible(),
       );
       assert.equal(
         (await currentCard.locator(".fix-review-link").innerText()).trim(),
@@ -172,9 +170,7 @@ try {
       );
       const confirmedCard = page.locator(`[data-finding-id="${older.id}"]`);
       assert.equal(
-        await confirmedCard
-          .getByText("Needs verification", { exact: true })
-          .count(),
+        await confirmedCard.getByText("Reported", { exact: true }).count(),
         0,
       );
       assert.equal(
@@ -634,7 +630,7 @@ try {
           "node --import ./test/offline-openai.ts test/bug-feed-browser.ts",
         synthetic: true,
         checks: [
-          "Suspected reports show Needs verification and Review report",
+          "Suspected reports show Reported and Review report",
           "Confirmed reports retain Review fix",
           "Reproduction dialog retains Review report through failure and retry",
           "Search, recording, read state and keyboard focus work at phone/desktop in both system schemes",

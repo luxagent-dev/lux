@@ -1,0 +1,652 @@
+[
+  {
+    "width": 390,
+    "colorScheme": "light",
+    "state": "reported",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 121,
+    "controls": 11,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 390,
+    "colorScheme": "light",
+    "state": "review",
+    "findings": [
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      },
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(2)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      }
+    ],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 28,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": [
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "foreground": "rgb(231, 231, 233)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 13.902327261181092
+      },
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(2)",
+        "foreground": "rgb(147, 147, 153)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 5.6199273607458045
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "colorScheme": "light",
+    "state": "changed-review",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 18,
+    "controls": 2,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 390,
+    "colorScheme": "light",
+    "state": "settings",
+    "findings": [
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      },
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      }
+    ],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 33,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": [
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "foreground": "rgb(231, 231, 233)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 13.902327261181092
+      },
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "foreground": "rgb(147, 147, 153)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 5.6199273607458045
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "colorScheme": "dark",
+    "state": "reported",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 121,
+    "controls": 11,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 390,
+    "colorScheme": "dark",
+    "state": "review",
+    "findings": [
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      },
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(2)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      }
+    ],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 28,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": [
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "foreground": "rgb(231, 231, 233)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 13.902327261181092
+      },
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(2)",
+        "foreground": "rgb(147, 147, 153)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 5.6199273607458045
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "colorScheme": "dark",
+    "state": "changed-review",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 18,
+    "controls": 2,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 390,
+    "colorScheme": "dark",
+    "state": "settings",
+    "findings": [
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      },
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      }
+    ],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 33,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": [
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1)",
+        "foreground": "rgb(231, 231, 233)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 13.902327261181092
+      },
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "foreground": "rgb(147, 147, 153)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 5.6199273607458045
+      }
+    ]
+  },
+  {
+    "width": 1440,
+    "colorScheme": "light",
+    "state": "reported",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 163,
+    "controls": 14,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 1440,
+    "colorScheme": "light",
+    "state": "review",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 28,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 1440,
+    "colorScheme": "light",
+    "state": "changed-review",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 18,
+    "controls": 2,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 1440,
+    "colorScheme": "light",
+    "state": "settings",
+    "findings": [
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      }
+    ],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 33,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": [
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "foreground": "rgb(147, 147, 153)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 5.6199273607458045
+      }
+    ]
+  },
+  {
+    "width": 1440,
+    "colorScheme": "dark",
+    "state": "reported",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 167,
+    "controls": 15,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 1440,
+    "colorScheme": "dark",
+    "state": "review",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 28,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 1440,
+    "colorScheme": "dark",
+    "state": "changed-review",
+    "findings": [],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 18,
+    "controls": 2,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": []
+  },
+  {
+    "width": 1440,
+    "colorScheme": "dark",
+    "state": "settings",
+    "findings": [
+      {
+        "rule": "text-contrast",
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "message": "Expected text contrast of at least 4.5:1. Found contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements.",
+        "actual": "contrast could not be measured: Element's background color could not be determined because it partially overlaps other elements",
+        "expected": "text contrast of at least 4.5:1",
+        "fix": "Use a measurable background or review the text and background. Record a scoped exception with a reason after review.",
+        "status": "unresolved",
+        "requiredContrastRatio": 4.5
+      }
+    ],
+    "suppressed": [],
+    "accessibilityCoverage": {
+      "pageRules": [
+        "accessible-name",
+        "form-label",
+        "label-consistency",
+        "control-state",
+        "keyboard-operation",
+        "target-size",
+        "aria-reference",
+        "icon-button-tooltip",
+        "dialog-focus"
+      ],
+      "interactionRules": "not tested without an interaction plan"
+    },
+    "elements": 33,
+    "controls": 3,
+    "insetControls": 0,
+    "numericElements": 0,
+    "alignmentGroups": 0,
+    "radiusContracts": 0,
+    "contrastProof": [
+      {
+        "selector": "html > body:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(2) > form:nth-of-type(1) > p:nth-of-type(1)",
+        "foreground": "rgb(147, 147, 153)",
+        "background": "rgba(27, 27, 31, 1)",
+        "opaque": true,
+        "normal": true,
+        "unobstructed": true,
+        "ratio": 5.6199273607458045
+      }
+    ]
+  }
+]
