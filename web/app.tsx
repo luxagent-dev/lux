@@ -1,4 +1,5 @@
 "use client";
+import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
 import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
 
@@ -2608,6 +2609,7 @@ function FindingView({
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [linearOpen, setLinearOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const closeActions = () => {
@@ -2735,6 +2737,17 @@ function FindingView({
                   Snooze finding
                 </Button>
               ) : null}
+              {finding.status === "confirmed" && !finding.duplicateOf ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    closeActions();
+                    setGithubIssueOpen(true);
+                  }}
+                >
+                  GitHub issue
+                </Button>
+              ) : null}
               {finding.status === "confirmed" ? (
                 <Button
                   variant="ghost"
@@ -2822,6 +2835,17 @@ function FindingView({
             evidence={runDetail.evidence}
             request={request}
             refresh={() => refresh(true)}
+          />
+        ) : null}
+        {githubIssueOpen ? (
+          <FindingGithubIssueDialog
+            key={finding.id}
+            id={finding.id}
+            request={request}
+            close={() => {
+              setGithubIssueOpen(false);
+              requestAnimationFrame(() => actionsTrigger.current?.focus());
+            }}
           />
         ) : null}
         {snoozeOpen ? (

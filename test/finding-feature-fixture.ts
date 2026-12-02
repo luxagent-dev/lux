@@ -88,7 +88,10 @@ export async function findingFeatureFixture() {
   app.server.removeAllListeners("request");
   app.server.on("request", async (req, res) => {
     const path = new URL(req.url || "/", app.origin).pathname;
-    if (!/^\/api(?:\/v1)?\/findings(?:\/|$)/.test(path))
+    if (
+      !/^\/api(?:\/v1)?\/findings(?:\/|$)/.test(path) &&
+      !/^\/api(?:\/v1)?\/projects\/[^/]+\/repairs$/.test(path)
+    )
       return (original as (r: typeof req, s: typeof res) => void)(req, res);
     const chunks = [];
     for await (const c of req) chunks.push(c);

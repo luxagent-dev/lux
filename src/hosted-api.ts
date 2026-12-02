@@ -178,6 +178,11 @@ import {
 } from "./schedule.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import { githubIssueReport } from "./github-issue.ts";
+import {
+  githubIssueDraft,
+  githubIssueInputSchema,
+} from "./github-issue-inputs.ts";
 import {
   findingViews,
   saveFindingView,
@@ -1050,6 +1055,21 @@ async function handleHostedAPI(
     }
     if (queueItem[2] === "activity" && method === "GET")
       return send(await findingQueueActivity(workspace, id));
+  }
+  const githubIssueId = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
+  )?.[1];
+  if (githubIssueId && ["GET", "POST"].includes(method)) {
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      githubIssueId,
+    );
+    const report = await githubIssueReport(workspace, githubIssueId);
+    if (method === "GET") return send(report);
+    const input = githubIssueInputSchema.parse(await jsonBody(request, 1024));
+    return send(githubIssueDraft(report, input.repository));
   }
   const sharedReport = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/report$/,

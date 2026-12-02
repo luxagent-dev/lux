@@ -6264,3 +6264,39 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-size: 12px;
   margin-top: 8px;
 }
+
+.github-issue-fields {
+  display: grid;
+  gap: 16px;
+}
+.github-issue-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.github-issue-preview {
+  overflow-wrap: anywhere;
+}
+.github-issue-preview > summary {
+  cursor: pointer;
+}
+.github-issue-preview .review-markdown {
+  margin-top: 16px;
+}
+.github-issue-fields textarea {
+  max-height: 192px;
+}
+:root[data-mode="light"] #finding-github-issue {
+  --color-kumo-danger: #a52a2a;
+  --text-color-kumo-placeholder: #666666;
+}
+@media (max-width: 640px) {
+  #finding-github-issue .dialog-footer {
+    padding: 16px;
+  }
+  #finding-github-issue button,
+  #finding-github-issue a {
+    min-height: 44px;
+  }
+}
