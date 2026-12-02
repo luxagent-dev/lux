@@ -216,6 +216,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
           }
         : {}),
       sessionCreating: true,
+      agentReportVersion: 2,
       sessionAttempt: attempt,
       vanillaStartedAt: new Date().toISOString(),
       nativeBrowserStartedAt: new Date().toISOString(),
@@ -776,7 +777,10 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           reportError = "The agent could not complete the saved check.";
       } else {
         await saveAutonomousFindings(store, run, safeAnswer, secrets);
-        const report = parseAutonomousReport(safeAnswer);
+        const report = parseAutonomousReport(
+          safeAnswer,
+          run.agentReportVersion,
+        );
         blockers = report.blockers;
         resultText = autonomousReportText(report);
       }
@@ -801,7 +805,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         throw error;
       reportError = run.repair
         ? "The agent did not produce a validated repair. Review its report."
-        : "The agent report could not be saved as actionable findings. Review the saved output.";
+        : `The agent report could not be saved: ${redact(error instanceof UserError ? error.message : error instanceof ZodError ? error.issues.map((issue) => `${issue.path.join(".") || "report"}: ${issue.message}`).join("; ") : "The final report is not valid JSON.", secrets).slice(0, 1000)}`;
     }
   }
   await store.update("run", run.id, {

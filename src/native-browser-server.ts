@@ -270,20 +270,20 @@ async function main() {
           true,
         ),
     );
+    server.registerTool(
+      "http_request",
+      {
+        description:
+          "Send an HTTP request through Lux scope and credential enforcement and save its evidence.",
+        inputSchema: schemas.http_request,
+      },
+      (args, extra) =>
+        perform(
+          async () => executor.http(await store.get("run", runId), args),
+          extra.signal,
+        ),
+    );
     if (localDirectory) {
-      server.registerTool(
-        "http_request",
-        {
-          description:
-            "Send an HTTP request through Lux scope and credential enforcement and save its evidence.",
-          inputSchema: schemas.http_request,
-        },
-        (args, extra) =>
-          perform(
-            async () => executor.http(await store.get("run", runId), args),
-            extra.signal,
-          ),
-      );
       if (initial.snapshot.agent.software)
         server.registerTool(
           "computer",

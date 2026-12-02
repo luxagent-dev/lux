@@ -17,15 +17,15 @@ import {
 import { testingInstructions } from "./agent-instructions.ts";
 import { nativeTask } from "./native-execution.ts";
 import {
-  autonomousReportSchema,
+  evidenceReportSchema,
   saveAutonomousFindings,
 } from "./autonomous-findings.ts";
 import { modelEstimate } from "./costs.ts";
 
-const localReportSchema = autonomousReportSchema.extend({
+const localReportSchema = evidenceReportSchema.extend({
   findings: z
     .array(
-      autonomousReportSchema.shape.findings.element.extend({
+      evidenceReportSchema.shape.findings.element.extend({
         evidenceIds: z.array(z.string().uuid()).min(1).max(10),
       }),
     )
@@ -115,6 +115,7 @@ export async function runCodexLocal(input: {
     run = await runner.startRun(agent.id);
     store.update("run", run.id, {
       state: "running",
+      agentReportVersion: 2,
       prompts: undefined,
       ...(input.model ? { model: input.model } : {}),
     });
