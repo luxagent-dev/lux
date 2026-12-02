@@ -63,9 +63,6 @@ async function applyProductionMigrations() {
   return withDatabaseClient(
     database(),
     async (client) => {
-      await client.query("SELECT pg_advisory_lock(hashtextextended($1,0))", [
-        "lux-production-migrations",
-      ]);
       await applyDatabaseMigrations(client, join(process.cwd(), "migrations"));
     },
     { close: true },

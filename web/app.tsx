@@ -1,4 +1,6 @@
 "use client";
+
+import { reportBrowserError } from "./browser-diagnostics.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
 import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
@@ -375,15 +377,21 @@ export function Dashboard({
           throw new Error("Sign in to continue.");
       };
       requireSession();
-      const response = await fetch(path, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
-          ...headers,
-        },
-        body: data === undefined ? undefined : JSON.stringify(data),
-      });
+      let response: Response;
+      try {
+        response = await fetch(path, {
+          method,
+          headers: {
+            "Content-Type": "application/json",
+            ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
+            ...headers,
+          },
+          body: data === undefined ? undefined : JSON.stringify(data),
+        });
+      } catch (error) {
+        reportBrowserError(error, "request");
+        throw error;
+      }
       if (response.status === 401) {
         sessionRef.current = "expired";
         setSession("expired");
@@ -399,9 +407,21 @@ export function Dashboard({
         });
         throw new Error("Sign in to continue.");
       }
-      const result = (await response.json()) as T & { error?: string };
+      const reference = response.headers.get("X-Lux-Request-Id") || undefined;
+      let result: T & { error?: string };
+      try {
+        result = await response.json();
+      } catch (error) {
+        reportBrowserError(error, "request", { failedRequestId: reference });
+        throw new Error(
+          `Lux returned an unreadable response.${reference ? ` Reference: ${reference}.` : ""}`,
+        );
+      }
       requireSession();
-      if (!response.ok) throw new Error(result.error || "Request failed.");
+      if (!response.ok)
+        throw new Error(
+          `${result.error || "Request failed."}${response.status >= 500 && reference ? ` Reference: ${reference}.` : ""}`,
+        );
       return result;
     },
     [],

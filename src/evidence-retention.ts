@@ -1,5 +1,5 @@
 import { log } from "./operational-logs.ts";
-import { deleteEvidenceBatch } from "./evidence-bucket.ts";
+import { deleteEvidenceBatch, listRunEvidence } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { evidenceRetentionSchema, ensure } from "./domain.ts";
 
@@ -211,4 +211,86 @@ export async function deleteExpiredEvidence(
     backlog,
   });
   return deleted;
+}
+
+// Runs are retained independently of evidence rows. Use that durable scope to
+// discover uploads whose metadata rolled back or never committed after a crash.
+// pending -> scanning (cursor) -> complete; partial deletion keeps the cursor,
+// and a failed request records its attempt without advancing progress.
+export async function sweepExpiredEvidence(
+  limit = 100,
+  deadline = Date.now() + 5000,
+) {
+  ensure(
+    Number.isInteger(limit) && limit >= 1 && limit <= 100,
+    "Evidence maintenance allows one to 100 objects.",
+  );
+  ensure(Number.isFinite(deadline), "Invalid evidence maintenance deadline.");
+  deadline = Math.min(deadline, Date.now() + 5000);
+  if (Date.now() >= deadline) return 0;
+  const candidate = (
+    await database().query(`SELECT r.owner,r.id FROM lux_records r
+    LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+    LEFT JOIN lux_evidence_sweeps s ON s.owner=r.owner AND s.run_id=r.id
+    WHERE r.kind='run' AND ${expiredRun} AND s.completed_at IS NULL
+    AND (s.attempted_at IS NULL OR s.attempted_at<now()-interval '1 minute')
+    ORDER BY s.attempted_at NULLS FIRST,r.sequence LIMIT 1`)
+  ).rows[0];
+  if (!candidate || Date.now() >= deadline) return 0;
+  const store = new PostgresStore(candidate.owner);
+  return store.transaction(async () => {
+    // Retention changes use this account lock too. Recheck after acquiring it.
+    const run = (
+      await store.query(
+        `SELECT r.id,s.cursor FROM lux_records r
+      LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+      LEFT JOIN lux_evidence_sweeps s ON s.owner=r.owner AND s.run_id=r.id
+      WHERE r.owner=$1 AND r.kind='run' AND r.id=$2 AND ${expiredRun}
+      AND s.completed_at IS NULL
+      AND (s.attempted_at IS NULL OR s.attempted_at<now()-interval '1 minute')`,
+        [store.owner, candidate.id],
+      )
+    ).rows[0];
+    if (!run || Date.now() >= deadline) return 0;
+    await store.query(
+      "INSERT INTO lux_evidence_sweeps(owner,run_id) VALUES($1,$2) ON CONFLICT(owner,run_id) DO UPDATE SET attempted_at=now()",
+      [store.owner, run.id],
+    );
+    let page: Awaited<ReturnType<typeof listRunEvidence>>;
+    let confirmed: Set<string>;
+    try {
+      page = await listRunEvidence(
+        store.owner,
+        run.id,
+        limit,
+        run.cursor,
+        deadline,
+      );
+      confirmed = page.rows.length
+        ? await deleteEvidenceBatch(store.owner, page.rows, deadline)
+        : new Set<string>();
+    } catch (error) {
+      // Storage failures keep the attempt clock, allowing another run to rotate in.
+      log.error("Evidence prefix cleanup needs another attempt.", error);
+      return 0;
+    }
+    if (confirmed.size)
+      await store.query(
+        "DELETE FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 AND id=ANY($3::uuid[])",
+        [store.owner, run.id, [...confirmed]],
+      );
+    if (confirmed.size === page.rows.length) {
+      await store.query(
+        "UPDATE lux_evidence_sweeps SET cursor=$3,completed_at=CASE WHEN $3::text IS NULL THEN now() ELSE NULL END WHERE owner=$1 AND run_id=$2",
+        [store.owner, run.id, page.cursor],
+      );
+      await purgeReplay(store, [run.id]);
+    }
+    log.info("evidence.sweep", {
+      scanned: page.rows.length,
+      deleted: confirmed.size,
+      complete: !page.cursor && confirmed.size === page.rows.length,
+    });
+    return confirmed.size;
+  });
 }

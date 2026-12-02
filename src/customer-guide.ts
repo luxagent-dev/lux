@@ -63,6 +63,12 @@ export const customerGuide = {
     "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. Verification is on demand by default. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls optional automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   operations: [
     [
+      "POST",
+      "/diagnostics/browser",
+      "write",
+      "Submit one browser diagnostic using only the declared fields. No raw messages, page content, or full URLs are accepted. Reports share account and platform limits. Send once; do not retry.",
+    ],
+    [
       "GET",
       "/agents/{id}/verification-defaults",
       "read",

@@ -24,7 +24,10 @@ import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
-import { deleteExpiredEvidence } from "./evidence-retention.ts";
+import {
+  deleteExpiredEvidence,
+  sweepExpiredEvidence,
+} from "./evidence-retention.ts";
 import { dispatchVanilla } from "./vanilla.ts";
 import { localRuntime } from "./runtime.ts";
 import { unseal } from "./secrets.ts";
@@ -151,6 +154,7 @@ async function dispatchCurrent(
     started = Date.now();
   try {
     await deleteExpiredEvidence(20, started + 1000);
+    await sweepExpiredEvidence(20, started + 1500);
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
   }

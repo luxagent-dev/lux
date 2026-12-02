@@ -23,6 +23,7 @@ import {
 } from "./api-credentials.ts";
 import { historyQuerySchema } from "./workspace-history.ts";
 import { logSearchSchema } from "./operational-log-inputs.ts";
+import { browserDiagnosticSchema } from "./browser-diagnostic-inputs.ts";
 import {
   launchDefaultsSchema,
   launchDefaultsPatchSchema,
@@ -89,6 +90,7 @@ export const verifyFixInputSchema = z
   .strict();
 const empty = z.object({}).strict();
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /diagnostics/browser": browserDiagnosticSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,
   "POST /findings/views/search": findingViewWorkspaceSchema,
