@@ -4,6 +4,17 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DialogFrame } from "./ui.tsx";
+import { reportBrowserError } from "./browser-diagnostics.ts";
+
+export function ViewFailure() {
+  return (
+    <Banner
+      title="Could not load this view."
+      variant="error"
+      action={<Button onClick={() => window.location.reload()}>Reload</Button>}
+    />
+  );
+}
 
 export class DeferredContent extends Component<
   { children: ReactNode; close?: () => void; suspend?: boolean },
@@ -15,6 +26,10 @@ export class DeferredContent extends Component<
     return { failed: true };
   }
 
+  componentDidCatch(error: Error) {
+    reportBrowserError(error, "render");
+  }
+
   render() {
     const reload = (
       <Button onClick={() => window.location.reload()}>Reload</Button>
@@ -23,11 +38,7 @@ export class DeferredContent extends Component<
       this.props.close ? (
         reload
       ) : (
-        <Banner
-          title="Could not load this view."
-          variant="error"
-          action={reload}
-        />
+        <ViewFailure />
       )
     ) : (
       <div role="status" aria-label="Loading">
