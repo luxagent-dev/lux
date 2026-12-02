@@ -36,43 +36,14 @@ export async function monthlyCost(
   store: PostgresStore,
   bySource?: Awaited<ReturnType<typeof runSourceCosts>>,
 ) {
-  const monthStart = new Date();
-  monthStart.setUTCDate(1);
-  monthStart.setUTCHours(0, 0, 0, 0);
   const sources = bySource || (await runSourceCosts(store));
-  const workers = await store.query(
-    `SELECT w.worker_estimated_usd_micros,w.machine_started_at,w.machine_stopped_at,
-         w.worker_nanos_per_second
-       FROM lux_reservations w
-       JOIN lux_records r ON r.owner=w.owner AND r.kind='run' AND r.id=w.run_id
-       WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2`,
-    [store.owner, monthStart],
-  );
-  let workerMicros = 0;
-  for (const row of workers.rows) {
-    if (row.worker_estimated_usd_micros !== null) {
-      workerMicros += Number(row.worker_estimated_usd_micros);
-      continue;
-    }
-    if (row.worker_nanos_per_second === null) continue;
-    if (!row.machine_started_at) continue;
-    const started = new Date(row.machine_started_at).getTime();
-    const stopped = row.machine_stopped_at
-      ? new Date(row.machine_stopped_at).getTime()
-      : Date.now();
-    workerMicros += Math.ceil(
-      (Math.max(0, Math.ceil((stopped - started) / 1000)) *
-        Number(row.worker_nanos_per_second)) /
-        1000,
-    );
-  }
   return {
-    month: monthStart.toISOString().slice(0, 7),
+    month: sources.month,
     modelEstimatedMicros: sources.sources.reduce(
       (sum, item) => sum + item.modelEstimatedMicros,
       0,
     ),
-    workerEstimatedMicros: workerMicros,
+    workerEstimatedMicros: sources.workerProviderEstimatedMicros,
     sandboxEstimatedMicros: sources.sources.reduce(
       (sum, item) => sum + item.sandboxEstimatedMicros,
       0,
