@@ -292,7 +292,9 @@ try {
         .click();
       await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await page.goto(app.origin + `/#finding/${finding.id}`);
-      await page.getByRole("button", { name: "Actions", exact: true }).click();
+      await page
+        .getByRole("button", { name: "More finding actions", exact: true })
+        .click();
       await page
         .getByRole("button", { name: "Snooze finding", exact: true })
         .click();
@@ -310,7 +312,7 @@ try {
       await page.keyboard.press("Escape");
       assert.equal(
         await page
-          .getByRole("button", { name: "Actions", exact: true })
+          .getByRole("button", { name: "More finding actions", exact: true })
           .evaluate((e) => e === document.activeElement),
         true,
       );

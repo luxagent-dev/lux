@@ -828,13 +828,8 @@ pre {
   max-width: 100%;
 }
 .finding-location {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  grid-area: location;
   min-width: 0;
-}
-.finding-location > .control-tooltip {
-  flex-shrink: 0;
 }
 .finding-location .sub {
   min-width: 0;
@@ -861,10 +856,20 @@ pre {
   margin: 0;
 }
 .queue-detail-heading {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "location exports";
+  align-items: center;
   gap: 16px;
+}
+.queue-detail-heading:has(.finding-more-trigger) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "location exports more";
+}
+.queue-detail-heading:has(.finding-action-list) {
+  grid-template-areas:
+    "location exports more"
+    "more-panel more-panel more-panel";
 }
 .queue-controls {
   display: grid;
@@ -1994,7 +1999,21 @@ input[aria-hidden="true"][id$="-hidden-input"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .queue-detail-heading {
-    flex-direction: column;
+    grid-template-areas:
+      "location location"
+      "exports exports";
+  }
+  .queue-detail-heading:has(.finding-more-trigger) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "location more"
+      "exports exports";
+  }
+  .queue-detail-heading:has(.finding-action-list) {
+    grid-template-areas:
+      "location more"
+      "more-panel more-panel"
+      "exports exports";
   }
   .queue-controls {
     grid-template-columns: minmax(0, 1fr);
@@ -4208,11 +4227,36 @@ ol.reproduction-steps li {
   margin: 0;
 }
 
+.finding-report-actions {
+  grid-area: exports;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.finding-report-actions .finding-report-action {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  gap: 4px;
+  padding: 0;
+}
+.finding-report-action-label {
+  display: none;
+}
+.finding-action-menu {
+  display: contents;
+}
+.finding-more-trigger {
+  grid-area: more;
+  justify-self: end;
+}
 .finding-action-list {
+  grid-area: more-panel;
+  justify-self: end;
   display: grid;
   gap: 8px;
   min-width: 224px;
-  margin-top: 8px;
   padding: 8px;
   border: 1px solid var(--color-kumo-line);
   border-radius: 6px;
@@ -4233,9 +4277,22 @@ ol.reproduction-steps li {
   text-decoration: none;
 }
 @media (max-width: 900px) {
-  .finding-action-menu,
+  .finding-report-actions .finding-report-action {
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 4px;
+  }
+  .finding-report-action-label {
+    display: inline;
+    white-space: nowrap;
+  }
+  .finding-more-trigger {
+    min-height: 44px;
+  }
   .finding-action-list {
     width: 100%;
+    min-width: 0;
   }
   .finding-action-list button,
   .finding-action-list a {

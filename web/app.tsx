@@ -29,7 +29,7 @@ import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import {
-  CopyLinkButton,
+  FindingReportActions,
   ExternalLink,
   urlLabel,
   webUrl,
@@ -2532,17 +2532,14 @@ function BugFeedEmpty({
   );
 }
 
-// The affected page: project, then a link to the exact URL and a copy control.
+// The affected page: project, then a link to the exact web address.
 function FindingLocation({
   finding,
-  origin,
-  notify,
+  url,
 }: {
   finding: { projectName?: string; surface: string };
-  origin?: string;
-  notify: (message: string) => void;
+  url?: URL;
 }) {
-  const url = webUrl(finding.surface, origin);
   const label = url
     ? urlLabel(url)
     : finding.surface.split(/[?#]/)[0] || finding.surface;
@@ -2556,7 +2553,6 @@ function FindingLocation({
         {prefix}
         {url ? <ExternalLink href={url.href}>{label}</ExternalLink> : label}
       </p>
-      {url ? <CopyLinkButton url={url.href} notify={notify} /> : null}
     </div>
   );
 }
@@ -2672,104 +2668,98 @@ function FindingView({
         : member.email || member.userId,
     ]),
   );
+  const surfaceUrl = webUrl(
+    finding.surface,
+    state.projects.find((project) => project.id === finding.projectId)?.origin,
+  );
+  const canSnooze =
+    workflow.find((item) => item.key === (finding.queueState || "triage"))
+      ?.category === "open";
+  const hasMoreActions = canSnooze || finding.status === "confirmed";
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
-          <div>
-            <FindingLocation
-              finding={finding}
-              origin={
-                state.projects.find(
-                  (project) => project.id === finding.projectId,
-                )?.origin
-              }
-              notify={notify}
-            />
-          </div>
-          <Collapsible.Root
-            className="finding-action-menu"
-            open={actionsOpen}
-            onOpenChange={setActionsOpen}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && actionsOpen) {
-                event.preventDefault();
-                closeActions();
-              }
-            }}
-          >
-            <Collapsible.Trigger
-              render={<Button variant="secondary" ref={actionsTrigger} />}
-            >
-              Actions
-            </Collapsible.Trigger>
-            <Collapsible.Panel
-              className="finding-action-list"
-              role="group"
-              aria-label="Finding actions"
-            >
-              <Button
-                variant="ghost"
-                onClick={() => {
+          <FindingLocation finding={finding} url={surfaceUrl} />
+          <FindingReportActions
+            finding={finding}
+            url={surfaceUrl}
+            notify={notify}
+          />
+          {hasMoreActions ? (
+            <Collapsible.Root
+              className="finding-action-menu"
+              open={actionsOpen}
+              onOpenChange={setActionsOpen}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && actionsOpen) {
+                  event.preventDefault();
                   closeActions();
-                  void copyFindingReport(finding, notify);
-                }}
+                }
+              }}
+            >
+              <Collapsible.Trigger
+                render={
+                  <Button
+                    variant="secondary"
+                    className="finding-more-trigger"
+                    aria-label="More finding actions"
+                    ref={actionsTrigger}
+                  />
+                }
               >
-                Copy bug report
-              </Button>
-              <LinkButton
-                variant="ghost"
-                href={`/api/findings/${finding.id}/report`}
-                onClick={closeActions}
+                More
+              </Collapsible.Trigger>
+              <Collapsible.Panel
+                className="finding-action-list"
+                role="group"
+                aria-label="Finding actions"
               >
-                Download report
-              </LinkButton>
-              {workflow.find(
-                (item) => item.key === (finding.queueState || "triage"),
-              )?.category === "open" ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    closeActions();
-                    setSnoozeOpen(true);
-                  }}
-                >
-                  Snooze finding
-                </Button>
-              ) : null}
-              {finding.status === "confirmed" && !finding.duplicateOf ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    closeActions();
-                    setGithubIssueOpen(true);
-                  }}
-                >
-                  GitHub issue
-                </Button>
-              ) : null}
-              {finding.status === "confirmed" ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    closeActions();
-                    setLinearOpen(true);
-                  }}
-                >
-                  Linear issue
-                </Button>
-              ) : null}
-              {canVerify && finding.status === "confirmed" ? (
-                <FindingResolution
-                  finding={finding}
-                  state={state}
-                  request={request}
-                  act={act}
-                  closeActions={closeActions}
-                />
-              ) : null}
-            </Collapsible.Panel>
-          </Collapsible.Root>
+                {canSnooze ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setSnoozeOpen(true);
+                    }}
+                  >
+                    Snooze finding
+                  </Button>
+                ) : null}
+                {finding.status === "confirmed" && !finding.duplicateOf ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setGithubIssueOpen(true);
+                    }}
+                  >
+                    GitHub issue
+                  </Button>
+                ) : null}
+                {finding.status === "confirmed" ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setLinearOpen(true);
+                    }}
+                  >
+                    Linear issue
+                  </Button>
+                ) : null}
+                {canVerify && finding.status === "confirmed" ? (
+                  <FindingResolution
+                    finding={finding}
+                    state={state}
+                    request={request}
+                    act={act}
+                    closeActions={closeActions}
+                  />
+                ) : null}
+              </Collapsible.Panel>
+            </Collapsible.Root>
+          ) : null}
         </header>
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">
@@ -4336,29 +4326,6 @@ function RunCleanup({
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
   );
-}
-
-function copyFindingReport(
-  finding: Finding,
-  notify: (message: string) => void,
-) {
-  return navigator.clipboard
-    .writeText(
-      [
-        finding.title,
-        finding.impact ? `Impact: ${finding.impact}` : "",
-        `Expected: ${finding.expected}`,
-        `Actual: ${finding.actual}`,
-        `Surface: ${finding.surface}`,
-        `Steps: ${finding.steps}`,
-        finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : "",
-        `Verification: ${finding.verification || "Pending"}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    )
-    .then(() => notify("Bug report copied."))
-    .catch(() => notify("The browser did not permit clipboard access."));
 }
 
 function FindingAttachments({

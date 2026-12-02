@@ -356,73 +356,197 @@ try {
     state: "finding-review",
     ...(await checkPage(screenshotPage, policy)),
   });
-  await screenshotPage
-    .context()
-    .grantPermissions(["clipboard-read", "clipboard-write"], {
-      origin: app.origin,
+  for (const width of [320, 390, 1440]) {
+    const actionsPage = await newPage({
+      viewport: { width, height: width < 900 ? 844 : 900 },
+      deviceScaleFactor: 2,
+      hasTouch: width < 900,
+      isMobile: width < 900,
     });
-  await screenshotPage
-    .getByRole("button", { name: "Actions", exact: true })
-    .click();
-  await screenshotPage
-    .getByRole("button", { name: "Copy bug report", exact: true })
-    .waitFor();
-  await screenshotPage.screenshot({
-    path: `${output}/finding-actions.png`,
-    fullPage: true,
-  });
-  for (const action of [
-    "Copy bug report",
-    "Download report",
-    "Linear issue",
-    "Verify fix",
-    "Save as regression test",
-  ])
+    await actionsPage
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: app.origin,
+      });
+    await actionsPage.goto(`${app.origin}/#finding/${finding.id}`);
+    await actionsPage
+      .getByRole("heading", { name: finding.title, exact: true })
+      .waitFor();
+    await actionsPage.locator(".queue-detail-heading").waitFor();
+    const exports = actionsPage.getByRole("group", {
+      name: "Report actions",
+      exact: true,
+    });
+    const copyReport = exports.getByRole("button", {
+      name: "Copy report",
+      exact: true,
+    });
     assert(
-      await screenshotPage
-        .getByRole(action === "Download report" ? "link" : "button", {
-          name: action,
-          exact: true,
-        })
-        .isVisible(),
-      action,
+      await copyReport.isVisible(),
+      "Copy report must be available without opening More",
     );
-  await screenshotPage.screenshot({
-    path: `${output}/finding-actions.png`,
-    fullPage: true,
+    const activate = async (
+      control: ReturnType<typeof actionsPage.getByRole>,
+    ) => (width < 900 ? control.tap() : control.click());
+    const copyLink = exports.getByRole("button", {
+      name: "Copy link",
+      exact: true,
+    });
+    const download = exports.getByRole("link", {
+      name: "Download report",
+      exact: true,
+    });
+    const more = actionsPage.getByRole("button", {
+      name: "More finding actions",
+      exact: true,
+    });
+    await actionsPage
+      .getByRole("button", { name: "All linked evidence", exact: true })
+      .waitFor();
+    assert(await download.isVisible());
+    assert.equal(await more.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      await actionsPage.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+    if (width < 900) {
+      assert.equal((await copyReport.innerText()).trim(), "Copy report");
+      for (const control of [copyLink, copyReport, download]) {
+        const box = await control.boundingBox();
+        assert(box && box.width >= 44 && box.height >= 44);
+      }
+    } else {
+      assert.equal((await copyReport.innerText()).trim(), "");
+      await copyReport.hover();
+      const tooltip = actionsPage.getByRole("tooltip", {
+        name: "Copy report",
+        exact: true,
+      });
+      await tooltip.waitFor();
+      const box = await tooltip.boundingBox();
+      assert(box && box.x >= 0 && box.x + box.width <= width);
+      await actionsPage.mouse.move(0, 0);
+    }
+    reports.push({
+      width,
+      state: "direct-report-actions",
+      ...(await checkPage(actionsPage, policy)),
+    });
+    await actionsPage.screenshot({
+      path: `${output}/finding-actions-${width}.png`,
+    });
+    await activate(copyLink);
+    await actionsPage.getByText("Link copied.", { exact: true }).waitFor();
+    assert.equal(
+      await actionsPage.evaluate(() => navigator.clipboard.readText()),
+      finding.surface,
+    );
+    await activate(copyReport);
+    await actionsPage
+      .getByText("Bug report copied.", { exact: true })
+      .waitFor();
+    const copied = await actionsPage.evaluate(() =>
+      navigator.clipboard.readText(),
+    );
+    assert(copied.includes(finding.impact!));
+    assert(copied.includes(finding.suggestedFix!));
+    const [file] = await Promise.all([
+      actionsPage.waitForEvent("download"),
+      activate(download),
+    ]);
+    const filePath = `${output}/finding-download-${width}.json`;
+    await file.saveAs(filePath);
+    assert(
+      JSON.stringify(JSON.parse(await readFile(filePath, "utf8"))).includes(
+        finding.id,
+      ),
+    );
+    await activate(more);
+    for (const action of [
+      "Snooze finding",
+      "GitHub issue",
+      "Linear issue",
+      "Verify fix",
+      "Save as regression test",
+    ]) {
+      assert(
+        await actionsPage
+          .getByRole("button", { name: action, exact: true })
+          .isVisible(),
+      );
+    }
+    await more.focus();
+    await actionsPage.keyboard.press("Tab");
+    assert(
+      await actionsPage
+        .getByRole("button", { name: "Snooze finding", exact: true })
+        .evaluate((e) => e === document.activeElement),
+    );
+    reports.push({
+      width,
+      state: "more-finding-actions",
+      ...(await checkPage(actionsPage, policy)),
+    });
+    await actionsPage.keyboard.press("Escape");
+    assert.equal(await more.getAttribute("aria-expanded"), "false");
+    assert(await more.evaluate((e) => e === document.activeElement));
+    // Clipboard denial must still produce the existing failure feedback.
+    await actionsPage.evaluate(() =>
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: () => Promise.reject(new Error("Clipboard denied")),
+      }),
+    );
+    await activate(copyReport);
+    await actionsPage
+      .getByText("The browser did not permit clipboard access.", {
+        exact: true,
+      })
+      .waitFor();
+    await actionsPage.close();
+  }
+  const plainFinding = app.store.insert("finding", {
+    ...finding,
+    title: "Checkout behavior needs review",
+    surface: "Checkout page",
+    status: "suspected",
+    queueState: "invalid",
+    fingerprint: "report-without-web-url",
   });
+  const plainPage = await newPage({ viewport: { width: 390, height: 844 } });
+  await plainPage.goto(`${app.origin}/#finding/${plainFinding.id}`);
+  await plainPage.locator(".queue-detail-heading").waitFor();
+  assert.equal(
+    await plainPage
+      .getByRole("button", { name: "Copy link", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await plainPage
+      .getByRole("button", { name: "More finding actions", exact: true })
+      .count(),
+    0,
+  );
+  assert(
+    await plainPage
+      .getByRole("button", { name: "Copy report", exact: true })
+      .isVisible(),
+  );
+  assert(
+    await plainPage
+      .getByRole("link", { name: "Download report", exact: true })
+      .isVisible(),
+  );
   reports.push({
-    state: "finding-actions",
-    ...(await checkPage(screenshotPage, policy)),
+    width: 390,
+    state: "report-without-web-url-or-more",
+    ...(await checkPage(plainPage, policy)),
   });
-  await screenshotPage
-    .getByRole("button", { name: "Actions", exact: true })
-    .press("Tab");
-  assert(
-    await screenshotPage
-      .getByRole("button", { name: "Copy bug report", exact: true })
-      .evaluate((element) => element === document.activeElement),
-  );
-  await screenshotPage.keyboard.press("Escape");
-  assert(
-    await screenshotPage
-      .getByRole("button", { name: "Actions", exact: true })
-      .evaluate((element) => element === document.activeElement),
-  );
-  await screenshotPage
-    .getByRole("button", { name: "Actions", exact: true })
-    .click();
-  await screenshotPage
-    .getByRole("button", { name: "Copy bug report", exact: true })
-    .click();
-  await screenshotPage
-    .getByText("Bug report copied.", { exact: true })
-    .waitFor();
-  const copied = await screenshotPage.evaluate(() =>
-    navigator.clipboard.readText(),
-  );
-  assert(copied.includes(finding.impact!));
-  assert(copied.includes(finding.suggestedFix!));
+  await plainPage.close();
+  await app.store.remove("finding", plainFinding.id);
   await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
     route.fulfill({
       status: 503,
@@ -707,6 +831,7 @@ try {
         checks: [
           "confirmed/suspected result",
           "finding/evidence links and missing evidence recovery",
+          "direct report exports, clipboard denial, and preserved More actions on phone and desktop",
           "activity frame fits its tabs and preserves mobile touch targets",
           "queue conflict keeps reason through retry",
           "blocked cleanup",
