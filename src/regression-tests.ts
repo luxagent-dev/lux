@@ -105,18 +105,16 @@ export async function regressionDetail(store: Storage, id: string) {
   );
   return {
     agent,
-    runs: (await store.list("run"))
-      .filter((run) => run.agentId === id)
-      .map((run) => ({
-        id: run.id,
-        createdAt: run.createdAt,
-        state: run.state,
-        result: regressionOutcome(run),
-        reason: run.error || run.stopReason,
-        evidenceId: run.fixResult?.evidenceId,
-        comparison: run.fixResult?.comparison,
-        exportUrl: `/api/v1/runs/${run.id}/export`,
-      })),
+    runs: (await store.listRuns({ agentId: id })).map((run) => ({
+      id: run.id,
+      createdAt: run.createdAt,
+      state: run.state,
+      result: regressionOutcome(run),
+      reason: run.error || run.stopReason,
+      evidenceId: run.fixResult?.evidenceId,
+      comparison: run.fixResult?.comparison,
+      exportUrl: `/api/v1/runs/${run.id}/export`,
+    })),
   };
 }
 

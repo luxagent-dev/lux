@@ -19,7 +19,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID, createHash } from "node:crypto";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
-import type { Storage, TraceCursor } from "./storage.ts";
+import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
@@ -200,6 +200,22 @@ export class PostgresStore implements Storage {
         410,
       );
     return this.hydrate(result.rows[0].data) as Promise<Records[K]>;
+  }
+  async listRuns(selection: RunSelection): Promise<Run[]> {
+    const result = await this.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+       AND ($2::text IS NULL OR data->>'agentId'=$2)
+       AND ($3::text IS NULL OR data#>>'{snapshot,project,id}'=$3)
+       AND (NOT $4::boolean OR jsonb_typeof(data->'repair')='object')
+       ORDER BY sequence DESC`,
+      [
+        this.owner,
+        selection.agentId ?? null,
+        selection.projectId ?? null,
+        !!selection.repairOnly,
+      ],
+    );
+    return result.rows.map((row) => row.data as Run);
   }
   async insert<K extends keyof Records>(
     kind: K,
