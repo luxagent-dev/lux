@@ -2067,6 +2067,8 @@ async function handleHostedAPI(
     if (runMatch[2] === "revision" && method === "GET") {
       const result = await store.query(
         `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
+          data->>'nativeLastReconciledAt' AS native_reconciled,
+          data->>'nativeReconciliationFailures' AS native_failures,
           (SELECT max(sequence)::text FROM lux_records
            WHERE owner=$1 AND ((kind='run' AND id=$2) OR
              (kind IN ('event','evidence','finding','coverage','resource')
