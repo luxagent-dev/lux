@@ -69,7 +69,11 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
 }
 
 import { repairGithub } from "./repair-github.ts";
-export async function enqueueRepairFeedback(store: PostgresStore) {
+export async function enqueueRepairFeedback(
+  store: PostgresStore,
+  deadline = Date.now() + 5000,
+) {
+  if (Date.now() >= deadline) return;
   if ((await activeRunCount(store)) > 0) return;
   // Choose the latest attempt before filtering; an unfinished or failed retry
   // must prevent an older published attempt from receiving more feedback.
@@ -81,15 +85,22 @@ export async function enqueueRepairFeedback(store: PostgresStore) {
        ORDER BY data#>>'{repair,findingId}',sequence DESC
      ) latest WHERE data ? 'repairResult'
        AND (data#>>'{repair,revision}')::int<3
-       AND data->>'state' IN ('completed','stopped') ORDER BY sequence DESC`,
-      [store.owner],
+       AND data->>'state' IN ('completed','stopped')
+       AND coalesce((data->>'repairFeedbackCheckedAt')::bigint,0)<=$2
+       ORDER BY coalesce((data->>'repairFeedbackCheckedAt')::bigint,0),sequence LIMIT 1`,
+      [store.owner, Date.now() - 5 * 60000],
     )
   ).rows.map((row) => row.data as Run);
   for (const run of runs) {
+    if (Date.now() >= deadline) return;
     if (!run.repair || !run.repairResult) continue;
+    // Claim the check before external reads, so failed or closed PRs rotate too.
+    // The latest attempt becomes due again five minutes after this check.
+    await store.update("run", run.id, { repairFeedbackCheckedAt: Date.now() });
     const project = await store.get("project", run.snapshot.project.id);
     if (!project.repairSettings?.enabled) continue;
-    const api = await repairGithub(store, project.repairSettings);
+    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    const api = await repairGithub(store, project.repairSettings, signal);
     const prefix = `/repos/${run.repair.repository}`;
     const pr = await api(prefix + `/pulls/${run.repairResult.number}`);
     if (pr.state !== "open" || pr.head.sha !== run.repairResult.commit)
@@ -117,6 +128,7 @@ export async function enqueueRepairFeedback(store: PostgresStore) {
       continue;
     const feedback = reviewFeedback(comment.body, run.repairResult.commit);
     if (!feedback) continue;
+    signal.throwIfAborted();
     await store.update("run", run.id, {
       repairFeedbackAttemptedId: comment.id,
     });

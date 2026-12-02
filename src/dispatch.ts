@@ -198,7 +198,7 @@ async function dispatchCurrent(
       try {
         const repairStore = new PostgresStore(row.owner);
         await enqueueAutomaticRepairs(repairStore);
-        await enqueueRepairFeedback(repairStore);
+        await enqueueRepairFeedback(repairStore, started + 10000);
       } catch (error) {
         log.error("Automatic fix admission needs review.", error);
       }

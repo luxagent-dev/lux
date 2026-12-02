@@ -73,7 +73,10 @@ export async function github<T>(
       "X-GitHub-Api-Version": "2022-11-28",
       ...init?.headers,
     },
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.any([
+      AbortSignal.timeout(12000),
+      ...(init?.signal ? [init.signal] : []),
+    ]),
   });
   if (
     !response.ok &&
@@ -103,10 +106,14 @@ export type GithubRequest = (
   method?: string,
   body?: unknown,
 ) => Promise<any>;
-export function githubClient(token: string): GithubRequest {
+export function githubClient(
+  token: string,
+  signal?: AbortSignal,
+): GithubRequest {
   return (path, method = "GET", body) =>
     github(path, token, {
       method,
+      signal,
       ...(body
         ? {
             headers: { "content-type": "application/json" },
@@ -122,7 +129,10 @@ const userToken = z.object({
   expires_in: z.number().positive().optional(),
 });
 
-async function exchangeUserToken(body: Record<string, string>) {
+async function exchangeUserToken(
+  body: Record<string, string>,
+  signal?: AbortSignal,
+) {
   const response = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -131,7 +141,10 @@ async function exchangeUserToken(body: Record<string, string>) {
       client_secret: setting("GITHUB_APP_CLIENT_SECRET"),
       ...body,
     }),
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.any([
+      AbortSignal.timeout(12000),
+      ...(signal ? [signal] : []),
+    ]),
   });
   ensure(response.ok, "GitHub could not confirm your account.", 502);
   const token = userToken.safeParse(await response.json());
@@ -147,7 +160,9 @@ async function exchangeUserToken(body: Record<string, string>) {
 export async function userAccessToken(
   store: PostgresStore,
   installationId: number,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     const row = (
@@ -168,13 +183,16 @@ export async function userAccessToken(
     ensure(row.refresh_box, "Reconnect GitHub in Settings.", 409);
     let token;
     try {
-      token = await exchangeUserToken({
-        grant_type: "refresh_token",
-        refresh_token: unseal(
-          row.refresh_box,
-          `${store.owner}:${installationId}:github:refresh`,
-        ),
-      });
+      token = await exchangeUserToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: unseal(
+            row.refresh_box,
+            `${store.owner}:${installationId}:github:refresh`,
+          ),
+        },
+        signal,
+      );
     } catch {
       throw new UserError("Reconnect GitHub in Settings.", 409);
     }

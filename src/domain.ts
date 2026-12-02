@@ -545,6 +545,7 @@ export interface Run extends RecordBase {
   repairResult?: RepairResult;
   repairPublishing?: boolean;
   repairFeedbackAttemptedId?: number;
+  repairFeedbackCheckedAt?: number;
   agentId: string;
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment";
   scheduled?: boolean;
