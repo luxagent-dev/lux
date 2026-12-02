@@ -95,7 +95,13 @@ test("Google interaction chains survive adapter restart, tools, steering, and cl
     "gemini-4-hydrogen",
   );
   api = new GoogleAgentsAPI("test-google-key", journal);
+  // Recovery must use the attempt identity without decrypting unrelated sessions.
+  const enumeration = t.mock.method(journal, "list", async () => {
+    throw new Error("Recovery enumerated every journal record");
+  });
   assert.equal((await api.findAttempt("attempt", 0))?.id, session.id);
+  assert.equal(await api.findAttempt("missing", 0), undefined);
+  enumeration.mock.restore();
   const current = await api.retrieve(session.id, false);
   assert.equal(current.status, "requires_action");
   await api.result(session.id, current.required_actions[0] as any, {

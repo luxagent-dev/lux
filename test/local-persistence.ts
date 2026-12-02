@@ -1,3 +1,4 @@
+import { migrate } from "../scripts/migrate.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -29,6 +30,7 @@ const s3 = new S3Client({
   forcePathStyle: true,
 });
 try {
+  await migrate(pool);
   await pool.query(
     "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
     [owner, evidence.id, { ...evidence, observation: {}, blob }],

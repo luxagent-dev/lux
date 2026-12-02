@@ -1,3 +1,7 @@
+import { enqueueAutomaticVerification } from "../src/verification-dispatch.ts";
+import { seal } from "../src/secrets.ts";
+import { saveAutonomousFindings } from "../src/autonomous-findings.ts";
+import { saveNativeCheck } from "../src/native-execution.ts";
 // End-to-end contract: real PostgreSQL, bounded local S3 HTTP fixture, real
 // hosted handlers and MCP tools. No providers, paid sessions, or production APIs.
 import assert from "node:assert/strict";
@@ -423,6 +427,310 @@ try {
   assert.equal((await foreignSite.json()).total, 0);
   receipts.push(
     "Site filters combine www and bare hosts across protocols and pages, preserve subdomains and ports, intersect project filters, and share the API/MCP contract without crossing workspaces.",
+  );
+
+  // Production API + PostgreSQL lifecycle: no opt-in spending, reviewed manual
+  // starts, stale revisions, concurrent cron admission, no chaining or reset.
+  Object.assign(process.env, {
+    DATABASE_URL: scoped.href,
+    LUX_RUNTIME: "hosted",
+    LUX_TEST_TRANSPORT: "1",
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "fixture",
+    CLERK_WEBHOOK_SIGNING_SECRET: "fixture",
+    CRON_SECRET: "fixture",
+  });
+  const verificationProject = await store.insert(
+    "project",
+    projectSchema.parse({ origin: "https://verification.example.test" }),
+  );
+  const verificationAgent = await store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: verificationProject.id,
+      mode: "vanilla",
+      maxMinutes: 60,
+      maxCostCents: 20000,
+    }),
+  );
+  const verificationSource = await store.insert("run", {
+    ...run,
+    id: undefined,
+    agentId: verificationAgent.id,
+    snapshot: { project: verificationProject, agent: verificationAgent },
+    execution: "openai_hosted",
+  } as any);
+  const makeReport = async (title: string) =>
+    (
+      await saveAutonomousFindings(
+        store,
+        verificationSource,
+        JSON.stringify({
+          findings: [
+            {
+              title,
+              surface: verificationProject.origin,
+              severity: "low",
+              impact: "Customers cannot download their exported file.",
+              expected: "File downloads.",
+              actual: "HTTP 500.",
+              steps: "Click Download.",
+              suggestedFix: "Return the stored file.",
+              evidence: "The download request returned 500.",
+            },
+          ],
+          blockers: [],
+        }),
+        [],
+      )
+    )[0]!;
+  const manualFinding = await makeReport("Download returns 500");
+  assert.equal(await enqueueAutomaticVerification(store), 0);
+  const reviewResponse = await api(`/findings/${manualFinding.id}/verify-fix`);
+  assert.equal(reviewResponse.status, 200);
+  const review = await reviewResponse.json();
+  assert.equal(review.maxCostCents, 25);
+  assert.equal(review.maxMinutes, 60);
+  await api("/account/launch-defaults", "PATCH", {
+    verificationMaxMinutes: 20,
+  });
+  assert.equal(
+    (await (await api(`/findings/${manualFinding.id}/verify-fix`)).json())
+      .maxMinutes,
+    20,
+  );
+  await api(`/agents/${verificationAgent.id}/verification-defaults`, "PUT", {
+    maxMinutes: 12,
+  });
+  assert.equal(
+    (await (await api(`/findings/${manualFinding.id}/verify-fix`)).json())
+      .maxMinutes,
+    12,
+  );
+  const oneCheckReview = await (
+    await api(`/findings/${manualFinding.id}/verify-fix?maxMinutes=8`)
+  ).json();
+  assert.equal(oneCheckReview.maxMinutes, 8);
+  await assert.rejects(
+    api(`/findings/${manualFinding.id}/verify-fix?maxMinutes=0`),
+  );
+  await assert.rejects(
+    api(`/agents/${verificationAgent.id}/verification-defaults`, "PUT", {
+      maxMinutes: 1441,
+    }),
+  );
+  await api(`/agents/${verificationAgent.id}/verification-defaults`, "PUT", {
+    maxMinutes: null,
+  });
+  assert.equal(
+    (
+      await (
+        await api(`/agents/${verificationAgent.id}/verification-defaults`)
+      ).json()
+    ).effectiveMaxMinutes,
+    20,
+  );
+  assert.equal(
+    (await store.list("run")).filter((r) => r.nativeCheck).length,
+    0,
+  );
+  const runAccess = { ...access, scopes: ["read", "write", "run"] };
+  const settingsTool = await callCustomerTool(
+    "lux_put_projects_by_id_verification",
+    {
+      id: verificationProject.id,
+      body: { enabled: true, maxCostCents: 20, totalBudgetCents: 20 },
+    },
+    runAccess,
+    undefined,
+    (req, _owner, a) => hostedAPI(req, _owner, a, store),
+  );
+  assert.equal(settingsTool.isError, false);
+  await assert.rejects(
+    api(`/findings/${manualFinding.id}/verify-fix`, "POST", {
+      revision: review.revision,
+    }),
+    /changed/,
+  );
+  const freshReview = await (
+    await api(`/findings/${manualFinding.id}/verify-fix?maxMinutes=8`)
+  ).json();
+  await store.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [owner, seal("sk-test-verification-only", `${owner}:openai`)],
+  );
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  let allowModelAccess = true;
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request.url);
+    if (!allowModelAccess)
+      return Response.json(
+        {
+          error: {
+            message: "Model access unavailable.",
+            type: "permission_error",
+          },
+        },
+        { status: 403 },
+      );
+    if (request.url.startsWith("https://api.openai.com/v1/models/"))
+      return Response.json({ id: verificationAgent.model || "gpt-6.2-sol" });
+    throw new Error(
+      "Unexpected provider access in admission test: " + request.url,
+    );
+  };
+  try {
+    const manual = await (
+      await api(`/findings/${manualFinding.id}/verify-fix`, "POST", {
+        revision: freshReview.revision,
+        maxMinutes: freshReview.maxMinutes,
+      })
+    ).json();
+    assert(manual.nativeCheck);
+    assert.equal(manual.snapshot.agent.maxMinutes, 8);
+    assert.equal(manual.snapshot.agent.maxCostCents, 20);
+    assert.equal(manual.snapshot.agent.maxActions, 50);
+    await api("/account/launch-defaults", "PATCH", {
+      verificationMaxMinutes: 35,
+    });
+    assert.equal(
+      (await store.get("run", manual.id)).snapshot.agent.maxMinutes,
+      8,
+    );
+    await api("/account/launch-defaults", "PATCH", {
+      verificationMaxMinutes: 20,
+    });
+    await store.update("run", manual.id, { state: "completed" });
+    const automaticFinding = await makeReport(
+      "Another file download returns 500",
+    );
+    const admitted = await Promise.all([
+      enqueueAutomaticVerification(store),
+      enqueueAutomaticVerification(store),
+    ]);
+    assert.equal(
+      admitted.reduce<number>((sum, n) => sum + n, 0),
+      1,
+    );
+    const checks = (await store.list("run")).filter(
+      (r) => r.nativeCheck?.findingId === automaticFinding.id,
+    );
+    assert.equal(checks.length, 1);
+    const automatic = checks[0]!;
+    assert.equal(automatic.snapshot.agent.maxCostCents, 20);
+    assert.equal(automatic.snapshot.agent.maxMinutes, 20);
+    const budget = await (
+      await api(`/projects/${verificationProject.id}/verification`)
+    ).json();
+    assert.equal(budget.reservedCents, 20);
+    assert.equal(budget.remainingCents, 0);
+    await saveNativeCheck(
+      store,
+      automatic,
+      JSON.stringify({
+        status: "still_failing",
+        expected: automatic.nativeCheck!.expected,
+        actual: "HTTP 500.",
+        steps: "Click Download.",
+        evidence: "The request returns 500 again.",
+        blockers: [],
+      }),
+      [],
+    );
+    await store.update("run", automatic.id, { state: "completed" });
+    const verifiedQueue = await (
+      await api("/findings/search", "POST", {
+        projectId: verificationProject.id,
+      })
+    ).json();
+    assert.equal(
+      verifiedQueue.items.find((f: any) => f.id === automaticFinding.id)
+        .verificationStatus,
+      "verified",
+    );
+    await makeReport("Third file download fails");
+    assert.equal(
+      await enqueueAutomaticVerification(store),
+      0,
+      "Exhaustion does not create another run.",
+    );
+    await api(`/projects/${verificationProject.id}/verification`, "PUT", {
+      enabled: false,
+      maxCostCents: 20,
+      totalBudgetCents: 20,
+    });
+    await api(`/projects/${verificationProject.id}/verification`, "PUT", {
+      enabled: true,
+      maxCostCents: 20,
+      totalBudgetCents: 20,
+    });
+    assert.equal(
+      (
+        await (
+          await api(`/projects/${verificationProject.id}/verification`)
+        ).json()
+      ).reservedCents,
+      20,
+    );
+    assert.equal(await enqueueAutomaticVerification(store), 0);
+    await api(`/projects/${verificationProject.id}/verification`, "PUT", {
+      enabled: true,
+      maxCostCents: 20,
+      totalBudgetCents: 60,
+    });
+    const workflow = await (await api("/findings/workflow")).json();
+    await api("/findings/workflow", "PUT", {
+      states: [
+        ...workflow.states,
+        { key: "dismissed", name: "Dismissed", category: "canceled" },
+      ],
+    });
+    const dismissed = await makeReport("Dismissed download problem");
+    await store.update("finding", dismissed.id, { queueState: "dismissed" });
+    assert.equal(
+      await enqueueAutomaticVerification(store),
+      0,
+      "Custom canceled states must not spend verification money.",
+    );
+    const failedAdmission = await makeReport(
+      "Unavailable model download problem",
+    );
+    allowModelAccess = false;
+    const runsBeforeFailure = (await store.list("run")).length;
+    assert.equal(await enqueueAutomaticVerification(store), 0);
+    assert(
+      (await store.get("finding", failedAdmission.id))
+        .verificationAutoAttemptedAt,
+    );
+    assert.equal(
+      (
+        await (
+          await api(`/projects/${verificationProject.id}/verification`)
+        ).json()
+      ).reservedCents,
+      20,
+      "Failed admission rolls back budget reservations.",
+    );
+    assert.equal((await store.list("run")).length, runsBeforeFailure);
+    const eventsBeforeRetry = (
+      await store.forRun("event", verificationSource.id)
+    ).length;
+    assert.equal(await enqueueAutomaticVerification(store), 0);
+    assert.equal(
+      (await store.forRun("event", verificationSource.id)).length,
+      eventsBeforeRetry,
+      "Failed admission is not retried every cron tick.",
+    );
+    assert(
+      requests.every((url) => url.includes("/models/")),
+      "Admission creates no paid provider sessions.",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  receipts.push(
+    "Verification defaults to on demand; GET is free, changed reviews reject starts, API/MCP share settings, concurrent dispatch admits exactly one bounded check, completed reproduction exposes Verified, budget exhaustion and toggling never create more checks.",
   );
   await mkdir("test-results/fix-feed-api", { recursive: true });
   await writeFile(

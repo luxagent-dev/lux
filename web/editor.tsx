@@ -14,14 +14,11 @@ import {
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import {
-  IconPlusOutline18 as PlusIcon,
-  IconTrashOutline18 as TrashIcon,
-} from "nucleo-ui-essential-outline-18";
+import { PlusIcon, TrashIcon } from "./icons.tsx";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import type {
@@ -52,7 +49,7 @@ import {
   modelRates,
   type ModelId,
 } from "../src/models.ts";
-import { EXECUTION_IDS, EXECUTIONS, type Execution } from "../src/execution.ts";
+import { EXECUTIONS, type Execution } from "../src/execution.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
@@ -305,6 +302,9 @@ export function EditorDialog({
   const selectedModel =
     draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
   const rates = modelRates(selectedModel);
+  const executions = state.availableExecutions ?? ["openai_hosted"];
+  const selectedExecution = draft.execution || "openai_hosted";
+  const executionUnavailable = !executions.includes(selectedExecution);
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -923,28 +923,40 @@ export function EditorDialog({
               ) : null}
               {state.hosted || editingExisting ? (
                 <>
-                  <label className="model-choice">
-                    Model
-                    <select
-                      aria-label="Model"
-                      value={selectedModel}
-                      disabled={saving}
-                      onChange={(event) => {
-                        const next = event.target.value as ModelId;
-                        if (
-                          modelProvider(next) !== modelProvider(selectedModel)
-                        )
-                          update("providerKeyId", null);
-                        update("model", next);
-                      }}
-                    >
-                      {MODEL_IDS.map((id) => (
-                        <option key={id} value={id}>
-                          {MODELS[id].name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="model-pricing">
+                    <label className="model-choice">
+                      Model
+                      <select
+                        aria-label="Model"
+                        aria-describedby="editor-model-rates"
+                        value={selectedModel}
+                        disabled={saving}
+                        onChange={(event) => {
+                          const next = event.target.value as ModelId;
+                          if (
+                            modelProvider(next) !== modelProvider(selectedModel)
+                          )
+                            update("providerKeyId", null);
+                          update("model", next);
+                        }}
+                      >
+                        {MODEL_IDS.map((id) => (
+                          <option key={id} value={id}>
+                            {MODELS[id].name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div id="editor-model-rates">
+                      <p className="hint">
+                        ${rates.input / 1000000} input and $
+                        {rates.output / 1000000} output per million tokens.
+                      </p>
+                      {rates.pricingNote ? (
+                        <p className="hint">{rates.pricingNote}.</p>
+                      ) : null}
+                    </div>
+                  </div>
                   {state.hosted ? (
                     <ProviderKeySelect
                       model={selectedModel}
@@ -956,23 +968,43 @@ export function EditorDialog({
                   ) : null}
                 </>
               ) : null}
-              <label className="model-choice">
-                Execution
-                <select
-                  aria-label="Execution"
-                  value={draft.execution || "openai_hosted"}
-                  disabled={saving || runActive}
-                  onChange={(event) =>
-                    update("execution", event.target.value as Execution)
-                  }
-                >
-                  {EXECUTION_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {EXECUTIONS[id]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {executions.length > 1 || executionUnavailable ? (
+                <label className="model-choice">
+                  Execution
+                  <select
+                    aria-label="Execution"
+                    aria-describedby={
+                      executionUnavailable ? "execution-unavailable" : undefined
+                    }
+                    value={selectedExecution}
+                    disabled={saving || runActive}
+                    onChange={(event) =>
+                      update("execution", event.target.value as Execution)
+                    }
+                  >
+                    {executionUnavailable ? (
+                      <option value={selectedExecution} disabled>
+                        {EXECUTIONS[selectedExecution]} (unavailable)
+                      </option>
+                    ) : null}
+                    {executions.map((id) => (
+                      <option key={id} value={id}>
+                        {EXECUTIONS[id]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {executionUnavailable ? (
+                <p id="execution-unavailable" className="hint">
+                  {EXECUTIONS[selectedExecution]} is unavailable here. Choose
+                  Hosted sandbox to save this agent.
+                </p>
+              ) : selectedExecution === "local_worker" ? (
+                <p className="hint">
+                  Runs in Podman on the computer running this Lux instance.
+                </p>
+              ) : null}
               {runActive ? (
                 <p className="hint">
                   Model and billing account changes apply to future runs. Stop
@@ -1002,15 +1034,6 @@ export function EditorDialog({
                   </>
                 }
               />
-              <Disclosure className="agent-model-rates" label="Model rates">
-                <p className="hint">
-                  ${rates.input / 1000000} input and ${rates.output / 1000000}{" "}
-                  output per million tokens.
-                </p>
-                {rates.pricingNote ? (
-                  <p className="hint">{rates.pricingNote}.</p>
-                ) : null}
-              </Disclosure>
               <Collapsible.Root
                 open={optionsOpen}
                 onOpenChange={setOptionsOpen}
@@ -1284,11 +1307,11 @@ export function EditorDialog({
                     >
                       <Checkbox.Item
                         value="finding.confirmed"
-                        label="Confirmed bugs"
+                        label="Reproduced during testing"
                       />
                       <Checkbox.Item
                         value="finding.suspected"
-                        label="Suspected issues"
+                        label="Reported bugs"
                       />
                       <Checkbox.Item value="run.failed" label="Failed runs" />
                       <Checkbox.Item value="run.thread" label="Run threads" />

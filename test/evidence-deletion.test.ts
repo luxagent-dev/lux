@@ -55,16 +55,16 @@ test("bulk evidence deletion validates ownership and requires per-object confirm
     );
     assert.equal(calls, 0);
     assert.deepEqual(
-      await deleteEvidenceBatch(owner, rows),
+      (await deleteEvidenceBatch(owner, rows)).confirmed,
       new Set(rows.map((row) => row.id)),
     );
     mode = "partial";
     assert.deepEqual(
-      await deleteEvidenceBatch(owner, rows),
+      (await deleteEvidenceBatch(owner, rows)).confirmed,
       new Set([rows[0]!.id]),
     );
     mode = "missing";
-    assert.equal((await deleteEvidenceBatch(owner, rows)).size, 0);
+    assert.equal((await deleteEvidenceBatch(owner, rows)).confirmed.size, 0);
     mode = "failure";
     const before = calls;
     await assert.rejects(deleteEvidenceBatch(owner, rows));

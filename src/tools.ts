@@ -98,7 +98,7 @@ export const schemas = {
   }),
   report_finding: z.object({
     title: line,
-    severity: z.enum(["low", "medium", "high", "critical"]).default("medium"),
+    severity: z.enum(["low", "medium", "high", "critical"]),
     surface: line.optional(),
     expected: line,
     basis: line,

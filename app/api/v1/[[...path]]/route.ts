@@ -2,12 +2,19 @@ import { after } from "next/server";
 import { flushTelemetry } from "../../../../src/observability";
 import { customerAccount } from "../../../../src/customer-account";
 import { customerRequest } from "../../../../src/customer-requests";
-import { hostedAPI, failure } from "../../../../src/hosted-api";
+import {
+  hostedAPI,
+  failure,
+  requestDiagnostics,
+} from "../../../../src/hosted-api";
 import { authChallenge } from "../../../../src/agent-oauth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-async function handle(request: Request) {
+function handle(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
+}
+async function execute(request: Request) {
   after(flushTelemetry);
   try {
     const access = await customerAccount(request);

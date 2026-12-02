@@ -275,6 +275,7 @@ export class LuxDiscordAPI {
     body?: unknown,
     key?: string,
     headers: Record<string, string> = {},
+    signal?: AbortSignal,
   ): Promise<T> {
     const response = await fetch(`${this.origin}/api/v1${path}`, {
       method,
@@ -286,7 +287,10 @@ export class LuxDiscordAPI {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(20000),
+        ...(signal ? [signal] : []),
+      ]),
     });
     const data = await response.json();
     if (!response.ok)
@@ -774,6 +778,7 @@ export async function executeDiscordCommand(
       cleared.every((key) =>
         [
           "providerKeyId",
+          "verificationMaxMinutes",
           "cronExpression",
           "scheduleStartAt",
           "scheduleEndAt",

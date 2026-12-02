@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { safeText } from "./discord-text.ts";
+import type { LuxDiscordAPI } from "./discord-commands.ts";
 
 // Discord asks for suggestions on every keystroke. Each answer is one bounded,
 // owner-scoped read through the public API, and fails closed to no choices.
@@ -95,10 +96,9 @@ function recency(agent: AgentSummary) {
 }
 
 export async function discordSuggestions(
-  api: {
-    request<T>(path: string, method?: string, body?: unknown): Promise<T>;
-  },
+  api: Pick<LuxDiscordAPI, "request">,
   input: SuggestionRequest,
+  signal?: AbortSignal,
 ): Promise<SuggestionChoice[]> {
   const query = input.query.trim().toLowerCase().slice(0, 200);
   if (suggestionKind(input.subcommand, input.option) === "agent") {
@@ -113,6 +113,9 @@ export async function discordSuggestions(
         pageSize: limit,
         ...(query && !site ? { search: query } : {}),
       },
+      undefined,
+      undefined,
+      signal,
     );
     return items
       .filter((agent) => !site || host(agent.projectOrigin).includes(query))
@@ -129,6 +132,10 @@ export async function discordSuggestions(
   const { keys } = await api.request<{ keys: KeySummary[] }>(
     "/account/provider-keys",
     "GET",
+    undefined,
+    undefined,
+    undefined,
+    signal,
   );
   const reset =
     input.subcommand === "key" &&
@@ -158,20 +165,24 @@ export async function discordSuggestions(
 // Discord drops suggestions that take longer than three seconds. Answer with
 // no choices on failure or delay so the person can still type a value.
 export async function autocompleteChoices(
-  load: () => Promise<SuggestionChoice[]>,
+  load: (signal: AbortSignal) => Promise<SuggestionChoice[]>,
   report: (error: unknown) => void,
   timeout = 2500,
 ): Promise<SuggestionChoice[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const controller = new AbortController();
+  // Loading -> settled: success/failure clears the timer; deadline aborts the
+  // read before returning empty choices. Late reads cannot keep buying work.
   try {
     return suggestionChoicesSchema.parse(
       await Promise.race([
-        load(),
+        load(controller.signal),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("Suggestions took too long.")),
-            timeout,
-          );
+          timer = setTimeout(() => {
+            const error = new Error("Suggestions took too long.");
+            controller.abort(error);
+            reject(error);
+          }, timeout);
         }),
       ]),
     );
@@ -180,5 +191,6 @@ export async function autocompleteChoices(
     return [];
   } finally {
     clearTimeout(timer);
+    controller.abort();
   }
 }

@@ -48,6 +48,7 @@ test(
     const pool = database();
     const store = new PostgresStore(`clerk:journey_${randomUUID()}`);
     const calls: string[] = [];
+    let completionItemReads = 0;
     let status = "running";
     let checking = false;
     let blocked = false;
@@ -65,6 +66,7 @@ test(
     };
     const finding = {
       title: "Apartment number disappears after saving",
+      severity: "high",
       surface: "https://example.com/addresses",
       impact: "Customers cannot save a complete delivery address.",
       expected: "Apartment 4B remains after reload.",
@@ -157,7 +159,9 @@ test(
                 })
               : "Reloaded twice: apartment missing",
           );
-        if (path.endsWith("/items"))
+        if (path.endsWith("/items")) {
+          if (new URL(request.url).searchParams.get("order") === "desc")
+            completionItemReads++;
           return Response.json({
             data: [
               ...(blocked
@@ -202,6 +206,7 @@ test(
             ],
             has_more: false,
           });
+        }
         if (path.endsWith("/turns"))
           return Response.json({
             data: [
@@ -290,7 +295,13 @@ test(
       await dispatchVanilla(5, true, api);
       assert.equal((await store.get("run", run.id)).state, "running");
       status = "idle";
+      const beforeCompletion = completionItemReads;
       await dispatchVanilla(5, true, api);
+      assert.equal(
+        completionItemReads - beforeCompletion,
+        1,
+        "completed answer reuses the items read for the turn",
+      );
       await dispatchVanilla(5, false, api);
       const completed = await store.get("run", run.id);
       assert.equal(completed.state, "completed", completed.stopReason);

@@ -8,7 +8,9 @@ import { Pool } from "pg";
 import { freePort } from "../scripts/local.ts";
 import { migrate } from "../scripts/migrate.ts";
 
-export async function performanceDatabase() {
+export async function performanceDatabase({
+  isolation = "schema",
+}: { isolation?: "schema" | "database" } = {}) {
   // CI already owns a disposable Podman PostgreSQL service. Isolate each app
   // in its own schema rather than requiring another server binary or process.
   if (process.env.LUX_TEST_DATABASE_URL) {
@@ -16,13 +18,24 @@ export async function performanceDatabase() {
     assert.match(url.pathname, /^\/lux_test_[a-z0-9_]+$/);
     const schema = `performance_${randomUUID().replaceAll("-", "")}`;
     const admin = new Pool({ connectionString: url.toString(), max: 1 });
-    await admin.query(`CREATE SCHEMA ${schema}`);
-    url.searchParams.set("options", `-c search_path=${schema}`);
+    const name = `lux_test_performance_${randomUUID().replaceAll("-", "")}`;
+    if (isolation === "database") {
+      await admin.query(`CREATE DATABASE ${name}`);
+      url.pathname = `/${name}`;
+      url.searchParams.delete("options");
+    } else {
+      await admin.query(`CREATE SCHEMA ${schema}`);
+      url.searchParams.set("options", `-c search_path=${schema}`);
+    }
     const pool = new Pool({ connectionString: url.toString(), max: 2 });
     const close = async () => {
       await pool.end();
       try {
-        await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+        await admin.query(
+          isolation === "database"
+            ? `DROP DATABASE ${name} WITH (FORCE)`
+            : `DROP SCHEMA ${schema} CASCADE`,
+        );
       } finally {
         await admin.end();
       }

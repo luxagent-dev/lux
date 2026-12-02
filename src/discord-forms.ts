@@ -9,7 +9,8 @@ import {
   modelProvider,
 } from "./models.ts";
 import type { ModelId, ProviderId } from "./models.ts";
-import { EXECUTION_IDS, EXECUTIONS } from "./execution.ts";
+import { EXECUTIONS } from "./execution.ts";
+import { availableExecutions } from "./execution-readiness.ts";
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
 import {
   LabelBuilder,
@@ -245,6 +246,7 @@ export function agentForm(
         ),
       );
   } else if (section === "model") {
+    const executions = availableExecutions();
     modal.setTitle("Model and execution").addLabelComponents(
       ...Object.entries(PROVIDERS).map(([provider, name]) =>
         select(
@@ -261,14 +263,20 @@ export function agentForm(
           `Current: ${MODELS[agent.model || DEFAULT_MODEL].name}. Choose a model in one provider only.`,
         ),
       ),
-      select(
-        "execution",
-        "Execution for new runs",
-        EXECUTION_IDS.map((id) => [id, EXECUTIONS[id]] as const),
-        [agent.execution || "openai_hosted"],
-        false,
-        "Local workers require a local Lux instance with Podman.",
-      ),
+      ...(executions.length > 1 || agent.execution === "local_worker"
+        ? [
+            select(
+              "execution",
+              "Execution for new runs",
+              executions.map((id) => [id, EXECUTIONS[id]] as const),
+              [agent.execution || "openai_hosted"],
+              false,
+              executions.includes("local_worker")
+                ? "Local workers run in Podman on the computer running Lux."
+                : "Local worker is unavailable here. Choose Hosted sandbox.",
+            ),
+          ]
+        : []),
       discordField(
         "billing_key",
         "Billing key alias",
@@ -330,6 +338,16 @@ export function agentForm(
           7,
           true,
           COST_LIMIT_NOTICE,
+        ),
+        discordField(
+          "verificationMinutes",
+          "Verification time (minutes)",
+          agent.verificationMaxMinutes === undefined
+            ? ""
+            : String(agent.verificationMaxMinutes),
+          4,
+          false,
+          "Uses the account default when empty.",
         ),
       );
   } else if (section === "rule") {
@@ -689,6 +707,13 @@ export function agentFormCommand(
           : section === "budget"
             ? {
                 maxMinutes: number("minutes", 1, MAX_RUN_MINUTES),
+                ...(get("verificationMinutes") === undefined
+                  ? {}
+                  : {
+                      verificationMaxMinutes: get("verificationMinutes").trim()
+                        ? number("verificationMinutes", 1, MAX_RUN_MINUTES)
+                        : null,
+                    }),
                 maxActions: number("actions", 5, 1000),
                 maxFindings: number("findings", 1, 50),
                 maxCostCents:

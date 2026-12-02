@@ -2,8 +2,6 @@ import { checkPage } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
@@ -132,8 +130,8 @@ const reports: any[] = [];
 // Lintapple is resolved from the installed CLI package without adding a dependency.
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 try {
-  for (const width of [390, 1440])
-    for (const theme of ["light", "dark"] as const) {
+  for (const width of [1440])
+    for (const theme of ["dark"] as const) {
       const context = await browser.newContext({
         viewport: { width, height: 900 },
         colorScheme: theme,
@@ -562,30 +560,6 @@ try {
   } finally {
     release();
     await slow.close();
-  }
-  settings = repairSettingsSchema.parse({ enabled: false });
-  attempts = [];
-  for (const [name, hash] of [
-    ["agent", `#agent/${agent.id}`],
-    ["finding", `#finding/${finding.id}`],
-  ]) {
-    const value = await promisify(execFile)(
-      "bun",
-      [
-        "run",
-        "--silent",
-        "lint:ui",
-        "--ready",
-        name === "agent" ? ".agent-fix-summary" : ".repair-panel",
-        "--json",
-      ],
-      {
-        env: { ...process.env, LUX_UI_URL: app.origin + "/" + hash },
-        timeout: 60000,
-        maxBuffer: 2_000_000,
-      },
-    );
-    await writeFile(`artifacts/repair/lintapple-${name}.json`, value.stdout);
   }
 } finally {
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));

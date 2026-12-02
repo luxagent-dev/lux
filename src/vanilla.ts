@@ -21,7 +21,11 @@ import { retainNativeArtifacts } from "./native-artifacts.ts";
 import { repairPayloadSchema } from "./repair-plan.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { z } from "zod";
-import { runLimits, runCostLimit } from "./run-limits.ts";
+import { runLimits, runCostLimit, hasFixedRunBudget } from "./run-limits.ts";
+import {
+  nativeRunExpiresAt,
+  budgetSessionAvailable,
+} from "./run-budget-inputs.ts";
 import { observe } from "./observability.ts";
 import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
@@ -528,10 +532,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   const browserStartupExpired =
     preparingBrowser &&
     Date.now() - Date.parse(run.nativeBrowserStartedAt!) >= 180000;
-  const expired =
-    Date.parse(run.continuation?.createdAt || run.createdAt) +
-      (runLimits(run).minutes + 10) * 60000 <=
-    Date.now();
+  const expired = nativeRunExpiresAt(run) <= Date.now();
   if (
     (browserStartupExpired && ["queued", "running"].includes(run.state)) ||
     (expired &&
@@ -567,6 +568,55 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   if (run.state === "queued") return start(store, run, api);
   if (["stopping", "cleaning"].includes(run.state))
     return finish(store, run, api);
+  if (run.state === "paused" && run.budgetResume) {
+    return store.transaction(async () => {
+      const current = await store.get("run", run.id);
+      if (!current.budgetResume || !budgetSessionAvailable(current)) return;
+      try {
+        await api.setBudget(current.sessionId!, runCostLimit(current));
+      } catch (error) {
+        if (
+          !(error instanceof APIError) ||
+          !error.status ||
+          error.status >= 500 ||
+          [408, 429].includes(error.status)
+        )
+          throw error;
+        if (error.status === 404) {
+          await store.update("run", run.id, {
+            state: "stopping",
+            budgetResume: undefined,
+            budgetPause: {
+              ...current.budgetPause!,
+              expiresAt: new Date().toISOString(),
+            },
+            stopReason: "Saved session expired",
+            error: "The saved session is no longer available. Start a new run.",
+          });
+          return;
+        }
+        await store.update("run", run.id, {
+          budgetResume: undefined,
+          error: [401, 403].includes(error.status)
+            ? "Provider access was rejected. Check the key in Settings."
+            : "The provider did not accept this budget. Increase it and try again.",
+        });
+        return;
+      }
+      await store.update("run", run.id, {
+        state: "running",
+        budgetResume: undefined,
+        budgetPause: undefined,
+        deadline: Math.min(
+          Date.now() + current.remainingMs!,
+          nativeRunExpiresAt(current),
+        ),
+        stopReason: undefined,
+        error: undefined,
+      });
+      await store.event(run.id, "Continued the saved session.");
+    });
+  }
   if (run.state === "pausing") {
     if (run.sessionCreating) return start(store, run, api);
     if (run.sessionId) {
@@ -595,6 +645,34 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     session.status,
     session.usage,
   );
+  if (
+    "budgetReached" in session &&
+    session.budgetReached &&
+    api.supportsBudgetResume &&
+    !hasFixedRunBudget(run) &&
+    !run.fixCheck &&
+    !run.nativeCheck &&
+    !run.repair
+  ) {
+    await store.transaction(async () => {
+      const current = await store.get("run", run.id);
+      if (current.state !== "running" || current.sessionId !== run.sessionId)
+        return;
+      await store.update("run", run.id, {
+        state: "paused",
+        remainingMs: Math.max(0, current.deadline - Date.now()),
+        budgetPause: {
+          at: new Date().toISOString(),
+          maxCostCents: runCostLimit(current),
+          expiresAt: new Date(nativeRunExpiresAt(current)).toISOString(),
+        },
+        stopReason: "Budget reached",
+        error: undefined,
+      });
+      await store.event(run.id, "Budget reached. Session and progress saved.");
+    });
+    return;
+  }
   const turn = ["idle", "failed"].includes(session.status)
     ? await api.latestTurn(run.sessionId)
     : null;
@@ -680,7 +758,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   if (!turn) return;
   const answer =
     turn?.status === "completed"
-      ? await api.finalAnswer(run.sessionId, turn.id)
+      ? (turn.finalAnswer ?? (await api.finalAnswer(run.sessionId, turn.id)))
       : "";
   const secrets = await modelTraceSecrets(store, run, api.apiKey);
   const safeAnswer = redact(answer, secrets);

@@ -155,9 +155,7 @@ export async function prepareRepair(
 }
 export async function repairStatus(store: Storage, projectId: string) {
   const project = await store.get("project", projectId);
-  const runs = (await store.list("run")).filter(
-    (r) => r.repair && r.snapshot.project.id === projectId,
-  );
+  const runs = await store.listRuns({ projectId, repairOnly: true });
   return {
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },

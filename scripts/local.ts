@@ -15,6 +15,8 @@ import {
 } from "@aws-sdk/client-s3";
 import { podman, Podman } from "../src/podman.ts";
 import { localControlOrigin } from "../src/runtime.ts";
+import { provisionRuntimeRole } from "../src/database-permissions.ts";
+import { withDatabaseClient } from "../src/database-client.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const directory = resolve(root, ".lux-local");
@@ -118,6 +120,10 @@ export function localEnvironment(
 ) {
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
+  const runtimePassword = createHash("sha256")
+    .update(`lux-runtime:${saved.password}`)
+    .digest("hex");
+  const runtimeUrl = `postgresql://lux_runtime:${runtimePassword}@127.0.0.1:${saved.databasePort}/lux_local`;
   return {
     ...process.env,
     ...clerk,
@@ -126,7 +132,9 @@ export function localEnvironment(
     LUX_LOCAL_INSTANCE: saved.instance,
     APP_ORIGIN: `http://localhost:${saved.appPort}`,
     LUX_WORKER_ORIGIN: `http://host.containers.internal:${saved.appPort}`,
-    DATABASE_URL: `postgresql://lux:${saved.password}@127.0.0.1:${saved.databasePort}/lux_local`,
+    DATABASE_URL: runtimeUrl,
+    LUX_RUNTIME_DATABASE_URL: runtimeUrl,
+    LUX_MIGRATION_DATABASE_URL: `postgresql://lux:${saved.password}@127.0.0.1:${saved.databasePort}/lux_local`,
     LUX_TEST_DATABASE_URL: `postgresql://lux:${saved.password}@127.0.0.1:${saved.databasePort}/lux_test_local`,
     LUX_ENCRYPTION_KEY: saved.encryptionKey,
     LUX_CSRF_SECRET: saved.csrf,
@@ -462,7 +470,7 @@ export async function services(saved: Config) {
         },
       );
       const pool = new Pool({
-        connectionString: process.env.DATABASE_URL,
+        connectionString: process.env.LUX_MIGRATION_DATABASE_URL,
         connectionTimeoutMillis: 1000,
       });
       try {
@@ -584,6 +592,21 @@ export async function services(saved: Config) {
     },
   );
   await command(["scripts/migrate.ts"]);
+  const permissions = new Pool({
+    connectionString: process.env.LUX_MIGRATION_DATABASE_URL,
+    max: 1,
+  });
+  try {
+    const url = new URL(process.env.LUX_RUNTIME_DATABASE_URL!);
+    await withDatabaseClient(permissions, (client) =>
+      provisionRuntimeRole(client, {
+        name: url.username,
+        password: url.password,
+      }),
+    );
+  } finally {
+    await permissions.end();
+  }
 }
 export async function until(
   check: () => Promise<boolean>,

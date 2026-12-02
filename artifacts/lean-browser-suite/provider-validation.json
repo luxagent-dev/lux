@@ -1,0 +1,91 @@
+{
+  "runId": 46779347583,
+  "url": "https://github.com/gholtzap/lux/actions/runs/46779347583",
+  "source": "71e1f5deb06584e11f88c722ffdeecd1d4535a5e",
+  "sourceTree": "6fa8f1dcf0eed9444998d2b08443abb9ddbfbc2e",
+  "fullWorkflow": "failure",
+  "reason": "Production environment allows main only. Prepare and image jobs were rejected before execution; their hosted/native consumers then failed closed on missing artifacts.",
+  "passedFamilies": [
+    "browser (2 shards, exactly 18 cases)",
+    "unit (6 shards)",
+    "contracts",
+    "security"
+  ],
+  "browserCaseCoverage": "Exact selected inventory verified from source-bound provider receipts.",
+  "browserJobSeconds": 162,
+  "browserTestStepSeconds": 94,
+  "measurements": [
+    {
+      "name": "browser (2)",
+      "outcome": "success",
+      "jobSeconds": 84,
+      "testSteps": [
+        {
+          "seconds": 53,
+          "outcome": "success"
+        }
+      ]
+    },
+    {
+      "name": "browser (1)",
+      "outcome": "success",
+      "jobSeconds": 78,
+      "testSteps": [
+        {
+          "seconds": 41,
+          "outcome": "success"
+        }
+      ]
+    }
+  ],
+  "comparison": {
+    "historicalCohort": "ci-baseline.json, n=5, main, same runner topology before reduction",
+    "oldMedianBrowserJobSeconds": 1126,
+    "oldMedianBrowserExecutionSeconds": 806,
+    "newSample": 1,
+    "limit": "One diagnostic run cannot establish new p50/p95, full workflow latency, or dollar savings. It ran the full UI supplement, and Production policy prevented the full native/hosted gate."
+  },
+  "receipts": [
+    {
+      "sourceSha": "71e1f5deb06584e11f88c722ffdeecd1d4535a5e",
+      "runId": "46779347583",
+      "runAttempt": "1",
+      "suite": "browser",
+      "shard": 1,
+      "tasks": [
+        "test/browser-check.ts",
+        "test/bug-feed-hydration-browser.ts",
+        "test/portrait-browser.ts#width=390,theme=light",
+        "test/repair-browser.ts",
+        "test/review-browser.ts",
+        "test/review-description-browser.ts#width=390,theme=light",
+        "test/review-description-browser.ts#width=1440,theme=dark",
+        "test/run-review-browser.ts",
+        "test/settings-hydration-browser.ts"
+      ],
+      "passed": true,
+      "proofs": {}
+    },
+    {
+      "sourceSha": "71e1f5deb06584e11f88c722ffdeecd1d4535a5e",
+      "runId": "46779347583",
+      "runAttempt": "1",
+      "suite": "browser",
+      "shard": 2,
+      "tasks": [
+        "test/bug-feed-filter-browser.ts",
+        "test/fix-review-context-browser.ts",
+        "test/portrait-browser.ts#width=390,theme=dark",
+        "test/portrait-browser.ts#width=1440,theme=light",
+        "test/portrait-browser.ts#width=1440,theme=dark",
+        "test/review-description-browser.ts#width=390,theme=dark",
+        "test/review-description-browser.ts#width=1440,theme=light",
+        "test/session-expiry-browser.ts",
+        "test/token-dialog-browser.ts"
+      ],
+      "passed": true,
+      "proofs": {}
+    }
+  ],
+  "subsequentChange": "Only the agent-organization-http fixture starting ranks and evidence records changed after this diagnostic. The final production-build/local-Postgres hosted run passed all ten cases."
+}

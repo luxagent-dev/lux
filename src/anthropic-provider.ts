@@ -116,6 +116,9 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       id: session.id,
       created_at: seconds(session.created_at),
       metadata: session.metadata || {},
+      ...(session.budget
+        ? { budgetCents: Number(session.budget.max_list_cost.amount) }
+        : {}),
       status:
         session.status === "idle" || !!session.archived_at
           ? "idle"
@@ -144,6 +147,11 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       const idle = events.findLast((e) => e.type === "session.status_idle");
       if (
         idle?.type === "session.status_idle" &&
+        idle.stop_reason.type === "budget_reached"
+      )
+        session.budgetReached = true;
+      if (
+        idle?.type === "session.status_idle" &&
         idle.stop_reason.type === "requires_action"
       ) {
         const pending = new Set(idle.stop_reason.event_ids);
@@ -166,6 +174,30 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     }
     if (observe) await this.observe?.(session, false);
     return session;
+  }
+  override get supportsBudgetResume() {
+    return true;
+  }
+  override async setBudget(id: string, maxCostCents: number) {
+    const amount = Math.max(1, maxCostCents - 5);
+    const current = await this.retrieve(id, false);
+    // Setting the same ceiling again after a lost response must not restart work.
+    if (current.budgetCents === amount) return current;
+    ensure(
+      (current.budgetCents ?? Infinity) < amount,
+      "The session budget can only increase.",
+      409,
+    );
+    return this.normalize(
+      await this.call(() =>
+        this.anthropic.beta.sessions.update(id, {
+          budget: {
+            type: "limit",
+            max_list_cost: { amount: String(amount), currency: "USD" },
+          },
+        }),
+      ),
+    );
   }
   private async events(id: string, after?: string, limit = 100) {
     return this.call(() =>
@@ -233,7 +265,9 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           current.status =
             event.stop_reason.type === "end_turn"
               ? "completed"
-              : event.stop_reason.type === "requires_action"
+              : ["requires_action", "budget_reached"].includes(
+                    event.stop_reason.type,
+                  )
                 ? "waiting"
                 : "failed";
         current.completed_at = seconds(event.processed_at);
