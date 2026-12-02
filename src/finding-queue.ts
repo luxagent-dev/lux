@@ -1,3 +1,5 @@
+import { findingQueueQuerySchema } from "./finding-query.ts";
+export { findingQueueQuerySchema } from "./finding-query.ts";
 import { siteOrigins } from "./site.ts";
 import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -34,24 +36,6 @@ export const defaultWorkflow = [
   { key: "invalid", name: "Invalid", category: "canceled" as const },
   { key: "duplicate", name: "Duplicate", category: "canceled" as const },
 ];
-export const findingQueueQuerySchema = z
-  .object({
-    search: z.string().trim().max(200).default(""),
-    state: z.string().max(40).optional(),
-    priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
-    severity: z.enum(["low", "medium", "high", "critical"]).optional(),
-    projectId: z.string().uuid().optional(),
-    site: z.string().trim().min(1).max(300).optional(),
-    assigneeId: z.string().max(200).optional(),
-    page: z.number().int().min(1).max(10000).default(1),
-    pageSize: z.number().int().min(1).max(100).default(50),
-    includeClosed: z.boolean().default(false),
-    actionableOnly: z.boolean().default(false),
-    unreadOnly: z.boolean().default(false),
-    feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
-    workspaceOwner: z.string().max(200).optional(),
-  })
-  .strict();
 export const findingQueueUpdateSchema = z
   .object({
     state: z

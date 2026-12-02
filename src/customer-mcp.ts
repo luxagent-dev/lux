@@ -33,6 +33,7 @@ export const mcpOperations = customerGuide.operations.map(
       "/operator/logs/search",
       "/history/search",
       "/findings/search",
+      "/findings/views/search",
       "/findings/team",
       "/findings/workflow",
     ].includes(path!);

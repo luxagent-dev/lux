@@ -224,13 +224,13 @@ try {
     .getByRole("button", { name: "Apply filters", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Remove severity filter", exact: true })
+    .getByRole("button", { name: "Remove severity filter: High", exact: true })
     .waitFor();
   await page.waitForFunction(
     () => document.querySelectorAll(".bug-feed-item").length === 1,
   );
   await page
-    .getByRole("button", { name: "Remove severity filter", exact: true })
+    .getByRole("button", { name: "Remove severity filter: High", exact: true })
     .click();
   await page.waitForFunction(
     () => document.querySelectorAll(".bug-feed-item").length === 3,
