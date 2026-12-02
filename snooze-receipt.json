@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "command": "node --import ./test/offline-openai.ts test/finding-snooze-browser.ts",
+  "source": "Browser and REST -> production handlers -> PostgreSQL. Synthetic findings; no paid providers or outbound deliveries.",
+  "checks": [
+    "REST: deadline bounds, authorization, idempotent reminders, preserved evidence/workflow, active/snoozed filtering, alert suppression/defer, closed finding rejection.",
+    "1440px dark: choose deadline, save failure/retry, reload, unsnooze, empty list, report action, invalid date and keyboard recovery.",
+    "1440px light: choose deadline, save failure/retry, reload, unsnooze, empty list, report action, invalid date and keyboard recovery.",
+    "390px dark: choose deadline, save failure/retry, reload, unsnooze, empty list, report action, invalid date and keyboard recovery.",
+    "390px light: choose deadline, save failure/retry, reload, unsnooze, empty list, report action, invalid date and keyboard recovery."
+  ]
+}
