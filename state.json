@@ -8049,7 +8049,93 @@
       "592135a65f7006981c19909350d9be3d919a4d19"
     ],
     "selectedAt": "2026-12-02T04:32:29.230Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+      "execution": "openai_hosted",
+      "url": "https://lux-lx30dtsh9-gholtzaps-projects.vercel.app",
+      "checkRunId": 46810085006,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "febb7024872b22e1ec76a1bf564af3497d58f2df",
+      "queueOwner": "46810551995",
+      "tree": "56b967d9b09c5730648671aa4d4efd9174e9d329",
+      "buildArtifact": {
+        "sha": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+        "tree": "56b967d9b09c5730648671aa4d4efd9174e9d329",
+        "runId": "46810085006",
+        "runAttempt": "1",
+        "nodeMajor": 24,
+        "passed": true,
+        "buildId": "build-TfctsWXpff2fKS",
+        "publicConfiguration": {
+          "clerkPublishableKey": "pk_live_Y2xlcmsubHV4YWdlbnQuZGV2JA"
+        },
+        "projectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+        "orgId": "team_jU5U85eXdzKVCnRfWZ9U5qXl",
+        "environment": "production",
+        "outputSha256": "16c85f9b004c28152be95e92e3838f7281b400887029ada82c4ba872d79ba383",
+        "publicEnvironmentSha256": "0def527ad89a8bb5140478e4e791bbe9f9e9351624d83204baae64f1ea8a22ad",
+        "buildSeconds": 42.213,
+        "archiveSha256": "897e8a66b35fb7f87c71d9feb7a9f04afecf3ddde5db7cfc699ed1e530d59bf7"
+      },
+      "publishSeconds": 32.235,
+      "deploymentId": "dpl_E2bPefxNHAN5tqz8QuUygfu5kXLh",
+      "discordPrepared": {
+        "sha": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+        "tree": "56b967d9b09c5730648671aa4d4efd9174e9d329",
+        "runId": "46810085006",
+        "runAttempt": "1",
+        "nodeMajor": 24,
+        "kind": "discord",
+        "inputs": "ad7fc4356801e9a3d91942e7c1910a672491bbb46400e35fc8980263aa9762c7",
+        "platform": "linux/amd64",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:5395b2e87dcf326ee1ae84a88d6833193091a5befe4c5fed58c8bf48200b82bf",
+        "cacheHit": false,
+        "machineId": "8654062a92dd08",
+        "mounts": [
+          {
+            "encrypted": true,
+            "path": "/data",
+            "size_gb": 1,
+            "volume": "vol_vz8mmyj68zkn019v",
+            "name": "lux_discord"
+          }
+        ]
+      },
+      "migration": {
+        "passed": true,
+        "sha": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+        "schemaVersion": 41,
+        "runId": "46810551995",
+        "runAttempt": "1",
+        "completedAt": "2026-12-02T04:33:57.875Z"
+      },
+      "promotedAt": "2026-12-02T04:34:00.446Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_E2bPefxNHAN5tqz8QuUygfu5kXLh",
+      "canonicalStatus": 200,
+      "devSha": "592135a65f7006981c19909350d9be3d919a4d19",
+      "discord": {
+        "commit": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:5395b2e87dcf326ee1ae84a88d6833193091a5befe4c5fed58c8bf48200b82bf",
+        "sourceSha256": "754f0785274d5d072c3bdf3379d69f7da658cffe8f77e08dc59f9e570152af41",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "outcome": {
+      "owner": "46810551995",
+      "sha": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+      "mainSha": "febb7024872b22e1ec76a1bf564af3497d58f2df",
+      "tree": "56b967d9b09c5730648671aa4d4efd9174e9d329",
+      "attempt": 1,
+      "phase": "promoting",
+      "at": "2026-12-02T04:33:50.567Z"
+    }
   },
   "deployed": {
     "requestedAt": "2026-12-02T00:00:20.000Z",
