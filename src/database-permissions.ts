@@ -20,6 +20,7 @@ async function privileged(
       `SELECT
     r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls
     OR has_schema_privilege(r.oid,$2,'CREATE')
+    OR COALESCE(has_table_privilege(r.oid,to_regclass('public.lux_migrations'),'INSERT,UPDATE,DELETE'),false)
     OR EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname=$2 AND pg_has_role(r.oid,n.nspowner,'MEMBER'))
     OR EXISTS(SELECT 1 FROM pg_database d WHERE d.datname=current_database() AND pg_has_role(r.oid,d.datdba,'MEMBER'))
     OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$2 AND pg_has_role(r.oid,c.relowner,'MEMBER'))
@@ -29,7 +30,7 @@ async function privileged(
       [name, schema],
     )
   ).rows[0];
-  return !row || row.unsafe === true;
+  return !row || row.unsafe !== false;
 }
 
 export async function requireRestrictedDatabase(pool: Pool) {
@@ -65,6 +66,14 @@ export async function provisionRuntimeRole(
   );
   await client.query("BEGIN");
   try {
+    ensure(
+      (
+        await client.query(
+          "SELECT to_regclass('public.lux_migrations') AS ledger",
+        )
+      ).rows[0]?.ledger,
+      "Apply Lux database migrations before provisioning runtime credentials.",
+    );
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       `lux-runtime-role:${input.name}`,
     ]);
@@ -78,10 +87,14 @@ export async function provisionRuntimeRole(
         !(await privileged(client, input.name, "public")),
         "Refusing to repurpose an unsafe or privileged database role.",
       );
-    const verb = exists ? "ALTER" : "CREATE";
+    // A non-superuser owner may create a restricted role, but cannot restate
+    // superuser-only attributes in ALTER ROLE. Existing roles were checked above.
+    const statement = exists
+      ? "ALTER ROLE %I LOGIN NOINHERIT PASSWORD %L"
+      : "CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L";
     const sql = (
       await client.query(
-        `SELECT format('${verb} ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',$1::text,$2::text) AS sql`,
+        `SELECT format('${statement}',$1::text,$2::text) AS sql`,
         [input.name, input.password],
       )
     ).rows[0].sql;
@@ -93,6 +106,7 @@ export async function provisionRuntimeRole(
       GRANT CONNECT ON DATABASE ${quotedDatabase} TO ${role};
       GRANT USAGE ON SCHEMA public TO ${role};
       GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${role};
+      REVOKE INSERT,UPDATE,DELETE ON public.lux_migrations FROM ${role};
       GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${role};
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO ${role};`);

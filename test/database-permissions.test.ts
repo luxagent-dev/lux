@@ -23,6 +23,123 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test(
+  "a non-superuser migration owner can repeat private CLI provisioning",
+  { timeout: 30000 },
+  async () => {
+    const db = await performanceDatabase();
+    const suffix = randomUUID().replaceAll("-", "");
+    const ownerName = `lux_migrate_${suffix}`,
+      role = `lux_cli_${suffix}`,
+      dbName = `lux_test_permission_${suffix}`;
+    const ownerPassword = randomBytes(32).toString("hex");
+    const root = await mkdtemp(join(tmpdir(), "lux-runtime-role-"));
+    const output = join(root, "runtime.env");
+    const ownerUrl = new URL(db.url);
+    ownerUrl.username = ownerName;
+    ownerUrl.password = ownerPassword;
+    ownerUrl.pathname = `/${dbName}`;
+    const controlUrl = new URL(db.url);
+    controlUrl.pathname = `/${dbName}`;
+    let owner: Pool | undefined,
+      runtime: Pool | undefined,
+      control: Pool | undefined;
+    const command = () =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          new URL("../scripts/provision-database.ts", import.meta.url).pathname,
+          "--output",
+          output,
+          "--role",
+          role,
+        ],
+        {
+          env: {
+            ...process.env,
+            LUX_MIGRATION_DATABASE_URL: ownerUrl.toString(),
+          },
+        },
+      );
+    try {
+      await db.pool.query(
+        `CREATE ROLE ${ownerName} LOGIN CREATEROLE PASSWORD '${ownerPassword}'`,
+      );
+      await db.pool.query(`CREATE DATABASE ${dbName} OWNER ${ownerName}`);
+      owner = new Pool({ connectionString: ownerUrl.toString(), max: 1 });
+      control = new Pool({ connectionString: controlUrl.toString(), max: 1 });
+      await migrate(owner);
+      const first = await command();
+      const value = await readFile(output, "utf8");
+      const saved = parseEnv(value).LUX_RUNTIME_DATABASE_URL!;
+      const password = new URL(saved).password;
+      assert(!first.stdout.includes(password));
+      assert(!first.stderr.includes(password));
+      assert.equal((await stat(output)).mode & 0o777, 0o600);
+      await command();
+      assert.equal(await readFile(output, "utf8"), value);
+      runtime = new Pool({ connectionString: saved, max: 1 });
+      await requireRestrictedDatabase(runtime);
+      await assert.rejects(
+        new PostgresStore("unsafe", db.pool).list("project"),
+        /runtime|privilege|restricted/i,
+      );
+      const unavailableRuntime = new URL(runtimeUrl);
+      unavailableRuntime.username = "missing_runtime_fixture";
+      await promisify(execFile)(
+        process.execPath,
+        [new URL("../scripts/migrate.ts", import.meta.url).pathname],
+        {
+          env: {
+            ...process.env,
+            LUX_RUNTIME_DATABASE_URL: unavailableRuntime.toString(),
+            LUX_MIGRATION_DATABASE_URL: db.url,
+          },
+        },
+      );
+      assert(
+        (await runtime.query("SELECT count(*)::int n FROM lux_migrations"))
+          .rows[0].n > 0,
+      );
+      await mkdir("test-results", { recursive: true });
+      await writeFile(
+        "test-results/database-provision-cli.json",
+        JSON.stringify(
+          {
+            nonSuperuserOwner: true,
+            provisioned: true,
+            repeatedSetupPassed: true,
+            passwordStable: true,
+            privateFileMode: "600",
+            secretNotPrinted: true,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      if (runtime) await runtime.end();
+      if (owner) await owner.end();
+      if (control) {
+        if (
+          (
+            await control.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [
+              role,
+            ])
+          ).rowCount
+        )
+          await control.query(`DROP OWNED BY ${role}`);
+        await control.end();
+      }
+      await db.pool.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+      await db.pool.query(`DROP ROLE IF EXISTS ${role}`);
+      await db.pool.query(`DROP ROLE IF EXISTS ${ownerName}`);
+      await db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "runtime database credentials can save data but cannot migrate or elevate",
   { timeout: 30000 },
   async () => {
@@ -48,57 +165,6 @@ test(
         LUX_RUNTIME_DATABASE_URL: runtimeUrl.toString(),
       });
 
-      test(
-        "database provisioning CLI reuses a private credential file",
-        { timeout: 30000 },
-        async () => {
-          const db = await performanceDatabase();
-          const root = await mkdtemp(join(tmpdir(), "lux-runtime-role-"));
-          const role = `lux_cli_${randomUUID().replaceAll("-", "")}`;
-          const output = join(root, "runtime.env");
-          const command = () =>
-            promisify(execFile)(
-              process.execPath,
-              [
-                new URL("../scripts/provision-database.ts", import.meta.url)
-                  .pathname,
-                "--output",
-                output,
-                "--role",
-                role,
-              ],
-              { env: { ...process.env, LUX_MIGRATION_DATABASE_URL: db.url } },
-            );
-          let runtime: Pool | undefined;
-          try {
-            const first = await command();
-            const value = await readFile(output, "utf8");
-            const saved = parseEnv(value).LUX_RUNTIME_DATABASE_URL!;
-            const password = new URL(saved).password;
-            assert(!first.stdout.includes(password));
-            assert(!first.stderr.includes(password));
-            assert.equal((await stat(output)).mode & 0o777, 0o600);
-            await command();
-            assert.equal(await readFile(output, "utf8"), value);
-            runtime = new Pool({ connectionString: saved, max: 1 });
-            await requireRestrictedDatabase(runtime);
-            assert.equal(
-              (
-                await runtime.query(
-                  "SELECT count(*)::int n FROM lux_migrations",
-                )
-              ).rows[0].n > 0,
-              true,
-            );
-          } finally {
-            if (runtime) await runtime.end();
-            await db.pool.query(`DROP OWNED BY ${role}`);
-            await db.pool.query(`DROP ROLE IF EXISTS ${role}`);
-            await db.close();
-            await rm(root, { recursive: true, force: true });
-          }
-        },
-      );
       runtime = database();
       migrations = migrationDatabase();
       await requireRestrictedDatabase(runtime);
@@ -118,6 +184,7 @@ test(
       const denied = (error: unknown) =>
         (error as { code?: string }).code === "42501";
       for (const sql of [
+        "DELETE FROM lux_migrations",
         "CREATE TABLE public.lux_escape(value text)",
         "ALTER TABLE lux_records ADD COLUMN escape text",
         "TRUNCATE lux_records",
