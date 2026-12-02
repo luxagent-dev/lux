@@ -259,6 +259,13 @@ test("operator retry is bounded and a finished release run cannot claim new work
   const q = new Queue(cloud, state);
   const entry = await q.submit(1);
   entry.phase = "failed";
+  entry.integrationFailure = {
+    partitions: [{ suite: "unit", shard: 1, kind: "test-failure" }],
+  };
+  await assert.rejects(q.retry(1), /Fix the failing tests/);
+  assert.equal(entry.phase, "failed");
+  assert.equal(entry.attempts, undefined);
+  delete entry.integrationFailure;
   await q.retry(1);
   assert.equal(entry.phase, "queued");
   entry.phase = "failed";

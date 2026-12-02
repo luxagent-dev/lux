@@ -12,7 +12,7 @@ import { compose } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import durations from "./test-report.mjs";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const sourceSha = checkedSourceSha();
 const kind = process.argv[2];
@@ -87,6 +87,7 @@ if (
   shard = { index, count };
 }
 mkdirSync("test-results", { recursive: true });
+rmSync(`test-results/failures-${kind}.json`, { force: true });
 const seed = Number(
   BigInt(process.env.LUX_TEST_SEED || process.env.GITHUB_RUN_ID || Date.now()) %
     4294967296n,
@@ -184,6 +185,15 @@ process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 let code = 0;
 let databasesRemoved = !isolated;
+const failedTests = [];
+const diagnostic = () => ({
+  sourceSha,
+  seed,
+  files,
+  concurrency,
+  failedTests,
+  databasesRemoved,
+});
 try {
   if (files.length) {
     delete process.env.NODE_TEST_CONTEXT;
@@ -206,6 +216,31 @@ try {
     });
     stream.on("test:fail", (data) => {
       code ||= 1;
+      const file =
+        data.file &&
+        tasks.find((task, index) =>
+          [task.file, executableFiles[index]].some(
+            (file) => resolve(file) === resolve(data.file),
+          ),
+        )?.file;
+      if (
+        failedTests.length < 100 &&
+        !["cancelledByParent", "testAborted"].includes(
+          data.details.error?.failureType,
+        )
+      )
+        failedTests.push({
+          file: file || null,
+          name: String(data.name)
+            .replace(/\p{Cc}/gu, " ")
+            .slice(0, 200),
+        });
+      // Preserve failures even if a later timeout prevents the final receipt.
+      // Store test identities, never exception payloads or connection strings.
+      writeFileSync(
+        `test-results/failures-${kind}.json`,
+        JSON.stringify(diagnostic()) + "\n",
+      );
       // Keep the actual assertion when a later job timeout prevents reporters
       // from writing their final summary and XML.
       console.error(data.details.error);
@@ -268,6 +303,7 @@ writeFileSync(
       sourceSha,
       workflowSha: process.env.GITHUB_SHA || null,
       seed,
+      failedTests,
       executionOrder: orderedFiles,
       cores: availableParallelism(),
       concurrency,
