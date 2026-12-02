@@ -1,4 +1,4 @@
-import { log } from "./operational-logs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { deleteEvidenceBatch } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { evidenceRetentionSchema, ensure } from "./domain.ts";
@@ -142,12 +142,36 @@ export async function deleteExpiredEvidence(
         );
         attempted += rows.length;
         let confirmed = new Set<string>();
+        const runs = [...new Set(rows.map((row) => row.runId))];
+        const reportFailure = (details: Record<string, unknown>) =>
+          withLogContext(
+            { owner, ...(runs.length === 1 ? { runId: runs[0] } : {}) },
+            () =>
+              log.error("Evidence storage deletion needs another attempt.", {
+                count: rows.length,
+                ...details,
+              }),
+          );
         try {
           requests++;
-          confirmed = await deleteEvidenceBatch(owner, rows, deadline);
-        } catch {
-          log.error("Evidence storage deletion needs another attempt.", {
-            count: rows.length,
+          const result = await deleteEvidenceBatch(owner, rows, deadline);
+          confirmed = result.confirmed;
+          if (result.rejected.length)
+            reportFailure({
+              rejected: result.rejected,
+              storageRequestId: result.requestId,
+            });
+        } catch (error) {
+          const metadata = (
+            error as {
+              $metadata?: { httpStatusCode?: number; requestId?: string };
+            } | null
+          )?.$metadata;
+          reportFailure({
+            error,
+            evidenceIds: rows.map((row) => row.id),
+            storageStatus: metadata?.httpStatusCode,
+            storageRequestId: metadata?.requestId,
           });
         }
         if (confirmed.size) {
