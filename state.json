@@ -8012,11 +8012,19 @@
       "number": 728,
       "head": "592135a65f7006981c19909350d9be3d919a4d19",
       "devSha": "592135a65f7006981c19909350d9be3d919a4d19",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-02T04:28:04.899Z",
       "requestedAt": "2026-12-02T04:27:38.000Z",
       "separateRelease": true,
-      "checkId": 143217724024
+      "checkId": 143217724024,
+      "base": "d25f9051d403e67887778cdbb78404d687a282d7",
+      "candidate": {
+        "sha": "860a21df61e0c0228f0d3ce72a13694254b199bd",
+        "tree": "56b967d9b09c5730648671aa4d4efd9174e9d329",
+        "base": "d25f9051d403e67887778cdbb78404d687a282d7",
+        "head": "592135a65f7006981c19909350d9be3d919a4d19",
+        "branch": "lux-queue/candidate/728-592135a65f70-d25f9051d403"
+      }
     }
   ],
   "release": null,
