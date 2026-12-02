@@ -404,6 +404,7 @@ export async function runDiscordBot() {
     suggestion: SuggestionRequest,
     messageId: string,
     identity: { userId: string; workspaceId: string; channelId: string },
+    signal?: AbortSignal,
   ) {
     const body = JSON.stringify({
       kind: "discord",
@@ -424,7 +425,10 @@ export async function runDiscordBot() {
         },
         body,
         redirect: "error",
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(2500),
+          ...(signal ? [signal] : []),
+        ]),
       },
     );
     const data = await response.json();
@@ -739,14 +743,19 @@ export async function runDiscordBot() {
         await interaction.respond(
           source && request?.success
             ? await autocompleteChoices(
-                () =>
+                (signal) =>
                   source === "owner"
-                    ? discordSuggestions(api, request.data)
-                    : chatSuggestions(request.data, interaction.id, {
-                        userId: interaction.user.id,
-                        workspaceId: interaction.guildId!,
-                        channelId: interaction.channelId,
-                      }),
+                    ? discordSuggestions(api, request.data, signal)
+                    : chatSuggestions(
+                        request.data,
+                        interaction.id,
+                        {
+                          userId: interaction.user.id,
+                          workspaceId: interaction.guildId!,
+                          channelId: interaction.channelId,
+                        },
+                        signal,
+                      ),
                 (error) => log.error("Discord suggestions failed", error),
               )
             : [],
