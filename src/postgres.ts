@@ -30,6 +30,12 @@ import { seal, digest } from "./secrets.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 let pool: Pool | undefined;
+const runBookkeeping = new Set([
+  "vanillaCheckedAt",
+  "nativeLastReconciledAt",
+  "nativeReconciliationFailures",
+  "repairFeedbackCheckedAt",
+]);
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 export function database() {
@@ -333,9 +339,20 @@ export class PostgresStore implements Storage {
     delete clean.runId;
     for (const key of Object.keys(clean))
       if (clean[key] === undefined) clean[key] = null;
+    const keys = Object.keys(clean);
+    const bookkeepingOnly =
+      kind === "run" &&
+      keys.length > 0 &&
+      keys.every((key) => runBookkeeping.has(key));
     const result = await this.query(
-      `UPDATE lux_records SET data=jsonb_strip_nulls(data || $4::jsonb || jsonb_build_object('updatedAt', $5::text)) WHERE owner=$1 AND kind=$2 AND id=$3 RETURNING data`,
-      [this.owner, kind, id, JSON.stringify(clean), new Date().toISOString()],
+      `UPDATE lux_records SET data=jsonb_strip_nulls(data || $4::jsonb || CASE WHEN $5::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('updatedAt', $5::text) END) WHERE owner=$1 AND kind=$2 AND id=$3 RETURNING data`,
+      [
+        this.owner,
+        kind,
+        id,
+        JSON.stringify(clean),
+        bookkeepingOnly ? null : new Date().toISOString(),
+      ],
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
     const updated = result.rows[0].data as Records[K];
