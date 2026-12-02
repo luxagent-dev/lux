@@ -6216,3 +6216,37 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 :root[data-mode="light"] #finding-views {
   --color-kumo-danger: #a52a2a;
 }
+
+.finding-snooze-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.finding-snooze-until {
+  color: var(--text-color-kumo-subtle);
+  font-size: 12px;
+}
+:root[data-mode="light"] #finding-snooze {
+  --color-kumo-danger: #a52a2a;
+}
+@media (max-width: 640px) {
+  .finding-inbox-tabs {
+    gap: 16px;
+  }
+}
+
+:root[data-mode="light"] #finding-inbox-panel {
+  --color-kumo-danger: #a52a2a;
+}
+
+:root[data-mode="light"] .finding-inbox {
+  --text-color-kumo-placeholder: #666666;
+}
+
+.finding-inbox-fields {
+  align-items: start;
+}
+.finding-inbox .bug-feed-item > .finding-snooze-until {
+  font-size: 12px;
+  margin-top: 8px;
+}

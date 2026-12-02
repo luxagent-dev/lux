@@ -600,7 +600,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, snooze (active, snoozed or all; active by default), workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
       "GET",
@@ -624,7 +624,7 @@ export const customerGuide = {
       "PUT",
       "/findings/{id}/queue",
       "write",
-      "Update queue state, priority, assigneeId, or reason. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
+      "Update queue state, priority, assigneeId, reason, or snoozedUntil (ISO timestamp or null). Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
     ],
     [
       "GET",

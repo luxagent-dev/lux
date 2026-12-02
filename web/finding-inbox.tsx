@@ -1,3 +1,4 @@
+import { SnoozeField } from "./finding-snooze.tsx";
 import { FindingViews } from "./finding-views.tsx";
 import {
   findingViewHash,
@@ -53,6 +54,7 @@ type Changes = {
   state?: string;
   priority?: string;
   assigneeId?: string | null;
+  snoozedUntil?: string | null;
 };
 type Panel =
   | { kind: "filters"; draft: Filters }
@@ -102,9 +104,9 @@ export function FindingInbox({
   >([]);
   const [queue, setQueue] = useState<FindingQueue>();
   const [filters, setFilters] = useState<Filters>(noFilters);
-  const [status, setStatus] = useState<"needs_review" | "reviewed" | "all">(
-    "needs_review",
-  );
+  const [status, setStatus] = useState<
+    "needs_review" | "reviewed" | "snoozed" | "all"
+  >("needs_review");
   const [panel, setPanel] = useState<Panel | null>(null),
     [settings, setSettings] = useState(false);
   const [selecting, setSelecting] = useState(false),
@@ -141,7 +143,12 @@ export function FindingInbox({
       assignee: query.assigneeId === "" ? "unassigned" : query.assigneeId || "",
       unreadOnly: query.unreadOnly,
     });
-    setStatus(query.feedStatus || "all");
+    setStatus(
+      query.snooze === "snoozed"
+        ? "snoozed"
+        : query.feedStatus ||
+            (query.snooze === "active" ? "needs_review" : "all"),
+    );
     setPage(1);
     setSelected([]);
   };
@@ -177,7 +184,9 @@ export function FindingInbox({
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
     unreadOnly: filters.unreadOnly,
-    feedStatus: status === "all" ? undefined : status,
+    feedStatus: status === "all" || status === "snoozed" ? undefined : status,
+    snooze:
+      status === "all" ? "all" : status === "snoozed" ? "snoozed" : "active",
   });
   const viewHash = workspaceOwner
     ? findingViewHash(viewQuery, workspaceOwner)
@@ -258,7 +267,14 @@ export function FindingInbox({
             ? ""
             : filters.assignee || undefined,
         unreadOnly: filters.unreadOnly,
-        feedStatus: status === "all" ? undefined : status,
+        feedStatus:
+          status === "all" || status === "snoozed" ? undefined : status,
+        snooze:
+          status === "all"
+            ? "all"
+            : status === "snoozed"
+              ? "snoozed"
+              : "active",
         includeClosed: status === "all",
         workspaceOwner,
         page,
@@ -383,6 +399,7 @@ export function FindingInbox({
             priority: finding?.priority || "normal",
             state: finding?.queueState || "triage",
             assigneeId: finding?.assigneeId || null,
+            snoozedUntil: finding?.snoozedUntil || null,
           }
         : {};
     open({ kind, ids: [...ids], draft, base: { ...draft } }, event);
@@ -558,6 +575,7 @@ export function FindingInbox({
           [
             ["needs_review", "Needs review"],
             ["reviewed", "Reviewed"],
+            ["snoozed", "Snoozed"],
             ["all", "All"],
           ] as const
         ).map(([key, label]) => (
@@ -700,6 +718,8 @@ export function FindingInbox({
                 Clear search and filters
               </Button>
             </>
+          ) : status === "snoozed" ? (
+            <p>No snoozed findings.</p>
           ) : status === "reviewed" ? (
             <p>No reviewed findings yet.</p>
           ) : hasFindings ? (
@@ -815,7 +835,11 @@ export function FindingInbox({
                     </a>
                   ) : null}
                   <Button
-                    disabled={busy || !Object.keys(changes).length}
+                    disabled={
+                      busy ||
+                      !Object.keys(changes).length ||
+                      changes.snoozedUntil === ""
+                    }
                     onClick={() => void perform(panel.ids, changes)}
                   >
                     {busy
@@ -968,6 +992,7 @@ export function FindingInbox({
                       variant="ghost"
                       onClick={() => void openNotification(n)}
                     >
+                      {n.kind === "snooze_due" ? "Snooze ended: " : ""}
                       {n.title}
                       {!n.readAt ? (
                         <span
@@ -1026,6 +1051,18 @@ export function FindingInbox({
                             ...panel.draft,
                             assigneeId: v === "unassigned" ? null : String(v),
                           },
+                        })
+                      }
+                    />
+                  ) : null}
+                  {panel.kind === "manage" ? (
+                    <SnoozeField
+                      value={panel.draft.snoozedUntil ?? null}
+                      disabled={busy}
+                      onChange={(snoozedUntil) =>
+                        setPanel({
+                          ...panel,
+                          draft: { ...panel.draft, snoozedUntil },
                         })
                       }
                     />

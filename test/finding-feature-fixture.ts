@@ -37,6 +37,18 @@ export async function findingFeatureFixture() {
   );
   const run = await app.runner.startRun(agent.id);
   await seedRunState(app.store, run.id, "completed");
+  const evidence = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: run.id,
+    action: { method: "POST", path: "/checkout" },
+    observation: {
+      url: "https://fieldwork.example/checkout",
+      status: 422,
+      body: "Saved address was rejected.",
+    },
+  });
   const findings = [
     "Discount prevents customers from placing an order",
     "Saved address disappears during checkout",
@@ -55,11 +67,17 @@ export async function findingFeatureFixture() {
       impact: "Customers cannot complete their order.",
       suggestedFix: "Retain the saved address during checkout validation.",
       verification: "Reproduced in a fresh session.",
-      evidenceIds: [],
+      evidenceIds: [evidence.id],
       fingerprint: `feature-${i}`,
     }),
   );
-  for (const kind of ["project", "agent", "run", "finding"] as const)
+  for (const kind of [
+    "project",
+    "agent",
+    "run",
+    "evidence",
+    "finding",
+  ] as const)
     for (const record of app.store.list(kind))
       await database.pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
@@ -123,6 +141,7 @@ export async function findingFeatureFixture() {
   });
   return {
     ...app,
+    databaseUrl: database.url,
     store,
     pool: database.pool,
     reader,

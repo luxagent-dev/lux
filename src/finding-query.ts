@@ -14,6 +14,7 @@ export const findingQueueQuerySchema = z
     includeClosed: z.boolean().default(false),
     actionableOnly: z.boolean().default(false),
     unreadOnly: z.boolean().default(false),
+    snooze: z.enum(["active", "snoozed", "all"]).default("active"),
     feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
     workspaceOwner: z.string().max(200).optional(),
   })
