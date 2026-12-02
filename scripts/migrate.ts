@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import type { Pool } from "pg";
-import { database } from "../src/postgres.ts";
+import { migrationDatabase } from "../src/postgres.ts";
 import { applyDatabaseMigrations } from "../src/database-migrations.ts";
 import { withDatabaseClient } from "../src/database-client.ts";
 export async function migrate(pool: Pool) {
@@ -13,7 +13,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const pool = database();
+  const pool = migrationDatabase();
   try {
     await migrate(pool);
   } finally {

@@ -8,7 +8,7 @@ import {
 import { runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
-import { database, PostgresStore } from "./postgres.ts";
+import { database, PostgresStore, requireRuntimeDatabase } from "./postgres.ts";
 import { withDatabaseClient } from "./database-client.ts";
 import { workerHost } from "./worker-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
@@ -116,6 +116,7 @@ async function dispatchLocked(
   injectedAPI?: AgentsAPI,
   startWork = true,
 ) {
+  await requireRuntimeDatabase();
   return withDatabaseClient(database(), async (client) => {
     try {
       // A transaction pins the backend when the database URL uses transaction pooling.

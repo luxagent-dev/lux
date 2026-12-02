@@ -21,6 +21,7 @@ import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import { withDatabaseClient } from "./database-client.ts";
 import { log } from "./operational-logs.ts";
+import { requireRestrictedDatabase } from "./database-permissions.ts";
 import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -32,6 +33,7 @@ import { seal, digest } from "./secrets.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 let pool: Pool | undefined;
+let migrationPool: Pool | undefined;
 const runBookkeeping = new Set([
   "vanillaCheckedAt",
   "nativeLastReconciledAt",
@@ -41,18 +43,35 @@ const runBookkeeping = new Set([
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 export function database() {
-  ensure(process.env.DATABASE_URL, "DATABASE_URL is required.", 503);
+  const url = process.env.LUX_RUNTIME_DATABASE_URL || process.env.DATABASE_URL;
+  ensure(url, "DATABASE_URL is required.", 503);
   if (pool) return pool;
-  pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 5,
+  pool = createDatabasePool(url);
+  return pool;
+}
+export function migrationDatabase() {
+  const url =
+    process.env.LUX_MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
+  ensure(url, "Migration database credentials are required.", 503);
+  return (migrationPool ||= createDatabasePool(url, 1));
+}
+function createDatabasePool(url: string, max = 5) {
+  const connection = new Pool({
+    connectionString: url,
+    max,
     connectionTimeoutMillis: 10000,
     statement_timeout: 10000,
     query_timeout: 12000,
     idleTimeoutMillis: 10000,
   });
-  pool.on("error", () => log.error("Idle database connection closed."));
-  return pool;
+  connection.on("error", () => log.error("Idle database connection closed."));
+  return connection;
+}
+export async function requireRuntimeDatabase() {
+  // Opting in to a dedicated URL enables the privilege check. Existing hosted
+  // installations keep working until their operator provisions and switches it.
+  if (process.env.LUX_RUNTIME_DATABASE_URL)
+    await requireRestrictedDatabase(database());
 }
 export class PostgresStore implements Storage {
   readonly owner: string;
@@ -63,7 +82,9 @@ export class PostgresStore implements Storage {
     this.owner = owner;
     this.pool = connection;
   }
-  query(sql: string, values: unknown[] = []): Promise<QueryResult> {
+  async query(sql: string, values: unknown[] = []): Promise<QueryResult> {
+    if (process.env.LUX_RUNTIME_DATABASE_URL)
+      await requireRestrictedDatabase(this.pool);
     if (
       isCustomerOperation() &&
       !this.context.getStore() &&
@@ -77,6 +98,8 @@ export class PostgresStore implements Storage {
     );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    if (process.env.LUX_RUNTIME_DATABASE_URL)
+      await requireRestrictedDatabase(this.pool);
     if (this.context.getStore()) return fn();
     return withDatabaseClient(this.pool, async (client) => {
       try {
