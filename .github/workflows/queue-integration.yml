@@ -652,5 +652,6 @@ jobs:
           path: |-
             test-results/verification.json
             test-results/ci-budget.json
+            test-results/integration-failure.json
           retention-days: 30
         if: always()

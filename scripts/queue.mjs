@@ -54,7 +54,9 @@ if (["abandon", "reconcile", "audit"].includes(mode)) {
   );
   process.exit(0);
 }
-if (["submit", "retry", "status", "release-status"].includes(mode)) {
+if (
+  ["submit", "retry", "status", "release-status", "diagnose"].includes(mode)
+) {
   if (mode === "submit" || mode === "retry") {
     const number = Number(process.argv[3]);
     assert(
@@ -167,7 +169,62 @@ if (["submit", "retry", "status", "release-status"].includes(mode)) {
       ),
     );
     assert.equal(file.version, 1);
-    if (mode === "release-status") {
+    if (mode === "diagnose") {
+      const entry = file.entries.filter((entry) => entry.devSha).at(-1);
+      const partitions = (entry?.integrationFailure?.partitions || []).map(
+        (partition) => {
+          const diagnostic = partition.diagnostic;
+          const files = [
+            ...new Set(
+              (diagnostic?.failedTests || []).map((failure) => failure.file),
+            ),
+          ].filter(
+            (file) =>
+              typeof file === "string" &&
+              /^test\/[\w-]+(?:\.test)?\.ts$/.test(file),
+          );
+          const focused =
+            files.length &&
+            ["unit", "browser", "hosted"].includes(partition.suite) &&
+            Number.isInteger(diagnostic.seed) &&
+            Number.isInteger(diagnostic.concurrency)
+              ? {
+                  command: "node",
+                  args: [
+                    "scripts/test-suite.mjs",
+                    partition.suite,
+                    `--concurrency=${diagnostic.concurrency}`,
+                    ...files,
+                  ],
+                  environment: { LUX_TEST_SEED: String(diagnostic.seed) },
+                  prerequisites:
+                    "Check out the candidate and use the disposable services and build from this CI lane. A concurrency failure may require all diagnostic.files together.",
+                }
+              : undefined;
+          return { ...partition, focused };
+        },
+      );
+      console.log(
+        JSON.stringify(
+          {
+            number: entry?.number || null,
+            candidate: entry?.candidate?.sha || null,
+            runUrl: entry?.integrationRunId
+              ? `https://github.com/${repository}/actions/runs/${entry.integrationRunId}`
+              : null,
+            error: entry?.error || null,
+            partitions,
+            retry: partitions.some(
+              (partition) => partition.kind === "test-failure",
+            )
+              ? "Push a fix before starting another full integration run."
+              : "Inspect the failing run before requesting the single infrastructure retry. Missing diagnostics do not prove a transient failure.",
+          },
+          null,
+          2,
+        ),
+      );
+    } else if (mode === "release-status") {
       const settings = Object.fromEntries(
         JSON.parse(
           execFileSync(
