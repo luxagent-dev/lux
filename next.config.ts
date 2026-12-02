@@ -11,7 +11,10 @@ const config: NextConfig = {
   // Missing keys must not provision an unclaimed Clerk application.
   env: {
     NEXT_PUBLIC_CLERK_KEYLESS_DISABLED: "true",
-    LUX_BUILD_SOURCE_SHA: process.env.LUX_BUILD_SOURCE_SHA || "",
+    LUX_BUILD_SOURCE_SHA:
+      process.env.LUX_BUILD_SOURCE_SHA ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async headers() {
