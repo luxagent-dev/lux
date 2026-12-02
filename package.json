@@ -30,7 +30,7 @@
     "build:local": "node scripts/build-native-browser.mjs && node scripts/build-web.mjs",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "node scripts/build-native-browser.mjs && node scripts/test-suite.mjs unit test/*.test.ts",
-    "test:browser": "node scripts/test-suite.mjs browser --concurrency=2 test/browser-check.ts test/run-review-browser.ts test/bug-feed-filter-browser.ts test/fix-review-context-browser.ts test/review-browser.ts test/repair-browser.ts test/session-expiry-browser.ts test/token-dialog-browser.ts",
+    "test:browser": "node scripts/test-suite.mjs browser --concurrency=2 test/browser-check.ts test/run-review-browser.ts test/bug-feed-filter-browser.ts test/fix-review-context-browser.ts test/review-browser.ts test/repair-browser.ts test/session-expiry-browser.ts test/token-dialog-browser.ts test/dashboard-requests-browser.ts",
     "test:hosted-browser": "node scripts/build-web.mjs && node scripts/test-suite.mjs hosted --concurrency=2 test/hosted-browser.ts test/run-link-browser.ts test/fix-feed-api.ts test/deletion-webhook-http.ts test/operational-health-http.ts test/deleted-account-recovery-http.ts test/finding-inbox-browser.ts test/agent-organization-http.ts test/finding-views-browser.ts test/finding-snooze-browser.ts test/finding-github-issue-browser.ts",
     "test:performance": "node test/performance-browser.ts",
     "test:performance-recovery": "node test/performance-recovery.ts && node test/deferred-browser.ts && node test/performance-render.ts && node test/performance-hydration.ts",
