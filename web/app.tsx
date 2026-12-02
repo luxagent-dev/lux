@@ -267,8 +267,10 @@ export function Dashboard({
     (message: string) => setNoticeState({ message, variant: "error" }),
     [],
   );
-  const notify = (message: string) =>
-    setNoticeState({ message, variant: "default" });
+  const notify = useCallback(
+    (message: string) => setNoticeState({ message, variant: "default" }),
+    [],
+  );
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
@@ -402,6 +404,8 @@ export function Dashboard({
 
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+      // Queued -> workspace read -> current route read -> settled.
+      // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
         try {
@@ -416,20 +420,27 @@ export function Dashboard({
           if (!("unchanged" in next)) {
             stateRevision.current = next.revision;
             csrf.current = next.csrf;
-            if (route.name === "agent" && !stateOnly) {
+            if (
+              route.name === "agent" &&
+              !stateOnly &&
+              routeRef.current === route
+            ) {
               const agent = await request<Agent>(`/api/agents/${route.id}`);
-              const project = await request<State["projects"][number]>(
-                `/api/projects/${agent.projectId}`,
-              );
-              if (routeRef.current !== route) return;
-              next.agents = [
-                ...next.agents.filter((item) => item.id !== agent.id),
-                agent,
-              ];
-              next.projects = [
-                ...next.projects.filter((item) => item.id !== project.id),
-                project,
-              ];
+              if (routeRef.current === route) {
+                const project = await request<State["projects"][number]>(
+                  `/api/projects/${agent.projectId}`,
+                );
+                if (routeRef.current === route) {
+                  next.agents = [
+                    ...next.agents.filter((item) => item.id !== agent.id),
+                    agent,
+                  ];
+                  next.projects = [
+                    ...next.projects.filter((item) => item.id !== project.id),
+                    project,
+                  ];
+                }
+              }
             }
             // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
             setState(next);
@@ -459,6 +470,7 @@ export function Dashboard({
               const version = await request<{ revision: string }>(
                 `/api/runs/${route.id}/revision`,
               );
+              if (routeRef.current !== route) return;
               const nextDetail = await request<Detail>(`/api/runs/${route.id}`);
               if (routeRef.current !== route) return;
               runRevision.current = { id: route.id, value: version.revision };
@@ -609,7 +621,7 @@ export function Dashboard({
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(false, !["finding", "run"].includes(route.name), false);
+        void refresh(false, !["finding", "run"].includes(route.name), true);
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
