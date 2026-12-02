@@ -59,7 +59,7 @@ for (const kind of ["unit", "hosted"])
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Pool} from 'pg';
-import {writeFile, access} from 'node:fs/promises';
+import {writeFile, rename, access} from 'node:fs/promises';
 import {setTimeout} from 'node:timers/promises';
 test('${name}', async () => {
   const pool = new Pool({connectionString: process.env.LUX_TEST_DATABASE_URL});
@@ -68,7 +68,8 @@ test('${name}', async () => {
     const {rows:[row]} = await pool.query("SELECT current_database() AS name, pg_try_advisory_lock(87654321) AS locked");
     assert.equal(row.locked, true);
     assert.equal((await pool.query("SELECT to_regclass('public.lux_records') AS name")).rows[0].name, null, 'Each fixture owns its schema initialization');
-    await writeFile('${name}.ready', JSON.stringify({name:row.name}));
+    await writeFile('${name}.ready.tmp', JSON.stringify({name:row.name}));
+    await rename('${name}.ready.tmp', '${name}.ready');
     const deadline = Date.now() + 5000;
     while (!(await access('${name === "first" ? "second" : "first"}.ready').then(() => true, () => false))) {
       assert(Date.now() < deadline, 'Other file did not start concurrently');
