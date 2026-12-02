@@ -133,7 +133,9 @@ try {
     return route.fulfill({ status: 204 });
   });
   await hostile.goto(`${app.origin}/#finding/${finding.id}`);
-  await hostile.getByRole("button", { name: "Actions", exact: true }).click();
+  await hostile
+    .getByRole("button", { name: "More finding actions", exact: true })
+    .click();
   await hostile
     .getByRole("button", { name: "GitHub issue", exact: true })
     .click();
@@ -202,7 +204,9 @@ try {
         });
       };
       await page.goto(`${app.origin}/#finding/${finding.id}`);
-      await page.getByRole("button", { name: "Actions", exact: true }).click();
+      await page
+        .getByRole("button", { name: "More finding actions", exact: true })
+        .click();
       app.failNext(`/${finding.id}/github-issue`);
       await page
         .getByRole("button", { name: "GitHub issue", exact: true })
@@ -262,15 +266,17 @@ try {
       await external.close();
       await page.keyboard.press("Escape");
       await page
-        .getByRole("button", { name: "Actions", exact: true })
+        .getByRole("button", { name: "More finding actions", exact: true })
         .evaluate((el) => {
           if (document.activeElement !== el)
-            throw new Error("Actions trigger lost focus");
+            throw new Error("More trigger lost focus");
         });
       const longSteps =
         "Open checkout and retain the saved delivery address. ".repeat(400);
       await app.store.update("finding", finding.id, { steps: longSteps });
-      await page.getByRole("button", { name: "Actions", exact: true }).click();
+      await page
+        .getByRole("button", { name: "More finding actions", exact: true })
+        .click();
       await page
         .getByRole("button", { name: "GitHub issue", exact: true })
         .click();
