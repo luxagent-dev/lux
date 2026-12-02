@@ -835,6 +835,7 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  snoozedUntil?: string;
   readBy?: Record<string, string>;
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;

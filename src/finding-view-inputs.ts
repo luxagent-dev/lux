@@ -10,7 +10,12 @@ export const findingViewQuerySchema = findingQueueQuerySchema
     includeClosed: true,
     site: true,
   })
-  .strict();
+  .extend({ snooze: z.enum(["active", "snoozed", "all"]).optional() })
+  .strict()
+  .refine(
+    (query) => !query.feedStatus || !query.snooze || query.snooze === "active",
+    "Reviewed and needs-review views use active findings.",
+  );
 export type FindingViewQuery = z.infer<typeof findingViewQuerySchema>;
 export const findingViewWorkspaceSchema = z
   .object({ workspaceOwner: z.string().max(200).optional() })
