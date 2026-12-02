@@ -124,10 +124,12 @@ export class Store {
         Records["evidence"],
         keyof RecordBase
       >;
-      const existing = this.forRun("evidence", evidence.runId).find(
-        (item) => item.trace?.source === evidence.trace!.source,
-      );
-      if (existing) return existing as Records[K];
+      const existing = this.db
+        .prepare(
+          "SELECT id FROM records WHERE kind='evidence' AND json_extract(data,'$.runId')=? AND json_extract(data,'$.trace.source')=? ORDER BY rowid LIMIT 1",
+        )
+        .get(evidence.runId, evidence.trace!.source);
+      if (existing) return this.get(kind, String(existing.id));
     }
     const row = {
       ...data,
