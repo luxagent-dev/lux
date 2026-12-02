@@ -169,7 +169,11 @@ export async function deleteEvidenceBatch(
   owner: string,
   rows: { runId: string; id: string; key: string }[],
   deadline = Date.now() + 5000,
-): Promise<Set<string>> {
+): Promise<{
+  confirmed: Set<string>;
+  rejected: { evidenceId: string; code: string }[];
+  requestId?: string;
+}> {
   ensure(
     rows.length > 0 && rows.length <= 100,
     "Delete between one and 100 evidence objects.",
@@ -198,7 +202,18 @@ export async function deleteEvidenceBatch(
     },
   );
   const confirmed = new Set(response.Deleted?.map((item) => item.Key));
-  return new Set(
-    rows.filter((row) => confirmed.has(row.key)).map((row) => row.id),
-  );
+  return {
+    confirmed: new Set(
+      rows.filter((row) => confirmed.has(row.key)).map((row) => row.id),
+    ),
+    rejected: rows
+      .filter((row) => !confirmed.has(row.key))
+      .map((row) => ({
+        evidenceId: row.id,
+        code:
+          response.Errors?.find((error) => error.Key === row.key)?.Code ||
+          "UnconfirmedDeletion",
+      })),
+    requestId: response.$metadata.requestId,
+  };
 }
