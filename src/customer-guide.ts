@@ -61,6 +61,18 @@ export const customerGuide = {
     'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
   operations: [
     [
+      "GET",
+      "/findings/{id}/github-issue",
+      "read",
+      "Read the sanitized GitHub issue report for an original confirmed finding, with a repository suggestion from project fix settings or references. This does not publish an issue or grant access to private Lux evidence.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/github-issue",
+      "read",
+      "Prepare a GitHub issue form URL from {repository}, accepting owner/repository or a GitHub repository URL. Returns the full report and bodyIncluded. When false, copy body and paste it into GitHub because the prefilled URL carries only a Lux source link. Read-only: never publishes an issue and needs no GitHub connection or idempotency key.",
+    ],
+    [
       "POST",
       "/findings/views/search",
       "read",
