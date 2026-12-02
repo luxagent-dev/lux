@@ -1,6 +1,10 @@
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { ensure } from "./domain.ts";
+export const GOOGLE_RECORD_PREFIX = {
+  session: "luxg_",
+  vault: "luxgv_",
+} as const;
 export type GoogleRecord = {
   id: string;
   revision: number;
@@ -11,7 +15,10 @@ export type GoogleRecord = {
 export interface GoogleJournal {
   get(id: string): Promise<GoogleRecord | undefined>;
   save(record: GoogleRecord): Promise<void>;
-  list(metadata: Record<string, string>): Promise<GoogleRecord[]>;
+  list(
+    metadata: Record<string, string>,
+    kind?: GoogleRecord["kind"],
+  ): Promise<GoogleRecord[]>;
 }
 export function postgresGoogleJournal(store: PostgresStore): GoogleJournal {
   const context = (id: string) => `${store.owner}:google:${id}`;
@@ -47,17 +54,19 @@ export function postgresGoogleJournal(store: PostgresStore): GoogleJournal {
       );
       record.revision = next.revision;
     },
-    async list(metadata) {
+    async list(metadata, kind) {
       const rows = (
         await store.query(
-          "SELECT id,value FROM lux_google_journal WHERE owner=$1",
-          [store.owner],
+          "SELECT id,value FROM lux_google_journal WHERE owner=$1 AND ($2::text IS NULL OR starts_with(id,$2))",
+          [store.owner, kind ? GOOGLE_RECORD_PREFIX[kind] : null],
         )
       ).rows;
       return rows
         .map(decode)
-        .filter((r) =>
-          Object.entries(metadata).every(([k, v]) => r.metadata[k] === v),
+        .filter(
+          (r) =>
+            (!kind || r.kind === kind) &&
+            Object.entries(metadata).every(([k, v]) => r.metadata[k] === v),
         );
     },
   };
@@ -77,10 +86,12 @@ export function memoryGoogleJournal(): GoogleJournal {
       record.revision++;
       records.set(record.id, structuredClone(record));
     },
-    async list(metadata) {
+    async list(metadata, kind) {
       return structuredClone(
-        [...records.values()].filter((r) =>
-          Object.entries(metadata).every(([k, v]) => r.metadata[k] === v),
+        [...records.values()].filter(
+          (r) =>
+            (!kind || r.kind === kind) &&
+            Object.entries(metadata).every(([k, v]) => r.metadata[k] === v),
         ),
       );
     },
