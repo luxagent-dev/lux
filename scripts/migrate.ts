@@ -2,10 +2,10 @@ import { pathToFileURL } from "node:url";
 import type { Pool } from "pg";
 import { database } from "../src/postgres.ts";
 import { applyDatabaseMigrations } from "../src/database-migrations.ts";
+import { withDatabaseClient } from "../src/database-client.ts";
 export async function migrate(pool: Pool) {
-  return applyDatabaseMigrations(
-    pool,
-    new URL("../migrations/", import.meta.url),
+  return withDatabaseClient(pool, (client) =>
+    applyDatabaseMigrations(client, new URL("../migrations/", import.meta.url)),
   );
 }
 
