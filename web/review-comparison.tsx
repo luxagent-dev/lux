@@ -1,7 +1,23 @@
 import * as React from "react";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import { createPortal } from "react-dom";
-import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import {
+  PauseIcon,
+  ResetViewIcon,
+  ChangeOutlinesIcon,
+  PlusIcon,
+  SearchIcon,
+  MinusIcon,
+  LinkIcon,
+  FullscreenIcon,
+  ExitFullscreenIcon,
+  SettingsIcon,
+  PlayIcon,
+  InfoIcon,
+  CloseIcon,
+  FocusChangeIcon,
+  UnlinkIcon,
+} from "./icons.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -14,20 +30,7 @@ import {
   useInertBackground,
   containTabFocus,
 } from "./ui.tsx";
-import {
-  IconPlusOutline18 as Plus,
-  IconMagnifierOutline18 as Magnifier,
-  IconMinusOutline18 as Minus,
-  IconLinkOutline18 as Link2,
-  IconWindowExpandBottomRightOutline18 as Maximize,
-  IconAspectRatioSquare2Outline18 as Minimize,
-  IconSlidersOutline18 as MoreHorizontal,
-  IconHalfDottedCirclePlayOutline18 as Play,
-  IconCircleInfoOutline18 as PanelLeft,
-  IconXmarkOutline18 as X,
-  IconCrosshairsOutline18 as SquareDashed,
-  IconLinkOutline18 as Unlink2,
-} from "nucleo-ui-essential-outline-18";
+
 import type { Review } from "../src/reviews.ts";
 import { timeLabel } from "./review-model.ts";
 export const defaultComparisonPreferences = {
@@ -316,7 +319,7 @@ export function ComparisonViewer({
             }
           }}
         >
-          <PanelLeft />
+          <InfoIcon />
         </Button>
       </ControlTooltip>
       <Tabs
@@ -339,7 +342,7 @@ export function ComparisonViewer({
                   shape="square"
                   aria-label="Recording view"
                 >
-                  <Magnifier />
+                  <SearchIcon />
                 </Button>
               }
             />
@@ -373,7 +376,7 @@ export function ComparisonViewer({
                         resetView();
                       }}
                     >
-                      <SquareDashed />
+                      <FocusChangeIcon />
                     </Button>
                   </ControlTooltip>
                 )}
@@ -385,7 +388,7 @@ export function ComparisonViewer({
                     disabled={zoom <= 1 || !ready}
                     onClick={() => zoomBy(-0.5)}
                   >
-                    <Minus />
+                    <MinusIcon />
                   </Button>
                 </ControlTooltip>
                 <output aria-label="Recording zoom">
@@ -399,7 +402,7 @@ export function ComparisonViewer({
                     disabled={zoom >= 3 || !ready}
                     onClick={() => zoomBy(0.5)}
                   >
-                    <Plus />
+                    <PlusIcon />
                   </Button>
                 </ControlTooltip>
                 <ControlTooltip label="Reset view">
@@ -410,7 +413,7 @@ export function ComparisonViewer({
                     disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
                     onClick={resetView}
                   >
-                    <Minimize />
+                    <ResetViewIcon />
                   </Button>
                 </ControlTooltip>
               </div>
@@ -460,7 +463,7 @@ export function ComparisonViewer({
                   data-ui-tooltip="close-description-tooltip"
                   onClick={closeDescription}
                 >
-                  <X />
+                  <CloseIcon />
                 </Button>
               </ControlTooltip>
             </div>
@@ -773,7 +776,7 @@ export function ComparisonViewer({
                   }))
                 }
               >
-                <SquareDashed />
+                <ChangeOutlinesIcon />
               </Button>
             </ControlTooltip>
           ) : (
@@ -790,7 +793,7 @@ export function ComparisonViewer({
                   {playing ? (
                     <PauseIcon size={18} aria-hidden="true" />
                   ) : (
-                    <Play />
+                    <PlayIcon />
                   )}
                 </Button>
               </ControlTooltip>
@@ -830,7 +833,7 @@ export function ComparisonViewer({
                             shape="square"
                             aria-label="Jump to change"
                           >
-                            <SquareDashed />
+                            <FocusChangeIcon />
                           </Button>
                         }
                       />
@@ -869,7 +872,7 @@ export function ComparisonViewer({
                     disabled={!ready}
                     onClick={toggleSync}
                   >
-                    {synced ? <Link2 /> : <Unlink2 />}
+                    {synced ? <LinkIcon /> : <UnlinkIcon />}
                   </Button>
                 </ControlTooltip>
               )}
@@ -881,7 +884,7 @@ export function ComparisonViewer({
                   disabled={!ready}
                   onClick={() => setSettingsOpen(true)}
                 >
-                  <MoreHorizontal />
+                  <SettingsIcon />
                 </Button>
               </ControlTooltip>
               <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
@@ -963,7 +966,7 @@ export function ComparisonViewer({
               disabled={!ready}
               onClick={onToggleFullscreen}
             >
-              {fullscreen ? <Minimize /> : <Maximize />}
+              {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
             </Button>
           </ControlTooltip>
         </div>

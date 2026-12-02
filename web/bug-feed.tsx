@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import { IconMagnifierOutline18 as MagnifyingGlassIcon } from "nucleo-ui-essential-outline-18";
+import { SearchIcon as MagnifyingGlassIcon } from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
 
 export type FixFeedView = {

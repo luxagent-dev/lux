@@ -1,6 +1,6 @@
 import { findingVerificationLabel } from "../src/finding-reading.ts";
 import type { ReactNode } from "react";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { StatusBadge } from "./ui.tsx";

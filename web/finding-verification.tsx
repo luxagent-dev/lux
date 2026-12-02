@@ -1,3 +1,4 @@
+import { VerifyFixIcon } from "./icons.tsx";
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { useEffect, useState } from "react";
@@ -54,6 +55,7 @@ export function VerifyFinding({
     <>
       <Button
         variant="ghost"
+        icon={<VerifyFixIcon />}
         disabled={active}
         onClick={() => {
           setOpen(true);

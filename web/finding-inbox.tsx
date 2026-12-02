@@ -21,11 +21,11 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import {
-  IconFilterOutline18 as FilterIcon,
-  IconChevronDownOutline18 as Down,
-  IconMagnifierOutline18 as SearchIcon,
-  IconXmarkOutline18 as RemoveIcon,
-} from "nucleo-ui-essential-outline-18";
+  FilterIcon,
+  DownIcon as Down,
+  SearchIcon,
+  CloseIcon as RemoveIcon,
+} from "./icons.tsx";
 import { FindingReports } from "./finding-reports.tsx";
 import { DialogFrame } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
@@ -518,13 +518,13 @@ export function FindingInbox({
             onClick={(e) => open({ kind: "options" }, e)}
           >
             Options
-            <Down strokeWidth={1} />
+            <Down />
           </Button>
         </div>
       </header>
       <div className="finding-inbox-toolbar">
         <div className="search-field">
-          <SearchIcon strokeWidth={1} />
+          <SearchIcon />
           <Input
             aria-label="Search findings"
             maxLength={200}
@@ -553,7 +553,7 @@ export function FindingInbox({
           variant="secondary"
           onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
           disabled={busy}
-          icon={<FilterIcon strokeWidth={1} />}
+          icon={<FilterIcon />}
         >
           Filters{active.length ? ` (${active.length})` : ""}
         </Button>
@@ -625,7 +625,7 @@ export function FindingInbox({
               }
             >
               {filterLabel(key, value)}
-              <RemoveIcon strokeWidth={1} />
+              <RemoveIcon />
             </Button>
           ))}
           <Button variant="ghost" onClick={clear}>

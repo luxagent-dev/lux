@@ -66,7 +66,7 @@ import {
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
@@ -78,22 +78,23 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
-  IconBugOutline18 as BugIcon,
-  IconChevronLeftOutline18 as CaretLeftIcon,
-  IconClipboardOutline18 as ClipboardTextIcon,
-  IconGauge3Outline18 as UsageIcon,
-  IconGear2Outline18 as GearIcon,
-  IconInboxArrowDownOutline18 as InboxIcon,
-  IconLockOutline18 as KeyIcon,
-  IconTasks2Outline18 as ListChecksIcon,
-  IconMagnifierOutline18 as MagnifyingGlassIcon,
-  IconPlusOutline18 as PlusIcon,
-  IconTargetOutline18 as RobotIcon,
-  IconShieldCheckOutline18 as ShieldCheckIcon,
-  IconHandOutline18 as StopIcon,
-  IconSlidersOutline18 as WrenchIcon,
-  IconPen3Outline18 as EditIcon,
-} from "nucleo-ui-essential-outline-18";
+  AdminIcon,
+  BugIcon,
+  PreviousIcon,
+  PullRequestIcon,
+  BillingIcon,
+  SettingsIcon,
+  AllFindingsIcon,
+  KeyIcon,
+  HistoryIcon,
+  SearchIcon,
+  PlusIcon,
+  AgentIcon,
+  TokenIcon,
+  StopIcon,
+  ConnectionIcon,
+  EditIcon,
+} from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
@@ -230,10 +231,10 @@ const LinearFindingDialog = lazy(() =>
 
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
-  { path: "agents", label: "Agents", icon: RobotIcon },
-  { path: "reviews", label: "Review queue", icon: ClipboardTextIcon },
-  { path: "runs", label: "Runs", icon: ListChecksIcon },
-  { path: "findings", label: "All findings", icon: InboxIcon },
+  { path: "agents", label: "Agents", icon: AgentIcon },
+  { path: "reviews", label: "Review queue", icon: PullRequestIcon },
+  { path: "runs", label: "Runs", icon: HistoryIcon },
+  { path: "findings", label: "All findings", icon: AllFindingsIcon },
 ] as const;
 // The mobile bar holds the working destinations beside Settings. All
 // findings is linked from the Fixes page on phones.
@@ -972,7 +973,7 @@ export function Dashboard({
                 }
               >
                 <div className="search-field">
-                  <MagnifyingGlassIcon />
+                  <SearchIcon />
                   <Input
                     ref={searchInput}
                     aria-label="Search"
@@ -1402,7 +1403,7 @@ function workspaceSettingsActions(
       ? [
           {
             label: "Admin",
-            icon: <ListChecksIcon />,
+            icon: <AdminIcon />,
             select: () => {
               window.location.assign("/admin");
             },
@@ -1411,24 +1412,24 @@ function workspaceSettingsActions(
       : []),
     {
       label: "Usage and billing",
-      icon: <UsageIcon />,
+      icon: <BillingIcon />,
       select: () => navigate("usage"),
     },
     {
       label: "Workspace",
-      icon: <GearIcon />,
+      icon: <SettingsIcon />,
       select: () => setDialog("workspace"),
     },
     ...(state.hosted
       ? [
           {
             label: "Agent access",
-            icon: <RobotIcon />,
+            icon: <AgentIcon />,
             select: () => setDialog("connections"),
           },
           {
             label: "Lux API tokens",
-            icon: <ShieldCheckIcon />,
+            icon: <TokenIcon />,
             select: () => setDialog("tokens"),
           },
           {
@@ -1445,7 +1446,7 @@ function workspaceSettingsActions(
       : []),
     {
       label: "Connections",
-      icon: <WrenchIcon />,
+      icon: <ConnectionIcon />,
       select: () => setDialog("integrations"),
     },
     {
@@ -1510,7 +1511,7 @@ function MobileNavigation({
               </button>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>
-              <GearIcon />
+              <SettingsIcon />
               <span>Settings</span>
             </Dialog.Trigger>
           </div>
@@ -1584,7 +1585,7 @@ function WorkspaceSettings({
       <DropdownMenu.Trigger
         render={
           <Sidebar.MenuButton
-            icon={GearIcon}
+            icon={SettingsIcon}
             tooltip="Settings"
             aria-label="Settings"
             disabled={!ready}
@@ -5070,7 +5071,7 @@ function findingReturn(origin?: Route) {
 function BackLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <Link className="back" href={href}>
-      <CaretLeftIcon /> {children}
+      <PreviousIcon /> {children}
     </Link>
   );
 }
