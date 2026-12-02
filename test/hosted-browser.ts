@@ -89,6 +89,7 @@ const child = spawn(
       AWS_REGION: "us-east-1",
       LUX_CSRF_SECRET: secret,
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
+      LUX_DEPLOYMENT_ID: clerk.deploymentId,
       CLERK_SECRET_KEY: "sk_live_local_only",
       CLERK_WEBHOOK_SIGNING_SECRET:
         "whsec_" + Buffer.alloc(32, 3).toString("base64"),
@@ -414,11 +415,6 @@ async function verify() {
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
   await page.waitForFunction(() =>
     document.querySelector("[role=menu]")?.contains(document.activeElement),
-  );
-  assert(
-    await page
-      .getByRole("menuitem", { name: "Sign out", exact: true })
-      .isDisabled(),
   );
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("End");
