@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
-import { projectSchema } from "../src/domain.ts";
+import { projectSchema, agentSchema } from "../src/domain.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { PostgresStore } from "../src/postgres.ts";
 
@@ -61,7 +61,42 @@ test(
         "project",
         projectSchema.parse({ name: "Target", origin: "https://target.test" }),
       );
+      // State must preserve agent movement controls while avoiding related data
+      // it removes from the response. History must keep its enriched contract.
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({ projectId: project.id }),
+      );
+      const stateQueries: string[] = [];
+      const related = t.mock.method(
+        store,
+        "query",
+        async (sql: string, values?: unknown[]) => {
+          stateQueries.push(sql);
+          return query(sql, values);
+        },
+      );
       const second = await state(first.revision);
+      related.mock.restore();
+      assert.equal(second.agents[0].canMoveUp, false);
+      assert.equal(second.agents[0].canMoveDown, false);
+      assert.equal(second.agents[0].id, agent.id);
+      assert.equal(
+        stateQueries.filter((sql) => sql.includes("CROSS JOIN LATERAL")).length,
+        0,
+      );
+      assert.equal(
+        stateQueries.filter((sql) =>
+          sql.includes("data->>'name' name,data->>'origin' origin"),
+        ).length,
+        0,
+      );
+      assert.equal(
+        stateQueries.filter((sql) =>
+          sql.includes("SELECT project_id,name FROM lux_secrets"),
+        ).length,
+        1,
+      );
       assert.equal(second.projects[0].id, project.id);
       assert.notEqual(second.revision, first.revision);
       const revision = async () =>

@@ -6,6 +6,81 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
 
+// Budget recovery failures: budget idle is reported as failure; a retry resets
+// spending or creates a session; an unchanged cap restarts work; cap updates
+// lose the five-cent reserve; an interrupted session receives no continuation.
+test("Anthropic budget pauses keep the session and reconcile a raised cap", async (t) => {
+  let amount = "20";
+  let status = "idle";
+  const writes: unknown[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/events"))
+        return Response.json({
+          data: [
+            {
+              id: "evt_user",
+              type: "user.message",
+              content: [{ type: "text", text: "Test" }],
+              processed_at: "2026-12-01T00:00:00Z",
+            },
+            {
+              id: "evt_budget",
+              type: "session.status_idle",
+              stop_reason: { type: "budget_reached" },
+              processed_at: "2026-12-01T00:00:01Z",
+            },
+          ],
+          has_more: false,
+        });
+      assert.equal(path, "/v1/sessions/sesn_budget");
+      if (request.method === "POST") {
+        const body = await request.json();
+        writes.push(body);
+        amount = body.budget.max_list_cost.amount;
+        status = "running";
+      }
+      return Response.json({
+        id: "sesn_budget",
+        agent: {
+          id: "agent_budget",
+          model: { id: "claude-sonnet-5-5" },
+          system: null,
+        },
+        environment_id: "env_budget",
+        status,
+        created_at: "2026-12-01T00:00:00Z",
+        metadata: {},
+        usage: { input_tokens: 100, output_tokens: 20, active_seconds: 1 },
+        budget: { type: "limit", max_list_cost: { amount, currency: "USD" } },
+      });
+    },
+  );
+  const api = new AnthropicAgentsAPI("test-key");
+  assert.equal(api.supportsBudgetResume, true);
+  const paused = await api.retrieve("sesn_budget", false);
+  assert.equal(paused.budgetReached, true);
+  assert.equal(paused.budgetCents, 20);
+  assert.equal((await api.latestTurn("sesn_budget"))?.status, "waiting");
+  await api.setBudget("sesn_budget", 200);
+  await api.setBudget("sesn_budget", 200);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0], {
+    budget: {
+      type: "limit",
+      max_list_cost: { amount: "195", currency: "USD" },
+    },
+  });
+  assert.equal(
+    (await api.retrieve("sesn_budget", false)).budgetReached,
+    undefined,
+  );
+});
+
 test("Anthropic sessions preserve native lifecycle, usage, events, and cleanup", async (t) => {
   const requests: { method: string; path: string; body: any }[] = [];
   let status = "running";

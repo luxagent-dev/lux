@@ -19,7 +19,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID, createHash } from "node:crypto";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
-import type { Storage, TraceCursor } from "./storage.ts";
+import { withDatabaseClient } from "./database-client.ts";
+import { log } from "./operational-logs.ts";
+import { requireRestrictedDatabase } from "./database-permissions.ts";
+import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { putEvidence, readEvidence } from "./evidence-bucket.ts";
@@ -30,18 +33,45 @@ import { seal, digest } from "./secrets.ts";
 import { canTransitionRun, runFinished } from "./run-transitions.ts";
 
 let pool: Pool | undefined;
+let migrationPool: Pool | undefined;
+const runBookkeeping = new Set([
+  "vanillaCheckedAt",
+  "nativeLastReconciledAt",
+  "nativeReconciliationFailures",
+  "repairFeedbackCheckedAt",
+]);
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 export function database() {
-  ensure(process.env.DATABASE_URL, "DATABASE_URL is required.", 503);
-  return (pool ||= new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 5,
+  const url = process.env.LUX_RUNTIME_DATABASE_URL || process.env.DATABASE_URL;
+  ensure(url, "DATABASE_URL is required.", 503);
+  if (pool) return pool;
+  pool = createDatabasePool(url);
+  return pool;
+}
+export function migrationDatabase() {
+  const url =
+    process.env.LUX_MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
+  ensure(url, "Migration database credentials are required.", 503);
+  return (migrationPool ||= createDatabasePool(url, 1));
+}
+function createDatabasePool(url: string, max = 5) {
+  const connection = new Pool({
+    connectionString: url,
+    max,
     connectionTimeoutMillis: 10000,
     statement_timeout: 10000,
     query_timeout: 12000,
     idleTimeoutMillis: 10000,
-  }));
+  });
+  connection.on("error", () => log.error("Idle database connection closed."));
+  return connection;
+}
+export async function requireRuntimeDatabase() {
+  // Opting in to a dedicated URL enables the privilege check. Existing hosted
+  // installations keep working until their operator provisions and switches it.
+  if (process.env.LUX_RUNTIME_DATABASE_URL)
+    await requireRestrictedDatabase(database());
 }
 export class PostgresStore implements Storage {
   readonly owner: string;
@@ -52,7 +82,9 @@ export class PostgresStore implements Storage {
     this.owner = owner;
     this.pool = connection;
   }
-  query(sql: string, values: unknown[] = []): Promise<QueryResult> {
+  async query(sql: string, values: unknown[] = []): Promise<QueryResult> {
+    if (process.env.LUX_RUNTIME_DATABASE_URL)
+      await requireRestrictedDatabase(this.pool);
     if (
       isCustomerOperation() &&
       !this.context.getStore() &&
@@ -66,27 +98,34 @@ export class PostgresStore implements Storage {
     );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    if (process.env.LUX_RUNTIME_DATABASE_URL)
+      await requireRestrictedDatabase(this.pool);
     if (this.context.getStore()) return fn();
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      // Serialize account commands and admission checks, not external test work.
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-        [this.owner],
-      );
-      const result = await this.context.run(client, async () => {
-        if (isCustomerOperation()) await requireAccountNotDeleted(this);
-        return fn();
-      });
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    return withDatabaseClient(this.pool, async (client) => {
+      try {
+        await client.query("BEGIN");
+        // Serialize account commands and admission checks, not external test work.
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [this.owner],
+        );
+        const result = await this.context.run(client, async () => {
+          if (isCustomerOperation()) await requireAccountNotDeleted(this);
+          return fn();
+        });
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        // A disconnected backend already rolled back. Preserve the operation's
+        // error if rollback cannot reach it; the client lease discards failures.
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          /* The original failure is authoritative. */
+        }
+        throw error;
+      }
+    });
   }
   knownFindings(runId: string, query: KnownFindingsQuery) {
     return this.transaction(() => readKnownFindings(this, runId, query));
@@ -194,6 +233,22 @@ export class PostgresStore implements Storage {
         410,
       );
     return this.hydrate(result.rows[0].data) as Promise<Records[K]>;
+  }
+  async listRuns(selection: RunSelection): Promise<Run[]> {
+    const result = await this.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+       AND ($2::text IS NULL OR data->>'agentId'=$2)
+       AND ($3::text IS NULL OR data#>>'{snapshot,project,id}'=$3)
+       AND (NOT $4::boolean OR jsonb_typeof(data->'repair')='object')
+       ORDER BY sequence DESC`,
+      [
+        this.owner,
+        selection.agentId ?? null,
+        selection.projectId ?? null,
+        !!selection.repairOnly,
+      ],
+    );
+    return result.rows.map((row) => row.data as Run);
   }
   async insert<K extends keyof Records>(
     kind: K,
@@ -333,9 +388,20 @@ export class PostgresStore implements Storage {
     delete clean.runId;
     for (const key of Object.keys(clean))
       if (clean[key] === undefined) clean[key] = null;
+    const keys = Object.keys(clean);
+    const bookkeepingOnly =
+      kind === "run" &&
+      keys.length > 0 &&
+      keys.every((key) => runBookkeeping.has(key));
     const result = await this.query(
-      `UPDATE lux_records SET data=jsonb_strip_nulls(data || $4::jsonb || jsonb_build_object('updatedAt', $5::text)) WHERE owner=$1 AND kind=$2 AND id=$3 RETURNING data`,
-      [this.owner, kind, id, JSON.stringify(clean), new Date().toISOString()],
+      `UPDATE lux_records SET data=jsonb_strip_nulls(data || $4::jsonb || CASE WHEN $5::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('updatedAt', $5::text) END) WHERE owner=$1 AND kind=$2 AND id=$3 RETURNING data`,
+      [
+        this.owner,
+        kind,
+        id,
+        JSON.stringify(clean),
+        bookkeepingOnly ? null : new Date().toISOString(),
+      ],
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
     const updated = result.rows[0].data as Records[K];

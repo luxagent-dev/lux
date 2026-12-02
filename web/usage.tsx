@@ -6,7 +6,7 @@ import {
   type FormEvent,
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import { Grid } from "@cloudflare/kumo/components/grid";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Meter } from "@cloudflare/kumo/components/meter";

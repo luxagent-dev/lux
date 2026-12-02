@@ -5,6 +5,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { ensure, UserError } from "./domain.ts";
 import type { Evidence } from "./domain.ts";
@@ -100,11 +101,79 @@ export async function deleteEvidence(
 }
 
 let deletionClient: S3Client | undefined;
+function maintenanceS3() {
+  // Durable attempt clocks own retries. Each call makes one bounded request.
+  return (deletionClient ||= new S3Client({
+    region: process.env.AWS_REGION,
+    forcePathStyle: !!process.env.AWS_ENDPOINT_URL_S3,
+    maxAttempts: 1,
+    requestHandler: { connectionTimeout: 5000, requestTimeout: 5000 },
+  }));
+}
+
+export async function listRunEvidence(
+  owner: string,
+  runId: string,
+  limit: number,
+  cursor: string | null,
+  deadline: number,
+) {
+  ensure(
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(runId),
+    "Invalid evidence run.",
+  );
+  ensure(
+    Number.isInteger(limit) && limit >= 1 && limit <= 100,
+    "List between one and 100 evidence objects.",
+  );
+  ensure(deadline > Date.now(), "Evidence maintenance deadline reached.", 503);
+  const prefix = `evidence/${digest(owner)}/${runId}/`;
+  const response = await maintenanceS3().send(
+    new ListObjectsV2Command({
+      Bucket: bucket(),
+      Prefix: prefix,
+      MaxKeys: limit,
+      ContinuationToken: cursor || undefined,
+    }),
+    {
+      abortSignal: AbortSignal.timeout(
+        Math.max(1, Math.min(5000, deadline - Date.now())),
+      ),
+    },
+  );
+  const objects = response.Contents || [];
+  ensure(
+    objects.length <= limit &&
+      (!response.IsTruncated || response.NextContinuationToken),
+    "Invalid evidence listing.",
+    502,
+  );
+  const rows = objects.map((object) => {
+    const key = object.Key || "";
+    const id = key.slice(prefix.length, -5);
+    ensure(
+      key === `${prefix}${id}.json` &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id),
+      "Invalid evidence listing key.",
+      502,
+    );
+    return { runId, id, key };
+  });
+  return {
+    rows,
+    cursor: response.IsTruncated ? response.NextContinuationToken! : null,
+  };
+}
+
 export async function deleteEvidenceBatch(
   owner: string,
   rows: { runId: string; id: string; key: string }[],
   deadline = Date.now() + 5000,
-): Promise<Set<string>> {
+): Promise<{
+  confirmed: Set<string>;
+  rejected: { evidenceId: string; code: string }[];
+  requestId?: string;
+}> {
   ensure(
     rows.length > 0 && rows.length <= 100,
     "Delete between one and 100 evidence objects.",
@@ -121,13 +190,7 @@ export async function deleteEvidenceBatch(
   ensure(deadline > Date.now(), "Evidence maintenance deadline reached.", 503);
   // Maintenance retries are journaled by the caller. Hidden SDK retries would
   // exceed its request allowance and let one unavailable account monopolize it.
-  deletionClient ||= new S3Client({
-    region: process.env.AWS_REGION,
-    forcePathStyle: !!process.env.AWS_ENDPOINT_URL_S3,
-    maxAttempts: 1,
-    requestHandler: { connectionTimeout: 5000, requestTimeout: 5000 },
-  });
-  const response = await deletionClient.send(
+  const response = await maintenanceS3().send(
     new DeleteObjectsCommand({
       Bucket: bucket(),
       Delete: { Quiet: false, Objects: rows.map(({ key }) => ({ Key: key })) },
@@ -139,7 +202,18 @@ export async function deleteEvidenceBatch(
     },
   );
   const confirmed = new Set(response.Deleted?.map((item) => item.Key));
-  return new Set(
-    rows.filter((row) => confirmed.has(row.key)).map((row) => row.id),
-  );
+  return {
+    confirmed: new Set(
+      rows.filter((row) => confirmed.has(row.key)).map((row) => row.id),
+    ),
+    rejected: rows
+      .filter((row) => !confirmed.has(row.key))
+      .map((row) => ({
+        evidenceId: row.id,
+        code:
+          response.Errors?.find((error) => error.Key === row.key)?.Code ||
+          "UnconfirmedDeletion",
+      })),
+    requestId: response.$metadata.requestId,
+  };
 }

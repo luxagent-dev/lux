@@ -1,0 +1,51 @@
+import { appOrigin } from "./agent-oauth.ts";
+import { ensure, UserError, type Project } from "./domain.ts";
+import { findingReportFields } from "./finding-report.ts";
+import type { Storage } from "./storage.ts";
+import {
+  githubIssueRepositorySchema,
+  type GithubIssueReport,
+} from "./github-issue-inputs.ts";
+
+export async function githubIssueReport(
+  store: Storage,
+  id: string,
+): Promise<GithubIssueReport> {
+  const finding = await store.get("finding", id);
+  ensure(
+    finding.status === "confirmed" && !finding.duplicateOf,
+    "Only an original confirmed finding can be sent to GitHub.",
+    409,
+  );
+  let project: Project | undefined;
+  try {
+    project = await store.get("project", finding.projectId);
+  } catch (error) {
+    if (!(error instanceof UserError && error.status === 404)) throw error;
+  }
+  const safe = findingReportFields(finding);
+  const sourceUrl = `${appOrigin()}/#finding/${finding.id}`;
+  const repository = [
+    project?.repairSettings?.repository,
+    ...(project?.references || []),
+  ].flatMap((value) => {
+    if (!value) return [];
+    const parsed = githubIssueRepositorySchema.safeParse(value);
+    return parsed.success ? [parsed.data] : [];
+  })[0];
+  const body = [
+    `**${safe.title}**`,
+    `Severity: ${safe.severity[0]!.toUpperCase() + safe.severity.slice(1)}`,
+    safe.impact ? `### Impact\n\n${safe.impact}` : "",
+    `Surface: ${safe.surface}`,
+    `### Expected\n\n${safe.expected}`,
+    `### Actual\n\n${safe.actual}`,
+    `### Reproduction steps\n\n${safe.steps}`,
+    safe.suggestedFix ? `### Suggested fix\n\n${safe.suggestedFix}` : "",
+    `Verification: ${safe.verification || "Independently reproduced by Lux."}`,
+    `[View finding in Lux](${sourceUrl})`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return { repository, title: safe.title, body, sourceUrl };
+}

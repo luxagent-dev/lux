@@ -5,6 +5,12 @@ import { EXECUTION_IDS } from "./execution.ts";
 import type { PostgresStore } from "./postgres.ts";
 export const launchDefaultsSchema = z
   .object({
+    verificationMaxMinutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_RUN_MINUTES)
+      .optional(),
     model: z.enum(MODEL_IDS).optional(),
     execution: z.enum(EXECUTION_IDS).optional(),
     maxMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
@@ -13,6 +19,13 @@ export const launchDefaultsSchema = z
   .strict();
 export const launchDefaultsPatchSchema = launchDefaultsSchema
   .extend({
+    verificationMaxMinutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_RUN_MINUTES)
+      .nullable()
+      .optional(),
     model: z.enum(MODEL_IDS).nullable().optional(),
     applyToExistingAgents: z.boolean().optional(),
   })

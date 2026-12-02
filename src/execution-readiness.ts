@@ -1,5 +1,6 @@
 import { localRuntime } from "./runtime.ts";
-import { EXECUTIONS, type Execution } from "./execution.ts";
+import { ensure } from "./domain.ts";
+import { EXECUTION_IDS, EXECUTIONS, type Execution } from "./execution.ts";
 
 export function executionCheck(execution: Execution = "openai_hosted") {
   const available =
@@ -16,6 +17,19 @@ export function executionCheck(execution: Execution = "openai_hosted") {
     status: available ? ("pass" as const) : ("fail" as const),
     detail: available
       ? EXECUTIONS[execution]
-      : "Start local Lux with Podman to use a local worker. No hosted fallback will be started.",
+      : localRuntime()
+        ? "Start local Lux with Podman to use a local worker. No hosted fallback will be started."
+        : "Local workers are unavailable on hosted Lux. Choose Hosted sandbox.",
   };
+}
+
+export function availableExecutions(): Execution[] {
+  return EXECUTION_IDS.filter(
+    (execution) => executionCheck(execution).status === "pass",
+  );
+}
+
+export function requireAvailableExecution(execution?: Execution) {
+  const check = executionCheck(execution);
+  ensure(check.status === "pass", check.detail, 409);
 }

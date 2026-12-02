@@ -128,10 +128,13 @@ export async function prepareChatRun(
   );
   const selected = matches.slice(0, 25);
   const projects = await Promise.all(
-    selected.map((agent) => store.get("project", agent.projectId)),
+    [...new Set(selected.map((agent) => agent.projectId))].map((id) =>
+      store.get("project", id),
+    ),
   );
-  const options = selected.map((agent, index) =>
-    chatAgentOption(agent, projects[index]!),
+  const byProject = new Map(projects.map((project) => [project.id, project]));
+  const options = selected.map((agent) =>
+    chatAgentOption(agent, byProject.get(agent.projectId)!),
   );
   return options.length === 1
     ? { kind: "preview" as const, agent: options[0]! }

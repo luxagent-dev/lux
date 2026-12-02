@@ -25,6 +25,8 @@ export type Watch = {
   notified: number;
   progress_id: string | null;
   last_state: string | null;
+  report_revision?: string | null;
+  report_checked_at?: number | null;
 };
 export class DiscordStore {
   readonly db: DatabaseSync;
@@ -64,6 +66,15 @@ export class DiscordStore {
       ).some((c) => c.name === "channel_id")
     )
       this.db.exec("ALTER TABLE watches ADD COLUMN channel_id TEXT");
+    const watchColumns = this.db
+      .prepare("PRAGMA table_info(watches)")
+      .all() as { name: string }[];
+    for (const [column, type] of [
+      ["report_revision", "TEXT"],
+      ["report_checked_at", "INTEGER"],
+    ])
+      if (!watchColumns.some((item) => item.name === column))
+        this.db.exec(`ALTER TABLE watches ADD COLUMN ${column} ${type}`);
     const fingerprint = createHash("sha256").update(identity).digest("hex");
     ensure(
       !this.setting("identity") || this.setting("identity") === fingerprint,
@@ -229,7 +240,7 @@ export class DiscordStore {
   refreshProgress(replyId: string) {
     this.db
       .prepare(
-        "UPDATE watches SET last_state=NULL WHERE id IN (SELECT id FROM inbox WHERE reply_id=?)",
+        "UPDATE watches SET last_state=NULL,report_revision=NULL,report_checked_at=NULL WHERE id IN (SELECT id FROM inbox WHERE reply_id=?)",
       )
       .run(replyId);
   }
@@ -237,6 +248,13 @@ export class DiscordStore {
     this.db
       .prepare("UPDATE watches SET last_state=? WHERE id=?")
       .run(state, id);
+  }
+  reportChecked(id: string, revision: string, at: number) {
+    this.db
+      .prepare(
+        "UPDATE watches SET report_revision=?,report_checked_at=? WHERE id=? AND notified=0",
+      )
+      .run(revision, at, id);
   }
   watchAttempt(id: string) {
     this.db

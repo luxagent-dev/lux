@@ -21,6 +21,7 @@ import type {
   AgentSessionInputParam,
   AgentToolParam,
   SessionTurnError,
+  AgentSessionItem,
 } from "openai/resources/beta/agents/agents";
 import type { Project } from "./domain.ts";
 import { MODEL, redact, ensure } from "./domain.ts";
@@ -44,6 +45,24 @@ export type ToolResult =
       imageEvidenceIds?: string[];
     }
   | { success: false; error: string };
+function finalAnswerText(items: AgentSessionItem[], turnId: string) {
+  return items
+    .filter(
+      (item) =>
+        item.type === "message" &&
+        item.role === "assistant" &&
+        item.phase === "final_answer" &&
+        item.turn_id === turnId,
+    )
+    .flatMap((item) =>
+      item.type === "message"
+        ? item.content
+            .filter((part) => part.type === "output_text")
+            .map((part) => part.text)
+        : [],
+    )
+    .join("\n");
+}
 export class AgentsAPI {
   client: OpenAI;
   resources?: {
@@ -52,6 +71,14 @@ export class AgentsAPI {
     closed: (id: string) => Promise<void>;
   };
   async cleanupAttempt() {}
+  get supportsBudgetResume() {
+    return false;
+  }
+  async setBudget(_id: string, _maxCostCents: number): Promise<ManagedSession> {
+    throw new UnsupportedExecutionPolicy(
+      "This provider cannot continue a budget-paused session.",
+    );
+  }
   get providerName() {
     return "OpenAI";
   }
@@ -391,22 +418,7 @@ export class AgentsAPI {
       limit: 100,
       order: "desc",
     });
-    return page.data
-      .filter(
-        (item) =>
-          item.type === "message" &&
-          item.role === "assistant" &&
-          item.phase === "final_answer" &&
-          item.turn_id === turnId,
-      )
-      .flatMap((item) =>
-        item.type === "message"
-          ? item.content
-              .filter((part) => part.type === "output_text")
-              .map((part) => part.text)
-          : [],
-      )
-      .join("\n");
+    return finalAnswerText(page.data, turnId);
   }
   async retrieve(id: string, observe = true): Promise<ManagedSession> {
     const session = await this.read((options) =>
@@ -430,6 +442,7 @@ export class AgentsAPI {
     const turn = page.data[0];
     if (!turn) return null;
     let inactiveToolTurn = false;
+    let finalAnswer: string | undefined;
     if (turn.status === "completed") {
       const items = await this.read(
         (options) =>
@@ -444,6 +457,9 @@ export class AgentsAPI {
         (item) =>
           item.turn_id === turn.id && item.type === "function_call_output",
       );
+      // Return text from this read only. Missing output can still be fetched
+      // again by finalAnswer when publication trails the completed status.
+      finalAnswer = finalAnswerText(items.data, turn.id) || undefined;
       // This failure occurs before the provider delivers calls to Lux.
       inactiveToolTurn =
         !items.has_more &&
@@ -469,6 +485,7 @@ export class AgentsAPI {
           }
         : {}),
       inactiveToolTurn,
+      ...(finalAnswer !== undefined ? { finalAnswer } : {}),
     };
   }
   async result(id: string, action: PendingAction, result: ToolResult) {

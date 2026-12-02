@@ -1,5 +1,6 @@
+import { findingVerificationLabel } from "../src/finding-reading.ts";
 import type { ReactNode } from "react";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { StatusBadge } from "./ui.tsx";
@@ -36,10 +37,16 @@ export function FindingContent({
         </p>
       ) : null}
       <div className="queue-facts">
-        <StatusBadge value={finding.status} />
+        <StatusBadge value={findingVerificationLabel(finding)} />
         <StatusBadge value={finding.severity} />
         {finding.resolution && finding.resolution !== "open" ? (
-          <StatusBadge value={finding.resolution} />
+          <StatusBadge
+            value={
+              finding.resolution === "fixed"
+                ? "not_reproduced"
+                : finding.resolution
+            }
+          />
         ) : null}
       </div>
       {fixFirst && (suggested || fix) ? (

@@ -32,12 +32,15 @@ export async function performanceNext(
         ...process.env,
         TZ: serverTimeZone || process.env.TZ,
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: clerk.publishableKey,
+        LUX_DEPLOYMENT_ID: clerk.deploymentId,
         CLERK_SECRET_KEY: "sk_live_local_only",
         CLERK_JWT_KEY: publicKey
           .export({ type: "spki", format: "pem" })
           .toString(),
         APP_ORIGIN: origin,
         DATABASE_URL: database.url,
+        LUX_RUNTIME_DATABASE_URL: "",
+        LUX_MIGRATION_DATABASE_URL: "",
         LUX_CSRF_SECRET: "local-performance-csrf-secret",
         LUX_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString("base64"),
       },

@@ -1,0 +1,537 @@
+{
+  "scope": "Final audit and removal map for the standalone browser inventory. Coverage limits identify intentionally removed browser assertions; API/domain coverage does not establish equivalent UI behavior.",
+  "baseline": {
+    "files": 43,
+    "source_lines": 15097,
+    "scheduled_tasks": 62,
+    "recorded_compute_ms": 1652280,
+    "duration_source": "scripts/ci-test-durations.json",
+    "duration_run_id": 46154179786,
+    "duration_candidate": "53856f1d240466043f0b186cd820e9f5d60cbe65",
+    "timing_limit": "Recorded summed case duration, not wall-clock or a fresh measurement.",
+    "duration_method": "Use per-case records for originally split files, otherwise base file record. Do not add historical base and split records for the same file."
+  },
+  "principle": "Keep a few complete critical journeys plus distinct failure/recovery checks. API/domain tests do not establish browser draft, focus, hydration, cancellation, or late-response correctness. Remove full behavioral width/theme cross products, retaining representative phone/desktop light/dark final-state screenshots and Lintapple.",
+  "inventory": [
+    {
+      "file": "test/session-expiry-browser.ts",
+      "lines": 195,
+      "guarantee": "Expiry recovery keeps destination, closes obstructing dialog, stops reads; 403/500 do not expire session.",
+      "proposed_action": "Retain one failure/recovery journey",
+      "other_coverage": "hosted-browser.ts auth redirects; hosted-session.test.ts lifecycle",
+      "deletion_limit": "Browser-only modal/poll suppression must survive.",
+      "recorded_compute_ms": 60855,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/oauth-consent-browser.ts",
+      "lines": 286,
+      "guarantee": "Rendered scope descriptions, allow/deny POST fields and keyboard focus for synthetic consent.",
+      "proposed_action": "Fold one allow and one deny into agent-access journey if that is critical",
+      "other_coverage": "agent-connection.test.ts OAuth/PKCE/scopes/revocation",
+      "deletion_limit": "API tests do not prove rendered scope disclosure or actual form wiring.",
+      "recorded_compute_ms": 38671,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/agent-access-browser.ts",
+      "lines": 356,
+      "guarantee": "List/disconnect OAuth connections; clipboard success/failure; delayed/retried loads.",
+      "proposed_action": "Consolidate one disconnect and retry with consent; remove repeated device/theme scenarios",
+      "other_coverage": "agent-connection.test.ts; api-token-journey.ts",
+      "deletion_limit": "Clipboard/focus and per-row pending UI remain UI-only.",
+      "recorded_compute_ms": 35747,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/compact-agents-browser.ts",
+      "lines": 538,
+      "guarantee": "Agent list/status/navigation; quickstart failures; in-flight preflight prevents starts.",
+      "proposed_action": "Fold blocked quickstart and single-submit into create/start journey",
+      "other_coverage": "hosted-browser.ts customer setup; agent-organization-http.ts; customer-first-run.test.ts",
+      "deletion_limit": "Late preflight/quickstart recovery must be preserved once.",
+      "recorded_compute_ms": 74345,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/settings-ownership-browser.ts",
+      "lines": 374,
+      "guarantee": "Settings save model/execution/budget; inherited defaults stay omitted; settings opened from finding retains route.",
+      "proposed_action": "Fold representative save/reopen and inherited-settings assertion into create/edit journey",
+      "other_coverage": "model-defaults.test.ts; model-catalog.test.ts; repair-hosted.test.ts",
+      "deletion_limit": "Route restoration and disabled controls are UI-only.",
+      "recorded_compute_ms": 0,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/agent-organization-browser.ts",
+      "lines": 270,
+      "guarantee": "Sort/move/archive/restore/delete agents through real local API; archived start/schedule rejected.",
+      "proposed_action": "Delete matrix after one organization action is folded into agent journey",
+      "other_coverage": "agent-organization-http.ts real production HTTP+MCP+Postgres",
+      "deletion_limit": "UI action menu wiring needs one representative action; all data rules remain HTTP-covered.",
+      "recorded_compute_ms": 60278,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/provider-keys-browser.ts",
+      "lines": 245,
+      "guarantee": "Three providers x two sizes x two themes; validate/save/retry/remove key UI.",
+      "proposed_action": "Delete provider permutations; retain one key save/reload in hosted customer journey",
+      "other_coverage": "hosted-browser.ts customer/named; named-provider-keys.test.ts",
+      "deletion_limit": "UI pending/draft retry is distinct, preserve representative failure once if not hosted.",
+      "recorded_compute_ms": 40414,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/activity-browser.ts",
+      "lines": 241,
+      "guarantee": "Real target browser actions become events/evidence; API export preserves events; activity renders.",
+      "proposed_action": "Fold one linked activity/evidence assertion into run-result journey",
+      "other_coverage": "browser-observation-state.test.ts; finding-history.test.ts; customer-first-run.test.ts",
+      "deletion_limit": "Saved-event display and evidence link wiring remain browser-only.",
+      "recorded_compute_ms": 17790,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/bugs-home-browser.ts",
+      "lines": 366,
+      "guarantee": "Empty/active/completed/failed home messages; severity/read/status rendering; filters available for closed/shared queue.",
+      "proposed_action": "Fold empty entry and confirmed/suspected counts into core journeys",
+      "other_coverage": "finding-queue.test.ts; hosted-browser.ts; finding-inbox-browser.ts",
+      "deletion_limit": "Avoid deleting only browser proof that closed/shared queue remains reachable.",
+      "recorded_compute_ms": 31793,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/queue-register-browser.ts",
+      "lines": 105,
+      "guarantee": "Separate developer setup server callback plus 16 visual setup states.",
+      "proposed_action": "Remove from critical customer browser suite; retain standalone protocol/setup coverage elsewhere if required",
+      "other_coverage": "queue-related tests cover other queue contracts, not this callback flow",
+      "deletion_limit": "This is a separate developer-only workflow, not duplicate production customer proof.",
+      "recorded_compute_ms": 5855,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/review-description-browser.ts",
+      "lines": 331,
+      "guarantee": "Description media selection, close/fullscreen/queue/navigation and missing-image behavior.",
+      "proposed_action": "Delete after description open/media/navigation smoke folded into review journey",
+      "other_coverage": "review-browser.ts; reviews.test.ts markdown parsing",
+      "deletion_limit": "Media error and description navigation are UI-only; preserve representative case.",
+      "recorded_compute_ms": 106834,
+      "result": "optional UI/hydration validation"
+    },
+    {
+      "file": "test/portrait-browser.ts",
+      "lines": 366,
+      "guarantee": "Video/image comparison playback/sync/layout/expanded state for six dimension cases.",
+      "proposed_action": "Delete after one image and one video interaction folded into review journey",
+      "other_coverage": "review-browser.ts comparison playback; reviews.test.ts evidence contracts",
+      "deletion_limit": "Exact portrait sizing and cosmetic time formatting would cease to be asserted.",
+      "recorded_compute_ms": 82543,
+      "result": "optional UI/hydration validation"
+    },
+    {
+      "file": "test/browser-check.ts",
+      "lines": 2100,
+      "guarantee": "2,100-line omnibus create/start/edit/run/activity/evidence/finding/copy/settings/mobile/polling journey.",
+      "proposed_action": "Replace with small create/edit/start/lifecycle journey; move finding proof to run journey",
+      "other_coverage": "hosted-browser.ts customer; surface-contract.test.ts; many focused domain tests",
+      "deletion_limit": "Preserve run start single-submit, hidden-tab poll suppression and draft retry; remove source/visual assertions.",
+      "recorded_compute_ms": 72244,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/finding-history-browser.ts",
+      "lines": 505,
+      "guarantee": "Suspected report; queue conflict keeps reason then retry; grouping; OAuth integration returns.",
+      "proposed_action": "Fold queue conflict/retry and one grouping action into findings journey",
+      "other_coverage": "finding-history.test.ts; finding-queue.test.ts",
+      "deletion_limit": "Reason draft retention is not proven by API tests.",
+      "recorded_compute_ms": 15660,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/finding-reading-browser.ts",
+      "lines": 156,
+      "guarantee": "Readable finding expected/actual/steps and evidence at six dimensions.",
+      "proposed_action": "Delete after finding detail/evidence assertion lives in run/findings journey",
+      "other_coverage": "run-review-browser.ts; finding-reading.test.ts; finding-history-browser.ts",
+      "deletion_limit": "Exact panel shape and text-position guarantees removed.",
+      "recorded_compute_ms": 16221,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/product-contract-browser.ts",
+      "lines": 175,
+      "guarantee": "Import OpenAPI/workflow into real editor, save source citations, display evidence mismatch.",
+      "proposed_action": "Fold one import/source assertion into create journey only if contract import is critical",
+      "other_coverage": "product-contracts.test.ts parses/validates goals, evidence; hosted API tests elsewhere",
+      "deletion_limit": "Public contract semantics covered; actual upload/import UI would otherwise lose coverage.",
+      "recorded_compute_ms": 6415,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/payment-choice-browser.ts",
+      "lines": 144,
+      "guarantee": "Current native run uses customer key without obsolete prepaid picker or purchase.",
+      "proposed_action": "Remove historical UI permutations; retain no-paid-checkout assertion in core start journey",
+      "other_coverage": "managed-payments.test.ts; prepaid tests; named-provider-keys.test.ts",
+      "deletion_limit": "No unintended checkout can be cheaply asserted in one browser start.",
+      "recorded_compute_ms": 7138,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/repair-browser.ts",
+      "lines": 596,
+      "guarantee": "Configure repair; choose account/repo; access retry; start/fail/draft attempt; polling stops after navigation.",
+      "proposed_action": "Retain trimmed repair-to-draft journey if fixes remain critical",
+      "other_coverage": "repair.test.ts; repair-hosted.test.ts; native-repair.test.ts",
+      "deletion_limit": "API tests cannot prove repair UI controls and bounded polling.",
+      "recorded_compute_ms": 68180,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/review-browser.ts",
+      "lines": 1500,
+      "guarantee": "1,500-line review source/connection/media/fullscreen/keyboard/queue/request-changes/merge/close/error suite.",
+      "proposed_action": "Trim to source select, image/video open, request changes, exact-SHA merge, recoverable read error",
+      "other_coverage": "review-hosted.test.ts; reviews.test.ts merge safety/media/queue/idempotency",
+      "deletion_limit": "Keep wrong-SHA prevention; do not repeat every interaction at all themes/sizes.",
+      "recorded_compute_ms": 219742,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/usage-browser.ts",
+      "lines": 456,
+      "guarantee": "Synthetic hosted usage/cost totals/alerts/errors/loading, blocked allowance preflight.",
+      "proposed_action": "Fold cost-visible and blocked-start assertions into core start/run journeys; delete matrix",
+      "other_coverage": "costs.test.ts; cost-alerts.test.ts; prepaid-usage.test.ts; account-allowances.test.ts",
+      "deletion_limit": "UI alert-save retry and unknown-vs-zero presentation are distinct.",
+      "recorded_compute_ms": 69942,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/model-selection-browser.ts",
+      "lines": 365,
+      "guarantee": "All models save/reopen/preflight; mobile/theme longest labels and billing notes.",
+      "proposed_action": "Delete model catalog UI permutations; retain one model save/reopen",
+      "other_coverage": "model-catalog.test.ts:67; model-defaults.test.ts:18; hosted-browser.ts",
+      "deletion_limit": "Native select wiring still must be exercised once.",
+      "recorded_compute_ms": 93618,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/future-model-browser.ts",
+      "lines": 146,
+      "guarantee": "Change model while run blocked; only future defaults change; saved run snapshot unchanged.",
+      "proposed_action": "Fold one active-run settings save into create/edit journey",
+      "other_coverage": "model-defaults.test.ts partial defaults REST/MCP/Postgres",
+      "deletion_limit": "UI disabling regression would otherwise be missed.",
+      "recorded_compute_ms": 16871,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/bug-feed-browser.ts",
+      "lines": 651,
+      "guarantee": "Cards/evidence, read status, detail/return, priority/state and tooltip placement.",
+      "proposed_action": "Fold card/detail/read/action smoke into findings journey; remove tooltip/layout matrix",
+      "other_coverage": "finding-reading.test.ts; finding-queue.test.ts; run-review-browser.ts",
+      "deletion_limit": "Tooltip geometry and exact severity presentation no longer asserted.",
+      "recorded_compute_ms": 45578,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/bug-feed-filter-browser.ts",
+      "lines": 383,
+      "guarantee": "Filter loading/errors/retry, held responses cannot overwrite newer selection, pagination empty recovery.",
+      "proposed_action": "Retain stale-response race and retry in one feed journey",
+      "other_coverage": "finding-queue.test.ts filters; finding-inbox-browser.ts hosted feed",
+      "deletion_limit": "Asynchronous browser state is a real gap outside API tests.",
+      "recorded_compute_ms": 61026,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/fix-review-context-browser.ts",
+      "lines": 384,
+      "guarantee": "Preserve feed filters/page/scroll/focus/date expansion across detail; direct-link default return.",
+      "proposed_action": "Fold one filtered-page detail/return and direct link into feed journey",
+      "other_coverage": "run-review-browser.ts return-to-run; hosted finding-inbox-browser.ts",
+      "deletion_limit": "API tests cannot prove browser scroll/filter restoration.",
+      "recorded_compute_ms": 54952,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/bug-feed-hydration-browser.ts",
+      "lines": 96,
+      "guarantee": "React SSR UTC date groups hydrate without mismatch in browser GMT-12 then regroup.",
+      "proposed_action": "Retain once or consolidate with Settings SSR readiness journey",
+      "other_coverage": "No API/unit equivalent for cross-zone hydration",
+      "deletion_limit": "Small distinct failure; only ~3.7s measured compute.",
+      "recorded_compute_ms": 3657,
+      "result": "optional UI/hydration validation"
+    },
+    {
+      "file": "test/settings-hydration-browser.ts",
+      "lines": 161,
+      "guarantee": "Deliberately delayed real Dashboard hydration gates Settings until first handler can work.",
+      "proposed_action": "Retain one desktop and one phone first-click path; remove full theme matrix",
+      "other_coverage": "hosted-browser.ts is hydrated Next but no intentional delayed hydration",
+      "deletion_limit": "Real race, not cosmetic; only ~18.1s measured compute.",
+      "recorded_compute_ms": 18122,
+      "result": "optional UI/hydration validation"
+    },
+    {
+      "file": "test/agent-instructions-browser.ts",
+      "lines": 171,
+      "guarantee": "Save/reopen unified brief and old 24,002-character brief; failed save keeps text and retries.",
+      "proposed_action": "Fold representative failed-save draft into create/edit journey; remove repeated legacy max-size UI",
+      "other_coverage": "agent-brief.test.ts; agent-instructions.test.ts; hosted-browser.ts",
+      "deletion_limit": "Merged legacy input maxlength can fail only in browser; preserve if legacy contract important.",
+      "recorded_compute_ms": 20963,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/agent-details-browser.ts",
+      "lines": 339,
+      "guarantee": "Latest result, cancel focus, failed settings save keeps draft then retry; active model editable; errors/zoom.",
+      "proposed_action": "Fold save retry, future model and latest-result link into agent/run journeys",
+      "other_coverage": "model-defaults.test.ts; model-catalog.test.ts; hosted-browser.ts",
+      "deletion_limit": "Latest-result lazy-read retry and cancel focus are UI-only.",
+      "recorded_compute_ms": 28450,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/start-craft-browser.ts",
+      "lines": 149,
+      "guarantee": "Blocked preflight sends zero starts; double-click ready sends exactly one start; cost copy/reduced motion.",
+      "proposed_action": "Fold blocked then ready double-submit into create/start journey; delete six cases",
+      "other_coverage": "browser-check.ts start; compact-agents-browser.ts preflight; hosted customer start",
+      "deletion_limit": "Client one-intent/one-request cannot be replaced by API idempotency alone.",
+      "recorded_compute_ms": 24116,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/run-review-browser.ts",
+      "lines": 650,
+      "guarantee": "Confirmed/suspected outcome, selected finding, evidence preview/missing/retry, report copy, return focus/scroll, blocked/failed recovery.",
+      "proposed_action": "Retain trimmed run-to-finding-to-evidence journey with missing evidence recovery",
+      "other_coverage": "finding-reading.test.ts; finding-history.test.ts; hosted-browser.ts",
+      "deletion_limit": "API cannot replace rendering/link/scroll/retry guarantees.",
+      "recorded_compute_ms": 32362,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/run-cost-browser.ts",
+      "lines": 127,
+      "guarantee": "Estimated/unknown/charged cost summaries at two widths.",
+      "proposed_action": "Fold one unknown state and one charged result into run journey; remove six-case matrix",
+      "other_coverage": "costs.test.ts; prepaid-usage.test.ts; usage-browser.ts",
+      "deletion_limit": "Avoid losing unknown-vs-zero cost UI entirely.",
+      "recorded_compute_ms": 19611,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/advanced-command-browser.ts",
+      "lines": 283,
+      "guarantee": "Advanced command open/draft; errors/retry stable idempotency key; refresh lock stays pending; result launch.",
+      "proposed_action": "Fold one launch/error recovery only if command UI is critical",
+      "other_coverage": "advanced-command.test.ts; surface-contract.test.ts",
+      "deletion_limit": "Pending refresh submission lock is a distinct browser race.",
+      "recorded_compute_ms": 16610,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/operator-logs-browser.ts",
+      "lines": 147,
+      "guarantee": "Settings owner Admin navigation; nonowner hidden; token operator scope checkbox.",
+      "proposed_action": "Delete repeated navigation matrices after one hosted owner/nonowner assertion",
+      "other_coverage": "hosted-browser.ts verifyAdmin; operator-logs.test.ts; api-token-journey.ts",
+      "deletion_limit": "Hidden admin link itself is not authorization; production guard survives.",
+      "recorded_compute_ms": 20436,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/token-dialog-browser.ts",
+      "lines": 430,
+      "guarantee": "List/create/retry/revoke, clipboard failures, nested focus, duplicate-submit prevention; pending close revokes unseen token.",
+      "proposed_action": "Keep minimal pending-create-close cleanup and secret clearing/retry; hosted owns happy path",
+      "other_coverage": "hosted-browser.ts:929-966; api-token-journey.ts",
+      "deletion_limit": "Closing pending create cannot leave unseen active token; do not delete this unique failure.",
+      "recorded_compute_ms": 41822,
+      "result": "surviving core journey"
+    },
+    {
+      "file": "test/api-credentials-browser.ts",
+      "lines": 154,
+      "guarantee": "Select saved project credential in agent, create API token host/value and attach without raw password.",
+      "proposed_action": "Delete matrix after hosted customer proves one create/select path",
+      "other_coverage": "hosted-browser.ts credentials; api-credentials.test.ts:85",
+      "deletion_limit": "Host/password raw secret display is UI-only; production secret isolation remains API-covered.",
+      "recorded_compute_ms": 12494,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/history-browser.ts",
+      "lines": 218,
+      "guarantee": "150-record bounded agent/run pages; retry history read; return restores page; search projects.",
+      "proposed_action": "Fold one next-page read/retry into feed/history navigation if critical",
+      "other_coverage": "workspace-history.test.ts bounded stable cursors/isolation; hosted-browser.ts history",
+      "deletion_limit": "API proves stable pages but not Next button wiring or return position.",
+      "recorded_compute_ms": 15156,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/project-files-browser.ts",
+      "lines": 196,
+      "guarantee": "Retry list; select/upload/remove/download bytes; draft survives file edits; selected IDs save.",
+      "proposed_action": "Delete matrix after one file attach/download in create journey if project files critical",
+      "other_coverage": "project-files.test.ts authenticated binary roundtrip/ownership/limits",
+      "deletion_limit": "File input/download DOM wiring would otherwise lose its only browser proof.",
+      "recorded_compute_ms": 16481,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/workspace-navigation-browser.ts",
+      "lines": 185,
+      "guarantee": "Desktop active destinations and mobile tabs/settings menus, one layout audit per state.",
+      "proposed_action": "Fold mobile Agents/Runs/Findings and Settings path into core journeys",
+      "other_coverage": "browser-check.ts and hosted-browser.ts mobile navigation",
+      "deletion_limit": "Wrong active nav styling is lower priority cosmetic; navigation wiring still exercised.",
+      "recorded_compute_ms": 36659,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/review-responsive-browser.ts",
+      "lines": 126,
+      "guarantee": "Long title visible, comparisons stack, mobile tabs touchable and do not cover merge.",
+      "proposed_action": "Fold phone review/merge visibility check into review journey then delete six cases",
+      "other_coverage": "review-browser.ts mobile comparison; portrait-browser.ts",
+      "deletion_limit": "Exact geometry at 320px would cease unless retained in single responsive smoke.",
+      "recorded_compute_ms": 14064,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/disclosure-browser.ts",
+      "lines": 143,
+      "guarantee": "Uniform chevron and no native triangle marker; disclosures open in workspace.",
+      "proposed_action": "Delete cosmetic assertions; core journeys open needed disclosures",
+      "other_coverage": "Core editor/finding/review journeys",
+      "deletion_limit": "Decorative native marker regression ceases to fail browser suite.",
+      "recorded_compute_ms": 7272,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/connections-browser.ts",
+      "lines": 239,
+      "guarantee": "GitHub/deployment rule repo/agent/run limit selection, reconnect preserves draft, save payload.",
+      "proposed_action": "Fold one connection/rule save into hosted only if connections are critical",
+      "other_coverage": "hosted-browser.ts GitHub/Slack connection; github-deployments.test.ts",
+      "deletion_limit": "Rule editor draft preservation is UI-only; no claim API covers it.",
+      "recorded_compute_ms": 19330,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    },
+    {
+      "file": "test/ui-contrast-browser.ts",
+      "lines": 49,
+      "guarantee": "Three synthetic page controls test local contrast-review helper, not product.",
+      "proposed_action": "Remove from critical product browser command; retain as tooling test if helper still used",
+      "other_coverage": "checkPage/Lintapple in surviving product screenshots",
+      "deletion_limit": "Deleting it while helper remains weakens checker trust; separate tool correctness from product acceptance.",
+      "recorded_compute_ms": 1963,
+      "result": "removed specialized browser suite; domain/API coverage and browser-only limits identified separately above"
+    }
+  ],
+  "result": {
+    "core_files": [
+      "test/browser-check.ts",
+      "test/run-review-browser.ts",
+      "test/bug-feed-filter-browser.ts",
+      "test/fix-review-context-browser.ts",
+      "test/review-browser.ts",
+      "test/repair-browser.ts",
+      "test/session-expiry-browser.ts",
+      "test/token-dialog-browser.ts"
+    ],
+    "optional_ui_files": [
+      "test/portrait-browser.ts",
+      "test/review-description-browser.ts",
+      "test/settings-hydration-browser.ts",
+      "test/bug-feed-hydration-browser.ts"
+    ],
+    "deleted_files": [
+      "test/oauth-consent-browser.ts",
+      "test/agent-access-browser.ts",
+      "test/compact-agents-browser.ts",
+      "test/settings-ownership-browser.ts",
+      "test/agent-organization-browser.ts",
+      "test/provider-keys-browser.ts",
+      "test/activity-browser.ts",
+      "test/bugs-home-browser.ts",
+      "test/queue-register-browser.ts",
+      "test/finding-history-browser.ts",
+      "test/finding-reading-browser.ts",
+      "test/product-contract-browser.ts",
+      "test/payment-choice-browser.ts",
+      "test/usage-browser.ts",
+      "test/model-selection-browser.ts",
+      "test/future-model-browser.ts",
+      "test/bug-feed-browser.ts",
+      "test/agent-instructions-browser.ts",
+      "test/agent-details-browser.ts",
+      "test/start-craft-browser.ts",
+      "test/run-cost-browser.ts",
+      "test/advanced-command-browser.ts",
+      "test/operator-logs-browser.ts",
+      "test/api-credentials-browser.ts",
+      "test/history-browser.ts",
+      "test/project-files-browser.ts",
+      "test/workspace-navigation-browser.ts",
+      "test/review-responsive-browser.ts",
+      "test/disclosure-browser.ts",
+      "test/connections-browser.ts",
+      "test/ui-contrast-browser.ts"
+    ],
+    "presentation_checks_removed": "Exact tooltip coordinates, all-catalog dropdown rendering, badge positions, native disclosure markers, per-provider wording permutations, repeated full-flow width/theme crosses. These are intentionally no longer critical behavioral acceptance checks.",
+    "coverage_limit": "Deleting specialized UI suites removes their complete UI permutations; named API/domain suites retain data/security semantics. New core journeys preserve representative actual save/submit/action paths and explicitly named races. This is not a claim that API checks cover all deleted UI behaviors.",
+    "after": {
+      "core_files": 8,
+      "core_lines": 3203,
+      "optional_ui_files": 4,
+      "optional_ui_lines": 499,
+      "total_retained_lines": 3702,
+      "default_scheduler_tasks": 8,
+      "optional_scheduler_tasks": 10
+    },
+    "verification": {
+      "core": "8/8 passed on local current worktree source",
+      "wall_ms": 19619.880459,
+      "compute_ms": 60848.34571,
+      "artifact": "artifacts/lean-browser-suite/core-suite-receipt.json",
+      "comparison_limit": "Historical CI durations are not directly comparable with local hardware; case inventory/line reduction is the valid workload comparison."
+    },
+    "removed_exclusive_helpers": [
+      {
+        "file": "test/mobile-settings-journey.ts",
+        "reason": "No remaining caller after workspace-navigation-browser removal; rendered synthetic account-action menu variant helper. Core phone navigation/settings/save remains in browser-check.ts and first-click SSR readiness in settings-hydration-browser.ts.",
+        "coverage_limit": "Synthetic account-action dropdown geometry and each cosmetic menu variant are intentionally no longer asserted."
+      }
+    ],
+    "theme_contract": {
+      "sources": ["app/layout.tsx", "web/index.html"],
+      "supported_product_mode": "dark",
+      "os_preferences_tested": ["light", "dark"],
+      "assertion": "Optional layout tests assert data-mode remains dark under both OS colorScheme preferences. No theme picker or OS-preference handler exposes light product mode.",
+      "limit": "Unused light CSS tokens are not exercised as a supported product theme. An exploratory forced-light run failed contrast; that artificial override was removed, with strict Lintapple retained on actual rendering."
+    },
+    "optional_verification": {
+      "passed": 10,
+      "failed": 0,
+      "wall_ms": 7332.727458,
+      "command": "LUX_CI_CASES=true node scripts/test-suite.mjs browser --concurrency=4 test/portrait-browser.ts test/review-description-browser.ts test/settings-hydration-browser.ts test/bug-feed-hydration-browser.ts",
+      "artifact": "artifacts/lean-browser-suite/optional-ui-suite-receipt.json"
+    }
+  }
+}

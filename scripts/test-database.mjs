@@ -28,6 +28,8 @@ if (
   source.searchParams.delete("options");
   process.env.LUX_TEST_DATABASE_URL = source.toString();
   process.env.DATABASE_URL = source.toString();
+  delete process.env.LUX_RUNTIME_DATABASE_URL;
+  delete process.env.LUX_MIGRATION_DATABASE_URL;
   // Fixtures initialize their own schemas; do not replay migrations here.
   // Release a completed file's database before its process exits. The parent
   // still removes the namespace after a forced exit or interrupted suite.

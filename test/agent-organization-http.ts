@@ -65,6 +65,9 @@ try {
           projectId: project.id,
           intervalMinutes: name === "Zulu" ? 60 : 0,
         }),
+        // Keep the custom-order fixture independent of millisecond timestamp
+        // ties and the random UUID tie-breaker used by newly created agents.
+        listOrder: 3 - agents.length,
         nextRunAt: name === "Zulu" ? Date.now() - 1000 : undefined,
       }),
     );

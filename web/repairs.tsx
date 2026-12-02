@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -13,9 +13,9 @@ import type {
 import { StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
-  IconSparkle3Outline18 as Sparkles,
-  IconLoaderOutline18 as LoadingCircle,
-} from "nucleo-ui-essential-outline-18";
+  SparkleIcon as Sparkles,
+  LoadingIcon as LoadingCircle,
+} from "./icons.tsx";
 type Status = {
   settings: RepairSettings;
   reviewUrl: string | null;
@@ -330,11 +330,7 @@ export function Repairs({
                 <h3 aria-live="polite">
                   {active && !pollError ? (
                     <span className="fix-live-indicator">
-                      <LoadingCircle
-                        size={14}
-                        strokeWidth={1}
-                        aria-hidden="true"
-                      />
+                      <LoadingCircle size={14} aria-hidden="true" />
                     </span>
                   ) : null}
                   {heading}
@@ -396,7 +392,7 @@ export function Repairs({
                     )
                   }
                 >
-                  <Sparkles size={16} strokeWidth={1} aria-hidden="true" />
+                  <Sparkles size={16} aria-hidden="true" />
                   Create draft fix
                 </Button>
               ) : null}

@@ -24,7 +24,7 @@ export const customerGuide = {
   models: MODELS,
   executions: EXECUTIONS,
   executionSelection:
-    'Set execution on an agent to openai_hosted (default) or local_worker. Local execution requires a running local Lux instance with Podman and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
+    'GET /state returns availableExecutions for this Lux instance. Hosted Lux supports only openai_hosted (Hosted sandbox). local_worker is available only inside a configured local Lux installation with Podman; it does not connect hosted Lux to a personal device. Unavailable execution is rejected when saving settings and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   advancedCommands:
     "Web: press Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux home for buttons and forms, or mention @Lux with <command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
@@ -59,7 +59,66 @@ export const customerGuide = {
     "PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. PATCH changes only supplied fields; model:null clears only the model. Send {} with PUT to reset all fields. The model is your account default model: every new agent that omits model uses it, from the API, MCP, web, Slack or Discord. Without one, new agents use gpt-6.2-sol. execution, maxMinutes and maxCostCents apply only to new agents created with POST /setup start:true. Explicit agent fields win. Existing agents keep their saved settings. Save a key for the model provider before a run starts. Example command: default-model claude-sonnet-5-5.",
   modelSelection:
     'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
+  verification:
+    "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. Verification is on demand by default. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls optional automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   operations: [
+    [
+      "POST",
+      "/diagnostics/browser",
+      "write",
+      "Submit one browser diagnostic using only the declared fields. No raw messages, page content, or full URLs are accepted. Reports share account and platform limits. Send once; do not retry.",
+    ],
+    [
+      "GET",
+      "/agents/{id}/verification-defaults",
+      "read",
+      "Read the agent override, account default and effective verification time in minutes.",
+    ],
+    [
+      "PUT",
+      "/agents/{id}/verification-defaults",
+      "write",
+      "Set {maxMinutes:1-1440} for future verification checks, or null to follow the account default. Existing run snapshots do not change.",
+    ],
+    [
+      "GET",
+      "/projects/{id}/verification",
+      "read",
+      "Read verification settings, lifetime reservedCents, and remainingCents without starting a check.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/verification",
+      "run",
+      "Set enabled (false by default), maxCostCents (1–500, default 25) and totalBudgetCents (1–100000, default 100). Applies to new findings after opt-in. No budget reset. Time follows the account and agent verification defaults; checks use at most 50 actions within source limits. Projected cost limits can be exceeded by delayed provider metering.",
+      "/findings/{id}/github-issue",
+      "read",
+      "Read the sanitized GitHub issue report for an original confirmed finding, with a repository suggestion from project fix settings or references. This does not publish an issue or grant access to private Lux evidence.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/github-issue",
+      "read",
+      "Prepare a GitHub issue form URL from {repository}, accepting owner/repository or a GitHub repository URL. Returns the full report and bodyIncluded. When false, copy body and paste it into GitHub because the prefilled URL carries only a Lux source link. Read-only: never publishes an issue and needs no GitHub connection or idempotency key.",
+    ],
+    [
+      "POST",
+      "/findings/views/search",
+      "read",
+      "List your personal saved views in an authorized finding workspace. Body: {workspaceOwner?}. Shared links contain filters and never grant access.",
+    ],
+    [
+      "PUT",
+      "/findings/views/{id}",
+      "write",
+      "Save or replace your personal view using a client-generated UUID. Body: {name,query,workspaceOwner?}. Up to 50 per workspace and reader; names are unique ignoring case. Query uses finding search filters without pagination, workspaceOwner, actionableOnly, site or includeClosed. Review status controls whether closed findings are included.",
+    ],
+    [
+      "DELETE",
+      "/findings/views/{id}",
+      "write",
+      "Delete your personal saved view. Body: {workspaceOwner?}. Repeated deletion succeeds and existing filter links keep working.",
+    ],
     [
       "GET",
       "/models",
@@ -246,6 +305,12 @@ export const customerGuide = {
       "/runs/{id}/continue",
       "run",
       "Continue a stopped run with an explicit new allowance; see continuation.",
+    ],
+    [
+      "POST",
+      "/runs/{id}/budget",
+      "run",
+      "Increase a budget-paused Anthropic run's total ceiling and continue its saved session. Body: {requestId:UUID,expectedMaxCostCents,maxCostCents,resume?:boolean}. Reuse the same requestId and body after a lost response. resume defaults to true; false saves the ceiling without starting work. After saving, POST /runs/{id}/control with {command:resume} to continue. Spending, run/session IDs, scope and remaining time stay unchanged. A queued budgetResume is reconciled by dispatch; do not start another run. Budget-paused sessions expire at budgetPause.expiresAt and can always be stopped for cleanup. Prepaid runs and expired or deleted sessions require a new run.",
     ],
     [
       "GET",
@@ -582,7 +647,7 @@ export const customerGuide = {
       "POST",
       "/findings/search",
       "read",
-      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
+      "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, snooze (active, snoozed or all; active by default), workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
       "GET",
@@ -606,7 +671,7 @@ export const customerGuide = {
       "PUT",
       "/findings/{id}/queue",
       "write",
-      "Update queue state, priority, assigneeId, or reason. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
+      "Update queue state, priority, assigneeId, reason, or snoozedUntil (ISO timestamp or null). Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
     ],
     [
       "GET",

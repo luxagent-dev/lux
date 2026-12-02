@@ -140,6 +140,7 @@ test(
               findings: [
                 {
                   title: "Apartment disappears after saving an address",
+                  severity: "high",
                   surface: target.origin,
                   impact: "A delivery address loses its apartment number.",
                   expected: "Apartment 4B persists after reload.",

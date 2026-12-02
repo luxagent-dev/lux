@@ -1,14 +1,13 @@
+import { prepareVerification } from "./verification.ts";
+import { launchDefaults } from "./launch-defaults.ts";
 import { selectedProviderKey } from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
 import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
-import {
-  nativeExecution,
-  prepareNativeFix,
-  NATIVE_RUN_SQL,
-} from "./native-execution.ts";
+import { resumeBudgetRun } from "./run-budget.ts";
+import { nativeExecution, NATIVE_RUN_SQL } from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
@@ -53,7 +52,7 @@ import {
   selectedPaymentMethod,
   runBillingMode,
 } from "./prepaid.ts";
-import { prepareFix, fixReview } from "./fix-check.ts";
+import { fixReview } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
   scheduleDue,
@@ -345,6 +344,7 @@ export async function enqueue(
   repairRequest?: RepairRequest,
   expectedFixReview?: string,
   billingKey?: { id?: string; revision?: number },
+  verificationMinutes?: number,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -354,13 +354,12 @@ export async function enqueue(
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
-        ? await (async () => {
-            const finding = await store.get("finding", findingId);
-            const source = await store.get("run", finding.runId);
-            return nativeExecution(source)
-              ? prepareNativeFix(store, findingId)
-              : prepareFix(store, findingId);
-          })()
+        ? await prepareVerification(
+            store,
+            findingId,
+            await launchDefaults(store),
+            verificationMinutes,
+          )
         : undefined;
     if (expectedFixReview) {
       ensure(
@@ -664,6 +663,8 @@ export async function command(
           await store.update("run", runId, {
             state: "stopping",
             stopReason: "Stopped by user",
+            budgetPause: undefined,
+            budgetResume: undefined,
           });
           await store.event(runId, "Stop requested.");
         }
@@ -680,6 +681,7 @@ export async function command(
         await store.event(runId, "Pause requested.");
       } else if (name === "resume") {
         ensure(run.state === "paused", "Only a paused run can resume.", 409);
+        if (run.budgetPause) return resumeBudgetRun(store, runId);
         ensure(
           (run.remainingMs ?? 0) > 0,
           "This run has no time remaining.",
@@ -984,6 +986,9 @@ export async function continueRun(
     await store.update("run", runId, {
       execution: local ? "local_worker" : "openai_hosted",
       continuation,
+      budgetCents: undefined,
+      budgetPause: undefined,
+      budgetResume: undefined,
       state: "queued",
       deadline: Date.now() + data.additionalMinutes * 60000,
       phase: candidate?.status === "candidate" ? "verify" : "explore",

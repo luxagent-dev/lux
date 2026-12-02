@@ -1,10 +1,10 @@
 import { after } from "next/server";
 import { flushTelemetry } from "../../../../src/observability";
 import { workerAPI } from "../../../../src/worker-api";
-import { failure } from "../../../../src/hosted-api";
+import { failure, requestDiagnostics } from "../../../../src/hosted-api";
 export const runtime = "nodejs";
 export const maxDuration = 60;
-export async function POST(
+async function execute(
   request: Request,
   { params }: { params: Promise<{ operation: string }> },
 ) {
@@ -14,4 +14,11 @@ export async function POST(
   } catch (error) {
     return failure(error);
   }
+}
+
+export function POST(
+  request: Request,
+  context: { params: Promise<{ operation: string }> },
+) {
+  return requestDiagnostics(request, () => execute(request, context));
 }

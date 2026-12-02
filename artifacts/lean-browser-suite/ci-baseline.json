@@ -1,0 +1,491 @@
+{
+  "retrievedAt": "2026-12-02T00:13:47.281340+00:00",
+  "repo": "gholtzap/lux",
+  "workflow": "queue-integration.yml",
+  "requestedRuns": 150,
+  "methodology": {
+    "jobWaiting": "requestToStartSeconds is workflow creation to job start. For independent jobs this combines provider concurrency/runner/scheduling waits; provider does not expose a separate runner queue time. Gate includes dependency waiting.",
+    "setup": "Step-name classification: checkout/setup/dependencies/browser-tools. Actions composite substep times unavailable separately through jobs endpoint.",
+    "timings": "Integer-second provider step/job start/completion timestamps; per-run wall uses createdAt to updatedAt and may include completion bookkeeping. Latest critical path uses last leaf completion, gate start, gate completion.",
+    "cache": "Warm/cold not inferred from step duration. Cache outcomes require logs.",
+    "cost": "No billing/rate inputs obtained; total job seconds are elapsed compute proxy, not dollars.",
+    "percentiles": "Nearest-rank percentiles; current topology sample n=5 is too small for stable tail or before/after claims. Failures included; historical cancelled runs retained in raw evidence."
+  },
+  "summary": {
+    "sample": 150,
+    "dateRange": ["2026-11-21T14:49:29Z", "2026-12-02T00:01:11Z"],
+    "outcomes": {
+      "success": 51,
+      "failure": 67,
+      "cancelled": 32
+    },
+    "cohort": {
+      "selection": "main/workflow_dispatch/28-job topology/ubuntu-24.04; failures included; no cancelled runs in cohort",
+      "runs": 5,
+      "outcomes": {
+        "success": 2,
+        "failure": 3
+      },
+      "runIds": [
+        46753081118, 46756548878, 46757816622, 46773882584, 46775138746
+      ],
+      "jobCountPerRun": 28,
+      "browserJobCountPerRun": 8,
+      "wallSeconds": {
+        "n": 5,
+        "p50": 211.0,
+        "p95": 254.0
+      },
+      "totalJobSeconds": {
+        "n": 5,
+        "p50": 3444.0,
+        "p95": 3615.0
+      },
+      "browserJobSecondsPerRun": {
+        "n": 5,
+        "p50": 1126.0,
+        "p95": 1194.0
+      },
+      "browserExecutionSecondsPerRun": {
+        "n": 5,
+        "p50": 806.0,
+        "p95": 864.0
+      },
+      "byJobFamily": {
+        "browser": {
+          "jobs": 40,
+          "outcomes": {
+            "success": 39,
+            "failure": 1
+          },
+          "requestToStartSeconds": {
+            "n": 40,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 40,
+            "p50": 138.0,
+            "p95": 161.0
+          },
+          "setup": {
+            "n": 40,
+            "p50": 26.0,
+            "p95": 35.0
+          },
+          "build": {
+            "n": 40,
+            "p50": 3.0,
+            "p95": 3.0
+          },
+          "browserExecution": {
+            "n": 40,
+            "p50": 100.0,
+            "p95": 120.0
+          },
+          "other": {
+            "n": 40,
+            "p50": 4.0,
+            "p95": 9.0
+          }
+        },
+        "contracts": {
+          "jobs": 5,
+          "outcomes": {
+            "success": 5
+          },
+          "requestToStartSeconds": {
+            "n": 5,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 5,
+            "p50": 60.0,
+            "p95": 65.0
+          },
+          "setup": {
+            "n": 5,
+            "p50": 25.0,
+            "p95": 29.0
+          },
+          "build": {
+            "n": 5,
+            "p50": 3.0,
+            "p95": 3.0
+          },
+          "browserExecution": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 5,
+            "p50": 30.0,
+            "p95": 31.0
+          }
+        },
+        "gate": {
+          "jobs": 5,
+          "outcomes": {
+            "success": 2,
+            "failure": 3
+          },
+          "requestToStartSeconds": {
+            "n": 5,
+            "p50": 190.0,
+            "p95": 239.0
+          },
+          "durationSeconds": {
+            "n": 5,
+            "p50": 19.0,
+            "p95": 21.0
+          },
+          "setup": {
+            "n": 5,
+            "p50": 10.0,
+            "p95": 13.0
+          },
+          "build": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 5,
+            "p50": 4.0,
+            "p95": 7.0
+          }
+        },
+        "hosted": {
+          "jobs": 15,
+          "outcomes": {
+            "success": 15
+          },
+          "requestToStartSeconds": {
+            "n": 15,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 15,
+            "p50": 170.0,
+            "p95": 231.0
+          },
+          "setup": {
+            "n": 15,
+            "p50": 27.0,
+            "p95": 36.0
+          },
+          "build": {
+            "n": 15,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 15,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 15,
+            "p50": 144.0,
+            "p95": 198.0
+          }
+        },
+        "images": {
+          "jobs": 10,
+          "outcomes": {
+            "success": 8,
+            "failure": 2
+          },
+          "requestToStartSeconds": {
+            "n": 10,
+            "p50": 8.0,
+            "p95": 9.0
+          },
+          "durationSeconds": {
+            "n": 10,
+            "p50": 83.0,
+            "p95": 124.0
+          },
+          "setup": {
+            "n": 10,
+            "p50": 24.0,
+            "p95": 27.0
+          },
+          "build": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 10,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 10,
+            "p50": 52.0,
+            "p95": 96.0
+          }
+        },
+        "local": {
+          "jobs": 5,
+          "outcomes": {
+            "success": 3,
+            "failure": 2
+          },
+          "requestToStartSeconds": {
+            "n": 5,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 5,
+            "p50": 109.0,
+            "p95": 162.0
+          },
+          "setup": {
+            "n": 5,
+            "p50": 26.0,
+            "p95": 27.0
+          },
+          "build": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 5,
+            "p50": 79.0,
+            "p95": 133.0
+          }
+        },
+        "prepare": {
+          "jobs": 5,
+          "outcomes": {
+            "success": 5
+          },
+          "requestToStartSeconds": {
+            "n": 5,
+            "p50": 7.0,
+            "p95": 8.0
+          },
+          "durationSeconds": {
+            "n": 5,
+            "p50": 89.0,
+            "p95": 146.0
+          },
+          "setup": {
+            "n": 5,
+            "p50": 19.0,
+            "p95": 34.0
+          },
+          "build": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 5,
+            "p50": 63.0,
+            "p95": 116.0
+          }
+        },
+        "security": {
+          "jobs": 5,
+          "outcomes": {
+            "success": 5
+          },
+          "requestToStartSeconds": {
+            "n": 5,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 5,
+            "p50": 19.0,
+            "p95": 20.0
+          },
+          "setup": {
+            "n": 5,
+            "p50": 10.0,
+            "p95": 12.0
+          },
+          "build": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 5,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 5,
+            "p50": 5.0,
+            "p95": 7.0
+          }
+        },
+        "test": {
+          "jobs": 20,
+          "outcomes": {
+            "success": 12,
+            "failure": 8
+          },
+          "requestToStartSeconds": {
+            "n": 20,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 20,
+            "p50": 109.0,
+            "p95": 172.0
+          },
+          "setup": {
+            "n": 20,
+            "p50": 26.0,
+            "p95": 35.0
+          },
+          "build": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 20,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 20,
+            "p50": 75.0,
+            "p95": 134.0
+          }
+        },
+        "unit": {
+          "jobs": 30,
+          "outcomes": {
+            "success": 29,
+            "failure": 1
+          },
+          "requestToStartSeconds": {
+            "n": 30,
+            "p50": 5.0,
+            "p95": 6.0
+          },
+          "durationSeconds": {
+            "n": 30,
+            "p50": 125.0,
+            "p95": 153.0
+          },
+          "setup": {
+            "n": 30,
+            "p50": 28.0,
+            "p95": 40.0
+          },
+          "build": {
+            "n": 30,
+            "p50": 0,
+            "p95": 0
+          },
+          "browserExecution": {
+            "n": 30,
+            "p50": 0,
+            "p95": 0
+          },
+          "other": {
+            "n": 30,
+            "p50": 92.0,
+            "p95": 106.0
+          }
+        }
+      }
+    },
+    "latest": {
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2026-12-02T00:01:11Z",
+        "databaseId": 46775138746,
+        "displayTitle": "Integrate 05aab5b7ab1070ee6f27b532e5040e7632fbd7c8 attempt 1",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c706cfa1d67605d4731e9bf7bf0f6727639d5a1",
+        "startedAt": "2026-12-02T00:01:11Z",
+        "status": "completed",
+        "updatedAt": "2026-12-02T00:04:42Z",
+        "url": "https://github.com/gholtzap/lux/actions/runs/46775138746"
+      },
+      "lastLeaf": "test (1)",
+      "lastLeafSeconds": 186.0,
+      "gateSchedulingAfterLeavesSeconds": 4.0,
+      "gateSeconds": 20.0,
+      "browserJobSeconds": 1194.0,
+      "browserExecutionSeconds": 864.0,
+      "totalJobSeconds": 3615.0
+    },
+    "jobCountTopologyDistribution": {
+      "28": 5,
+      "4": 51,
+      "26": 3,
+      "23": 1,
+      "3": 7,
+      "5": 3,
+      "2": 74,
+      "1": 6
+    },
+    "cacheSample": {
+      "jobs": 5,
+      "selection": "browser (1) in each current 28-job main run",
+      "dependencyHits": 5,
+      "chromiumHits": 5,
+      "coldFlagFalse": 5,
+      "limit": "Only browser(1) logs sampled. Not a measured repository-wide cache hit rate; no equivalent cold-cache cohort established."
+    }
+  },
+  "commands": [
+    "gh run list -R gholtzap/lux --workflow queue-integration.yml --limit 150 --json databaseId,headSha,event,status,conclusion,createdAt,startedAt,updatedAt,url,headBranch,displayTitle",
+    "gh api repos/gholtzap/lux/actions/runs/{runId}/jobs?per_page=100",
+    "gh run view {runId} -R gholtzap/lux --job {browser1JobId} --log",
+    "gh api repos/gholtzap/lux/rules/branches/{main,dev}"
+  ],
+  "inventoryBaseline": {
+    "unit": {
+      "files": 207,
+      "cases": 207
+    },
+    "browser": {
+      "files": 43,
+      "cases": 62
+    },
+    "hosted": {
+      "files": 9,
+      "cases": 19
+    },
+    "configuredCounts": {
+      "unit": 6,
+      "browser": 8,
+      "hosted": 3
+    },
+    "sourceSha": "a76b9e7c1a0217d16e1597666ccf164ce5d165fa"
+  },
+  "raw_evidence": "ci-audit-raw.json retained in local artifacts; provider run IDs and retrieval commands above reproduce the audit."
+}
