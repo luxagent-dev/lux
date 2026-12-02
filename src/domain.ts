@@ -528,6 +528,9 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  budgetCents?: number;
+  budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
+  budgetResume?: { requestId: string; requestedAt: string };
   providerKeyId?: string;
   providerKeyRevision?: number;
   providerKeyName?: string;

@@ -278,6 +278,12 @@ export const customerGuide = {
       "Continue a stopped run with an explicit new allowance; see continuation.",
     ],
     [
+      "POST",
+      "/runs/{id}/budget",
+      "run",
+      "Increase a budget-paused Anthropic run's total ceiling and continue its saved session. Body: {requestId:UUID,expectedMaxCostCents,maxCostCents,resume?:boolean}. Reuse the same requestId and body after a lost response. resume defaults to true; false saves the ceiling without starting work. After saving, POST /runs/{id}/control with {command:resume} to continue. Spending, run/session IDs, scope and remaining time stay unchanged. A queued budgetResume is reconciled by dispatch; do not start another run. Budget-paused sessions expire at budgetPause.expiresAt and can always be stopped for cleanup. Prepaid runs and expired or deleted sessions require a new run.",
+    ],
+    [
       "GET",
       "/findings/{id}/verify-fix",
       "read",
