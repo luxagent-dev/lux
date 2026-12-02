@@ -587,10 +587,10 @@ export async function runSourceCosts(store: PostgresStore) {
       (micros * (100 + Number(row.markup_percent))) / 100,
     );
   }
+  let workerProviderEstimatedMicros = 0;
   for (const row of workerRows.rows) {
     if (!byRun.has(row.run_id)) continue;
-    entryFor(row.run_id)!.workerEstimatedMicros += workerCharge(
-      byRun.get(row.run_id),
+    const providerMicros =
       row.worker_estimated_usd_micros === null
         ? workerEstimate(
             row.machine_started_at,
@@ -600,7 +600,11 @@ export async function runSourceCosts(store: PostgresStore) {
               ? null
               : Number(row.worker_nanos_per_second),
           ) || 0
-        : Number(row.worker_estimated_usd_micros),
+        : Number(row.worker_estimated_usd_micros);
+    workerProviderEstimatedMicros += providerMicros;
+    entryFor(row.run_id)!.workerEstimatedMicros += workerCharge(
+      byRun.get(row.run_id),
+      providerMicros,
     );
   }
   for (const row of sessionRows.rows) {
@@ -625,6 +629,7 @@ export async function runSourceCosts(store: PostgresStore) {
   }
   return {
     month: month.toISOString().slice(0, 7),
+    workerProviderEstimatedMicros,
     sources: [...totals.values()],
   };
 }
