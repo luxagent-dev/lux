@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { artifactInventory } from "./artifact-inventory.ts";
 import {
   createManagedBrowser,
@@ -72,6 +73,12 @@ type Vault = GoogleRecord & {
   closed: boolean;
 };
 type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
+type TraceSnapshot = {
+  api: GoogleAgentsAPI;
+  sessionId: string;
+  record?: Promise<SessionRecord>;
+};
+const traceSnapshots = new AsyncLocalStorage<{ current?: TraceSnapshot }>();
 // Transitions: absent -> preparing (claim identity); preparing -> ready after
 // environment/uploads; ready -> starting before POST; starting -> ready only
 // after saving its ID, otherwise uncertain. No uncertain POST is ever replayed.
@@ -575,6 +582,23 @@ export class GoogleAgentsAPI extends AgentsAPI {
     const last = r.turns.at(-1);
     return last ? this.turn(r, last) : null;
   }
+  override async withTraceSnapshot<T>(id: string, capture: () => Promise<T>) {
+    const scope: { current?: TraceSnapshot } = {
+      current: { api: this, sessionId: id },
+    };
+    try {
+      return await traceSnapshots.run(scope, capture);
+    } finally {
+      // Active -> released on success or failure, including child async work.
+      scope.current = undefined;
+    }
+  }
+  private traceRecord(id: string) {
+    const snapshot = traceSnapshots.getStore()?.current;
+    const read = async () => this.refresh(await this.session(id));
+    if (snapshot?.api !== this || snapshot.sessionId !== id) return read();
+    return (snapshot.record ??= read());
+  }
   override async finalAnswer(id: string, turnId: string) {
     const r = await this.refresh(await this.session(id));
     return (r.turns.find((t) => t.id === turnId)?.steps || [])
@@ -609,7 +633,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const r = await this.refresh(await this.session(id));
+    const r = await this.traceRecord(id);
     return this.page(
       r.turns.map((t) => this.turn(r, t)),
       params,
@@ -620,7 +644,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const r = await this.refresh(await this.session(id));
+    const r = await this.traceRecord(id);
     const data: AgentSessionItem[] = r.turns.flatMap((t) =>
       (t.steps || []).map((s, i) => {
         const common = {
