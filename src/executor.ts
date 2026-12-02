@@ -603,6 +603,12 @@ export class Executor {
             asset && request.method() === "GET"
               ? identity.assets.get(url)
               : undefined;
+          // Fresh -> expired -> absent before the next read. A replacement
+          // must pass the same public-response checks as the original asset.
+          if (cached && cached.expires <= Date.now()) {
+            identity.assets.delete(url);
+            identity.assetBytes -= cached.response.bytes.length;
+          }
           ensure(
             network.bytes < 1_000_000_000 ||
               (cached && cached.expires > Date.now()),

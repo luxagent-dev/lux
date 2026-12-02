@@ -1,0 +1,143 @@
+{
+  "scope": "Auxiliary hosted suite audit and reduction; no application source or HTTP-only test edits",
+  "inventory": {
+    "browserEntriesBefore": [
+      "test/run-link-browser.ts",
+      "test/finding-inbox-browser.ts",
+      "test/diagnostics-browser.ts"
+    ],
+    "browserEntriesAfter": [
+      "test/run-link-browser.ts",
+      "test/finding-inbox-browser.ts"
+    ],
+    "httpOnlyUntouched": [
+      "test/fix-feed-api.ts",
+      "test/deletion-webhook-http.ts",
+      "test/operational-health-http.ts",
+      "test/deleted-account-recovery-http.ts",
+      "test/agent-organization-http.ts"
+    ]
+  },
+  "counts": {
+    "auxiliaryBrowserProcessesBefore": 3,
+    "auxiliaryBrowserProcessesAfter": 2,
+    "directLinkFullJourneysBefore": 4,
+    "directLinkFullJourneysAfter": 1,
+    "directLinkLayoutAuditsBefore": 4,
+    "directLinkLayoutAuditsAfter": 0,
+    "inboxFullJourneysBefore": 3,
+    "inboxFullJourneysAfter": 1,
+    "inboxLayoutAuditsBefore": 12,
+    "inboxLayoutAuditsAfter": 0,
+    "diagnosticsDisplayStatesBefore": 10,
+    "diagnosticsDisplayStatesAfter": 0,
+    "source": [
+      {
+        "file": "test/run-link-browser.ts",
+        "beforeLines": 159,
+        "afterLines": 140
+      },
+      {
+        "file": "test/finding-inbox-browser.ts",
+        "beforeLines": 498,
+        "afterLines": 432
+      },
+      {
+        "file": "test/diagnostics-browser.ts",
+        "beforeLines": 312,
+        "afterLines": 0
+      }
+    ]
+  },
+  "directLink": {
+    "viewport": 1440,
+    "theme": "dark",
+    "preserved": [
+      "Three public hash variants stay public",
+      "Nine protected destination variants retain query and hash in sign-in redirect",
+      "Client-only hash navigation triggers sign-in guard",
+      "Anonymous run API access denied",
+      "Signed-in real Clerk JWT session returns to original run without redirect loop",
+      "Signed-in run API succeeds"
+    ],
+    "removed": "Repeated session lifecycle in second viewport and both system schemes; recurring layout audits",
+    "artifact": "test-results/run-link/results.json plus 1440-dark.png"
+  },
+  "inbox": {
+    "viewport": 1440,
+    "theme": "dark",
+    "preserved": [
+      "Day disclosure keyboard toggling",
+      "Canceling filter discards draft; applying filter narrows real PostgreSQL search",
+      "Reproduction video actually plays",
+      "Closing reproduction restores trigger focus",
+      "Marking read persists for reader and does not change review queue",
+      "Unread-filter removal keeps open dialog, then focus falls back to search",
+      "Unsafe fixed transition gets HTTP 409",
+      "Reviewed/All/Needs review views",
+      "Partial bulk assignment stores only success; Retry failed sends one write without duplicating successful write",
+      "Bulk mark-read preserves review queue",
+      "Search failure Retry recovers to empty results, clearing restores findings",
+      "Manage initially disables unchanged save",
+      "No page errors"
+    ],
+    "removed": "Full 390/320 repeats, before-capture switch, optional WebKit capture switch, four presentation audit states repeated per width",
+    "artifact": "test-results/finding-inbox/receipt.json plus triage-complete.png"
+  },
+  "diagnostics": {
+    "action": "Deleted diagnostics-browser.ts",
+    "coverageRetained": [
+      {
+        "file": "test/run-diagnostics.test.ts:25",
+        "behavior": "Uncertain session creation and terminal runs cannot claim completed cleanup"
+      },
+      {
+        "file": "test/run-diagnostics.test.ts:61",
+        "behavior": "Real API/MCP/PostgreSQL diagnostics, no-store/secret redaction, read scope and tenant enforcement, blocked pending cleanup and stale heartbeat, retired confirmed cleanup and no stale heartbeat, matching saved detail and OTLP traces"
+      },
+      {
+        "file": "test/hosted-browser.ts",
+        "behavior": "Browser cleanup pending/needs-attention/complete display retained in customer journey"
+      },
+      {
+        "file": "test/hosted-session.test.ts:28",
+        "behavior": "Pause/resume/expire/cleanup lifecycle"
+      },
+      {
+        "file": "test/run-transitions.test.ts",
+        "behavior": "Allowed terminal and active run transitions"
+      }
+    ],
+    "coverageRemoved": [
+      "Browser diagnostics download gesture and JSON byte serialization",
+      "Correlation-ID keyboard disclosure presentation",
+      "Terminal blocked screen Run again / absence of Resume or Stop display",
+      "Phone/desktop/system-scheme/zoom layout matrix"
+    ],
+    "rationale": "API/cleanup state correctness already has independent full boundary evidence. Deleted presentation-only duplication rather than retaining another browser lifecycle in the recurring gate."
+  },
+  "rootCommandUpdates": [
+    "Remove test/diagnostics-browser.ts from test:hosted-browser",
+    "Remove node test/diagnostics-browser.ts from test:observability",
+    "Remove obsolete diagnostic duration entries if maintaining measured inventory"
+  ],
+  "checks": [
+    {
+      "command": "bun fmt --no-script test/run-link-browser.ts test/finding-inbox-browser.ts",
+      "result": "passed"
+    },
+    {
+      "command": "bunx oxlint --deny-warnings test/run-link-browser.ts test/finding-inbox-browser.ts",
+      "result": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    },
+    {
+      "command": "bun run check",
+      "result": "Failed only concurrent ci-plan.test.ts ProcessEnv issues and run-review-browser.ts page-before-declaration; root notified. No errors in changed auxiliary files."
+    }
+  ],
+  "notRun": "Root owns shared database/build and will run resulting hosted suite"
+}

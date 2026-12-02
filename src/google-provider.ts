@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { artifactInventory } from "./artifact-inventory.ts";
 import {
   createManagedBrowser,
@@ -19,8 +20,12 @@ import { executionSignal } from "./execution-scope.ts";
 import { modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
+import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
+
+const googleSessionId = (attempt: string) =>
+  GOOGLE_RECORD_PREFIX.session + digest(attempt).slice(0, 40);
 
 type Step = {
   id?: string;
@@ -69,6 +74,12 @@ type Vault = GoogleRecord & {
   closed: boolean;
 };
 type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
+type TraceSnapshot = {
+  api: GoogleAgentsAPI;
+  sessionId: string;
+  record?: Promise<SessionRecord>;
+};
+const traceSnapshots = new AsyncLocalStorage<{ current?: TraceSnapshot }>();
 // Transitions: absent -> preparing (claim identity); preparing -> ready after
 // environment/uploads; ready -> starting before POST; starting -> ready only
 // after saving its ID, otherwise uncertain. No uncertain POST is ever replayed.
@@ -372,7 +383,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
     model: string,
     env: Record<string, unknown> = {},
   ) {
-    const id = "luxg_" + digest(attempt || runId).slice(0, 40);
+    const id = googleSessionId(attempt || runId);
     ensure(
       !(await this.journal.get(id)),
       "Google attempt already exists. Reconcile it before starting another.",
@@ -455,11 +466,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
     return this.normalize(await this.start(r, input));
   }
   override async findAttempt(attempt: string, _since: number) {
-    const matches = await this.journal.list({ lux_attempt: attempt });
-    const r = matches.find((v) => v.kind === "session") as
-      | SessionRecord
-      | undefined;
-    return r ? this.normalize(r) : undefined;
+    const record = await this.journal.get(googleSessionId(attempt));
+    return record?.kind === "session" && record.metadata.lux_attempt === attempt
+      ? this.normalize(record as SessionRecord)
+      : undefined;
   }
   override async message(id: string, message: string) {
     let r = await this.refresh(await this.session(id));
@@ -573,6 +583,23 @@ export class GoogleAgentsAPI extends AgentsAPI {
     const last = r.turns.at(-1);
     return last ? this.turn(r, last) : null;
   }
+  override async withTraceSnapshot<T>(id: string, capture: () => Promise<T>) {
+    const scope: { current?: TraceSnapshot } = {
+      current: { api: this, sessionId: id },
+    };
+    try {
+      return await traceSnapshots.run(scope, capture);
+    } finally {
+      // Active -> released on success or failure, including child async work.
+      scope.current = undefined;
+    }
+  }
+  private traceRecord(id: string) {
+    const snapshot = traceSnapshots.getStore()?.current;
+    const read = async () => this.refresh(await this.session(id));
+    if (snapshot?.api !== this || snapshot.sessionId !== id) return read();
+    return (snapshot.record ??= read());
+  }
   override async finalAnswer(id: string, turnId: string) {
     const r = await this.refresh(await this.session(id));
     return (r.turns.find((t) => t.id === turnId)?.steps || [])
@@ -607,7 +634,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const r = await this.refresh(await this.session(id));
+    const r = await this.traceRecord(id);
     return this.page(
       r.turns.map((t) => this.turn(r, t)),
       params,
@@ -618,7 +645,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const r = await this.refresh(await this.session(id));
+    const r = await this.traceRecord(id);
     const data: AgentSessionItem[] = r.turns.flatMap((t) =>
       (t.steps || []).map((s, i) => {
         const common = {
@@ -661,7 +688,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
     return r as Vault;
   }
   override async vaultCreate(input: Parameters<AgentsAPI["vaultCreate"]>[0]) {
-    const id = "luxgv_" + digest(JSON.stringify(input.metadata)).slice(0, 40);
+    const id =
+      GOOGLE_RECORD_PREFIX.vault +
+      digest(JSON.stringify(input.metadata)).slice(0, 40);
     const existing = await this.journal.get(id);
     if (existing) return { id, metadata: existing.metadata };
     const r: Vault = {
@@ -704,7 +733,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
   }
   override async vaultList(input: Parameters<AgentsAPI["vaultList"]>[0]) {
     return {
-      data: (await this.journal.list(input.metadata))
+      data: (await this.journal.list(input.metadata, "vault"))
         .filter((v) => v.kind === "vault")
         .map((v) => ({ id: v.id, metadata: v.metadata })),
       hasNextPage: () => false,

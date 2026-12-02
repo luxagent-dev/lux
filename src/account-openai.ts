@@ -429,6 +429,10 @@ export async function requestAccountDeletion(store: PostgresStore) {
     await store.query("DELETE FROM lux_finding_workspaces WHERE owner=$1", [
       store.owner,
     ]);
+    await store.query(
+      "DELETE FROM lux_finding_views WHERE owner=$1 OR user_id=$2",
+      [store.owner, userId],
+    );
     await store.query("DELETE FROM lux_finding_workflows WHERE owner=$1", [
       store.owner,
     ]);

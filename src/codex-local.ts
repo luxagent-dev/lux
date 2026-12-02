@@ -179,7 +179,7 @@ export async function runCodexLocal(input: {
       ) +
       "\n" +
       nativeTask(run).replaceAll("/workspace/outputs", outputs) +
-      `\nUse Lux MCP tools for all target access. Direct shell networking is disabled. Reproduce each bug before reporting it. Each finding must reference saved observation evidenceIds returned by those tools. ${input.agent.maxFindings === 1 ? "Stop after the first reproducible bug." : "Report at most " + input.agent.maxFindings + " reproducible bugs."} If none qualifies, return empty findings and explain any access blocker. Do not call unavailable tools or attempt to bypass the access boundary.`;
+      `\nUse Lux MCP tools for all target access. Direct shell networking is disabled. Reproduce each bug before reporting it. Each finding must reference saved observation evidenceIds returned by those tools. ${input.agent.maxFindings === 1 ? "Stop after the first worthwhile reproduced bug with meaningful user impact." : "Report at most " + input.agent.maxFindings + " reproducible bugs."} If none qualifies, return empty findings and explain any access blocker. Do not call unavailable tools or attempt to bypass the access boundary.`;
 
     console.log(JSON.stringify({ runId: run.id, directory, runtime: "codex" }));
     child = spawn("codex", args, {

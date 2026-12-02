@@ -21,14 +21,16 @@ export type RepairGithub = (
 export async function repairGithub(
   store: PostgresStore,
   settings: RepairSettings,
+  signal?: AbortSignal,
 ): Promise<RepairGithub> {
+  signal?.throwIfAborted();
   if (settings.installationId) {
-    const token = await userAccessToken(store, settings.installationId);
+    const token = await userAccessToken(store, settings.installationId, signal);
     let permitted = false;
     for (let page = 1; page <= 10; page++) {
       const value = await github<{
         installations: { id: number; permissions?: Record<string, string> }[];
-      }>(`/user/installations?per_page=100&page=${page}`, token);
+      }>(`/user/installations?per_page=100&page=${page}`, token, { signal });
       const installation = value.installations.find(
         (item) => item.id === settings.installationId,
       );
@@ -45,7 +47,7 @@ export async function repairGithub(
       "The connected GitHub app needs Contents and Pull requests write access.",
       409,
     );
-    return githubClient(token);
+    return githubClient(token, signal);
   }
   ensure(
     localRuntime() && process.env.LUX_REPAIR_GH_CLI === "1",
@@ -59,7 +61,7 @@ export async function repairGithub(
       const child = execFile(
         "gh",
         args,
-        { timeout: 12000, maxBuffer: 3_000_000 },
+        { timeout: 12000, maxBuffer: 3_000_000, signal },
         (error, out) =>
           error
             ? reject(new Error("GitHub could not complete the repair request."))

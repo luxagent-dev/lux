@@ -1,3 +1,4 @@
+import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
 import type { NativeCheck } from "./native-execution.ts";
@@ -197,6 +198,12 @@ export const runStartSchema = z
   );
 
 const agentFields = {
+  verificationMaxMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_RUN_MINUTES)
+    .optional(),
   providerKeyId: providerKeyIdSchema
     .nullable()
     .optional()
@@ -460,6 +467,9 @@ export interface RecordBase {
 export type Project = ProjectInput &
   RecordBase & {
     findingRevision?: number;
+    verificationSettings?: VerificationSettings;
+    verificationEnabledAt?: string;
+    verificationReservedCents?: number;
     repairSettings?: RepairSettings;
     repairEnabledAt?: string;
   };
@@ -528,6 +538,9 @@ export const ACTIVE: RunState[] = [
   "blocked",
 ];
 export interface Run extends RecordBase {
+  budgetCents?: number;
+  budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
+  budgetResume?: { requestId: string; requestedAt: string };
   providerKeyId?: string;
   providerKeyRevision?: number;
   providerKeyName?: string;
@@ -545,6 +558,7 @@ export interface Run extends RecordBase {
   repairResult?: RepairResult;
   repairPublishing?: boolean;
   repairFeedbackAttemptedId?: number;
+  repairFeedbackCheckedAt?: number;
   agentId: string;
   source?: "web" | "api" | "slack" | "discord" | "schedule" | "deployment";
   scheduled?: boolean;
@@ -834,7 +848,10 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  snoozedUntil?: string;
   readBy?: Record<string, string>;
+  verificationAutoAttemptedAt?: string;
+  verificationRunId?: string;
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;
   runId: string;

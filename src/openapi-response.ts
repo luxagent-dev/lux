@@ -33,6 +33,12 @@ function schemaValidator(
     result = validators[version].compile(schema as object | boolean);
   } catch {
     result = "The imported schema could not be compiled.";
+  } finally {
+    // The bounded map owns compiled validators. Ajv's identity cache otherwise
+    // retains every schema even after the corresponding map entry is evicted.
+    // The no-argument form preserves registered meta-schemas, including when
+    // an invalid imported schema collides with one of their IDs.
+    validators[version].removeSchema();
   }
   if (compiled.size >= 100) compiled.delete(compiled.keys().next().value!);
   compiled.set(key, result);

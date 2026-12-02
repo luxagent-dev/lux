@@ -239,14 +239,7 @@ export async function deliverDiscordWatch(
   watch: Watch,
   report: RunReport,
   origin: string,
-  delivery: {
-    edit(id: string, result: CommandResult, receipt: string): Promise<unknown>;
-    send(
-      result: CommandResult,
-      receipt: string,
-      since: number | null,
-    ): Promise<string>;
-  },
+  delivery: DiscordDelivery,
 ) {
   if (report.run.fixCheck && !watch.progress_id) return;
   const result: CommandResult = {
@@ -278,6 +271,38 @@ export async function deliverDiscordWatch(
     watch.id,
     await delivery.send(result, `end-${watch.id}`, watch.attempt_at),
   );
+}
+// Unseen/changed/expired -> read and deliver -> remember revision.
+// Unchanged for less than one minute -> skip the full report.
+// Read or delivery failure -> keep the previous revision for retry.
+// Manual refresh -> invalidate; terminal delivery -> finish the existing watch.
+export async function pollDiscordWatch(
+  store: DiscordStore,
+  watch: Watch,
+  api: Pick<LuxDiscordAPI, "request">,
+  origin: string,
+  delivery: DiscordDelivery,
+  now = Date.now(),
+) {
+  const { revision } = await api.request<{ revision: string }>(
+    `/runs/${watch.run_id}/revision`,
+  );
+  ensure(
+    typeof revision === "string" && revision.length > 0,
+    "Run revision is unavailable.",
+    502,
+  );
+  const age = now - (watch.report_checked_at ?? 0);
+  if (
+    watch.report_revision === revision &&
+    age >= 0 &&
+    age < 60000 &&
+    (!watch.progress_id || watch.last_state !== null)
+  )
+    return;
+  const report = await api.request<RunReport>(`/runs/${watch.run_id}`);
+  await deliverDiscordWatch(store, watch, report, origin, delivery);
+  store.reportChecked(watch.id, revision, now);
 }
 export async function immediateDiscordResponse(
   command: string,
@@ -404,6 +429,7 @@ export async function runDiscordBot() {
     suggestion: SuggestionRequest,
     messageId: string,
     identity: { userId: string; workspaceId: string; channelId: string },
+    signal?: AbortSignal,
   ) {
     const body = JSON.stringify({
       kind: "discord",
@@ -424,7 +450,10 @@ export async function runDiscordBot() {
         },
         body,
         redirect: "error",
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(2500),
+          ...(signal ? [signal] : []),
+        ]),
       },
     );
     const data = await response.json();
@@ -739,14 +768,19 @@ export async function runDiscordBot() {
         await interaction.respond(
           source && request?.success
             ? await autocompleteChoices(
-                () =>
+                (signal) =>
                   source === "owner"
-                    ? discordSuggestions(api, request.data)
-                    : chatSuggestions(request.data, interaction.id, {
-                        userId: interaction.user.id,
-                        workspaceId: interaction.guildId!,
-                        channelId: interaction.channelId,
-                      }),
+                    ? discordSuggestions(api, request.data, signal)
+                    : chatSuggestions(
+                        request.data,
+                        interaction.id,
+                        {
+                          userId: interaction.user.id,
+                          workspaceId: interaction.guildId!,
+                          channelId: interaction.channelId,
+                        },
+                        signal,
+                      ),
                 (error) => log.error("Discord suggestions failed", error),
               )
             : [],
@@ -1375,8 +1409,7 @@ export async function runDiscordBot() {
       if (!periodic) return;
       for (const watch of store.watches()) {
         try {
-          const report = await api.request<RunReport>(`/runs/${watch.run_id}`);
-          await deliverDiscordWatch(store, watch, report, config.origin, {
+          await pollDiscordWatch(store, watch, api, config.origin, {
             edit,
             send,
           });

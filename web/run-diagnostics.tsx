@@ -1,4 +1,4 @@
-import { Collapsible } from "@cloudflare/kumo/components/collapsible";
+import { Collapsible } from "./ui.tsx";
 import type { RunDiagnostics } from "../src/run-diagnostics.ts";
 
 const stages = {

@@ -3,6 +3,12 @@
   "Statement": [
     {
       "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::REPLACE_WITH_BUCKET",
+      "Condition": { "StringLike": { "s3:prefix": "evidence/*" } }
+    },
+    {
+      "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
       "Resource": "arn:aws:s3:::REPLACE_WITH_BUCKET/evidence/*"
     }

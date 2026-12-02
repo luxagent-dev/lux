@@ -139,6 +139,7 @@ test("browser evidence reaches the provider and reports require fresh verificati
     assert(Array.isArray(sent.at(-1)!.events[0].input[0].content));
     const report = {
       title: "Document lost content",
+      severity: "high",
       surface: origin + "/defect",
       expected: "Saved content remains",
       actual: "Lost content",

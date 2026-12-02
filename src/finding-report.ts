@@ -1,3 +1,5 @@
+import { findingVerificationLabel } from "./finding-reading.ts";
+import { findingResolutions } from "./fix-check.ts";
 import { z } from "zod";
 import { compactBrowserEvidence } from "./browser-observation.ts";
 import {
@@ -153,7 +155,14 @@ export async function saveAttachments(
   });
 }
 export async function findingReport(store: Storage, findingId: string) {
-  const finding = await store.get("finding", findingId);
+  const raw = await store.get("finding", findingId);
+  const history = await store.findingHistory(raw.projectId, [
+    raw.duplicateOf || raw.id,
+  ]);
+  const finding =
+    findingResolutions(history.findings, history.runs).find(
+      (f) => f.id === raw.id,
+    ) || raw;
   const selected = finding.reportAttachments ?? [];
   const available = new Set(
     selected.length
@@ -180,6 +189,9 @@ export function findingReportFields(finding: Finding) {
     title: finding.title,
     severity: finding.severity,
     status: finding.status,
+    verificationStatus: findingVerificationLabel(finding),
+    verificationRunId: finding.verificationRunId,
+    verifiedAt: finding.verifiedAt,
     surface: reportUrl(finding.surface) || redact(finding.surface),
     expected: finding.expected,
     basis: finding.basis,

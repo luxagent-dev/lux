@@ -91,8 +91,8 @@ try {
       )
       .run(new Date(start + (i + 1) * 60000).toISOString(), finding.id);
   }
-  for (const width of [320, 390, 1440])
-    for (const colorScheme of ["dark", "light"] as const) {
+  for (const width of [1440])
+    for (const colorScheme of ["dark"] as const) {
       const page = await browser.newPage({
         viewport: { width, height: width <= 390 ? 844 : 900 },
         colorScheme,

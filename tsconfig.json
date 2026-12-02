@@ -25,6 +25,7 @@
     "incremental": true
   },
   "include": [
+    "instrumentation-client.ts",
     "src/**/*.ts",
     "web/**/*.ts",
     "web/**/*.tsx",

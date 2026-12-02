@@ -1,0 +1,91 @@
+{
+  "synthetic": true,
+  "paidCalls": 0,
+  "domMock": false,
+  "capturedBase": "1c0565bd2b53c4f31cf69919bb1b8b45dbd42f64",
+  "capturedImplementation": "ecf768e00f73ba029d9b96408689a8c9845b93dd",
+  "capture": "System Google Chrome, deviceScaleFactor 2, repository browser fixture and production web components. A synthetic saved finding is used; no Stripe or model calls. Portrait evidence follows the supplied phone screenshot.",
+  "result": "Copy report and Download are directly available beside Copy link. Desktop has distinct icons with portal tooltips; mobile has labels and 44px touch targets. Snooze, GitHub issue, Linear issue, Verify fix, and Save as regression test remain in More.",
+  "before": [
+    {
+      "width": 390,
+      "header": {
+        "x": 39,
+        "y": 196.1875,
+        "width": 312,
+        "height": 262
+      },
+      "impact": {
+        "x": 39,
+        "y": 482.1875,
+        "width": 312,
+        "height": 39
+      },
+      "scrollHeight": 1293
+    },
+    {
+      "width": 1440,
+      "header": {
+        "x": 264,
+        "y": 180.59375,
+        "width": 1116,
+        "height": 186
+      },
+      "impact": {
+        "x": 264,
+        "y": 390.59375,
+        "width": 1116,
+        "height": 19.5
+      },
+      "scrollHeight": 996
+    }
+  ],
+  "after": [
+    {
+      "width": 390,
+      "header": {
+        "x": 39,
+        "y": 196.1875,
+        "width": 312,
+        "height": 104
+      },
+      "impact": {
+        "x": 39,
+        "y": 324.1875,
+        "width": 312,
+        "height": 39
+      },
+      "scrollHeight": 1135
+    },
+    {
+      "width": 1440,
+      "header": {
+        "x": 264,
+        "y": 180.59375,
+        "width": 1116,
+        "height": 36
+      },
+      "impact": {
+        "x": 264,
+        "y": 240.59375,
+        "width": 1116,
+        "height": 19.5
+      },
+      "scrollHeight": 900
+    }
+  ],
+  "red": "The browser regression check failed on the base UI: Copy report must be available without opening More.",
+  "checks": {
+    "static": "bun run --parallel --no-exit-on-error lint format:check check passed.",
+    "runReview": "node --import ./test/offline-openai.ts test/run-review-browser.ts passed: 320, 390, 1440px; touch, keyboard, copy/link/report, actual JSON download, clipboard denial, and a report with no web URL or More actions.",
+    "recovery": "node --import ./test/offline-openai.ts test/deferred-browser.ts passed: controls remain available during lazy module loading and failure, under light and dark system preferences.",
+    "snooze": "node --import ./test/offline-openai.ts test/finding-snooze-browser.ts passed with production hosted handlers and disposable local PostgreSQL.",
+    "github": "node --import ./test/offline-openai.ts test/finding-github-issue-browser.ts passed with production hosted handlers and disposable local PostgreSQL.",
+    "lintapple": "14 run-review states have zero findings; the four focused finding-header capture states also have zero findings. No UI policy changes or exceptions added."
+  },
+  "limits": [
+    "Physical phone and Safari not tested.",
+    "Product defaults to dark. Existing forced-light dialog contrast reviews remain in upstream fixture reports.",
+    "No live provider keys, model calls or production resources."
+  ]
+}
