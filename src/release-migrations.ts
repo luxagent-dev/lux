@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { JWTVerifyGetKey } from "jose";
-import { database } from "./postgres.ts";
+import { migrationDatabase } from "./postgres.ts";
 import { withDatabaseClient } from "./database-client.ts";
 import { applyDatabaseMigrations } from "./database-migrations.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
@@ -61,7 +61,7 @@ export async function verifyReleaseIdentity(
 }
 async function applyProductionMigrations() {
   return withDatabaseClient(
-    database(),
+    migrationDatabase(),
     async (client) => {
       await applyDatabaseMigrations(client, join(process.cwd(), "migrations"));
     },
