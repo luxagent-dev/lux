@@ -57,6 +57,7 @@ test(
     const blocker =
       "The browser could not open https://example.com twice. No product behavior was verified.";
     let sessionId = "journey-session";
+    let primaryEvidenceId: string | null = null;
     const usage = {
       input_tokens: 100,
       input_tokens_details: { cached_tokens: 0 },
@@ -88,6 +89,17 @@ test(
         if (path.includes("/models/")) return Response.json({ id: MODEL });
         if (request.method === "POST" && path === "/v1/agents/sessions") {
           const body = await request.json();
+          if (!checking && (!blocked || partial)) {
+            const observation = await store.insert("evidence", {
+              runId: body.metadata.lux_run,
+              phase: "explore",
+              kind: "browser",
+              contextId: sessionId,
+              action: { action: "inspect" },
+              observation: { url: finding.surface, body: finding.evidence },
+            });
+            primaryEvidenceId = observation.id;
+          }
           assert.match(body.agent.instructions, /failure-context\.json/);
           assert.equal(body.agent.model, MODEL);
           assert.equal(
@@ -196,7 +208,16 @@ test(
                             blockers: [],
                           }
                         : {
-                            findings: blocked && !partial ? [] : [finding],
+                            findings:
+                              blocked && !partial
+                                ? []
+                                : [
+                                    {
+                                      ...finding,
+                                      surface: null,
+                                      primaryEvidenceId,
+                                    },
+                                  ],
                             blockers: blocked ? [blocker] : [],
                           },
                     ),

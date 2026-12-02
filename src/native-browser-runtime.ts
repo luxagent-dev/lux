@@ -73,6 +73,7 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
     required: true,
     allowed_tools: [
       "browser",
+      "http_request",
       "read_evidence",
       "register_cleanup",
       "verify_cleanup",
