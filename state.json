@@ -7819,11 +7819,19 @@
       "number": 682,
       "head": "a76b9e7c1a0217d16e1597666ccf164ce5d165fa",
       "devSha": "a76b9e7c1a0217d16e1597666ccf164ce5d165fa",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-02T00:00:53.335Z",
       "requestedAt": "2026-12-02T00:00:20.000Z",
       "separateRelease": false,
-      "checkId": 143098376841
+      "checkId": 143098376841,
+      "base": "6c706cfa1d67605d4731e9bf7bf0f6727639d5a1",
+      "candidate": {
+        "sha": "05aab5b7ab1070ee6f27b532e5040e7632fbd7c8",
+        "tree": "84e64b50076b5ab7ae5ae249c5c63b016317b653",
+        "base": "6c706cfa1d67605d4731e9bf7bf0f6727639d5a1",
+        "head": "a76b9e7c1a0217d16e1597666ccf164ce5d165fa",
+        "branch": "lux-queue/candidate/682-a76b9e7c1a02-6c706cfa1d67"
+      }
     }
   ],
   "release": null,
