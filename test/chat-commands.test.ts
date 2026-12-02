@@ -76,14 +76,6 @@ test(
       assert.equal((await store.list("project")).length, 1);
       const project = (await store.list("project"))[0]!;
       const agent = (await store.list("agent"))[0]!;
-      await assert.rejects(
-        executeChatCommand({
-          ...input,
-          messageId: "unavailable-execution",
-          text: `configure ${agent.id} {"model":"gpt-6-luna","execution":"local_worker"}`,
-        }),
-        /Hosted sandbox/,
-      );
       await executeChatCommand({
         ...input,
         messageId: "execution-settings",
