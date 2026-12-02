@@ -4853,7 +4853,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 .finding-inbox-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 12px;
   margin-bottom: 20px;
@@ -6153,4 +6153,66 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 :root[data-mode="light"] #token-editor {
   --color-kumo-danger: #a52a2a;
   --text-color-kumo-subtle: #666666;
+}
+
+.finding-view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.finding-view-feedback {
+  font-size: 12px;
+  color: var(--color-subtle);
+  flex-basis: 100%;
+}
+.finding-saved-views {
+  display: grid;
+  gap: 8px;
+}
+.finding-saved-view {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.finding-saved-view-name {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  text-align: left;
+}
+@media (max-width: 1100px) {
+  .finding-inbox-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .finding-view-controls {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 640px) {
+  .finding-inbox-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .finding-view-controls {
+    grid-column: 1 / -1;
+  }
+  .finding-saved-view button {
+    min-height: 44px;
+  }
+}
+
+:root[data-mode="light"] .finding-inbox input::placeholder {
+  color: #666666;
+  opacity: 1;
+}
+#finding-view-form {
+  display: grid;
+  gap: 16px;
+}
+:root[data-mode="light"] #finding-views {
+  --color-kumo-danger: #a52a2a;
 }

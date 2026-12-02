@@ -1,3 +1,10 @@
+import { FindingViews } from "./finding-views.tsx";
+import {
+  findingViewHash,
+  findingViewLocation,
+  findingViewQuerySchema,
+  type FindingViewQuery,
+} from "../src/finding-view-inputs.ts";
 import {
   useCallback,
   useEffect,
@@ -121,6 +128,66 @@ export function FindingInbox({
     };
   }, []);
   const refresh = () => setRevision((v) => v + 1);
+  const linkWorkspace = useRef("");
+  const [locationReady, setLocationReady] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  const applyView = (query: FindingViewQuery) => {
+    setSearch(query.search);
+    setProjectId(query.projectId || "");
+    setFilters({
+      state: query.state || "",
+      priority: query.priority || "",
+      severity: query.severity || "",
+      assignee: query.assigneeId === "" ? "unassigned" : query.assigneeId || "",
+      unreadOnly: query.unreadOnly,
+    });
+    setStatus(query.feedStatus || "all");
+    setPage(1);
+    setSelected([]);
+  };
+  useEffect(() => {
+    const read = () => {
+      try {
+        setLocationError("");
+        const view = findingViewLocation(window.location.hash);
+        if (view) {
+          linkWorkspace.current = view.workspaceOwner || "";
+          if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
+          applyView(view.query);
+        }
+      } catch (cause) {
+        setLocationError(
+          cause instanceof Error ? cause.message : "Could not open this view.",
+        );
+      }
+      setLocationReady(true);
+    };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+    // External navigation supplies a complete filter snapshot.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const viewQuery = findingViewQuerySchema.parse({
+    search,
+    projectId: projectId || undefined,
+    state: filters.state || undefined,
+    priority: filters.priority || undefined,
+    severity: filters.severity || undefined,
+    assigneeId:
+      filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    unreadOnly: filters.unreadOnly,
+    feedStatus: status === "all" ? undefined : status,
+  });
+  const viewHash = workspaceOwner
+    ? findingViewHash(viewQuery, workspaceOwner)
+    : "";
+  useEffect(() => {
+    if (!locationReady || locationError || !viewHash || !workspaceOwner) return;
+    const url = new URL(window.location.href);
+    url.hash = viewHash;
+    window.history.replaceState(null, "", url);
+  }, [locationReady, locationError, viewHash, workspaceOwner]);
   const loadWorkspaces = useCallback(async () => {
     const values = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
@@ -135,8 +202,8 @@ export function FindingInbox({
     if (!alive.current) return;
     setWorkspaces(values);
     setWorkspaceOwner((current) =>
-      values.some((w) => w.owner === current)
-        ? current
+      linkWorkspace.current || values.some((w) => w.owner === current)
+        ? linkWorkspace.current || current
         : (
             values.find(
               (w) => w.owner === localStorage.getItem("lux-finding-workspace"),
@@ -175,7 +242,7 @@ export function FindingInbox({
     };
   }, [request, workspaceOwner]);
   useEffect(() => {
-    if (!workspaceOwner) return;
+    if (!workspaceOwner || !locationReady || locationError) return;
     const attempt = ++sequence.current;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -221,6 +288,8 @@ export function FindingInbox({
     filters,
     status,
     workspaceOwner,
+    locationReady,
+    locationError,
     page,
     revision,
   ]);
@@ -294,6 +363,14 @@ export function FindingInbox({
   const workflow = Object.fromEntries(
     (queue?.workflow || []).map((s) => [s.key, s.name]),
   );
+  const filterLabel = (key: keyof Filters, value: string | boolean) =>
+    key === "state"
+      ? workflow[String(value)] || String(value)
+      : key === "assignee"
+        ? assignees[String(value)] || String(value)
+        : key === "unreadOnly"
+          ? "Unread"
+          : String(value)[0]!.toUpperCase() + String(value).slice(1);
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -390,6 +467,20 @@ export function FindingInbox({
       aria-label="All findings"
       data-inbox-ready={queue ? true : undefined}
     >
+      {locationError ? (
+        <div className="inbox-feedback" role="alert">
+          <p>{locationError}</p>
+          <Button
+            onClick={() => {
+              setLocationError("");
+              clear();
+              setStatus("needs_review");
+            }}
+          >
+            Reset view
+          </Button>
+        </div>
+      ) : null}
       <header className="page-top">
         <h1>All findings</h1>
         <div className="finding-inbox-heading-actions">
@@ -419,6 +510,7 @@ export function FindingInbox({
           <SearchIcon strokeWidth={1} />
           <Input
             aria-label="Search findings"
+            maxLength={200}
             type="search"
             placeholder="Search findings"
             value={search}
@@ -448,6 +540,14 @@ export function FindingInbox({
         >
           Filters{active.length ? ` (${active.length})` : ""}
         </Button>
+        <FindingViews
+          key={workspaceOwner}
+          request={request}
+          workspaceOwner={workspaceOwner}
+          query={viewQuery}
+          filtered={hasFilters || status !== "needs_review"}
+          apply={applyView}
+        />
       </div>
       <div
         className="finding-inbox-tabs"
@@ -497,7 +597,7 @@ export function FindingInbox({
           {active.map(([key, value]) => (
             <Button
               key={key}
-              aria-label={`Remove ${key === "unreadOnly" ? "unread" : key} filter`}
+              aria-label={`Remove ${key === "unreadOnly" ? "unread" : key} filter${key === "unreadOnly" ? "" : `: ${filterLabel(key, value)}`}`}
               variant="secondary"
               onClick={() =>
                 changeFilters({
@@ -506,13 +606,7 @@ export function FindingInbox({
                 })
               }
             >
-              {key === "state"
-                ? workflow[String(value)] || value
-                : key === "assignee"
-                  ? assignees[String(value)] || value
-                  : key === "unreadOnly"
-                    ? "Unread"
-                    : String(value)[0]!.toUpperCase() + String(value).slice(1)}
+              {filterLabel(key, value)}
               <RemoveIcon strokeWidth={1} />
             </Button>
           ))}
@@ -840,6 +934,7 @@ export function FindingInbox({
                     setSelecting(false);
                     setMembers([]);
                     clear();
+                    linkWorkspace.current = "";
                     setWorkspaceOwner(String(v || ""));
                     setPage(1);
                   }}

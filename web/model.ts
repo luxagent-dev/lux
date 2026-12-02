@@ -338,7 +338,7 @@ export type Route =
   | { name: "agent" | "run" | "finding"; id: string };
 
 export const routeFromHash = (hash: string): Route => {
-  const [name, id] = hash.replace(/^#/, "").split("/");
+  const [name, id] = hash.replace(/^#/, "").split("?", 1)[0]!.split("/");
   if ((name === "agent" || name === "run" || name === "finding") && id)
     return { name, id };
   if (
