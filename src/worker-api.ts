@@ -5,7 +5,7 @@ import { runFinished } from "./run-transitions.ts";
 import { nativeExecution } from "./native-execution.ts";
 import { nativeBrowserAuthorization } from "./native-browser-access.ts";
 import { receiveOperationalLogs } from "./operational-log-ingest.ts";
-import { withLogContext } from "./operational-logs.ts";
+import { withLogContext, currentLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import { repairGithub, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
@@ -973,7 +973,7 @@ export async function workerAPI(
     {
       runId: input.runId,
       attemptId: job.attempt_id,
-      requestId: input.requestId,
+      requestId: currentLogContext()?.requestId || input.requestId,
       machineId: job.machine_id || undefined,
       operation,
     },

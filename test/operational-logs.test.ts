@@ -94,6 +94,69 @@ test("structured logs correlate concurrent work, redact content and bound loss",
   }
 });
 
+// Routine traffic must leave event, byte, and forwarding-queue capacity for
+// errors. Error floods must still obey the original hard ceilings; zero means
+// no output, including loss summaries after the clock advances.
+test("errors retain reserved capacity without increasing the hard limits", async () => {
+  let now = Date.now();
+  const lines: string[] = [];
+  const batches: any[] = [];
+  const logger = new OperationalLogger({
+    write: (line) => lines.push(line),
+    now: () => now,
+    maxEventsPerMinute: 10,
+  });
+  logger.forward(async (events) => {
+    batches.push(...events);
+  });
+  for (let i = 0; i < 20; i++) logger.emit("info", "Routine");
+  logger.emit("error", "Important failure", new Error("Root cause"));
+  assert(
+    lines.some((line) => JSON.parse(line).message === "Important failure"),
+  );
+  for (let i = 0; i < 20; i++) logger.emit("error", "Failure flood");
+  assert.equal(lines.length, 10);
+  await logger.flush();
+  assert(batches.some((event) => event.message === "Important failure"));
+  await logger.close();
+  const byteLines: string[] = [];
+  const byteLogger = new OperationalLogger({
+    write: (line) => byteLines.push(line),
+    maxBytesPerMinute: 4000,
+  });
+  byteLogger.emit("info", "Routine", { value: "x".repeat(2700) });
+  byteLogger.emit("error", "Failure within reserved bytes");
+  assert(byteLines.some((line) => JSON.parse(line).level === "error"));
+  assert(
+    byteLines.reduce((size, line) => size + Buffer.byteLength(line), 0) <= 4000,
+  );
+  const queued: any[] = [];
+  const queueLogger = new OperationalLogger({
+    write: () => {},
+    maxBytesPerMinute: 1048576,
+  });
+  queueLogger.forward(async (events) => {
+    queued.push(...events);
+  });
+  for (let i = 0; i < 300; i++) queueLogger.emit("info", "Routine");
+  queueLogger.emit("error", "Failure after routine queue fills");
+  await queueLogger.close();
+  assert(
+    queued.some(
+      (event) => event.message === "Failure after routine queue fills",
+    ),
+  );
+  assert(queued.length <= 256);
+  const disabled = new OperationalLogger({
+    write: () => assert.fail("Logging disabled"),
+    now: () => now,
+    maxEventsPerMinute: 0,
+  });
+  disabled.emit("error", "First");
+  now += 60001;
+  disabled.emit("error", "Second");
+});
+
 test("direct log shipping uses bounded batches and never retries a failed export", async () => {
   process.env.LUX_LOG_PROJECT_ID = "prj_directLogTest";
   const batches: any[] = [];
@@ -118,11 +181,11 @@ test("direct log shipping uses bounded batches and never retries a failed export
     for (let n = 0; n < 300; n++) logger.emit("info", "Event", { n });
     await logger.flush();
     assert(batches.every((b) => b.length <= 32));
-    assert.equal(batches.flat().length, 256);
+    assert.equal(batches.flat().length, 204);
     assert(
       batches.flat().every((event) => event.projectId === "prj_directLogTest"),
     );
-    assert.equal(logger.status().dropped, 44);
+    assert.equal(logger.status().dropped, 96);
     fail = true;
     logger.emit("error", "Failure during outage");
     await logger.flush();

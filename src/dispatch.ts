@@ -1,5 +1,5 @@
 import { recordReconciliation } from "./operation-backlog.ts";
-import { log } from "./operational-logs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import {
   enqueueAutomaticRepairs,
@@ -556,7 +556,11 @@ async function dispatchCurrent(
         }
       }
       processed++;
-    } catch {
+    } catch (error) {
+      withLogContext(
+        { owner: job.owner, runId: run.id, attemptId: job.attempt_id },
+        () => log.error("Worker reconciliation failed", error),
+      );
       await store.query(
         "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1 AND attempt_id=$2",
         [run.id, job.attempt_id],

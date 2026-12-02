@@ -6,10 +6,13 @@ import { after } from "next/server";
 import { flushTelemetry } from "../../../src/observability";
 import { timingSafeEqual } from "node:crypto";
 import { dispatch } from "../../../src/dispatch";
-import { failure } from "../../../src/hosted-api";
+import { failure, requestDiagnostics } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const maxDuration = 60;
-export async function GET(request: Request) {
+export function GET(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
+}
+async function execute(request: Request) {
   after(flushTelemetry);
   const actual = Buffer.from(request.headers.get("authorization") || ""),
     expected = Buffer.from(`Bearer ${process.env.CRON_SECRET || ""}`);
