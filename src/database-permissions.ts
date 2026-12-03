@@ -1,6 +1,16 @@
 import type { Pool, PoolClient } from "pg";
 import { ensure } from "./domain.ts";
 
+// The runtime role stores these as well as the client sending them, because a
+// pooler can drop client startup options. An abandoned transaction keeps its
+// account or dispatch lock until the server ends the session. The dispatcher
+// holds its lock transaction idle for a whole pass, which the 60-second
+// function limit bounds, so the idle limit stays well above that.
+export const databaseTimeouts = {
+  statementMs: 10000,
+  idleInTransactionMs: 120000,
+};
+
 const checks = new WeakMap<Pool, Promise<void>>();
 const identifier = (value: string) => {
   ensure(
@@ -109,7 +119,9 @@ export async function provisionRuntimeRole(
       REVOKE INSERT,UPDATE,DELETE ON public.lux_migrations FROM ${role};
       GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${role};
-      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO ${role};`);
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO ${role};
+      ALTER ROLE ${role} SET statement_timeout = ${databaseTimeouts.statementMs};
+      ALTER ROLE ${role} SET idle_in_transaction_session_timeout = ${databaseTimeouts.idleInTransactionMs};`);
     ensure(
       !(await privileged(client, input.name, "public")),
       "Runtime database role still has migration privileges.",
