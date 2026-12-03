@@ -134,6 +134,7 @@ import {
   type RequestFn,
   type Route,
   type RunSummary,
+  type FindingSummary,
   type State,
   type WebhookStatus,
 } from "./model.ts";
@@ -2583,6 +2584,7 @@ function RunList({
     () => confirmedFindingCounts(state.findings),
     [state.findings],
   );
+  const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
   return (
     <>
@@ -2598,7 +2600,7 @@ function RunList({
                   compact,
                 ).join(" · ")}
               </span>
-              <span className="sub">{run.stopReason ?? ""}</span>
+              <span className="sub">{runOutcome(run, titles)}</span>
             </div>
             <StatusBadge value={run.regressionResult || run.state} />
           </Link>
@@ -2621,6 +2623,49 @@ function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+type FindingTitles = {
+  byId: Map<string, string>;
+  // Titles of each run's confirmed findings.
+  byRun: Map<string, string[]>;
+};
+
+function findingTitles(findings: FindingSummary[]): FindingTitles {
+  const byId = new Map<string, string>();
+  const byRun = new Map<string, string[]>();
+  for (const finding of findings) {
+    byId.set(finding.id, finding.title);
+    if (finding.status === "confirmed")
+      byRun.set(finding.runId, [
+        ...(byRun.get(finding.runId) ?? []),
+        finding.title,
+      ]);
+  }
+  return { byId, byRun };
+}
+
+// What a run did, under its facts. Fix checks and drafted fixes say which bug
+// they were for; test runs name the bugs they confirmed.
+function runOutcome(run: RunSummary, titles: FindingTitles) {
+  const quoted = (id: string) => {
+    const title = titles.byId.get(id);
+    return title ? ` for “${title}”` : "";
+  };
+  if (run.repairFindingId)
+    return `Draft fix${quoted(run.repairFindingId)}${run.repairResult?.number ? ` · PR #${run.repairResult.number}` : ""}`;
+  if (run.fixCheck)
+    return `Fix check${quoted(run.fixCheck.findingId)}${
+      run.fixResult?.status === "fixed"
+        ? " · Passed"
+        : run.fixResult?.status === "still_failing"
+          ? " · Bug still happens"
+          : ""
+    }`;
+  const found = titles.byRun.get(run.id) ?? [];
+  if (found.length)
+    return `${found[0]}${found.length > 1 ? ` · ${found.length - 1} more` : ""}`;
+  return run.stopReason ?? "";
+}
+
 // The facts line under each row in the Runs list.
 function runFacts(run: RunSummary, confirmed: number, compact = false) {
   const minutes = run.completedAt
@@ -2634,7 +2679,8 @@ function runFacts(run: RunSummary, confirmed: number, compact = false) {
       ? []
       : [minutes < 1 ? "Under 1 minute" : runDuration(minutes)]),
     ...(!compact && run.actions ? [plural(run.actions, "action")] : []),
-    confirmedFindingsLabel(confirmed),
+    // Fix checks and drafted fixes don't look for new bugs.
+    ...(testsSite(run) ? [confirmedFindingsLabel(confirmed)] : []),
   ];
 }
 
