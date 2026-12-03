@@ -45,7 +45,6 @@ import {
   urlLabel,
   webUrl,
 } from "./finding-links.tsx";
-import { findingReviewLabel } from "../src/finding-reading.ts";
 import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
 import {
   BugFeed,
@@ -4867,7 +4866,7 @@ function FindingSummaryCard({
       />
       <div className="finding-summary-footer">
         <Link className="finding-review-link" href={`#finding/${finding.id}`}>
-          {findingReviewLabel(finding)}
+          Review report
         </Link>
       </div>
     </section>
