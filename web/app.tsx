@@ -46,7 +46,7 @@ import {
   webUrl,
 } from "./finding-links.tsx";
 import { findingReviewLabel } from "../src/finding-reading.ts";
-import { FindingEvidence } from "./finding-evidence.tsx";
+import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
 import {
   BugFeed,
   initialFixFeedView,
@@ -3539,6 +3539,10 @@ function RunView(
   const unconfirmedCount = detail.findings.filter((finding) =>
     unconfirmedStatuses.includes(finding.status),
   ).length;
+  // Bugs seen again count as found: they still happen on the site.
+  const foundCount =
+    confirmedCount +
+    detail.findings.filter((finding) => finding.status === "duplicate").length;
   const outcome =
     run.fixCheck || run.nativeCheck
       ? run.snapshot.agent.regression
@@ -3556,23 +3560,25 @@ function RunView(
                   : terminalRun(run.state)
                     ? "Verification inconclusive"
                     : "Verifying the finding"
-      : confirmedCount
-        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
-        : run.state === "completed" && unconfirmedCount
-          ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
-          : run.state === "completed"
-            ? "No confirmed bugs found"
-            : run.state === "failed"
-              ? "Testing failed"
-              : run.state === "blocked"
-                ? "Testing blocked"
-                : run.state === "stopped"
-                  ? "Testing stopped"
-                  : run.state === "queued"
-                    ? "Waiting to start"
-                    : run.state === "paused"
-                      ? "Testing paused"
-                      : "Testing in progress";
+      : foundCount > confirmedCount
+        ? `${foundCount} ${foundCount === 1 ? "bug" : "bugs"} found${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
+        : confirmedCount
+          ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
+          : run.state === "completed" && unconfirmedCount
+            ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
+            : run.state === "completed"
+              ? "No confirmed bugs found"
+              : run.state === "failed"
+                ? "Testing failed"
+                : run.state === "blocked"
+                  ? "Testing blocked"
+                  : run.state === "stopped"
+                    ? "Testing stopped"
+                    : run.state === "queued"
+                      ? "Waiting to start"
+                      : run.state === "paused"
+                        ? "Testing paused"
+                        : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -4315,9 +4321,19 @@ function RunOverview({
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
+  // Reopened bugs came back after a fix, so they lead.
+  const repeats = findings
+    .filter((finding) => finding.status === "duplicate")
+    .toSorted(
+      (left, right) =>
+        Number(!!right.regressionOf) - Number(!!left.regressionOf) ||
+        severityOrder[left.severity] - severityOrder[right.severity],
+    );
+  const reopened = repeats.filter((finding) => finding.regressionOf).length;
   return (
     <div className="run-overview">
       {run.stopReason &&
+      !repeats.length &&
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
@@ -4409,24 +4425,29 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {findings.some((f) => f.status === "duplicate") ? (
-        <Collapsible.Root className="run-disclosure">
-          <Collapsible.DefaultTrigger>
-            Known bugs observed again
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel">
-            {findings
-              .filter((f) => f.status === "duplicate")
-              .map((f) => (
-                <p key={f.id}>
-                  <Link href={`#finding/${f.id}`}>{f.title}</Link>
-                  {f.regressionOf
-                    ? " · Bug returned after a fix"
-                    : " · Linked to an existing bug"}
-                </p>
-              ))}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
+      {repeats.length ? (
+        <section className="run-repeat-bugs" aria-label="Bugs seen again">
+          {confirmed.length ? null : (
+            <p className="hint">
+              {[
+                reopened ? `${reopened} reopened` : "",
+                repeats.length - reopened
+                  ? `${repeats.length - reopened} known`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+          {repeats.map((finding) => (
+            <RepeatBugCard
+              key={finding.id}
+              finding={finding}
+              evidence={evidence}
+              expired={detail.evidenceExpired}
+            />
+          ))}
+        </section>
       ) : null}
       {!terminalRun(run.state) ? <RunProgress detail={detail} /> : null}
       {coverage.length ? (
@@ -4667,6 +4688,45 @@ function FindingAttachments({
 }
 
 const unconfirmedStatuses = ["suspected", "candidate", "unresolved"];
+
+// A bug this run saw again. Reopened means it returned after a fix.
+function RepeatBugCard({
+  finding,
+  evidence,
+  expired,
+}: {
+  finding: Finding;
+  evidence: Evidence[];
+  expired?: boolean;
+}) {
+  const item = expired ? undefined : findingEvidenceItem(finding, evidence);
+  const screenshot =
+    item && (item.observation.hasScreenshot || item.observation.screenshot);
+  return (
+    <Link className="repeat-bug" href={`#finding/${finding.id}`}>
+      {screenshot ? (
+        <img
+          src={`/api/evidence/${item.id}/screenshot`}
+          alt=""
+          loading="lazy"
+        />
+      ) : (
+        <span className="repeat-bug-placeholder" aria-hidden="true" />
+      )}
+      <span className="repeat-bug-text">
+        <span className="repeat-bug-title">{finding.title}</span>
+        <span className="repeat-bug-meta">
+          <StatusBadge value={finding.regressionOf ? "reopened" : "known"} />
+          <span>
+            {finding.severity.charAt(0).toUpperCase() +
+              finding.severity.slice(1)}{" "}
+            severity
+          </span>
+        </span>
+      </span>
+    </Link>
+  );
+}
 
 function FindingSummaryCard({
   finding,
