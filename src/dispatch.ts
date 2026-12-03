@@ -582,7 +582,8 @@ async function dispatchCurrent(
     }
   }
   try {
-    await dispatchVanilla(5, startWork, injectedAPI);
+    // Leave time for billing, alerts, and delivery later in this tick.
+    await dispatchVanilla(5, startWork, injectedAPI, started + 30000);
   } catch (error) {
     log.error("Hosted agent dispatch needs another attempt.", error);
   }
