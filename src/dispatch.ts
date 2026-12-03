@@ -109,25 +109,45 @@ const automationEligibility = {
   repair: "data->'repairSettings'->>'enabled'='true'",
 };
 
-// Each tick starts `limit` accounts further along the sorted account list, so
-// every eligible account is chosen within ceil(accounts / limit) ticks.
+// Selects up to `limit` rows of `rows`, starting at a position that moves each
+// tick, so failing rows cannot keep others from being reached. With more rows
+// than the limit, each tick starts `limit` rows further on, so every row is
+// selected within ceil(rows / limit) ticks. Otherwise every row is selected,
+// and the first row changes each tick. `rows` must not use query parameters.
+async function rotatingSelection(
+  rows: string,
+  order: string,
+  tick: number,
+  limit: number,
+) {
+  const result = await database().query(
+    `SELECT * FROM (
+       SELECT eligible.*, row_number() OVER (ORDER BY ${order}) - 1 AS rotation_position,
+         count(*) OVER () AS rotation_total
+       FROM (${rows}) eligible
+     ) ranked
+     ORDER BY (rotation_position - CASE WHEN rotation_total > $2
+         THEN ($1::bigint * $2::bigint) % rotation_total
+         ELSE $1::bigint % rotation_total END + rotation_total) % rotation_total
+     LIMIT $2`,
+    [tick, limit],
+  );
+  return result.rows;
+}
+
 export async function automationOwners(
   stage: keyof typeof automationEligibility,
   tick = Math.floor(Date.now() / 60000),
   limit = 10,
 ) {
-  const result = await database().query(
-    `SELECT owner FROM (
-       SELECT owner, row_number() OVER (ORDER BY owner) - 1 AS position,
-         count(*) OVER () AS total
-       FROM (SELECT DISTINCT owner FROM lux_records
-             WHERE kind='project' AND ${automationEligibility[stage]}) eligible
-     ) ranked
-     ORDER BY (position - ($1::bigint * $2::bigint) % total + total) % total
-     LIMIT $2`,
-    [tick, limit],
+  const rows = await rotatingSelection(
+    `SELECT DISTINCT owner FROM lux_records
+     WHERE kind='project' AND ${automationEligibility[stage]}`,
+    "owner",
+    tick,
+    limit,
   );
-  return result.rows.map((row) => row.owner as string);
+  return rows.map((row) => row.owner as string);
 }
 
 export async function dispatch(
@@ -241,15 +261,19 @@ async function dispatchCurrent(
       }
     }
   }
-  const jobs = await pool.query(
-    "SELECT * FROM lux_jobs j WHERE state NOT IN ('retired','blocked') OR (state='retired' AND EXISTS(SELECT 1 FROM lux_reservations r WHERE r.attempt_id=j.attempt_id AND r.settled_at IS NULL)) ORDER BY created_at LIMIT 50",
+  const jobs = await rotatingSelection(
+    "SELECT * FROM lux_jobs j WHERE state NOT IN ('retired','blocked') OR (state='retired' AND EXISTS(SELECT 1 FROM lux_reservations r WHERE r.attempt_id=j.attempt_id AND r.settled_at IS NULL))",
+    "created_at,run_id",
+    Math.floor(started / 60000),
+    50,
   );
   let processed = 0;
-  for (const job of jobs.rows) {
+  for (const job of jobs) {
     if (Date.now() - started > 15000) break;
-    const store = new PostgresStore(job.owner),
-      run = await store.get("run", job.run_id);
+    const store = new PostgresStore(job.owner);
     try {
+      // A missing run fails only this job, not the rest of the tick.
+      const run = await store.get("run", job.run_id);
       if (job.state === "retired") {
         await removeSettledRpc(store, run.id);
         await settleReservation(store, run.id, job.attempt_id);
@@ -595,12 +619,12 @@ async function dispatchCurrent(
       processed++;
     } catch (error) {
       withLogContext(
-        { owner: job.owner, runId: run.id, attemptId: job.attempt_id },
+        { owner: job.owner, runId: job.run_id, attemptId: job.attempt_id },
         () => log.error("Worker reconciliation failed", error),
       );
       await store.query(
         "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1 AND attempt_id=$2",
-        [run.id, job.attempt_id],
+        [job.run_id, job.attempt_id],
       );
     }
   }
