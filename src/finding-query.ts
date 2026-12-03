@@ -1,7 +1,12 @@
 import { z } from "zod";
+import { findingDateFields, validFindingDates } from "./finding-dates.ts";
 
-export const findingQueueQuerySchema = z
+export const findingQueueQueryBaseSchema = z
   .object({
+    ...findingDateFields,
+    sort: z
+      .enum(["default", "newest", "oldest", "severity", "priority"])
+      .default("default"),
     search: z.string().trim().max(200).default(""),
     state: z.string().max(40).optional(),
     priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
@@ -19,3 +24,8 @@ export const findingQueueQuerySchema = z
     workspaceOwner: z.string().max(200).optional(),
   })
   .strict();
+
+export const findingQueueQuerySchema = findingQueueQueryBaseSchema.refine(
+  validFindingDates,
+  "Choose a valid created date range.",
+);
