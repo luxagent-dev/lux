@@ -38,7 +38,7 @@ export type RunSummary = Pick<
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
   // Set on runs that check or draft a fix instead of testing the site.
-  fixCheck?: unknown;
+  fixCheck?: { findingId: string };
   fixResult?: Run["fixResult"];
   repairFindingId?: string;
   repairResult?: Run["repairResult"];
