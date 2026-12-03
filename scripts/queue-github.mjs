@@ -434,10 +434,38 @@ export class GithubQueue {
       assert.equal(run.head_repository.full_name, repository);
       assert.equal(run.event, "workflow_dispatch");
     }
-    if (!run || run.status !== "completed" || run.conclusion !== "success")
-      return run
-        ? { status: run.status, conclusion: run.conclusion, runId: run.id }
-        : null;
+    if (!run) return null;
+    if (run.status !== "completed" || run.conclusion !== "success") {
+      const result = {
+        status: run.status,
+        conclusion: run.conclusion,
+        runId: run.id,
+      };
+      if (run.status === "completed") {
+        const name = `queue-gate-${entry.candidate.sha}`;
+        const { artifacts } = await this.api(
+          `/actions/runs/${run.id}/artifacts?per_page=100`,
+        );
+        if (
+          artifacts.some(
+            (artifact) => artifact.name === name && !artifact.expired,
+          )
+        ) {
+          const files = await this.downloadFiles(run.id, name, [
+            "integration-failure.json",
+          ]);
+          const failure = files["integration-failure.json"];
+          if (failure) {
+            assert.equal(failure.sourceSha, entry.candidate.sha);
+            assert.equal(failure.runId, String(run.id));
+            assert.equal(failure.runAttempt, String(run.run_attempt));
+            assert.equal(failure.queueAttempt, entry.attempts || 1);
+            result.integrationFailure = failure;
+          }
+        }
+      }
+      return result;
+    }
     const receipt = await this.download(
       run.id,
       `queue-receipt-${entry.candidate.sha}`,

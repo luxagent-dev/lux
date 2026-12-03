@@ -12,7 +12,7 @@ import {
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,testNotCreated?:boolean,estimatedMicros?:number,error?:string}} Acceptance */
 /** @typedef {{owner:string,sha:string,mainSha:string,tree:string,integrationRunId:number,prs:number[],heads:string[],selectedAt:string,requestedAt?:string,requestTimeSource?:string,acceptanceReservedMicros?:number,liveAcceptance?:boolean,devSha?:string,phase?:"selected"|"verified"|"failed"|"blocked"|"deferred",error?:string,acceptance?:Acceptance,outcome?:object,alertId?:number,cleanupComplete?:boolean,passed?:boolean,receipt?:object,abandonedAt?:string,preparationRetryRequestedAt?:string}} Release */
-/** @typedef {{number:number,head:string,phase:string,queuedAt:string,requestedAt?:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
+/** @typedef {{number:number,head:string,phase:string,queuedAt:string,requestedAt?:string,separateRelease:boolean,devSha?:string,attempts?:number,base?:string,candidate?:Candidate,integrationRunId?:number,integrationConclusion?:string,integrationFailure?:{partitions:Array<{suite:string,shard:number,kind:string,diagnostic?:object}>},mainSha?:string,mergedAt?:string,checkId?:number,error?:string,release?:Release}} Entry */
 /** @returns {{version:number,entries:Entry[],release:Release|null,deployed:Release|null}} */
 export const emptyState = () => ({
   version: 1,
@@ -161,7 +161,12 @@ export class Queue {
       if (!checked || checked.status !== "completed") return;
       entry.integrationRunId = checked.runId;
       entry.integrationConclusion = checked.conclusion;
-      assert(checked.conclusion === "success", "Integration checks failed.");
+      if (checked.integrationFailure)
+        entry.integrationFailure = checked.integrationFailure;
+      assert(
+        checked.conclusion === "success",
+        `Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/${checked.runId} and bun run release:diagnose before retrying.`,
+      );
       assert(
         checked.sha === entry.candidate.sha &&
           checked.tree === entry.candidate.tree,
@@ -291,6 +296,12 @@ export class Queue {
       "A merged or closed pull request cannot retry integration.",
     );
     assert(
+      !entry.integrationFailure?.partitions.some(
+        (partition) => partition.kind === "test-failure",
+      ),
+      "Fix the failing tests and push a new head. Read bun run release:diagnose for the saved failure evidence.",
+    );
+    assert(
       (entry.attempts || 1) < 2,
       "This head has used its integration retry. Fix the cause and push a new head.",
     );
@@ -301,6 +312,7 @@ export class Queue {
     delete entry.checkId;
     delete entry.integrationRunId;
     delete entry.integrationConclusion;
+    delete entry.integrationFailure;
     delete entry.error;
     await this.save();
     await this.notify(
