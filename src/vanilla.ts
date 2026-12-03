@@ -542,13 +542,13 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       ["queued", "running"].includes(run.state) &&
       run.deadline <= Date.now())
   ) {
-    await store.update("run", run.id, {
+    // Continue into cleanup now, so the session is cancelled in this tick.
+    run = await store.update("run", run.id, {
       state: "stopping",
       stopReason: browserStartupExpired
         ? "Browser startup exceeded three minutes"
         : "Time limit reached",
     });
-    return;
   }
   if (
     ["stopping", "cleaning"].includes(run.state) &&
@@ -860,33 +860,43 @@ export async function reconcileVanillaRun(
   await recordNativeProgress(store, run.id, true);
 }
 
+// Check runs in batches until every active run was checked once, the batch
+// cap is reached, or no time remains to start another batch.
 export async function dispatchVanilla(
   limit = 5,
   startWork = true,
   injectedAPI?: AgentsAPI,
+  deadline = Date.now() + 25000,
+  maxBatches = 10,
 ) {
-  const runs = await database().query(
-    `SELECT owner,id FROM lux_records WHERE kind='run'
-     AND ${NATIVE_RUN_SQL}
-     AND data->>'state' IN ('queued','running','pausing','paused','stopping','cleaning')
-     AND ($2::boolean OR data->>'state'<>'queued')
-     ORDER BY coalesce((data->>'vanillaCheckedAt')::bigint,0),sequence LIMIT $1`,
-    [limit, startWork],
-  );
-  await Promise.all(
-    runs.rows.map(async (row) => {
-      const store = new PostgresStore(row.owner);
-      try {
-        await reconcileVanillaRun(store, row.id, injectedAPI);
-      } catch (error) {
-        // Keep the run for the next dispatch. A failed provider call cannot
-        // authorize a second session or skip cleanup.
-        log.error(
-          "Hosted agent reconciliation needs another attempt.",
-          row.id,
-          error,
-        );
-      }
-    }),
-  );
+  const checked: string[] = [];
+  for (let batch = 0; batch < maxBatches && Date.now() < deadline; batch++) {
+    const runs = await database().query(
+      `SELECT owner,id FROM lux_records WHERE kind='run'
+       AND ${NATIVE_RUN_SQL}
+       AND data->>'state' IN ('queued','running','pausing','paused','stopping','cleaning')
+       AND ($2::boolean OR data->>'state'<>'queued')
+       AND NOT (id = ANY($3::uuid[]))
+       ORDER BY coalesce((data->>'vanillaCheckedAt')::bigint,0),sequence LIMIT $1`,
+      [limit, startWork, checked],
+    );
+    await Promise.all(
+      runs.rows.map(async (row) => {
+        checked.push(row.id);
+        const store = new PostgresStore(row.owner);
+        try {
+          await reconcileVanillaRun(store, row.id, injectedAPI);
+        } catch (error) {
+          // Keep the run for the next dispatch. A failed provider call cannot
+          // authorize a second session or skip cleanup.
+          log.error(
+            "Hosted agent reconciliation needs another attempt.",
+            row.id,
+            error,
+          );
+        }
+      }),
+    );
+    if (runs.rows.length < limit) break;
+  }
 }

@@ -471,8 +471,15 @@ test(
           store.owner,
         ],
       );
-      await reconcileVanillaRun(store, expiring.id, api);
-      assert.equal((await store.get("run", expiring.id)).state, "stopping");
+      // Expiry starts cleanup in the same tick. This copy shares another run's
+      // session, so cleanup must refuse to record usage for or delete it.
+      await assert.rejects(
+        reconcileVanillaRun(store, expiring.id, api),
+        /Provider usage ownership conflict/,
+      );
+      const expired = await store.get("run", expiring.id);
+      assert.equal(expired.state, "stopping");
+      assert.equal(expired.stopReason, "Time limit reached");
       assert(
         !calls.some((c) => c === "POST /v1/sessions" || c.startsWith("DELETE")),
       );

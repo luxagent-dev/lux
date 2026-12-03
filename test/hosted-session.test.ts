@@ -142,10 +142,11 @@ test(
         "UPDATE lux_records SET data=jsonb_set(data,'{createdAt}',to_jsonb($2::text)) WHERE id=$1 AND owner=$3",
         [paused.id, new Date(Date.now() - 12 * 60000).toISOString(), owner],
       );
+      // An expired paused run without a session stops in the tick that notices it.
       await dispatchVanilla(5, false, api);
-      assert.equal((await store.get("run", paused.id)).state, "stopping");
-      await dispatchVanilla(5, false, api);
-      assert.equal((await store.get("run", paused.id)).state, "stopped");
+      const expiredPaused = await store.get("run", paused.id);
+      assert.equal(expiredPaused.state, "stopped");
+      assert.equal(expiredPaused.stopReason, "Time limit reached");
       // Deletion must stop every native lifecycle state before erasing the
       // provider credential. A deleted account cannot leave a slot stranded.
       const deletedStates: string[] = [];
