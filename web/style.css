@@ -580,6 +580,26 @@ pre {
 .quickstart-plan ul {
   padding-left: var(--space-5);
 }
+.quickstart-choices {
+  display: grid;
+  gap: var(--space-2);
+}
+.quickstart-choices > span {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+}
+.quickstart-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.quickstart-chips > button[aria-pressed="true"] {
+  color: var(--color-kumo-contrast);
+  background: var(--color-kumo-fill-hover);
+}
+#quickstart-create .dialog-footer .quickstart-manual {
+  margin-right: auto;
+}
 .quickstart-plan li,
 .quickstart-plan p {
   overflow-wrap: anywhere;
