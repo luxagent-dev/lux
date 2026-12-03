@@ -3780,7 +3780,8 @@ function RunView(
         </section>
       ) : null}
       {detail.resources.length ||
-      detail.worker ||
+      (detail.worker &&
+        (terminalRun(run.state) || cleanupNeedsAttention(detail))) ||
       ["stopping", "cleaning"].includes(run.state) ? (
         <RunCleanup
           detail={detail}
@@ -3813,6 +3814,7 @@ function RunView(
       ) : detail.cost ? (
         <RunCostSummary
           cost={detail.cost}
+          final={terminalRun(run.state)}
           open={disclosures.cost || false}
           onOpenChange={(open) => setDisclosure("cost", open)}
         />
@@ -3895,10 +3897,13 @@ function RunView(
 
 function RunCostSummary({
   cost,
+  final,
   open,
   onOpenChange,
 }: {
   cost: CostReport;
+  // Billing always lags a live run, so its pending note waits for the end.
+  final: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -3936,7 +3941,7 @@ function RunCostSummary({
             Some usage is missing. The final cost is unknown.
           </p>
         ) : null}
-        {!open && !unknown && !settled && cost.status === "pending" ? (
+        {final && !open && !unknown && !settled && cost.status === "pending" ? (
           <p className="hint" role="status">
             Billing data is pending.
           </p>
@@ -4423,9 +4428,7 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {!terminalRun(run.state) ? (
-        <RunProgress detail={detail} request={request} />
-      ) : null}
+      {!terminalRun(run.state) ? <RunProgress detail={detail} /> : null}
       {coverage.length ? (
         <Collapsible.Root
           className="coverage-checks run-disclosure"
@@ -4702,34 +4705,81 @@ function FindingSummaryCard({
   );
 }
 
-// Compact trace adapted from https://www.beautifului.dev/r/thinking-state.json.
-// Show saved events only; no simulated progress.
-function RunProgress({
-  detail,
-  request,
-}: {
-  detail: Detail;
-  request: RequestFn;
-}) {
-  const events = [...detail.events].reverse();
-  const latest = events[0];
+// The page the agent saw last, beside its most recent steps. Only saved
+// events and screenshots are shown; nothing is simulated.
+const RECENT_STEPS = 6;
+function RunProgress({ detail }: { detail: Detail }) {
+  const events = detail.events.slice(-RECENT_STEPS);
+  const earlier = detail.events.length - events.length;
   const active =
     !terminalRun(detail.run.state) && detail.run.state !== "paused";
+  const shot = detail.evidence
+    .filter(
+      (item) =>
+        item.observation.hasScreenshot || Boolean(item.observation.screenshot),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .at(-1);
+  const shotUrl =
+    typeof shot?.observation.url === "string" ? shot.observation.url : "";
   return (
-    <LayerCard
-      className="run-progress"
-      role="region"
+    <section
+      className={`run-progress${shot ? " run-progress-with-page" : ""}`}
       aria-label="Latest activity"
     >
-      <h3>{active ? <Loader /> : null} Latest activity</h3>
-      <div aria-live="polite" aria-atomic="true">
-        {latest ? (
-          <ActivityEntry
-            key={latest.id}
-            event={latest}
-            detail={detail}
-            request={request}
+      {shot ? (
+        <a
+          className="run-progress-page"
+          href={`/api/evidence/${shot.id}/screenshot`}
+          target="_blank"
+          rel="noopener"
+          aria-label="Open the latest screenshot"
+        >
+          <span className="run-progress-address">
+            {shotUrl ? shotUrl.replace(/^https?:\/\//, "") : "Latest page"}
+          </span>
+          <img
+            key={shot.id}
+            src={`/api/evidence/${shot.id}/screenshot`}
+            alt="The page the agent saw last"
           />
+        </a>
+      ) : null}
+      <div className="run-progress-steps">
+        <h3>Steps</h3>
+        {events.length ? (
+          <ol aria-live="polite">
+            {earlier ? (
+              <li className="run-progress-earlier">
+                {earlier} earlier {earlier === 1 ? "step" : "steps"} in Activity
+              </li>
+            ) : null}
+            {events.map((event, index) => {
+              const current = active && index === events.length - 1;
+              return (
+                <li
+                  key={event.id}
+                  className={current ? "current" : undefined}
+                  aria-current={current ? "step" : undefined}
+                >
+                  <span className="run-progress-mark" aria-hidden="true">
+                    {current ? <Loader size="sm" /> : null}
+                  </span>
+                  <span>
+                    {event.message === "coverage completed."
+                      ? "Test plan updated (legacy event)."
+                      : event.message}
+                  </span>
+                  <time dateTime={event.createdAt}>
+                    {new Date(event.createdAt).toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
         ) : (
           <p>
             {detail.run.state === "queued"
@@ -4738,24 +4788,7 @@ function RunProgress({
           </p>
         )}
       </div>
-      {events.length > 1 ? (
-        <Collapsible.Root>
-          <Collapsible.DefaultTrigger>
-            Earlier activity ({events.length - 1})
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="activity-history">
-            {events.slice(1).map((event) => (
-              <ActivityEntry
-                key={event.id}
-                event={event}
-                detail={detail}
-                request={request}
-              />
-            ))}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
-      ) : null}
-    </LayerCard>
+    </section>
   );
 }
 
