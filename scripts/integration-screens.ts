@@ -1,13 +1,14 @@
 // Writes the integration screen inventory: one page with every Discord and
 // Slack screen Lux can show, rendered from the real message builders.
 //   node scripts/integration-screens.ts [output directory]
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   integrationScreens,
   type Screen,
   type ScreenInventory,
 } from "../src/integration-screens.ts";
+import { readBrand, type Brand } from "./brand-assets.ts";
 
 type Node = Record<string, any>;
 const escape = (value: unknown) =>
@@ -194,7 +195,7 @@ function discordMessage(message: Node, inventory: ScreenInventory) {
     ),
     ...(message.embeds?.length ? [unsupported("Discord embed", "embed")] : []),
   ].join("");
-  return `<div class="discord frame"><div class="dc-message"><div class="avatar" aria-hidden="true">L</div><div class="dc-body"><div class="dc-header"><span class="author">${escape(inventory.botName)}</span><span class="time">Today at ${escape(discordTime(inventory.now / 1000, "t", inventory))}</span></div>${body}</div></div></div>`;
+  return `<div class="discord frame"><div class="dc-message"><div class="avatar" aria-hidden="true"></div><div class="dc-body"><div class="dc-header"><span class="author">${escape(inventory.botName)}</span><span class="time">Today at ${escape(discordTime(inventory.now / 1000, "t", inventory))}</span></div>${body}</div></div></div>`;
 }
 
 function discordModal(modal: Node, inventory: ScreenInventory) {
@@ -263,7 +264,7 @@ function slackMessage(
   const body = message.blocks?.length
     ? (message.blocks as Node[]).map(slackBlock).join("")
     : `<div class="sl-text">${slackMarkdown(message.text)}</div>`;
-  return `<div class="slack frame">${ephemeral ? '<div class="sl-ephemeral">Only visible to you</div>' : ""}<div class="sl-message"><div class="avatar" aria-hidden="true">L</div><div class="sl-body"><div class="sl-header-line"><span class="author">${escape(inventory.botName)}</span><span class="time">${escape(discordTime(inventory.now / 1000, "t", inventory))}</span></div>${body}</div></div></div>`;
+  return `<div class="slack frame">${ephemeral ? '<div class="sl-ephemeral">Only visible to you</div>' : ""}<div class="sl-message"><div class="avatar" aria-hidden="true"></div><div class="sl-body"><div class="sl-header-line"><span class="author">${escape(inventory.botName)}</span><span class="time">${escape(discordTime(inventory.now / 1000, "t", inventory))}</span></div>${body}</div></div></div>`;
 }
 
 function screenHtml(screen: Screen, step: number, inventory: ScreenInventory) {
@@ -278,7 +279,52 @@ function screenHtml(screen: Screen, step: number, inventory: ScreenInventory) {
 }
 
 const INTEGRATIONS = { discord: "Discord", slack: "Slack" } as const;
-export function inventoryHtml(inventory: ScreenInventory) {
+// The brand files, embedded so the page works when opened from disk.
+type BrandPage = { brand: Brand; images: Record<string, string> };
+export function brandPage(root = process.cwd()): BrandPage {
+  const brand = readBrand(root);
+  const images = Object.fromEntries(
+    brand.logo.files.map((file) => [
+      file.url,
+      `data:image/png;base64,${readFileSync(resolve(root, file.path)).toString("base64")}`,
+    ]),
+  );
+  return { brand, images };
+}
+
+const AVATAR = "/brand/lux-avatar.png";
+
+function brandHtml({ brand, images }: BrandPage) {
+  const rules = (title: string, items: string[]) =>
+    `<div class="brand-rules"><h3>${escape(title)}</h3><ul>${items.map((item) => `<li>${escape(item)}</li>`).join("")}</ul></div>`;
+  const tiles = brand.logo.files
+    .flatMap((file) => {
+      const name = file.url.split("/").pop()!;
+      const image = `<img src="${images[file.url]}" alt="Lux logo, ${escape(name)}">`;
+      const surfaces = file.size
+        ? (["light", "dark"] as const)
+        : file.ink === brand.colors.roles[0]!.light
+          ? (["light"] as const)
+          : (["dark"] as const);
+      return surfaces.map(
+        (surface) =>
+          `<figure class="brand-tile" data-brand-file="${escape(file.url)}"><div class="brand-art ${surface}${file.size ? " avatar-art" : ""}">${image}</div><figcaption><code>${escape(file.url)}</code><span>${escape(file.use)}</span></figcaption></figure>`,
+      );
+    })
+    .join("");
+  const swatches = brand.colors.roles
+    .map(
+      (role) =>
+        `<div class="swatch" data-token="${escape(role.token)}"><div class="swatch-chips"><span style="background:${role.light}"></span><span style="background:${role.dark}"></span></div><div><p class="swatch-name">${escape(role.name)}</p><p><code>${escape(role.token)}</code></p><p><code>${role.light}</code> light, <code>${role.dark}</code> dark</p><p class="swatch-use">${escape(role.use)}</p></div></div>`,
+    )
+    .join("");
+  return `<section class="flow brand" id="brand" data-brand><h2>Brand</h2><p class="brand-summary">${escape(brand.summary)} The source of truth is <code>brand/brand.json</code>.</p><h3>Logo</h3><div class="brand-tiles">${tiles}</div><h3>Colors</h3><div class="swatches">${swatches}</div><div class="brand-rule-grid">${rules("Logo", brand.logo.rules)}${rules("Type", brand.typography.rules)}${rules("Voice", brand.voice.rules)}</div></section>`;
+}
+
+export function inventoryHtml(
+  inventory: ScreenInventory,
+  brand: BrandPage = brandPage(),
+) {
   const groups: {
     integration: Screen["integration"];
     flow: string;
@@ -299,18 +345,20 @@ export function inventoryHtml(inventory: ScreenInventory) {
   }
   const flowId = (group: (typeof groups)[number]) =>
     slug(`${group.integration} ${group.flow}`);
-  const nav = (Object.keys(INTEGRATIONS) as Screen["integration"][])
-    .map(
-      (integration) =>
-        `<div class="nav-group"><p class="nav-label">${INTEGRATIONS[integration]}</p><ul>${groups
-          .filter((group) => group.integration === integration)
-          .map(
-            (group) =>
-              `<li><a href="#${flowId(group)}">${escape(group.flow)}</a></li>`,
-          )
-          .join("")}</ul></div>`,
-    )
-    .join("");
+  const nav =
+    `<div class="nav-group"><p class="nav-label">Lux</p><ul><li><a href="#brand">Brand</a></li></ul></div>` +
+    (Object.keys(INTEGRATIONS) as Screen["integration"][])
+      .map(
+        (integration) =>
+          `<div class="nav-group"><p class="nav-label">${INTEGRATIONS[integration]}</p><ul>${groups
+            .filter((group) => group.integration === integration)
+            .map(
+              (group) =>
+                `<li><a href="#${flowId(group)}">${escape(group.flow)}</a></li>`,
+            )
+            .join("")}</ul></div>`,
+      )
+      .join("");
   const sections = groups
     .map(
       (group) =>
@@ -324,12 +372,12 @@ export function inventoryHtml(inventory: ScreenInventory) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Integration screens</title>
-<style>${STYLE}</style>
+<style>${STYLE}.avatar { background: #fafafa url("${brand.images[AVATAR]}") center / cover; }</style>
 </head>
 <body>
 <div class="layout">
 <div class="sidebar"><h1>Integration screens</h1><nav aria-label="Flows">${nav}</nav></div>
-<main>${sections}</main>
+<main>${brandHtml(brand)}${sections}</main>
 </div>
 </body>
 </html>
@@ -393,7 +441,27 @@ main { padding: 24px; min-width: 0; }
 .screen header p { grid-column: 2; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .step { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px; background: var(--line); font-size: 12px; font-weight: 500; }
 .frame { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #5865f2; color: #fff; font-size: 16px; font-weight: 500; }
+.avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; }
+.brand-summary { margin: 0 0 24px; max-width: 720px; color: var(--muted); }
+.brand h3 { font-size: 14px; font-weight: 500; margin: 24px 0 12px; }
+.brand code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.brand-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 16px; }
+.brand-tile { margin: 0; display: grid; gap: 8px; align-content: start; }
+.brand-art { display: grid; place-items: center; height: 160px; border: 1px solid var(--line); border-radius: 8px; }
+.brand-art.light { background: #fafafa; }
+.brand-art.dark { background: #111113; }
+.brand-art img { width: 120px; height: auto; }
+.brand-art.avatar-art img { width: 96px; border-radius: 50%; }
+.brand-tile figcaption { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.brand-tile figcaption code { color: var(--text); }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.swatch { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.swatch p { margin: 0; font-size: 12px; color: var(--muted); }
+.swatch .swatch-name { font-size: 13px; font-weight: 500; color: var(--text); }
+.swatch .swatch-use { margin-top: 4px; }
+.swatch-chips { flex: none; display: grid; grid-template-rows: 1fr 1fr; width: 40px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+.brand-rule-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 24px; }
+.brand-rules ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .unsupported { margin: 8px 0; padding: 8px; border-radius: 6px; background: #fde8e8; color: #9b1c1c; font-size: 13px; }
 .placeholder { opacity: .7; }
 
@@ -461,7 +529,7 @@ main { padding: 24px; min-width: 0; }
 .slack { background: var(--sl-bg); color: var(--sl-text); font-size: 14px; line-height: 1.46; }
 .sl-ephemeral { padding: 8px 16px 0 72px; color: var(--sl-muted); font-size: 12px; }
 .sl-message { display: flex; gap: 8px; padding: 8px 16px 12px; }
-.slack .avatar { border-radius: 8px; width: 36px; height: 36px; margin-top: 4px; background: #4a154b; }
+.slack .avatar { border-radius: 8px; width: 36px; height: 36px; margin-top: 4px; }
 .sl-body { flex: 1; min-width: 0; display: grid; gap: 8px; }
 .sl-header-line { display: flex; align-items: baseline; gap: 8px; margin-bottom: -4px; }
 .sl-header-line .author { font-weight: 600; }
@@ -493,7 +561,7 @@ main { padding: 24px; min-width: 0; }
   .nav-group a { margin: 0; padding: 4px 0; }
   main { padding: 16px; }
   .dc-message { gap: 12px; padding: 12px; }
-  .discord .avatar { width: 32px; height: 32px; font-size: 14px; }
+  .discord .avatar { width: 32px; height: 32px; }
   .dc-container { padding: 12px; }
   .dc-section { flex-wrap: wrap; }
   .modal-frame { padding: 16px 8px; }
