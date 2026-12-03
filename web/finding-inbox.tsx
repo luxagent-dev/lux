@@ -33,7 +33,7 @@ import {
   CloseIcon as RemoveIcon,
 } from "./icons.tsx";
 import { FindingReports } from "./finding-reports.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, FilterTabs } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
@@ -658,33 +658,30 @@ export function FindingInbox({
           apply={applyView}
         />
       </div>
-      <div
+      <FilterTabs
         className="finding-inbox-tabs"
-        role="group"
-        aria-label="Review status"
-      >
-        {(
+        label="Review status"
+        value={status}
+        options={(
           [
             ["needs_review", "Needs review"],
             ["reviewed", "Reviewed"],
             ["snoozed", "Snoozed"],
             ["all", "All"],
           ] as const
-        ).map(([key, label]) => (
-          <button
-            type="button"
-            key={key}
-            aria-pressed={status === key}
-            onClick={() => {
-              setStatus(key);
-              setPage(1);
-              setSelected([]);
-            }}
-          >
+        ).map(([key, label]) => [
+          key,
+          <>
             {label}
             {status === key && queue ? <span>{queue.total}</span> : null}
-          </button>
-        ))}
+          </>,
+        ])}
+        onChange={(next) => {
+          setStatus(next);
+          setPage(1);
+          setSelected([]);
+        }}
+      >
         {selecting ? (
           <Button
             variant="ghost"
@@ -701,7 +698,7 @@ export function FindingInbox({
               : "Select page"}
           </Button>
         ) : null}
-      </div>
+      </FilterTabs>
       {active.length || hasDate ? (
         <div className="finding-inbox-active">
           {hasDate ? (

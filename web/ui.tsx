@@ -95,6 +95,61 @@ export function SessionNotice() {
   );
 }
 
+/** A native select for compact forms. It keeps the platform picker on touch devices. */
+export function NativeSelect({
+  className,
+  ...props
+}: ComponentProps<"select">) {
+  return (
+    <select
+      {...props}
+      className={className ? `lux-select ${className}` : "lux-select"}
+    />
+  );
+}
+
+/**
+ * Mutually exclusive filter buttons. "tabs" underlines the active choice;
+ * "pills" fills it. Children render after the options, such as a page action.
+ */
+export function FilterTabs<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  variant = "tabs",
+  className,
+  children,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, ReactNode])[];
+  onChange: (value: T) => void;
+  variant?: "tabs" | "pills";
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      className={`lux-filter-${variant}${className ? ` ${className}` : ""}`}
+      role="group"
+      aria-label={label}
+    >
+      {options.map(([option, text]) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+        >
+          {text}
+        </button>
+      ))}
+      {children}
+    </div>
+  );
+}
+
 export function LocalDate({ value }: { value: string }) {
   const local = useClientReady();
   return (

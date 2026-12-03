@@ -1004,6 +1004,7 @@ export async function createLux(
           "public/integrations/linear/logo-light.svg",
           "image/svg+xml",
         ],
+        "/theme.js": ["public/theme.js", "text/javascript"],
       };
       const file = /^\/chunks\/[a-zA-Z0-9_-]+\.js$/.test(path)
         ? ([`dist/web${path}`, "text/javascript"] as [string, string])

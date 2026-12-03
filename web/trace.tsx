@@ -5,7 +5,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Link } from "@cloudflare/kumo/components/link";
-import { Collapsible } from "./ui.tsx";
+import { Collapsible, FilterTabs } from "./ui.tsx";
 import { DownloadIcon } from "./icons.tsx";
 import { describeTrace, traceContent } from "./trace-model.ts";
 import { date } from "./model.ts";
@@ -183,6 +183,7 @@ export function TraceView({
           const text = description.action;
           return (
             <li key={id}>
+              {/* design-system: native button: each trace step row is a full-width target. */}
               <button
                 type="button"
                 className="trace-step-button"
@@ -299,32 +300,19 @@ export function TraceView({
       <div className="trace-workspace">
         <div className="trace-steps">
           <div className="evidence-toolbar">
-            <div
-              className="evidence-filters"
-              role="group"
-              aria-label="Trace filter"
-            >
-              <button
-                type="button"
-                aria-pressed={!failedOnly}
-                onClick={() => {
-                  setFailedOnly(false);
-                  setPage(1);
-                }}
-              >
-                All steps
-              </button>
-              <button
-                type="button"
-                aria-pressed={failedOnly}
-                onClick={() => {
-                  setFailedOnly(true);
-                  setPage(1);
-                }}
-              >
-                Failed steps
-              </button>
-            </div>
+            <FilterTabs
+              variant="pills"
+              label="Trace filter"
+              value={failedOnly ? "failed" : "all"}
+              options={[
+                ["all", "All steps"],
+                ["failed", "Failed steps"],
+              ]}
+              onChange={(next) => {
+                setFailedOnly(next === "failed");
+                setPage(1);
+              }}
+            />
             <Input
               type="search"
               aria-label="Search trace"

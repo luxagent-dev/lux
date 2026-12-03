@@ -137,6 +137,7 @@ import {
 import {
   EmptyState,
   DialogFrame,
+  FilterTabs,
   Disclosure,
   ControlTooltip,
   StatusBadge,
@@ -1512,6 +1513,7 @@ function MobileNavigation({
         <div className="mobile-menu-shell">
           <div className="mobile-menu-bar">
             {mobileBarItems.map((item) => (
+              // design-system: native button: the mobile tab bar stacks an icon over its label.
               <button
                 key={item.path}
                 type="button"
@@ -1549,6 +1551,7 @@ function MobileNavigation({
           </div>
           <div className="mobile-settings-actions">
             {actions.map((action) => (
+              // design-system: native button: each mobile menu row is a full-width target.
               <button
                 className="mobile-menu-row"
                 key={action.label}
@@ -4858,29 +4861,18 @@ function RunEvidenceView({
   return (
     <section className="run-evidence" aria-label="Run evidence">
       <div className="evidence-toolbar">
-        <div
-          className="evidence-filters"
-          role="group"
-          aria-label="Evidence type"
-        >
-          {(
-            [
-              ["linked", "Linked to findings"],
-              ["browser", "Browser actions"],
-              ["network", "Network"],
-              ["all", "All records"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter === value}
-              onClick={() => setCurrentFilter(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <FilterTabs
+          variant="pills"
+          label="Evidence type"
+          value={filter}
+          options={[
+            ["linked", "Linked to findings"],
+            ["browser", "Browser actions"],
+            ["network", "Network"],
+            ["all", "All records"],
+          ]}
+          onChange={setCurrentFilter}
+        />
         <Input
           aria-label="Search evidence"
           type="search"

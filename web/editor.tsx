@@ -39,7 +39,7 @@ import {
   type RequestFn,
   type State,
 } from "./model.ts";
-import { DialogFrame, Disclosure } from "./ui.tsx";
+import { DialogFrame, Disclosure, NativeSelect } from "./ui.tsx";
 import { previewSchedule } from "../src/schedule.ts";
 import {
   DEFAULT_MODEL,
@@ -926,7 +926,7 @@ export function EditorDialog({
                   <div className="model-pricing">
                     <label className="model-choice">
                       Model
-                      <select
+                      <NativeSelect
                         aria-label="Model"
                         aria-describedby="editor-model-rates"
                         value={selectedModel}
@@ -945,7 +945,7 @@ export function EditorDialog({
                             {MODELS[id].name}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </label>
                     <div id="editor-model-rates">
                       <p className="hint">
@@ -971,7 +971,7 @@ export function EditorDialog({
               {executions.length > 1 || executionUnavailable ? (
                 <label className="model-choice">
                   Execution
-                  <select
+                  <NativeSelect
                     aria-label="Execution"
                     aria-describedby={
                       executionUnavailable ? "execution-unavailable" : undefined
@@ -992,7 +992,7 @@ export function EditorDialog({
                         {EXECUTIONS[id]}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </label>
               ) : null}
               {executionUnavailable ? (
@@ -1074,6 +1074,7 @@ export function EditorDialog({
                             Requests use the project URL.
                           </p>
                           <label htmlFor="contract-file">OpenAPI file</label>
+                          {/* design-system: native input: Kumo has no file picker. */}
                           <input
                             id="contract-file"
                             type="file"

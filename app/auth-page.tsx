@@ -39,7 +39,7 @@ export const authAppearance = {
 export default function AuthPage({ children }: { children: ReactNode }) {
   return (
     <AuthProvider>
-      <main className={styles.page}>
+      <main className={styles.page} data-mode="dark">
         <a className={styles.logo} href="/" aria-label="Lux home">
           <img src="/logo.png" alt="" width={40} height={40} />
           Lux

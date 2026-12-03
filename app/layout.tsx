@@ -7,7 +7,11 @@ export const metadata = {
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" data-mode="dark">
+    // theme.js sets data-mode from the system color scheme before hydration.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script src="/theme.js" />
+      </head>
       <body>{children}</body>
     </html>
   );

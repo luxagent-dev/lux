@@ -10,6 +10,7 @@ import {
   DialogFrame,
   useInertBackground,
   containTabFocus,
+  NativeSelect,
 } from "./ui.tsx";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import {
@@ -274,7 +275,7 @@ export function Reviews({
                 {connection.installations.length > 1 && (
                   <label>
                     GitHub account
-                    <select
+                    <NativeSelect
                       aria-label="GitHub account"
                       value={installation}
                       disabled={busy}
@@ -292,7 +293,7 @@ export function Reviews({
                           {item.account_login}
                         </option>
                       ))}
-                    </select>
+                    </NativeSelect>
                   </label>
                 )}
                 <div className="review-source-results">
