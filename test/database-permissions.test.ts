@@ -79,6 +79,14 @@ test(
       assert.equal(await readFile(output, "utf8"), value);
       runtime = new Pool({ connectionString: saved, max: 1 });
       await requireRestrictedDatabase(runtime);
+      // A pooler can drop client startup options. The role itself must still
+      // end abandoned transactions so they cannot hold an account lock.
+      const timeouts = (
+        await runtime.query(
+          "SELECT current_setting('idle_in_transaction_session_timeout') AS idle, current_setting('statement_timeout') AS statement",
+        )
+      ).rows[0];
+      assert.deepEqual(timeouts, { idle: "2min", statement: "10s" });
       assert(
         (await runtime.query("SELECT count(*)::int n FROM lux_migrations"))
           .rows[0].n > 0,
@@ -94,6 +102,7 @@ test(
             passwordStable: true,
             privateFileMode: "600",
             secretNotPrinted: true,
+            roleTimeouts: timeouts,
           },
           null,
           2,
