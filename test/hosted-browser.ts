@@ -19,6 +19,8 @@ import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
+import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 
 const clerk = clerkBuildFixture();
 const journey = caseValues("journey", ["all", "token", "named", "customer"])[0];
@@ -375,6 +377,20 @@ async function verify() {
     await route.continue();
   });
   await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
+  // Pricing shows the markup that billing charges, and the plan switch
+  // changes the rates table between hosted and provider prices.
+  await page.getByText(`Usage + ${HOSTED_MARKUP_PERCENT}%`).waitFor();
+  const defaultRate = modelRates(DEFAULT_MODEL);
+  const defaultRow = page
+    .getByRole("row")
+    .filter({ hasText: MODELS[DEFAULT_MODEL].name });
+  const ratesTable = page.getByRole("region", { name: "Model rates" });
+  await ratesTable
+    .getByRole("button", { name: "Self-hosted", exact: true })
+    .click();
+  await defaultRow
+    .getByText(`$${(defaultRate.input / 1e6).toFixed(2)}`, { exact: true })
+    .waitFor();
   await page.getByRole("link", { name: "Lux home", exact: true }).click();
   await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
   await page

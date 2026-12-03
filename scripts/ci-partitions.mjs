@@ -75,9 +75,13 @@ export async function fullInventory({
     ) {
       // The admitted queue candidate is a two-parent merge. A root, ordinary
       // commit, or shallow/missing base cannot justify omitting UI coverage.
-      const parents = git("show", "-s", "--format=%P", "HEAD")
+      // rev-list reads only the commit. `git show` on a merge also loads the
+      // blobs of deleted files, which a blobless checkout without
+      // credentials cannot fetch.
+      const parents = git("rev-list", "--parents", "-n", "1", "HEAD")
         .split(" ")
-        .filter(Boolean);
+        .filter(Boolean)
+        .slice(1);
       if (parents.length === 2) {
         let changed;
         try {

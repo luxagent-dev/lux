@@ -4,6 +4,7 @@ import type { Run, PaymentMethod } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { workerEstimate, workerPrice, workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
+import { HOSTED_MARKUP_PERCENT } from "./pricing.ts";
 
 // Kept for historical settlement and webhook processing, never new run admission.
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
@@ -19,7 +20,7 @@ export function selectedPaymentMethod(method?: PaymentMethod): PaymentMethod {
   ensure(selected === "customer_key", PREPAID_RUN_UNAVAILABLE, 409);
   return selected;
 }
-export const PREPAID_MARKUP_PERCENT = 30;
+export const PREPAID_MARKUP_PERCENT = HOSTED_MARKUP_PERCENT;
 export function fundedRunMinutes(requested: number, budgetCents = 100) {
   const price = workerPrice();
   ensure(price, "Worker price is unavailable.", 503);

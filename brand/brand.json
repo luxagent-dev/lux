@@ -1,0 +1,104 @@
+{
+  "name": "Lux",
+  "summary": "Lux is monochrome: ink on paper. Emphasis comes from contrast, weight, and placement, not from an accent color.",
+  "logo": {
+    "description": "A hand-drawn face framed by windswept hair, in one ink color.",
+    "source": "brand/logo.png",
+    "files": [
+      {
+        "path": "public/brand/lux-logo-black.png",
+        "url": "/brand/lux-logo-black.png",
+        "ink": "#18181b",
+        "use": "Light backgrounds."
+      },
+      {
+        "path": "public/brand/lux-logo-white.png",
+        "url": "/brand/lux-logo-white.png",
+        "ink": "#ededee",
+        "use": "Small marks placed directly on a dark surface, such as the app sidebar in dark mode. It reverses the drawing: the hair turns light and the face turns dark."
+      },
+      {
+        "path": "public/brand/lux-avatar.png",
+        "url": "/brand/lux-avatar.png",
+        "ink": "#18181b",
+        "background": "#fafafa",
+        "size": 512,
+        "logoWidth": 0.8,
+        "use": "The bot or app picture in Discord, Slack, and other chat apps, and anywhere on a dark surface where the drawing should read as drawn. Black ink on a paper square reads on light and dark themes, and the drawing stays inside the circle or rounded square that apps crop it to."
+      }
+    ],
+    "minimumWidthPx": 20,
+    "clearSpace": "Leave space around the logo of at least a quarter of its height.",
+    "rules": [
+      "The drawing is ink on paper. On a dark surface, use the avatar to keep it as drawn, or the white file for a small reversed mark. Don't invert the black file with a filter.",
+      "Use only the two ink colors. Don't add a gradient, outline, shadow, or another color.",
+      "Don't stretch, rotate, crop, or redraw the logo.",
+      "When there's room, set the name Lux beside the logo in the interface font."
+    ]
+  },
+  "colors": {
+    "summary": "Use ink for primary actions and the logo, grays for text and structure, and severity colors only for finding severity.",
+    "source": "web/style.css",
+    "roles": [
+      {
+        "name": "Ink",
+        "token": "--color-kumo-brand",
+        "light": "#18181b",
+        "dark": "#ededee",
+        "use": "Logo, primary buttons, and the strongest emphasis."
+      },
+      {
+        "name": "Text",
+        "token": "--color-default",
+        "light": "#3f3f46",
+        "dark": "#bdbdc5",
+        "use": "Body text."
+      },
+      {
+        "name": "Subtle text",
+        "token": "--color-subtle",
+        "light": "#666666",
+        "dark": "#939399",
+        "use": "Secondary details and hints."
+      },
+      {
+        "name": "Border",
+        "token": "--color-border",
+        "light": "#e4e4e7",
+        "dark": "#2a2a2e",
+        "use": "Dividers and control outlines."
+      },
+      {
+        "name": "Canvas",
+        "token": "--color-kumo-canvas",
+        "light": "#fafafa",
+        "dark": "#111113",
+        "use": "Page background."
+      },
+      {
+        "name": "Surface",
+        "token": "--color-kumo-base",
+        "light": "#ffffff",
+        "dark": "#18181b",
+        "use": "Panels, cards, and dialogs."
+      }
+    ]
+  },
+  "typography": {
+    "policy": "ui-policy.json",
+    "rules": [
+      "Use the system sans-serif (SF Pro on Apple devices) at the sizes in ui-policy.json.",
+      "Use regular and medium weights.",
+      "Use sentence case. Don't use all-caps labels or small eyebrow text above headings.",
+      "Use monospace only for code, JSON, commands, and identifiers."
+    ]
+  },
+  "voice": {
+    "rules": [
+      "Write in plain, direct language with short sentences and concrete verbs.",
+      "Name the action and its result: Start run, Verify fix, View report.",
+      "Say what happened and what to do next. Leave out narration and reassurance.",
+      "Use the same words for the same things across the app, Discord, and Slack."
+    ]
+  }
+}

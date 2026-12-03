@@ -6,6 +6,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent, Project } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { Disclosure } from "./ui.tsx";
+import { leaveFor } from "./leave.ts";
 
 type Installation = { installation_id: number; account_login: string };
 type Rule = {
@@ -144,7 +145,7 @@ export function GitHubDeployments({
     });
   };
   const connect = () =>
-    window.location.assign(
+    leaveFor(
       `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
     );
   return (

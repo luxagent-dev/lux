@@ -17,7 +17,6 @@ import {
 import type { Evidence, Finding } from "../src/domain.ts";
 import {
   failureSurface,
-  findingReviewLabel,
   findingVerificationLabel,
 } from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
@@ -45,7 +44,7 @@ export type BugFeedItem = Pick<
   note?: string;
 };
 
-// A short preview keeps inbox cards compact. The finding page shows the note.
+// A short preview keeps cards compact. The finding page shows the full text.
 const notePreview = (note: string) => {
   const line = note.split("\n", 1)[0]!;
   return line.length > 140 || line !== note
@@ -318,7 +317,7 @@ export function FindingReports({
                         className="fix-review-link"
                         href={`#finding/${item.id}`}
                       >
-                        {findingReviewLabel(item)}
+                        Review report
                         <Right />
                       </a>
                     </div>
@@ -326,6 +325,12 @@ export function FindingReports({
                   {isFindingSnoozed(item) ? (
                     <p className="finding-snooze-until">
                       Snoozed until {date(item.snoozedUntil!)}.
+                    </p>
+                  ) : null}
+                  {item.suggestedFix && item.status !== "suspected" ? (
+                    <p className="finding-card-note">
+                      <span>Suggested fix</span>{" "}
+                      {notePreview(item.suggestedFix)}
                     </p>
                   ) : null}
                   {variant === "inbox" && item.note ? (
@@ -357,9 +362,7 @@ export function FindingReports({
                 href={`#finding/${viewer.id}`}
                 onClick={() => setViewer(null)}
               >
-                {findingReviewLabel(
-                  items.find((item) => item.id === viewer.id),
-                )}
+                Review report
               </a>
             }
           >

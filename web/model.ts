@@ -37,7 +37,17 @@ export type RunSummary = Pick<
   confirmedFindings?: number;
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
+  // Set on runs that check or draft a fix instead of testing the site.
+  fixCheck?: { findingId: string };
+  fixResult?: Run["fixResult"];
+  repairFindingId?: string;
+  repairResult?: Run["repairResult"];
 };
+
+// Fix checks and drafted fixes run under an agent but don't test its site.
+export const testsSite = (
+  run: Pick<RunSummary, "fixCheck" | "repairFindingId">,
+) => !run.fixCheck && !run.repairFindingId;
 
 export type FindingSummary = Pick<
   Finding,
