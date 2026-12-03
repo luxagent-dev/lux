@@ -103,6 +103,33 @@ async function refreshPrepaidUsage(
   }
 }
 
+const automationEligibility = {
+  verification:
+    "data#>>'{verificationSettings,enabled}'='true' AND coalesce((data->>'verificationReservedCents')::int,0)<(data#>>'{verificationSettings,totalBudgetCents}')::int",
+  repair: "data->'repairSettings'->>'enabled'='true'",
+};
+
+// Each tick starts `limit` accounts further along the sorted account list, so
+// every eligible account is chosen within ceil(accounts / limit) ticks.
+export async function automationOwners(
+  stage: keyof typeof automationEligibility,
+  tick = Math.floor(Date.now() / 60000),
+  limit = 10,
+) {
+  const result = await database().query(
+    `SELECT owner FROM (
+       SELECT owner, row_number() OVER (ORDER BY owner) - 1 AS position,
+         count(*) OVER () AS total
+       FROM (SELECT DISTINCT owner FROM lux_records
+             WHERE kind='project' AND ${automationEligibility[stage]}) eligible
+     ) ranked
+     ORDER BY (position - ($1::bigint * $2::bigint) % total + total) % total
+     LIMIT $2`,
+    [tick, limit],
+  );
+  return result.rows.map((row) => row.owner as string);
+}
+
 export async function dispatch(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
@@ -191,26 +218,22 @@ async function dispatchCurrent(
     }
   }
   if (startWork) {
-    const verificationOwners = await pool.query(
-      "SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND data#>>'{verificationSettings,enabled}'='true' AND coalesce((data->>'verificationReservedCents')::int,0)<(data#>>'{verificationSettings,totalBudgetCents}')::int LIMIT 10",
-    );
-    for (const row of verificationOwners.rows) {
+    const tick = Math.floor(started / 60000);
+    for (const owner of await automationOwners("verification", tick)) {
       if (Date.now() - started > 10000) break;
       try {
-        await enqueueAutomaticVerification(new PostgresStore(row.owner));
+        await enqueueAutomaticVerification(new PostgresStore(owner));
       } catch (error) {
         log.error("Automatic verification admission needs review.", error);
       }
     }
   }
   if (startWork) {
-    const owners = await pool.query(
-      "SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND data->'repairSettings'->>'enabled'='true' LIMIT 10",
-    );
-    for (const row of owners.rows) {
+    const tick = Math.floor(started / 60000);
+    for (const owner of await automationOwners("repair", tick)) {
       if (Date.now() - started > 10000) break;
       try {
-        const repairStore = new PostgresStore(row.owner);
+        const repairStore = new PostgresStore(owner);
         await enqueueAutomaticRepairs(repairStore);
         await enqueueRepairFeedback(repairStore, started + 10000);
       } catch (error) {
