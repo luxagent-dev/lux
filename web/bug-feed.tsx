@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
+import { FilterTabs } from "./ui.tsx";
 import { SearchIcon as MagnifyingGlassIcon } from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
 
@@ -129,23 +130,16 @@ export function BugFeed({
       data-feed-ready={feed ? true : undefined}
     >
       <div className="fix-feed-toolbar">
-        <div className="fix-feed-tabs" role="group" aria-label="Fix status">
-          {(
-            [
-              ["needs_review", "Needs review"],
-              ["reviewed", "Reviewed"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              type="button"
-              key={key}
-              aria-pressed={status === key}
-              onClick={() => filter({ status: key })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <FilterTabs
+          className="fix-feed-tabs"
+          label="Fix status"
+          value={status}
+          options={[
+            ["needs_review", "Needs review"],
+            ["reviewed", "Reviewed"],
+          ]}
+          onChange={(next) => filter({ status: next })}
+        />
         <div className="fix-feed-filters">
           <Select
             aria-label="Filter by site"

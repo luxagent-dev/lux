@@ -1,12 +1,22 @@
 .home {
   --home-text: #f7f8fb;
   --home-bg: #101a2c;
+  --home-surface: #101a2ce8;
+  --home-rail: #101a2cbf;
+  --home-line: #ffffff30;
+  --home-text-soft: #d8deea;
+  --home-text-muted: #cbd4e3;
+  --home-dot: #e1e7f1;
+  --home-dot-ring: #33425a;
+  --home-shimmer: #b5c1d3;
+  --home-shimmer-peak: #ffffff;
+  --home-shadow: 0 12px 32px #00000026;
   color-scheme: dark;
   width: 100%;
   min-height: 100svh;
   color: var(--home-text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 13px;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
   background: var(--home-bg);
 }
 .home h1,
@@ -37,14 +47,14 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 38px 30px;
+  padding: var(--space-9) var(--space-7);
 }
 .logo {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   width: fit-content;
-  font-size: 24px;
+  font-size: var(--text-2xl);
   letter-spacing: -0.5px;
 }
 .logo img {
@@ -57,8 +67,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 24px;
-  margin-top: 68px;
+  gap: var(--space-6);
+  margin-top: calc(var(--space-1) * 17);
 }
 .nav a:hover,
 .rightRail > a:hover {
@@ -66,7 +76,7 @@
 }
 .content {
   min-width: 0;
-  padding: 108px 0 70px;
+  padding: calc(var(--space-1) * 27) 0 calc(var(--space-1) * 17);
 }
 .hero {
   min-width: 0;
@@ -74,15 +84,15 @@
 }
 .home h1 {
   margin: 0;
-  font-size: 24px;
-  font-weight: 400;
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-normal);
   letter-spacing: -0.5px;
   line-height: 1.12;
 }
 .heroIntro {
   max-width: 530px;
-  margin: 20px 0 32px;
-  font-size: 16px;
+  margin: var(--space-5) 0 var(--space-8);
+  font-size: var(--text-lg);
   line-height: 1.6;
 }
 .demo {
@@ -90,7 +100,7 @@
 }
 .demo button {
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--text-base);
   cursor: pointer;
 }
 .stage {
@@ -100,11 +110,11 @@
 }
 .composer,
 .reply {
-  padding: 22px;
-  border: 1px solid #ffffff30;
-  border-radius: 18px;
-  background: #101a2ce8;
-  box-shadow: 0 12px 32px #00000026;
+  padding: var(--space-5);
+  border: 1px solid var(--home-line);
+  border-radius: var(--radius-2xl);
+  background: var(--home-surface);
+  box-shadow: var(--home-shadow);
 }
 .chain {
   list-style: none;
@@ -139,8 +149,8 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 13px;
-  padding-bottom: 24px;
+  gap: var(--space-3);
+  padding-bottom: var(--space-6);
 }
 .chainStep:last-child .chainRow {
   padding-bottom: 0;
@@ -152,17 +162,17 @@
   top: 22px;
   bottom: 4px;
   width: 1px;
-  background: #ffffff30;
+  background: var(--home-line);
 }
 .chainRow > span {
-  margin-top: 5px;
+  margin-top: var(--space-1);
 }
 .completedDot {
   width: 13px;
   height: 13px;
   flex-shrink: 0;
-  border: 4px solid #33425a;
-  background: #e1e7f1;
+  border: 4px solid var(--home-dot-ring);
+  background: var(--home-dot);
   border-radius: 50%;
 }
 .chainContent {
@@ -172,26 +182,26 @@
   overflow-anchor: none;
 }
 .findingContent {
-  margin-bottom: 24px;
-  border-bottom: 1px solid #ffffff30;
-  padding-bottom: 24px;
+  margin-bottom: var(--space-6);
+  border-bottom: 1px solid var(--home-line);
+  padding-bottom: var(--space-6);
 }
 .promptText {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--text-xl);
   line-height: 1.6;
   letter-spacing: -0.25px;
 }
 .promptText span {
-  color: #cbd4e3;
+  color: var(--home-text-muted);
 }
 .agentIdentity {
   display: flex;
   align-items: center;
-  gap: 9px;
-  margin-bottom: 22px;
-  font-size: 14px;
-  font-weight: 500;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
 }
 .agentIdentity img {
   object-fit: contain;
@@ -200,16 +210,16 @@
 .stageTitle {
   max-width: 520px;
   margin: 0;
-  font-size: 18px;
-  font-weight: 500;
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.5px;
   line-height: 1.35;
 }
 .stageBody {
   max-width: 510px;
-  margin: 12px 0 0;
-  color: #d8deea;
-  font-size: 16px;
+  margin: var(--space-3) 0 0;
+  color: var(--home-text-soft);
+  font-size: var(--text-lg);
   line-height: 1.65;
 }
 /* Beautiful UI ThinkingState Steps variant, scoped to the homepage.
@@ -217,18 +227,18 @@
 .thinkingTitle {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   margin: 0;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
   line-height: 1.5;
 }
 .thinkingText {
   background-image: linear-gradient(
     90deg,
-    #b5c1d3 35%,
-    #ffffff 50%,
-    #b5c1d3 65%
+    var(--home-shimmer) 35%,
+    var(--home-shimmer-peak) 50%,
+    var(--home-shimmer) 65%
   );
   background-size: 200% 100%;
   background-clip: text;
@@ -239,8 +249,8 @@
   width: 13px;
   height: 13px;
   flex-shrink: 0;
-  border: 1.5px solid #ffffff30;
-  border-top-color: #f7f8fb;
+  border: 1.5px solid var(--home-line);
+  border-top-color: var(--home-text);
   border-radius: 50%;
   animation: spin 700ms linear infinite;
 }
@@ -256,8 +266,8 @@
 }
 .trace {
   margin-top: 0;
-  font-size: 13px;
-  color: #cbd4e3;
+  font-size: var(--text-base);
+  color: var(--home-text-muted);
 }
 .trace summary {
   cursor: pointer;
@@ -278,40 +288,40 @@
 }
 .toolLine {
   display: grid;
-  gap: 6px;
-  margin-top: 16px;
-  border-left: 1px solid #ffffff30;
-  padding-left: 14px;
-  font-size: 12px;
+  gap: var(--space-1);
+  margin-top: var(--space-4);
+  border-left: 1px solid var(--home-line);
+  padding-left: var(--space-3);
+  font-size: var(--text-xs);
 }
 .trace:not([open]) .toolLine {
   display: none;
 }
 .toolLine code {
   overflow-wrap: anywhere;
-  color: #d8deea;
-  font-size: 12px;
+  color: var(--home-text-soft);
+  font-size: var(--text-xs);
 }
 .stageActions {
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding-top: 24px;
+  gap: var(--space-5);
+  padding-top: var(--space-6);
 }
 .composer .stageActions {
   justify-content: flex-end;
-  padding-top: 18px;
+  padding-top: var(--space-4);
 }
 .primaryButton {
-  border: 1px solid #f7f8fb;
-  border-radius: 9px;
-  padding: 9px 14px;
-  background: #f7f8fb;
-  color: #101a2c;
-  font-size: 13px;
+  border: 1px solid var(--home-text);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2) var(--space-3);
+  background: var(--home-text);
+  color: var(--home-bg);
+  font-size: var(--text-base);
 }
 .primaryButton:hover {
-  background: #d8deea;
+  background: var(--home-text-soft);
 }
 .playButton {
   display: inline-flex;
@@ -319,27 +329,27 @@
   justify-content: center;
   min-width: 44px;
   height: 44px;
-  padding: 9px 14px;
+  padding: var(--space-2) var(--space-3);
 }
 .quietButton {
   border: 0;
-  padding: 6px 0;
+  padding: var(--space-1) 0;
   background: transparent;
-  color: #d8deea;
-  font-size: 13px;
+  color: var(--home-text-soft);
+  font-size: var(--text-base);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .rightRail {
   align-items: flex-end;
   text-align: right;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .rightRail > a {
   line-height: 1.6;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: #101a2cbf;
+  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--home-rail);
 }
 .railFooter {
   margin-top: auto;
@@ -350,7 +360,7 @@
 @media (min-width: 1600px) {
   .sidebar,
   .rightRail {
-    padding: 45px;
+    padding: var(--space-11);
   }
 }
 @media (max-width: 1050px) {
@@ -361,15 +371,15 @@
     display: none;
   }
   .content {
-    padding: 78px 25px 40px 0;
+    padding: calc(var(--space-1) * 19) var(--space-6) var(--space-10) 0;
   }
   .sidebar {
-    padding: 30px 24px;
+    padding: var(--space-7) var(--space-6);
   }
   .mobileFooter {
     display: block;
-    margin-top: 28px;
-    font-size: 12px;
+    margin-top: var(--space-7);
+    font-size: var(--text-xs);
   }
 }
 @media (max-width: 600px) {
@@ -377,36 +387,36 @@
     display: block;
   }
   .sidebar {
-    padding: 25px 23px 30px;
+    padding: var(--space-6) var(--space-6) var(--space-7);
   }
   .logo {
-    font-size: 24px;
+    font-size: var(--text-2xl);
   }
   .nav {
     flex-direction: row;
     justify-content: space-between;
-    gap: 12px;
-    margin-top: 29px;
-    font-size: 12px;
+    gap: var(--space-3);
+    margin-top: var(--space-7);
+    font-size: var(--text-xs);
   }
   .content {
-    padding: 20px 20px 36px;
+    padding: var(--space-5) var(--space-5) var(--space-9);
   }
   .home h1 {
-    font-size: 24px;
+    font-size: var(--text-2xl);
   }
   .heroIntro {
-    font-size: 16px;
+    font-size: var(--text-lg);
   }
   .composer,
   .reply {
-    padding: 18px;
+    padding: var(--space-4);
   }
   .promptText {
-    font-size: 18px;
+    font-size: var(--text-xl);
   }
   .mobileFooter {
-    padding: 0 4px;
+    padding: 0 var(--space-1);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -419,10 +429,10 @@
 }
 
 .stageBody code {
-  font-size: 13px;
+  font-size: var(--text-base);
   overflow-wrap: anywhere;
 }
 
 .informationFooter {
-  margin-top: 48px;
+  margin-top: var(--space-12);
 }

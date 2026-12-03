@@ -24,6 +24,7 @@ export default function WorkspaceView({
         initialFeed={initialFeed}
         accountAction={
           <SignOutButton>
+            {/* design-system: native button: Clerk SignOutButton needs a plain child element. */}
             <button className="account-action">Sign out</button>
           </SignOutButton>
         }

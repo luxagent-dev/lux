@@ -29,6 +29,7 @@ import {
   DialogFrame,
   useInertBackground,
   containTabFocus,
+  NativeSelect,
 } from "./ui.tsx";
 
 import type { Review } from "../src/reviews.ts";
@@ -800,6 +801,7 @@ export function ComparisonViewer({
               <span className="playback-time">
                 {`${timeLabel(time)} / ${timeLabel(duration)}`}
               </span>
+              {/* design-system: native input: Kumo has no range slider. */}
               <input
                 type="range"
                 className="comparison-seek"
@@ -897,7 +899,7 @@ export function ComparisonViewer({
                   <div className="review-details">
                     <label className="review-speed">
                       Playback speed
-                      <select
+                      <NativeSelect
                         aria-label="Playback speed"
                         value={rate}
                         onChange={(e) => {
@@ -916,7 +918,7 @@ export function ComparisonViewer({
                             {value.toFixed(1)}x
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </label>
                     <Checkbox
                       label="Mute"
