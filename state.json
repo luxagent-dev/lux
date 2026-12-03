@@ -8501,12 +8501,20 @@
       "number": 762,
       "head": "d02879bda4e3d69cddf61bc06f11b658ba36d9a6",
       "devSha": "d02879bda4e3d69cddf61bc06f11b658ba36d9a6",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-03T04:35:12.477Z",
       "requestedAt": "2026-12-03T04:34:48.000Z",
       "separateRelease": true,
       "attempts": 2,
-      "checkId": 144100910890
+      "checkId": 144100910890,
+      "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
+      "candidate": {
+        "sha": "0fa94b0d83cb4649ea303faac1c327c9ab6a8af9",
+        "tree": "c44f80b09cdbefc1dbf3e2d0ac2b8254a478f3d1",
+        "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
+        "head": "d02879bda4e3d69cddf61bc06f11b658ba36d9a6",
+        "branch": "lux-queue/candidate/762-d02879bda4e3-815e98bb2caa"
+      }
     }
   ],
   "release": null,
