@@ -121,6 +121,7 @@ import {
   describeEvidence,
   date,
   dollars,
+  exactDollars,
   navigate,
   routeFromLocation,
   terminalRun,
@@ -4040,9 +4041,9 @@ function RunCostSummary({
           <p>
             {unknown
               ? "Cost unknown"
-              : `${settled ? "Charged" : "Estimated cost"} ${amount}`}
+              : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
           </p>
-          {cost.budgetMicros !== null ? (
+          {unknown && cost.budgetMicros !== null ? (
             <p className="hint">
               Projected cost limit: {dollars(cost.budgetMicros)}
             </p>
@@ -4076,10 +4077,10 @@ function RunCostCard({ cost }: { cost: CostReport }) {
         <h3>{cost.prepaid?.settledAt ? "Run charge" : "Run cost estimate"}</h3>
         <strong>
           {cost.prepaid?.settledAt
-            ? dollars(cost.prepaid.chargedMicros || 0)
+            ? exactDollars(cost.prepaid.chargedMicros || 0)
             : cost.meteringUnknown || cost.status === "incomplete"
               ? "Unknown"
-              : dollars(cost.totalEstimatedMicros)}
+              : exactDollars(cost.totalEstimatedMicros)}
         </strong>
         <p>
           {cost.prepaid?.settledAt
@@ -4098,17 +4099,17 @@ function RunCostCard({ cost }: { cost: CostReport }) {
             : cost.markupPercent
               ? `Model use, including ${cost.markupPercent}% markup`
               : "OpenAI, paid by you"}
-          : {dollars(cost.model.estimatedMicros)}
+          : {exactDollars(cost.model.estimatedMicros)}
         </p>
         <p>
           Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}:{" "}
-          {dollars(cost.worker.estimatedMicros)}
+          {exactDollars(cost.worker.estimatedMicros)}
         </p>
         {cost.sandbox?.estimatedMicros ? (
           <p>
             Hosted sandbox, paid by{" "}
             {cost.sandbox.payer === "lux" ? "Lux" : "you"}:{" "}
-            {dollars(cost.sandbox.estimatedMicros)}
+            {exactDollars(cost.sandbox.estimatedMicros)}
           </p>
         ) : null}
         <p>
@@ -4149,7 +4150,7 @@ function RunDetails({ detail }: { detail: Detail }) {
               Worker attempt <code>{item.attemptId}</code>:{" "}
               {item.estimatedMicros === null
                 ? "Cost unknown"
-                : dollars(item.estimatedMicros)}{" "}
+                : exactDollars(item.estimatedMicros)}{" "}
               · {item.chargedMinutes ?? "Pending"} charged minutes ·{" "}
               {item.size ?? "Size unknown"} ·{" "}
               {item.priceVersion ?? "Price unknown"}
@@ -4161,7 +4162,7 @@ function RunDetails({ detail }: { detail: Detail }) {
               <code>{item.turnId ?? item.sessionId}</code>:{" "}
               {item.estimatedMicros === null
                 ? "Cost unknown"
-                : dollars(item.estimatedMicros)}{" "}
+                : exactDollars(item.estimatedMicros)}{" "}
               · {item.tokens.input ?? "?"} input,{" "}
               {item.tokens.cachedInput ?? "?"} cached,{" "}
               {item.tokens.output ?? "?"} output tokens ·{" "}

@@ -480,6 +480,13 @@ export function describeEvidence(
   };
 }
 
+// Money in summaries reads in cents; a cost that would round to $0.00 says so.
 export function dollars(micros: number) {
+  if (micros > 0 && micros < 5000) return "less than $0.01";
+  return `$${(micros / 1000000).toFixed(2)}`;
+}
+
+// Cost breakdowns keep the estimate's precision.
+export function exactDollars(micros: number) {
   return `$${(micros / 1000000).toFixed(micros < 1000000 ? 4 : 2)}`;
 }
