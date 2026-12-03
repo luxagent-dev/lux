@@ -960,6 +960,7 @@ export function Dashboard({
               <QuickStart
                 request={request}
                 refresh={refresh}
+                sites={state.projects.map((project) => project.origin)}
                 start={start}
                 modal={
                   state.agents.length

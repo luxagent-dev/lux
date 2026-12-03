@@ -34,14 +34,33 @@ type Proposal = {
   };
 };
 
+// Starting points for a blank prompt. Each one reads as a customer's goal.
+const EXAMPLES = [
+  "Sign up, then change the account email",
+  "Open every link in the guides",
+  "Add an item to the cart and check out",
+];
+
+const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
+const siteLabel = (origin: string) => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+};
+
 export function QuickStart({
   request,
   refresh,
   start,
   manual,
   modal,
+  sites = [],
 }: {
   request: RequestFn;
+  // Origins of the workspace's sites. Choosing one adds its URL to the prompt.
+  sites?: string[];
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
   modal?: { open: boolean; onOpenChange: (open: boolean) => void };
@@ -49,6 +68,7 @@ export function QuickStart({
   manual?: () => void;
 }) {
   const [prompt, setPrompt] = useState("");
+  const [site, setSite] = useState<string>();
   const [proposal, setProposal] = useState<Proposal>();
   const [values, setValues] = useState<Record<string, string>>({});
   const [working, setWorking] = useState(false);
@@ -61,7 +81,9 @@ export function QuickStart({
     setError("");
     try {
       setProposal(
-        await request<Proposal>("/api/quickstart/plan", "POST", { prompt }),
+        await request<Proposal>("/api/quickstart/plan", "POST", {
+          prompt: site && !hasUrl(prompt) ? `${site} ${prompt}`.trim() : prompt,
+        }),
       );
     } catch (cause) {
       setError(
@@ -96,6 +118,7 @@ export function QuickStart({
       await refresh();
       setProposal(undefined);
       setPrompt("");
+      setSite(undefined);
       setValues({});
       modal?.onOpenChange(false);
       start(saved.agent.id);
@@ -116,36 +139,96 @@ export function QuickStart({
   const closeReview = () => {
     if (!working) setProposal(undefined);
   };
+  const submit = (
+    <Button
+      type="submit"
+      form="quickstart-form"
+      className="primary-action"
+      disabled={working}
+    >
+      {working ? "Preparing test…" : "Prepare test"}
+    </Button>
+  );
+  const manualButton = manual ? (
+    <Button
+      id={modal ? undefined : "new-agent"}
+      className="quickstart-manual"
+      variant="ghost"
+      onClick={manual}
+      disabled={working}
+    >
+      Set up manually
+    </Button>
+  ) : null;
   const form = (
     <section
       className={modal ? "quickstart-dialog-content" : "quickstart-card"}
       aria-label="Start a test from context"
     >
-      <form onSubmit={prepare}>
+      <form id="quickstart-form" onSubmit={prepare}>
         <InputArea
           label="What should Lux test?"
           value={prompt}
           onValueChange={setPrompt}
           required
-          rows={3}
+          rows={4}
           maxLength={11_500}
-          placeholder="https://example.com"
+          placeholder={
+            sites.length
+              ? "Describe what a customer does, or paste a URL"
+              : "Paste a URL and describe what a customer does"
+          }
         />
-        <div className="quickstart-actions">
-          <Button type="submit" className="primary-action" disabled={working}>
-            {working ? "Preparing test…" : "Prepare test"}
-          </Button>
-          {manual ? (
-            <Button
-              id={modal ? undefined : "new-agent"}
-              variant="ghost"
-              onClick={manual}
-              disabled={working}
-            >
-              Set up manually
-            </Button>
-          ) : null}
-        </div>
+        {prompt.trim() ? null : (
+          <div
+            className="quickstart-choices"
+            role="group"
+            aria-label="Examples"
+          >
+            <span>Examples</span>
+            <div className="quickstart-chips">
+              {EXAMPLES.map((example) => (
+                <Button
+                  key={example}
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setPrompt(example)}
+                >
+                  {example}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        {sites.length ? (
+          <div className="quickstart-choices" role="group" aria-label="Site">
+            <span>Site</span>
+            <div className="quickstart-chips">
+              {sites.map((origin) => (
+                <Button
+                  key={origin}
+                  size="sm"
+                  variant="secondary"
+                  aria-pressed={site === origin}
+                  disabled={hasUrl(prompt)}
+                  onClick={() =>
+                    setSite((current) =>
+                      current === origin ? undefined : origin,
+                    )
+                  }
+                >
+                  {siteLabel(origin)}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {modal ? null : (
+          <div className="quickstart-actions">
+            {submit}
+            {manualButton}
+          </div>
+        )}
       </form>
       {error && !proposal ? (
         <p className="form-error" role="alert">
@@ -168,6 +251,12 @@ export function QuickStart({
             title="Create agent"
             onClose={closePrompt}
             closeDisabled={working}
+            footer={
+              <>
+                {manualButton}
+                {submit}
+              </>
+            }
           >
             {form}
           </DialogFrame>
