@@ -88,6 +88,38 @@ type Notification = {
   kind: string;
   readAt?: string;
 };
+type Status = "needs_review" | "reviewed" | "snoozed" | "all";
+// The list and its CSV export read the same filters.
+function listQuery(
+  search: string,
+  projectId: string,
+  filters: Filters,
+  sort: FindingViewQuery["sort"],
+  status: Status,
+  workspaceOwner: string,
+) {
+  return {
+    sort,
+    createdPeriod: filters.createdPeriod,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+    timeZone: filters.timeZone,
+    search,
+    projectId: projectId || undefined,
+    state: filters.state || undefined,
+    priority: filters.priority || undefined,
+    severity: filters.severity || undefined,
+    assigneeId:
+      filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    unreadOnly: filters.unreadOnly,
+    feedStatus: status === "all" || status === "snoozed" ? undefined : status,
+    snooze:
+      status === "all" ? "all" : status === "snoozed" ? "snoozed" : "active",
+    includeClosed: status === "all",
+    workspaceOwner,
+  };
+}
+
 export function FindingInbox({
   request,
   search,
@@ -116,9 +148,8 @@ export function FindingInbox({
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }));
   const [sort, setSort] = useState<FindingViewQuery["sort"]>("default");
-  const [status, setStatus] = useState<
-    "needs_review" | "reviewed" | "snoozed" | "all"
-  >("needs_review");
+  const [status, setStatus] = useState<Status>("needs_review");
+  const [exporting, setExporting] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null),
     [settings, setSettings] = useState(false);
   const [selecting, setSelecting] = useState(false),
@@ -279,31 +310,7 @@ export function FindingInbox({
       setLoading(true);
       setError("");
       void request<FindingQueue>("/api/findings/search", "POST", {
-        sort,
-        createdPeriod: filters.createdPeriod,
-        createdFrom: filters.createdFrom,
-        createdTo: filters.createdTo,
-        timeZone: filters.timeZone,
-        search,
-        projectId: projectId || undefined,
-        state: filters.state || undefined,
-        priority: filters.priority || undefined,
-        severity: filters.severity || undefined,
-        assigneeId:
-          filters.assignee === "unassigned"
-            ? ""
-            : filters.assignee || undefined,
-        unreadOnly: filters.unreadOnly,
-        feedStatus:
-          status === "all" || status === "snoozed" ? undefined : status,
-        snooze:
-          status === "all"
-            ? "all"
-            : status === "snoozed"
-              ? "snoozed"
-              : "active",
-        includeClosed: status === "all",
-        workspaceOwner,
+        ...listQuery(search, projectId, filters, sort, status, workspaceOwner),
         page,
         pageSize: 50,
       })
@@ -508,6 +515,32 @@ export function FindingInbox({
       );
     }
   };
+  const exportCsv = async () => {
+    if (!workspaceOwner) return;
+    setExporting(true);
+    setError("");
+    try {
+      const csv = await request<string>(
+        "/api/findings/export",
+        "POST",
+        listQuery(search, projectId, filters, sort, status, workspaceOwner),
+      );
+      const url = URL.createObjectURL(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `lux-findings-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not export findings.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
   return (
     <section
       ref={inbox}
@@ -542,6 +575,13 @@ export function FindingInbox({
             aria-pressed={selecting}
           >
             {selecting ? "Done" : "Select"}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={busy || exporting || !queue?.total}
+            onClick={() => void exportCsv()}
+          >
+            {exporting ? "Exporting…" : "Export CSV"}
           </Button>
           <Button
             disabled={busy}

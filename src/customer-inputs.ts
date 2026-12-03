@@ -1,3 +1,4 @@
+import { findingExportQuerySchema } from "./finding-export.ts";
 import {
   linearFindingInputSchema,
   linearSearchSchema,
@@ -154,6 +155,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /findings/{id}/linear/search": linearSearchSchema,
   "PUT /projects/{id}/linear": linearProjectSchema,
   "POST /findings/search": findingQueueQuerySchema,
+  "POST /findings/export": findingExportQuerySchema,
   "PUT /findings/{id}/read": findingReadSchema,
   "POST /history/search": historyQuerySchema,
   "POST /findings/team": z

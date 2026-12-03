@@ -698,6 +698,12 @@ export const customerGuide = {
       "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Date filters: createdPeriod (all, today, last7, last30, custom), createdFrom and createdTo (inclusive YYYY-MM-DD bounds for custom), timeZone (IANA, UTC by default). Relative periods use calendar days including today and are reevaluated on each request. sort accepts default, newest, oldest, severity, priority and applies before pagination. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, snooze (active, snoozed or all; active by default), workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
+      "POST",
+      "/findings/export",
+      "read",
+      "Download findings as CSV with the same filters as /findings/search, without page or pageSize. Returns up to 5,000 findings, including notes and not-a-bug reasons. Cells that start with =, +, - or @ get a leading apostrophe so spreadsheets keep them as text.",
+    ],
+    [
       "GET",
       "/findings/workspaces",
       "read",
