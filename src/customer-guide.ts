@@ -502,6 +502,36 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/integrations/jira",
+      "read",
+      "Return the Jira connection: {connected, site, email, projectKey, projectName}. The API token is never returned.",
+    ],
+    [
+      "PUT",
+      "/integrations/jira",
+      "credentials",
+      "Connect Jira Cloud with {siteUrl (https://your-team.atlassian.net), email, apiToken, projectKey}. Lux checks the token and project first and files new issues as Bug when the project has that type.",
+    ],
+    [
+      "DELETE",
+      "/integrations/jira",
+      "credentials",
+      "Remove the saved Jira token. Existing issues stay linked.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/jira",
+      "read",
+      "Return {issue, project}: the linked Jira issue {key,url} or null, and the workspace's connected Jira project {key,name} or null. Workspace members use the owner's connection.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/jira",
+      "write",
+      "Create a Jira issue for an original confirmed finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
+    ],
+    [
+      "GET",
       "/account/webhook/email",
       "read",
       "Return {available, address}: whether this Lux instance can send email alerts, and the verified sign-in address they go to.",

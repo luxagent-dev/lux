@@ -94,6 +94,7 @@ export function requiredScope(
     )
   )
     return "credentials";
+  if (path === "/integrations/jira") return "credentials";
   if (/\/projects\/[^/]+\/verification$/.test(path)) return "run";
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))

@@ -92,7 +92,9 @@ export async function findingFeatureFixture() {
       !/^\/api(?:\/v1)?\/findings(?:\/|$)/.test(path) &&
       !/^\/api(?:\/v1)?\/projects\/[^/]+\/(repairs|linear)$/.test(path) &&
       !/^\/api(?:\/v1)?\/integrations\/linear(?:\/|$)/.test(path) &&
-      !/^\/api(?:\/v1)?\/account\/webhooks?(?:\/|$)/.test(path)
+      !/^\/api(?:\/v1)?\/(?:account\/webhooks?(?:\/|$)|integrations\/jira$)/.test(
+        path,
+      )
     )
       return (original as (r: typeof req, s: typeof res) => void)(req, res);
     const chunks = [];

@@ -14,6 +14,7 @@ import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { RequestFn, WebhookStatus } from "./model.ts";
 import { LinearConnection } from "./linear.tsx";
+import { JiraConnection } from "./jira.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
 import { DialogFrame, Disclosure } from "./ui.tsx";
@@ -470,6 +471,7 @@ export function ConnectionsDialog({
             notify={notify}
           />
           <LinearConnection request={request} />
+          <JiraConnection request={request} />
           {hosted ? (
             <div ref={deployments}>
               <GitHubDeployments
