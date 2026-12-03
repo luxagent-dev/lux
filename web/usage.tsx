@@ -155,7 +155,7 @@ export function UsagePage({
         </div>
       </div>
       {usage ? (
-        <Grid variant="3up" className="usage-overview">
+        <Grid variant="2up" className="usage-overview">
           <section>
             <Meter
               className="usage-meter"
@@ -170,10 +170,6 @@ export function UsagePage({
                 {usage.reservedMinutes.toLocaleString("en-US")} minutes reserved
               </p>
             )}
-          </section>
-          <section className="metric">
-            <h3 className="metric-label">Available minutes</h3>
-            <strong>{usage.remainingMinutes.toLocaleString("en-US")}</strong>
           </section>
           <section className="metric">
             <h3 className="metric-label">Active workers</h3>
