@@ -220,8 +220,11 @@ async function dispatchCurrent(
     const store = new PostgresStore(row.owner);
     try {
       await enqueueScheduled(store, row.id);
-    } catch {
-      // A database failure leaves this schedule due for the next dispatch.
+    } catch (error) {
+      // A failure leaves this schedule due for the next dispatch.
+      withLogContext({ owner: row.owner }, () =>
+        log.error("A scheduled start needs another attempt.", row.id, error),
+      );
     }
   }
   const waiting = startWork
