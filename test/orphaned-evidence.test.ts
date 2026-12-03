@@ -11,6 +11,11 @@ import { performanceDatabase } from "./performance-database.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { digest } from "../src/secrets.ts";
 import * as retention from "../src/evidence-retention.ts";
+import {
+  operationalHealth,
+  recordReconciliation,
+} from "../src/operation-backlog.ts";
+import { reportOperationalHeartbeat } from "../src/monitoring.ts";
 
 test(
   "retention discovers rolled-back uploads and resumes bounded prefix cleanup",
@@ -24,11 +29,24 @@ test(
     process.env.AWS_SECRET_ACCESS_KEY = "local";
     const objects = new Map<string, Buffer>();
     let failDelete = false,
+      failList = false,
       slow = false,
       lists = 0,
       deletes = 0;
+    const alerts: unknown[] = [];
+    let healthyPings = 0;
     const server = createServer(async (req, res) => {
       const url = new URL(req.url!, "http://local");
+      if (url.pathname === "/failure") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        alerts.push(JSON.parse(Buffer.concat(chunks).toString()));
+        return res.writeHead(200).end("OK");
+      }
+      if (url.pathname === "/heartbeat") {
+        healthyPings++;
+        return res.writeHead(200).end("OK");
+      }
       const key = url.pathname.slice("/lux-test/".length);
       if (req.method === "PUT") {
         const chunks: Buffer[] = [];
@@ -40,6 +58,10 @@ test(
         url.searchParams.get("list-type") === "2"
       ) {
         lists++;
+        if (failList)
+          return res
+            .writeHead(403, { "Content-Type": "application/xml" })
+            .end("<Error><Code>AccessDenied</Code></Error>");
         if (slow) await new Promise((r) => setTimeout(r, 500));
         const prefix = url.searchParams.get("prefix")!;
         const after = url.searchParams.get("continuation-token") || "";
@@ -101,6 +123,13 @@ test(
     try {
       await seed(store.owner, runId);
       await seed("bob", otherRun);
+      await pool.query(
+        "UPDATE lux_records SET data=data || jsonb_build_object('completedAt',(now()-interval '35 days')::text) WHERE owner='bob' AND id=$1",
+        [otherRun],
+      );
+      await pool.query(
+        "INSERT INTO lux_evidence_retention(owner,days) VALUES('bob',180)",
+      );
       await assert.rejects(
         store.transaction(async () => {
           await store.insert("evidence", {
@@ -123,6 +152,21 @@ test(
         retention.sweepExpiredEvidence(limit, deadline);
       assert.equal(await sweep(), 0);
       assert.equal(lists, 0, "Fresh runs must not list or delete objects");
+      await recordReconciliation(store, "completed");
+      await store.query(
+        "UPDATE lux_records SET data=data || jsonb_build_object('completedAt',(now()-interval '30 days 12 hours')::text) WHERE owner=$1 AND id=$2",
+        [store.owner, runId],
+      );
+      const withinGrace = await operationalHealth(store);
+      assert.equal(withinGrace.status, "healthy");
+      assert.equal(
+        withinGrace.backlogs.find((s) => s.stage === "evidence_sweep")?.pending,
+        1,
+      );
+      assert.equal(
+        withinGrace.backlogs.find((s) => s.stage === "evidence_sweep")?.overdue,
+        0,
+      );
       await store.query(
         "UPDATE lux_records SET data=data || '{\"completedAt\":\"2000-01-01T00:00:00Z\"}'::jsonb WHERE owner=$1 AND kind='run' AND id=$2",
         [store.owner, runId],
@@ -132,6 +176,42 @@ test(
           `${prefix}${randomUUID()}.json`,
           Buffer.from("Crash orphan"),
         );
+      // No evidence rows exist. The prefix sweep must still be visible before
+      // its first attempt and stay overdue after cron succeeds or S3 rejects it.
+      await recordReconciliation(store, "completed");
+      const unswept = await operationalHealth(store);
+      assert.equal(unswept.status, "degraded");
+      const prefixBacklog = unswept.backlogs.find(
+        (s) => s.stage === "evidence_sweep",
+      );
+      assert.equal(prefixBacklog?.pending, 1);
+      assert.equal(prefixBacklog?.overdue, 1);
+      assert.equal(prefixBacklog?.samples[0]?.runId, runId);
+      failList = true;
+      assert.equal(await sweep(), 0);
+      await recordReconciliation(store, "completed");
+      const denied = await operationalHealth(store);
+      assert.equal(denied.status, "degraded");
+      assert.equal(
+        denied.backlogs.find((s) => s.stage === "evidence_sweep")?.overdue,
+        1,
+      );
+      const monitor = {
+        success: process.env.AWS_ENDPOINT_URL_S3 + "/heartbeat",
+        failure: process.env.AWS_ENDPOINT_URL_S3 + "/failure",
+      };
+      assert.equal(await reportOperationalHeartbeat(denied, monitor), "sent");
+      assert.equal(healthyPings, 0);
+      assert.equal(alerts.length, 1);
+      assert(
+        (alerts[0] as { backlogs: { stage: string }[] }).backlogs.some(
+          (s) => s.stage === "evidence_sweep",
+        ),
+      );
+      failList = false;
+      await pool.query(
+        "UPDATE lux_evidence_sweeps SET attempted_at=now()-interval '2 minutes'",
+      );
       failDelete = true;
       assert.equal(await sweep(), 1);
       const progress = (
@@ -142,6 +222,7 @@ test(
       ).rows[0];
       assert.equal(progress.cursor, null);
       assert.equal(progress.completed_at, null);
+      assert.equal((await operationalHealth(store)).status, "degraded");
       failDelete = false;
       const retry = () =>
         pool.query(
@@ -164,6 +245,17 @@ test(
           )
         ).rows[0].completed_at,
       );
+      const recovered = await operationalHealth(store);
+      assert.equal(recovered.status, "healthy");
+      assert.equal(
+        recovered.backlogs.find((s) => s.stage === "evidence_sweep")?.pending,
+        0,
+      );
+      assert.equal(
+        await reportOperationalHeartbeat(recovered, monitor),
+        "sent",
+      );
+      assert.equal(healthyPings, 1);
       const before = lists;
       await sweep(2, Date.now() - 1);
       assert.equal(lists, before);
@@ -201,6 +293,12 @@ test(
             partialDeleteResumed: true,
             paginationResumed: true,
             slowRequestBounded: true,
+            unswept,
+            withinGrace,
+            denied,
+            recovered,
+            failureSignals: alerts.length,
+            healthyPings,
             lists,
             deletes,
           },
