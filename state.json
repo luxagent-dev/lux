@@ -8988,11 +8988,19 @@
       "number": 790,
       "head": "e1778504f1f50ba6a1ca0d7826f91b6e22fe5fab",
       "devSha": "e1778504f1f50ba6a1ca0d7826f91b6e22fe5fab",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-03T21:34:33.920Z",
       "requestedAt": "2026-12-03T21:34:07.000Z",
       "separateRelease": true,
-      "checkId": 144617746000
+      "checkId": 144617746000,
+      "base": "d81fe6924df375abc561d85c680eac8ef6f05deb",
+      "candidate": {
+        "sha": "070e887536e3c6e27794a36a7e99f36f0084ddcb",
+        "tree": "e9daa81553223d26c5ce43d4bd564901af831182",
+        "base": "d81fe6924df375abc561d85c680eac8ef6f05deb",
+        "head": "e1778504f1f50ba6a1ca0d7826f91b6e22fe5fab",
+        "branch": "lux-queue/candidate/790-e1778504f1f5-d81fe6924df3"
+      }
     }
   ],
   "release": null,
