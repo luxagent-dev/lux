@@ -4911,9 +4911,6 @@ ol.reproduction-steps li {
 }
 
 /* Fixes: dates group the reports; URLs identify the failing page. */
-.fix-feed-page .page-shell {
-  max-width: 1168px;
-}
 .fix-feed-page .page-top {
   align-items: center;
 }
@@ -5282,9 +5279,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 /* Findings share evidence and read state with the fix feed. */
 .findings-inbox-page .page-shell {
   position: relative;
-  max-width: 1112px;
-  margin: 0 auto;
-  padding: var(--space-13) var(--space-14) calc(var(--space-1) * 26);
+  padding-bottom: calc(var(--space-1) * 26);
 }
 .findings-inbox-page .page-top {
   margin-bottom: var(--space-7);
@@ -5426,8 +5421,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 @media (max-width: 900px) {
   .findings-inbox-page .page-shell {
-    padding: var(--space-6) var(--space-5)
-      calc(var(--space-4) * 7 + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--space-4) * 7 + env(safe-area-inset-bottom));
   }
   .findings-inbox-page .page-top {
     min-height: 44px;
