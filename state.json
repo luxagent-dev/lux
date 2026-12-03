@@ -8827,11 +8827,19 @@
       "number": 786,
       "head": "c023089c3f4b4fbb347315e7a1828b8cae3a6802",
       "devSha": "c023089c3f4b4fbb347315e7a1828b8cae3a6802",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-03T20:29:36.379Z",
       "requestedAt": "2026-12-03T20:29:10.000Z",
       "separateRelease": true,
-      "checkId": 144576047410
+      "checkId": 144576047410,
+      "base": "fd5cb665df58b4d0ffa7d1a6d0666f78e76f7f2e",
+      "candidate": {
+        "sha": "ae958d9805fe2296bc0c58aea3f926223ba4a773",
+        "tree": "f581e863b1a60f210dd90ec316463457b1cb05ba",
+        "base": "fd5cb665df58b4d0ffa7d1a6d0666f78e76f7f2e",
+        "head": "c023089c3f4b4fbb347315e7a1828b8cae3a6802",
+        "branch": "lux-queue/candidate/786-c023089c3f4b-fd5cb665df58"
+      }
     }
   ],
   "release": null,
