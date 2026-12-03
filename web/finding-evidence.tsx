@@ -3,6 +3,22 @@ import { Link } from "@cloudflare/kumo/components/link";
 import type { Evidence, Finding } from "../src/domain.ts";
 import { describeEvidence } from "./model.ts";
 
+// The finding's screenshot when it has one, else its first saved record.
+export function findingEvidenceItem(
+  finding: Pick<Finding, "evidenceIds">,
+  evidence: Evidence[],
+) {
+  const linked = evidence.filter((item) =>
+    finding.evidenceIds.includes(item.id),
+  );
+  return (
+    linked.find(
+      (record) =>
+        record.observation.hasScreenshot || record.observation.screenshot,
+    ) || linked[0]
+  );
+}
+
 export function FindingEvidence({
   finding,
   evidence,
@@ -12,14 +28,7 @@ export function FindingEvidence({
   evidence: Evidence[];
   expired?: boolean;
 }) {
-  const linked = evidence.filter((item) =>
-    finding.evidenceIds.includes(item.id),
-  );
-  const item =
-    linked.find(
-      (record) =>
-        record.observation.hasScreenshot || record.observation.screenshot,
-    ) || linked[0];
+  const item = findingEvidenceItem(finding, evidence);
   if (expired || !item)
     return (
       <p className="hint">

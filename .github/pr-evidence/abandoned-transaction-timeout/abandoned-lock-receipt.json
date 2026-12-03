@@ -1,0 +1,18 @@
+{
+  "command": "node .github/pr-evidence/abandoned-transaction-timeout/abandoned-lock.mjs \"$PWD\" postgresql://postgres:postgres@127.0.0.1:PORT/lux_test_hosted receipt.json",
+  "postgres": "17 (local, disposable)",
+  "scenario": "A runtime connection begins a transaction, takes an account lock, and then stops responding. A new connection for the same account tries to take the lock 130 seconds later.",
+  "waitSeconds": 130,
+  "result": {
+    "before": {
+      "abandonedSessionsStillOpen": 1,
+      "nextWrite": "failed: canceling statement due to statement timeout",
+      "waitedMs": 5003
+    },
+    "after": {
+      "abandonedSessionsStillOpen": 0,
+      "nextWrite": "succeeded",
+      "waitedMs": 1
+    }
+  }
+}

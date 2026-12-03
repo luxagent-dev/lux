@@ -1,0 +1,59 @@
+name: Database backup
+# Weekly backup outside Neon. The job dumps the database, restores the dump
+# into a throwaway PostgreSQL on the runner, and uploads it to S3 only if every
+# row matches. Off until the LUX_DATABASE_BACKUP_ENABLED variable is "true".
+#
+# Secrets: LUX_BACKUP_DATABASE_URL (read-only role, Neon direct URL),
+#          LUX_BACKUP_AWS_ACCESS_KEY_ID, LUX_BACKUP_AWS_SECRET_ACCESS_KEY
+#          (infra/s3-backup-policy.json: upload to backups/ only).
+# Variables: LUX_BACKUP_S3_BUCKET, LUX_BACKUP_AWS_REGION, and optionally
+#            LUX_BACKUP_POSTGRES_VERSION (default 17; must be at least
+#            the server's major version).
+on:
+  schedule:
+    - cron: "43 9 * * 0"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lux-database-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    if: vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      POSTGRES_VERSION: ${{ vars.LUX_BACKUP_POSTGRES_VERSION || '17' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - name: Install PostgreSQL for the dump and restore check
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends "postgresql-$POSTGRES_VERSION"
+          bin="/usr/lib/postgresql/$POSTGRES_VERSION/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/initdb" -D "$RUNNER_TEMP/check" -A trust -U backup --no-locale >/dev/null
+          "$bin/pg_ctl" -D "$RUNNER_TEMP/check" -o "-p 54329 -k $RUNNER_TEMP/check" -l "$RUNNER_TEMP/check.log" -w start
+      - name: Back up, check the restore, and upload
+        run: |
+          mkdir -p test-results
+          node scripts/backup-database.mjs > test-results/database-backup.json
+          cat test-results/database-backup.json
+        env:
+          LUX_BACKUP_DATABASE_URL: ${{ secrets.LUX_BACKUP_DATABASE_URL }}
+          LUX_BACKUP_CHECK_SERVER_URL: postgres://backup@127.0.0.1:54329/postgres
+          S3_BUCKET: ${{ vars.LUX_BACKUP_S3_BUCKET }}
+          AWS_REGION: ${{ vars.LUX_BACKUP_AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.LUX_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.LUX_BACKUP_AWS_SECRET_ACCESS_KEY }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: database-backup-${{ github.run_id }}
+          path: test-results/database-backup.json
+          retention-days: 90
+          if-no-files-found: ignore

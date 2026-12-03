@@ -5,7 +5,7 @@ import HomepageEye from "./homepage-eye";
 
 export default function Homepage() {
   return (
-    <main className={styles.home}>
+    <main className={styles.home} data-mode="dark">
       <HomepageEye />
       <header className={styles.topBar}>
         <a className={styles.logo} href="/" aria-label="Lux home">

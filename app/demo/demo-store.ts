@@ -154,6 +154,8 @@ export type Db = {
   linear: {
     connected: boolean;
     links: Record<string, { identifier: string; title: string; url: string }>;
+    // Each project's default team for new issues.
+    defaults?: Record<string, { id: string; name: string }>;
   };
   reviews: Review[];
   files: Record<

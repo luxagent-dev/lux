@@ -1,4 +1,5 @@
 import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
+import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
 import { runFinished } from "./run-transitions.ts";
 import { z } from "zod";
@@ -34,13 +35,17 @@ export async function accountLimits(store: PostgresStore) {
     rows: [row],
   } = await store.query(
     `SELECT
-    COALESCE(a.concurrent_runs,2) AS allowed_concurrent_runs,
+    COALESCE(a.concurrent_runs,$3::int) AS allowed_concurrent_runs,
     COALESCE(a.monthly_minutes,$2::int) AS allowed_monthly_minutes,
-    LEAST(COALESCE(l.concurrent_runs,2),COALESCE(a.concurrent_runs,2)) AS concurrent_runs,
+    LEAST(COALESCE(l.concurrent_runs,$3::int),COALESCE(a.concurrent_runs,$3::int)) AS concurrent_runs,
     LEAST(COALESCE(l.monthly_minutes,$2::int),COALESCE(a.monthly_minutes,$2::int)) AS monthly_minutes
     FROM (VALUES ($1::text)) AS account(owner)
     LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)`,
-    [store.owner, 1450],
+    [
+      store.owner,
+      DEFAULT_ACCOUNT_LIMITS.monthlyMinutes,
+      DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
+    ],
   );
   return row! as {
     concurrent_runs: number;

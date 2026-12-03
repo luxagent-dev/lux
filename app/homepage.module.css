@@ -11,14 +11,22 @@
   --app-control: #222226;
   --app-border: #2a2a2e;
   --verified: #6fd3a0;
+  --on-text: #111113;
+  --text-hover: #d9d9de;
+  --ghost-line: #ffffff24;
+  --ghost-fill: #ffffff0d;
+  --ghost-fill-hover: #ffffff1a;
+  --window-line: #ffffff1f;
+  --window-shadow: 0 30px 80px #00000099, 0 0 0 1px #00000066;
+  --window-dot: #3a3a40;
   color-scheme: dark;
   position: relative;
   isolation: isolate;
   min-height: 100svh;
   overflow-x: clip;
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 13px;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
   background: var(--page-bg);
 }
 .home a {
@@ -37,7 +45,7 @@
 .home h4 {
   margin: 0;
   color: var(--text);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 
 /* Top bar */
@@ -47,16 +55,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 1200px;
   margin: 0 auto;
-  padding: 16px 24px;
+  padding: var(--space-4) var(--space-6);
 }
 .logo {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 18px;
+  gap: var(--space-2);
+  font-size: var(--text-xl);
   letter-spacing: -0.25px;
 }
 .logo img {
@@ -66,7 +74,7 @@
 .topNav {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: var(--space-6);
   color: var(--text-default);
 }
 .topNav > a:not(.topCta):hover {
@@ -74,14 +82,14 @@
 }
 .home .topCta,
 .home .heroPrimary {
-  border-radius: 8px;
-  padding: 8px 14px;
+  border-radius: var(--radius-lg);
+  padding: var(--space-2) var(--space-4);
   background: var(--text);
-  color: #111113;
+  color: var(--on-text);
 }
 .topCta:hover,
 .heroPrimary:hover {
-  background: #d9d9de;
+  background: var(--text-hover);
 }
 
 /* Hero */
@@ -90,13 +98,13 @@
   isolation: isolate;
   display: grid;
   justify-items: center;
-  gap: 16px;
-  padding: 88px 24px 72px;
+  gap: var(--space-4);
+  padding: calc(var(--space-1) * 22) var(--space-6) calc(var(--space-1) * 18);
   text-align: center;
 }
 .home h1 {
-  font-size: 24px;
-  font-weight: 500;
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-medium);
   letter-spacing: -0.5px;
   line-height: 1.2;
 }
@@ -104,28 +112,28 @@
   max-width: 440px;
   margin: 0;
   color: var(--text-default);
-  font-size: 16px;
+  font-size: var(--text-lg);
   line-height: 1.55;
 }
 .heroActions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 .heroPrimary,
 .heroSecondary {
-  padding: 10px 18px;
-  font-size: 14px;
+  padding: var(--space-3) var(--space-5);
+  font-size: var(--text-md);
 }
 .heroSecondary {
-  border: 1px solid #ffffff24;
-  border-radius: 8px;
-  background: #ffffff0d;
+  border: 1px solid var(--ghost-line);
+  border-radius: var(--radius-lg);
+  background: var(--ghost-fill);
 }
 .heroSecondary:hover {
-  background: #ffffff1a;
+  background: var(--ghost-fill-hover);
 }
 
 /* Pixel eye behind the page */
@@ -146,7 +154,7 @@
 .showcase {
   position: relative;
   isolation: isolate;
-  padding: 120px 24px 120px;
+  padding: calc(var(--space-1) * 30) var(--space-6);
 }
 
 /* Workspace window */
@@ -154,12 +162,10 @@
   max-width: 1180px;
   margin: 0 auto;
   overflow: hidden;
-  border: 1px solid #ffffff1f;
-  border-radius: 12px;
+  border: 1px solid var(--window-line);
+  border-radius: var(--radius-xl);
   background: var(--app-canvas);
-  box-shadow:
-    0 30px 80px #00000099,
-    0 0 0 1px #00000066;
+  box-shadow: var(--window-shadow);
 }
 .windowBar {
   position: relative;
@@ -170,19 +176,19 @@
   border-bottom: 1px solid var(--app-border);
   background: var(--app-recessed);
   color: var(--text-subtle);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .windowDots {
   position: absolute;
   left: 14px;
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .windowDots span {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #3a3a40;
+  background: var(--window-dot);
 }
 
 /* Footer */
@@ -191,12 +197,12 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   max-width: 1200px;
   margin: 0 auto;
-  padding: 24px;
+  padding: var(--space-6);
   color: var(--text-subtle);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 700px) {
@@ -205,16 +211,16 @@
     width: 1667px;
   }
   .topNav {
-    gap: 16px;
+    gap: var(--space-4);
   }
   .topNav > a[href="/pricing"] {
     display: none;
   }
   .hero {
-    padding: 56px 20px 48px;
+    padding: var(--space-14) var(--space-5) var(--space-12);
   }
   .showcase {
-    padding: 32px 12px 64px;
+    padding: var(--space-8) var(--space-3) var(--space-16);
   }
 }
 .demoFrame {

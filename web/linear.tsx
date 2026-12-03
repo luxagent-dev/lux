@@ -5,16 +5,39 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { SettingsIcon } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
 
 type Status = { connected: boolean; workspace?: string };
 type Team = { id: string; name: string; key: string };
 type Issue = { id: string; identifier: string; title: string; url: string };
 type Link = Pick<Issue, "id" | "identifier" | "url">;
+
+function LinearMark() {
+  return (
+    <span className="linear-mark" aria-hidden="true">
+      <img
+        className="linear-mark-on-light"
+        src="/integrations/linear/logo-dark.svg"
+        width="14"
+        height="14"
+        alt=""
+      />
+      <img
+        className="linear-mark-on-dark"
+        src="/integrations/linear/logo-light.svg"
+        width="14"
+        height="14"
+        alt=""
+      />
+    </span>
+  );
+}
 
 export function LinearConnection({ request }: { request: RequestFn }) {
   const [status, setStatus] = useState<Status>();
@@ -45,7 +68,10 @@ export function LinearConnection({ request }: { request: RequestFn }) {
   return (
     <LayerCard className="chat-destination">
       <div>
-        <h3>Linear</h3>
+        <h3 className="linear-brand-heading">
+          <LinearMark />
+          Linear
+        </h3>
         <p>
           {status?.connected
             ? `Connected to ${status.workspace}.`
@@ -60,6 +86,7 @@ export function LinearConnection({ request }: { request: RequestFn }) {
         {status?.connected ? (
           <Button
             variant="secondary-destructive"
+            icon={<LinearMark />}
             disabled={busy}
             onClick={() => void disconnect()}
           >
@@ -67,6 +94,7 @@ export function LinearConnection({ request }: { request: RequestFn }) {
           </Button>
         ) : (
           <Button
+            icon={<LinearMark />}
             disabled={!status || busy}
             onClick={() => {
               leaveFor("/api/integrations/linear/start");
@@ -91,207 +119,439 @@ export function LinearConnection({ request }: { request: RequestFn }) {
   );
 }
 
-export function LinearFindingDialog({
+type Context = Status & {
+  link: Link | null;
+  destination: { id: string; name: string } | null;
+  state: "ready" | "creating" | "uncertain" | "linked";
+  canSaveDefault: boolean;
+};
+type Operation =
+  | { state: "idle" }
+  | { state: "creating" }
+  | { state: "error"; message: string };
+
+export function LinearFindingAction({
   finding,
   request,
-  close,
+  resume,
+  onResumeHandled,
 }: {
   finding: Finding;
   request: RequestFn;
-  close: () => void;
+  resume?: boolean;
+  onResumeHandled: () => void;
 }) {
-  const [status, setStatus] = useState<Status>();
-  const [link, setLink] = useState<Link | null>();
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [teamId, setTeamId] = useState("");
-  const [query, setQuery] = useState(finding.title.slice(0, 100));
-  const [issues, setIssues] = useState<Issue[]>([]);
-  const [searched, setSearched] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [context, setContext] = useState<Context>();
+  const [operation, setOperation] = useState<Operation>({ state: "idle" });
+  const [open, setOpen] = useState(false);
+  // A failed background load stays quiet: the button loads it again and
+  // reports a failure only after the user asks for an issue.
   useEffect(() => {
     let active = true;
-    Promise.all([
-      request<Status>("/api/integrations/linear"),
-      request<Link | null>(`/api/findings/${finding.id}/linear`),
-    ])
-      .then(async ([connection, saved]) => {
-        if (!active) return;
-        setStatus(connection);
-        setLink(saved);
-        if (!connection.connected && !saved) {
-          leaveFor(
-            `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
-          );
-          return;
-        }
-        if (connection.connected && !saved) {
-          const initialQuery = finding.title.slice(0, 100).trim();
-          const [list, matches] = await Promise.all([
-            request<Team[]>("/api/integrations/linear/teams"),
-            initialQuery.length >= 3
-              ? request<Issue[]>(
-                  `/api/integrations/linear/issues?query=${encodeURIComponent(initialQuery)}`,
-                )
-              : Promise.resolve([]),
-          ]);
-          if (active) {
-            setTeams(list);
-            setTeamId(list[0]?.id || "");
-            setIssues(matches);
-            setSearched(initialQuery.length >= 3);
-          }
-        }
+    void request<Context>(`/api/findings/${finding.id}/linear/context`)
+      .then((value) => {
+        if (active) setContext(value);
       })
-      .catch(
-        (cause) =>
-          active &&
-          setError(
-            cause instanceof Error ? cause.message : "Could not load Linear.",
-          ),
-      );
+      .catch(() => {});
     return () => {
       active = false;
     };
-  }, [finding.id, finding.title, request]);
+  }, [finding.id, request]);
+  useEffect(() => {
+    if (resume) setOpen(true);
+  }, [resume]);
+  const reload = async () => {
+    const value = await request<Context>(
+      `/api/findings/${finding.id}/linear/context`,
+    );
+    setContext(value);
+    return value;
+  };
+  const create = async () => {
+    if (operation.state === "creating") return;
+    setOperation({ state: "creating" });
+    try {
+      const current = context || (await reload());
+      if (!current.destination && current.state === "ready") {
+        setOpen(true);
+        setOperation({ state: "idle" });
+        return;
+      }
+      const link = await request<Link>(
+        `/api/findings/${finding.id}/linear`,
+        "POST",
+        {},
+      );
+      setContext({ ...current, link, state: "linked" });
+      setOperation({ state: "idle" });
+    } catch (cause) {
+      await reload().catch(() => {});
+      setOperation({
+        state: "error",
+        message:
+          cause instanceof Error
+            ? cause.message
+            : "Could not create the issue.",
+      });
+    }
+  };
+  const close = () => {
+    setOpen(false);
+    onResumeHandled();
+  };
+  return (
+    <div
+      className="linear-finding-action"
+      data-linear-ready={context ? true : undefined}
+    >
+      <div className="linear-finding-buttons">
+        {context?.link ? (
+          <a
+            className="linear-linked-issue"
+            href={context.link.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <LinearMark />
+            Open {context.link.identifier}
+          </a>
+        ) : (
+          <Button
+            variant="secondary"
+            icon={<LinearMark />}
+            disabled={operation.state === "creating"}
+            onClick={() => {
+              if (
+                context?.connected &&
+                (context.destination || context.state !== "ready")
+              )
+                void create();
+              else {
+                setOpen(true);
+                if (!context)
+                  void reload().catch(() =>
+                    setOperation({
+                      state: "error",
+                      message: "Could not reach Linear. Try again.",
+                    }),
+                  );
+              }
+            }}
+          >
+            {operation.state === "creating"
+              ? context?.state === "uncertain" || context?.state === "creating"
+                ? "Checking Linear…"
+                : "Creating issue…"
+              : context?.state === "uncertain" || context?.state === "creating"
+                ? "Check Linear issue"
+                : "Create Linear issue"}
+          </Button>
+        )}
+        <ControlTooltip label="Linear options">
+          <Button
+            variant="ghost"
+            shape="square"
+            className="linear-options-button"
+            aria-label="Linear options"
+            disabled={operation.state === "creating"}
+            onClick={() => setOpen(true)}
+          >
+            <SettingsIcon aria-hidden="true" />
+            <span className="linear-options-label" aria-hidden="true">
+              Linear options
+            </span>
+          </Button>
+        </ControlTooltip>
+      </div>
+      {operation.state === "error" ? (
+        <p className="form-error" role="alert">
+          {operation.message}
+        </p>
+      ) : null}
+      {open && context ? (
+        <LinearFindingDialog
+          finding={finding}
+          context={context}
+          request={request}
+          close={close}
+          saved={(link, destination) => {
+            setContext({
+              ...context,
+              link,
+              state: "linked",
+              destination: destination || context.destination,
+            });
+            setOperation({ state: "idle" });
+            close();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function LinearFindingDialog({
+  finding,
+  context,
+  request,
+  close,
+  saved,
+}: {
+  finding: Finding;
+  context: Context;
+  request: RequestFn;
+  close: () => void;
+  saved: (link: Link, destination?: Context["destination"]) => void;
+}) {
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [teamId, setTeamId] = useState(context.destination?.id || "");
+  const [remember, setRemember] = useState(!context.destination);
+  const [mode, setMode] = useState<"create" | "link">("create");
+  const [query, setQuery] = useState(finding.title.slice(0, 100));
+  const [issues, setIssues] = useState<Issue[]>();
+  const [phase, setPhase] = useState<"loading" | "editing" | "saving">(
+    context.connected ? "loading" : "editing",
+  );
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!context.connected) return;
+    let active = true;
+    void request<Team[]>(`/api/findings/${finding.id}/linear/teams`)
+      .then((items) => {
+        if (!active) return;
+        setTeams(items);
+        setTeamId((id) =>
+          items.some((team) => team.id === id) ? id : items[0]?.id || "",
+        );
+        setPhase("editing");
+      })
+      .catch((cause) => {
+        if (active) {
+          setError(cause.message);
+          setPhase("editing");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [finding.id, request, context.connected]);
+  const busy = phase === "saving";
+  const send = async (body: { teamId: string } | { issueId: string }) => {
+    if (busy) return;
+    setPhase("saving");
+    setError("");
+    try {
+      let destination: Context["destination"] | undefined;
+      if ("teamId" in body && remember && context.canSaveDefault)
+        destination = await request(
+          `/api/projects/${finding.projectId}/linear`,
+          "PUT",
+          { teamId },
+        );
+      const link = await request<Link>(
+        `/api/findings/${finding.id}/linear`,
+        "POST",
+        body,
+      );
+      saved(link, destination);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not link the issue.",
+      );
+      setPhase("editing");
+    }
+  };
   const search = async (event: FormEvent) => {
     event.preventDefault();
-    setBusy(true);
+    if (busy) return;
+    setPhase("saving");
     setError("");
     try {
       setIssues(
         await request<Issue[]>(
-          `/api/integrations/linear/issues?query=${encodeURIComponent(query)}`,
+          `/api/findings/${finding.id}/linear/search`,
+          "POST",
+          { query },
         ),
       );
-      setSearched(true);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not search Linear.",
       );
     } finally {
-      setBusy(false);
-    }
-  };
-  const send = async (body: { teamId: string } | { issueId: string }) => {
-    setBusy(true);
-    setError("");
-    try {
-      setLink(
-        await request<Link>(`/api/findings/${finding.id}/linear`, "POST", body),
-      );
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not link the issue.",
-      );
-    } finally {
-      setBusy(false);
+      setPhase("editing");
     }
   };
   return (
     <Dialog.Root
       open
-      onOpenChange={(open) => !open && close()}
+      onOpenChange={(value) => {
+        if (!value && !busy) close();
+      }}
       disablePointerDismissal={busy}
     >
       <DialogFrame
         id="linear-finding-dialog"
-        title="Linear issue"
-        description={finding.title}
+        title={context.link ? "Linked Linear issue" : "Linear issue"}
+        headingIcon={<LinearMark />}
         onClose={close}
+        closeDisabled={busy}
         footer={
-          !link && status?.connected ? (
-            <Button
-              disabled={busy || !teamId}
-              onClick={() => void send({ teamId })}
-            >
-              Create issue
-            </Button>
+          !context.link && context.connected && mode === "create" ? (
+            <>
+              <Button variant="secondary" disabled={busy} onClick={close}>
+                Cancel
+              </Button>
+              <Button
+                disabled={phase !== "editing" || !teamId}
+                onClick={() => void send({ teamId })}
+              >
+                {busy ? "Creating issue…" : "Create issue"}
+              </Button>
+            </>
           ) : undefined
         }
       >
-        {link ? (
-          <p>
-            Linked to{" "}
-            <a href={link.url} target="_blank" rel="noreferrer">
-              {link.identifier}
+        <div className="linear-issue-form">
+          {context.link ? (
+            <a href={context.link.url} target="_blank" rel="noreferrer">
+              Open {context.link.identifier}
             </a>
-            .
-          </p>
-        ) : status?.connected ? (
-          <>
-            <form onSubmit={(event) => void search(event)}>
-              <Input
-                id="linear-search"
-                label="Search issues"
-                value={query}
-                onValueChange={setQuery}
-                minLength={3}
-                maxLength={100}
-                required
-              />
-              <Button type="submit" variant="secondary" disabled={busy}>
-                Search
+          ) : !context.connected ? (
+            <>
+              <p>Connect Linear to create an issue from this finding.</p>
+              <Button
+                icon={<LinearMark />}
+                onClick={() =>
+                  leaveFor(
+                    `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+                  )
+                }
+              >
+                Connect Linear
               </Button>
-            </form>
-            {searched ? (
-              issues.length ? (
-                <ul>
-                  {issues.map((item) => (
-                    <li key={item.id}>
-                      <a href={item.url} target="_blank" rel="noreferrer">
-                        {item.identifier}: {item.title}
-                      </a>{" "}
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void send({ issueId: item.id })}
-                      >
-                        Link issue
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
+            </>
+          ) : (
+            <>
+              <div
+                className="linear-mode"
+                role="group"
+                aria-label="Linear action"
+              >
+                <Button
+                  variant={mode === "create" ? "secondary" : "ghost"}
+                  aria-pressed={mode === "create"}
+                  disabled={busy}
+                  onClick={() => setMode("create")}
+                >
+                  Create issue
+                </Button>
+                <Button
+                  variant={mode === "link" ? "secondary" : "ghost"}
+                  aria-pressed={mode === "link"}
+                  disabled={busy}
+                  onClick={() => setMode("link")}
+                >
+                  Link existing issue
+                </Button>
+              </div>
+              {mode === "create" ? (
+                <>
+                  <Select
+                    label="Team"
+                    aria-label="Linear team"
+                    value={teamId || null}
+                    disabled={phase !== "editing"}
+                    placeholder={
+                      phase === "loading" ? "Loading teams…" : "Choose a team"
+                    }
+                    items={Object.fromEntries(
+                      teams.map((team) => [
+                        team.id,
+                        `${team.name} (${team.key})`,
+                      ]),
+                    )}
+                    onValueChange={(value) => setTeamId(value || "")}
+                  />
+                  {context.canSaveDefault ? (
+                    <Checkbox
+                      label="Use this team for this project's findings"
+                      checked={remember}
+                      disabled={busy}
+                      onCheckedChange={(value) => setRemember(value === true)}
+                    />
+                  ) : null}
+                  <div className="linear-issue-preview">
+                    <h3>{finding.title}</h3>
+                    {finding.status === "suspected" ? (
+                      <p className="linear-verification">
+                        Not independently verified
+                      </p>
+                    ) : null}
+                    <dl>
+                      <dt>Expected</dt>
+                      <dd>{finding.expected}</dd>
+                      <dt>Actual</dt>
+                      <dd>{finding.actual}</dd>
+                      <dt>Steps</dt>
+                      <dd>{finding.steps}</dd>
+                    </dl>
+                  </div>
+                </>
               ) : (
-                <p>No matching issues.</p>
-              )
-            ) : null}
-            {teams.length === 1 ? (
-              <p>Team: {teams[0]?.name}</p>
-            ) : (
-              <Select
-                id="linear-team"
-                label="Team for a new issue"
-                value={teamId}
-                onValueChange={(value) => setTeamId(value || "")}
-                items={Object.fromEntries(
-                  teams.map((item) => [item.id, `${item.name} (${item.key})`]),
-                )}
-              />
-            )}
-            <p className="hint">
-              A new issue includes the finding title, steps, result, and a link
-              back to Lux.
+                <>
+                  <form
+                    className="linear-search"
+                    onSubmit={(event) => void search(event)}
+                  >
+                    <Input
+                      label="Search Linear issues"
+                      value={query}
+                      onValueChange={setQuery}
+                      minLength={3}
+                      maxLength={100}
+                      required
+                    />
+                    <Button type="submit" variant="secondary" disabled={busy}>
+                      Search
+                    </Button>
+                  </form>
+                  {issues ? (
+                    issues.length ? (
+                      <ul className="linear-issue-matches">
+                        {issues.map((issue) => (
+                          <li key={issue.id}>
+                            <a
+                              href={issue.url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {issue.identifier}: {issue.title}
+                            </a>
+                            <Button
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => void send({ issueId: issue.id })}
+                            >
+                              Link issue
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>No matching issues.</p>
+                    )
+                  ) : null}
+                </>
+              )}
+            </>
+          )}
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
             </p>
-          </>
-        ) : status ? (
-          <Button
-            onClick={() => {
-              leaveFor(
-                `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
-              );
-            }}
-          >
-            Connect Linear
-          </Button>
-        ) : (
-          <p>Loading Linear connection...</p>
-        )}
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
+          ) : null}
+        </div>
       </DialogFrame>
     </Dialog.Root>
   );

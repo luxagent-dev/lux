@@ -171,6 +171,8 @@ export function historyRunSummary(run: Run, confirmedFindings = 0) {
     uncertainWrite: run.uncertainWrite,
     fixCheck: run.nativeCheck || run.fixCheck,
     fixResult: run.fixResult,
+    repairFindingId: run.repair?.findingId,
+    repairResult: run.repairResult,
     confirmedFindings,
     ...(run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
       ? {
@@ -188,6 +190,7 @@ const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'agentName',h.data#>'{snapshot,agent,name}',
   'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
+  'repairFindingId',h.data#>'{repair,findingId}','repairResult',h.data->'repairResult',
   'confirmedFindings',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND f.data->>'status'='confirmed'),
   'regression',COALESCE(h.data#>'{snapshot,agent,nativeRegression,findingId}',h.data#>'{snapshot,agent,regression,findingId}')))`;
 const findingSummary = `jsonb_strip_nulls(jsonb_build_object(

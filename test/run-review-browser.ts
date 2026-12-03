@@ -147,7 +147,7 @@ try {
     assert.equal(
       await summary
         .getByRole("link", {
-          name: width >= 1100 ? "Open full report" : "Review fix",
+          name: width >= 1100 ? "Open full report" : "Review report",
           exact: true,
         })
         .getAttribute("href"),
@@ -463,25 +463,36 @@ try {
         finding.id,
       ),
     );
+    // Linear has its own header action, outside the More menu.
+    assert(
+      await actionsPage
+        .getByRole("button", { name: "Create Linear issue", exact: true })
+        .isVisible(),
+    );
     await activate(more);
+    const menu = actionsPage.getByRole("group", { name: "Finding actions" });
     for (const action of [
+      "Add note",
       "Snooze finding",
+      "Not a bug",
       "GitHub issue",
-      "Linear issue",
+      "Jira issue",
       "Verify",
       "Save as regression test",
     ]) {
       assert(
-        await actionsPage
+        await menu
           .getByRole("button", { name: action, exact: true })
           .isVisible(),
+        `${action} is missing from More finding actions at ${width}px.`,
       );
     }
     await more.focus();
     await actionsPage.keyboard.press("Tab");
+    // A finding without a note offers Add note first.
     assert(
-      await actionsPage
-        .getByRole("button", { name: "Snooze finding", exact: true })
+      await menu
+        .getByRole("button", { name: "Add note", exact: true })
         .evaluate((e) => e === document.activeElement),
     );
     reports.push({
@@ -524,27 +535,36 @@ try {
       .count(),
     0,
   );
-  assert.equal(
-    await plainPage
-      .getByRole("button", { name: "More finding actions", exact: true })
-      .count(),
-    0,
-  );
   assert(
     await plainPage
       .getByRole("button", { name: "Copy report", exact: true })
       .isVisible(),
   );
+  reports.push({
+    width: 390,
+    state: "report-without-web-url",
+    ...(await checkPage(plainPage, policy)),
+  });
+  // A closed finding offers no other actions, but it can still take a note.
+  await plainPage
+    .getByRole("button", { name: "More finding actions", exact: true })
+    .click();
+  assert.deepEqual(
+    await plainPage
+      .getByRole("group", { name: "Finding actions" })
+      .getByRole("button")
+      .allTextContents(),
+    ["Add note"],
+  );
+  await plainPage.keyboard.press("Escape");
+  await plainPage
+    .getByRole("group", { name: "Finding actions" })
+    .waitFor({ state: "hidden" });
   assert(
     await plainPage
       .getByRole("link", { name: "Download report", exact: true })
       .isVisible(),
   );
-  reports.push({
-    width: 390,
-    state: "report-without-web-url-or-more",
-    ...(await checkPage(plainPage, policy)),
-  });
   await plainPage.close();
   await app.store.remove("finding", plainFinding.id);
   await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
@@ -599,23 +619,23 @@ try {
   };
   await chooseState("Invalid");
   const transition = screenshotPage.getByRole("dialog", {
-    name: "Move to Invalid",
+    name: "Not a bug",
     exact: true,
   });
   await transition.waitFor();
   assert(
     await transition
-      .getByRole("button", { name: "Move bug", exact: true })
+      .getByRole("button", { name: "Mark not a bug", exact: true })
       .isDisabled(),
   );
   await transition.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(writes, 0);
   await chooseState("Invalid");
   await transition
-    .getByRole("textbox", { name: "Reason", exact: true })
+    .getByRole("textbox", { name: "Why is this expected?", exact: true })
     .fill("This is expected behavior.");
   await transition
-    .getByRole("button", { name: "Move bug", exact: true })
+    .getByRole("button", { name: "Mark not a bug", exact: true })
     .click();
   await transition
     .getByRole("alert")
@@ -623,12 +643,12 @@ try {
     .waitFor();
   assert.equal(
     await transition
-      .getByRole("textbox", { name: "Reason", exact: true })
+      .getByRole("textbox", { name: "Why is this expected?", exact: true })
       .inputValue(),
     "This is expected behavior.",
   );
   await transition
-    .getByRole("button", { name: "Move bug", exact: true })
+    .getByRole("button", { name: "Mark not a bug", exact: true })
     .click();
   await transition.waitFor({ state: "hidden" });
   assert.equal(writes, 2);

@@ -22,13 +22,37 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
+      # A delete keeps the previous version for 7 days, so a cleanup bug or a
+      # leaked key that can delete objects cannot destroy data at once. The
+      # app's policy has no s3:DeleteObjectVersion, so only S3 removes them.
+      VersioningConfiguration:
+        Status: Enabled
       LifecycleConfiguration:
         Rules:
+          - Id: DeletedObjectRecovery
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+          - Id: OrphanedDeleteMarkers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
           - Id: IncompleteEvidenceUploads
             Status: Enabled
             Prefix: evidence/
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # Lux deletes evidence when each account's retention ends (at most
+          # 365 days after a run finishes). This catches objects that cleanup
+          # misses. It counts from upload, so it allows a year more.
+          - Id: EvidenceCleanupBackstop
+            Status: Enabled
+            Prefix: evidence/
+            ExpirationInDays: 730
+          # Keep five weekly database backups.
+          - Id: DatabaseBackupExpiry
+            Status: Enabled
+            Prefix: backups/database/
+            ExpirationInDays: 35
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:

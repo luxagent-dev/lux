@@ -18,6 +18,7 @@ import { enqueueScheduled, startQueuedRun } from "./hosted-runs.ts";
 import { ensure, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
+import { removeOldRequestReceipts } from "./customer-requests.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
@@ -103,6 +104,53 @@ async function refreshPrepaidUsage(
   }
 }
 
+const automationEligibility = {
+  verification:
+    "data#>>'{verificationSettings,enabled}'='true' AND coalesce((data->>'verificationReservedCents')::int,0)<(data#>>'{verificationSettings,totalBudgetCents}')::int",
+  repair: "data->'repairSettings'->>'enabled'='true'",
+};
+
+// Selects up to `limit` rows of `rows`, starting at a position that moves each
+// tick, so failing rows cannot keep others from being reached. With more rows
+// than the limit, each tick starts `limit` rows further on, so every row is
+// selected within ceil(rows / limit) ticks. Otherwise every row is selected,
+// and the first row changes each tick. `rows` must not use query parameters.
+async function rotatingSelection(
+  rows: string,
+  order: string,
+  tick: number,
+  limit: number,
+) {
+  const result = await database().query(
+    `SELECT * FROM (
+       SELECT eligible.*, row_number() OVER (ORDER BY ${order}) - 1 AS rotation_position,
+         count(*) OVER () AS rotation_total
+       FROM (${rows}) eligible
+     ) ranked
+     ORDER BY (rotation_position - CASE WHEN rotation_total > $2
+         THEN ($1::bigint * $2::bigint) % rotation_total
+         ELSE $1::bigint % rotation_total END + rotation_total) % rotation_total
+     LIMIT $2`,
+    [tick, limit],
+  );
+  return result.rows;
+}
+
+export async function automationOwners(
+  stage: keyof typeof automationEligibility,
+  tick = Math.floor(Date.now() / 60000),
+  limit = 10,
+) {
+  const rows = await rotatingSelection(
+    `SELECT DISTINCT owner FROM lux_records
+     WHERE kind='project' AND ${automationEligibility[stage]}`,
+    "owner",
+    tick,
+    limit,
+  );
+  return rows.map((row) => row.owner as string);
+}
+
 export async function dispatch(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
@@ -163,6 +211,7 @@ async function dispatchCurrent(
   await pool.query(
     "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
   );
+  await removeOldRequestReceipts(pool);
   const scheduled = startWork
     ? await pool.query(
         "SELECT owner,id FROM lux_records WHERE kind='agent' AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
@@ -173,8 +222,11 @@ async function dispatchCurrent(
     const store = new PostgresStore(row.owner);
     try {
       await enqueueScheduled(store, row.id);
-    } catch {
-      // A database failure leaves this schedule due for the next dispatch.
+    } catch (error) {
+      // A failure leaves this schedule due for the next dispatch.
+      withLogContext({ owner: row.owner }, () =>
+        log.error("A scheduled start needs another attempt.", row.id, error),
+      );
     }
   }
   const waiting = startWork
@@ -191,26 +243,22 @@ async function dispatchCurrent(
     }
   }
   if (startWork) {
-    const verificationOwners = await pool.query(
-      "SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND data#>>'{verificationSettings,enabled}'='true' AND coalesce((data->>'verificationReservedCents')::int,0)<(data#>>'{verificationSettings,totalBudgetCents}')::int LIMIT 10",
-    );
-    for (const row of verificationOwners.rows) {
+    const tick = Math.floor(started / 60000);
+    for (const owner of await automationOwners("verification", tick)) {
       if (Date.now() - started > 10000) break;
       try {
-        await enqueueAutomaticVerification(new PostgresStore(row.owner));
+        await enqueueAutomaticVerification(new PostgresStore(owner));
       } catch (error) {
         log.error("Automatic verification admission needs review.", error);
       }
     }
   }
   if (startWork) {
-    const owners = await pool.query(
-      "SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND data->'repairSettings'->>'enabled'='true' LIMIT 10",
-    );
-    for (const row of owners.rows) {
+    const tick = Math.floor(started / 60000);
+    for (const owner of await automationOwners("repair", tick)) {
       if (Date.now() - started > 10000) break;
       try {
-        const repairStore = new PostgresStore(row.owner);
+        const repairStore = new PostgresStore(owner);
         await enqueueAutomaticRepairs(repairStore);
         await enqueueRepairFeedback(repairStore, started + 10000);
       } catch (error) {
@@ -218,15 +266,19 @@ async function dispatchCurrent(
       }
     }
   }
-  const jobs = await pool.query(
-    "SELECT * FROM lux_jobs j WHERE state NOT IN ('retired','blocked') OR (state='retired' AND EXISTS(SELECT 1 FROM lux_reservations r WHERE r.attempt_id=j.attempt_id AND r.settled_at IS NULL)) ORDER BY created_at LIMIT 50",
+  const jobs = await rotatingSelection(
+    "SELECT * FROM lux_jobs j WHERE state NOT IN ('retired','blocked') OR (state='retired' AND EXISTS(SELECT 1 FROM lux_reservations r WHERE r.attempt_id=j.attempt_id AND r.settled_at IS NULL))",
+    "created_at,run_id",
+    Math.floor(started / 60000),
+    50,
   );
   let processed = 0;
-  for (const job of jobs.rows) {
+  for (const job of jobs) {
     if (Date.now() - started > 15000) break;
-    const store = new PostgresStore(job.owner),
-      run = await store.get("run", job.run_id);
+    const store = new PostgresStore(job.owner);
     try {
+      // A missing run fails only this job, not the rest of the tick.
+      const run = await store.get("run", job.run_id);
       if (job.state === "retired") {
         await removeSettledRpc(store, run.id);
         await settleReservation(store, run.id, job.attempt_id);
@@ -572,17 +624,18 @@ async function dispatchCurrent(
       processed++;
     } catch (error) {
       withLogContext(
-        { owner: job.owner, runId: run.id, attemptId: job.attempt_id },
+        { owner: job.owner, runId: job.run_id, attemptId: job.attempt_id },
         () => log.error("Worker reconciliation failed", error),
       );
       await store.query(
         "UPDATE lux_jobs SET error='Service operation failed; reconciliation is pending.' WHERE run_id=$1 AND attempt_id=$2",
-        [run.id, job.attempt_id],
+        [job.run_id, job.attempt_id],
       );
     }
   }
   try {
-    await dispatchVanilla(5, startWork, injectedAPI);
+    // Leave time for billing, alerts, and delivery later in this tick.
+    await dispatchVanilla(5, startWork, injectedAPI, started + 30000);
   } catch (error) {
     log.error("Hosted agent dispatch needs another attempt.", error);
   }

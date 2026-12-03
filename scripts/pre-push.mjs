@@ -69,6 +69,8 @@ try {
       : []),
   ];
   if (typed) checks.push(["bun", ["check", "--no-script"]]);
+  if (present.some((path) => /^(web|app)\/.*\.(?:tsx|css)$/.test(path)))
+    checks.push([process.execPath, ["scripts/check-design.mjs"]]);
   for (const [command, args] of checks) {
     const start = performance.now();
     const remaining = Math.floor(budgetMs - (start - started));

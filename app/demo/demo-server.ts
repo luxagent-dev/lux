@@ -1222,6 +1222,11 @@ export function createServer(db: Db, onChange: () => void) {
     return created;
   }
 
+  const LINEAR_TEAMS = [
+    { id: "team-eng", name: "Engineering", key: "ENG" },
+    { id: "team-web", name: "Web", key: "WEB" },
+  ];
+
   function linearIssue(findingId: string, title: string) {
     const number = 120 + Object.keys(db.linear.links).length + 1;
     return {
@@ -1953,6 +1958,36 @@ export function createServer(db: Db, onChange: () => void) {
       method === "POST"
     )
       return json(repair(m[1]!, input), 201);
+    if ((m = is(/^\/api\/projects\/([a-f0-9-]{36})\/linear$/))) {
+      const id = project(m[1]!).id;
+      const defaults = (db.linear.defaults ??= {});
+      if (method === "PUT") {
+        const team = LINEAR_TEAMS.find((value) => value.id === input.teamId);
+        if (team) defaults[id] = { id: team.id, name: team.name };
+        else delete defaults[id];
+        bump();
+      }
+      return json(defaults[id] ?? null);
+    }
+    if ((m = is(/^\/api\/findings\/([a-f0-9-]{36})\/linear\/context$/))) {
+      const item = finding(m[1]!);
+      const link = db.linear.links[item.id];
+      return json({
+        ...(db.linear.connected
+          ? { connected: true, workspace: "Acme" }
+          : { connected: false }),
+        link: link
+          ? { id: link.identifier, identifier: link.identifier, url: link.url }
+          : null,
+        destination: db.linear.defaults?.[item.projectId] ?? null,
+        state: link ? "linked" : "ready",
+        canSaveDefault: true,
+      });
+    }
+    if (is(/^\/api\/findings\/([a-f0-9-]{36})\/linear\/teams$/))
+      return json(LINEAR_TEAMS);
+    if (is(/^\/api\/findings\/([a-f0-9-]{36})\/linear\/search$/))
+      return json(linearIssues(String(input.query ?? "")));
     if ((m = is(/^\/api\/findings\/([a-f0-9-]{36})\/linear$/))) {
       const item = finding(m[1]!);
       if (method === "GET") return json(db.linear.links[item.id] ?? null);
@@ -2070,11 +2105,7 @@ export function createServer(db: Db, onChange: () => void) {
           : { connected: false },
       );
     }
-    if (path === "/api/integrations/linear/teams")
-      return json([
-        { id: "team-eng", name: "Engineering", key: "ENG" },
-        { id: "team-web", name: "Web", key: "WEB" },
-      ]);
+    if (path === "/api/integrations/linear/teams") return json(LINEAR_TEAMS);
     if (path === "/api/integrations/linear/issues")
       return json(linearIssues(url.searchParams.get("query") || ""));
 

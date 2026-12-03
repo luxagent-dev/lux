@@ -34,6 +34,8 @@ export const webhookInputSchema = z.discriminatedUnion("kind", [
     .strict(),
   z.object({ kind: z.literal("slack"), url: endpoint }).strict(),
   z.object({ kind: z.literal("discord"), url: endpoint }).strict(),
+  // The recipient is always the account's verified sign-in email, never input.
+  z.object({ kind: z.literal("email") }).strict(),
 ]);
 export type WebhookKind = z.infer<typeof webhookInputSchema>["kind"];
 export const webhookMentionSchema = z
@@ -126,8 +128,46 @@ function validTarget(kind: WebhookKind, value: string) {
   return url.toString();
 }
 
-function webhookValues(input: unknown) {
+const DAILY_EMAIL_LIMIT = 50;
+
+function emailEndpoint() {
+  const url = new URL(process.env.EMAIL_API_URL || "https://api.resend.com");
+  ensure(
+    url.protocol === "https:" ||
+      (localRuntime() &&
+        url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)),
+    "EMAIL_API_URL must use HTTPS.",
+    503,
+  );
+  return `${url.origin}/emails`;
+}
+
+export function emailAlertsAvailable() {
+  return !!process.env.RESEND_API_KEY && !!process.env.LUX_EMAIL_FROM;
+}
+
+export function emailAlertStatus(address?: string) {
+  return emailAlertsAvailable()
+    ? { available: true, ...(address ? { address } : {}) }
+    : { available: false };
+}
+
+function webhookValues(input: unknown, recipient?: string) {
   const value = webhookInputSchema.parse(input);
+  if (value.kind === "email") {
+    ensure(
+      emailAlertsAvailable(),
+      "Email alerts are not set up on this Lux instance.",
+      503,
+    );
+    ensure(recipient, "Verify your sign-in email to get email alerts.", 403);
+    return {
+      kind: value.kind,
+      target: `mailto:${z.string().email().parse(recipient)}`,
+      secret: undefined,
+    };
+  }
   if (value.kind === "github")
     return {
       kind: value.kind,
@@ -146,6 +186,7 @@ const context = (row: Pick<WebhookRow, "owner" | "id">, field: string) =>
 
 function displayTarget(kind: WebhookKind, target: string) {
   const url = new URL(target);
+  if (kind === "email") return url.pathname;
   if (kind === "github")
     return decodeURIComponent(
       url.pathname.replace(/^\/repos\//, "").replace(/\/dispatches$/, ""),
@@ -297,8 +338,12 @@ async function replaceWebhook(
   });
 }
 
-export async function saveWebhook(store: PostgresStore, input: unknown) {
-  return replaceWebhook(store, webhookValues(input));
+export async function saveWebhook(
+  store: PostgresStore,
+  input: unknown,
+  recipient?: string,
+) {
+  return replaceWebhook(store, webhookValues(input, recipient));
 }
 
 export async function saveConnectedWebhook(
@@ -619,20 +664,9 @@ type AlertEvent =
       project?: { id: string; name: string };
     };
 
-export function chatAlert(
-  row: Pick<
-    WebhookRow,
-    | "id"
-    | "kind"
-    | "oauth_managed"
-    | "connected_user_id"
-    | "slack_team_id"
-    | "slack_channel_id"
-  >,
-  event: AlertEvent,
-  summary: string,
-  mention?: string | null,
-) {
+// One headline for every destination: what happened, the detail line, and
+// the Lux page to open.
+function alertHeadline(event: AlertEvent, summary: string) {
   const finding = "finding" in event ? event.finding : undefined;
   const origin = process.env.APP_ORIGIN?.replace(/\/$/, "");
   const link =
@@ -664,6 +698,49 @@ export function chatAlert(
     ("summary" in event ? event.summary : undefined) ||
     summary.split("\n")[0] ||
     title;
+  return { finding, origin, link, title, detail };
+}
+
+function emailAlert(event: AlertEvent, summary: string, to: string) {
+  const { finding, link, title, detail } = alertHeadline(event, summary);
+  const name =
+    finding?.title ||
+    ("agent" in event && event.agent ? event.agent.name : undefined);
+  return {
+    from: process.env.LUX_EMAIL_FROM,
+    to: [to],
+    subject: clip(name ? `${title}: ${name}` : title, 200),
+    text: [
+      clip(detail, 4000),
+      finding
+        ? [finding.severity, event.project?.name].filter(Boolean).join(" · ")
+        : "",
+      link ? `Open in Lux: ${link}` : "",
+      "You get this email because email alerts are on in Lux. Turn them off in Settings > Connections.",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  };
+}
+
+export function chatAlert(
+  row: Pick<
+    WebhookRow,
+    | "id"
+    | "kind"
+    | "oauth_managed"
+    | "connected_user_id"
+    | "slack_team_id"
+    | "slack_channel_id"
+  >,
+  event: AlertEvent,
+  summary: string,
+  mention?: string | null,
+) {
+  const { finding, origin, link, title, detail } = alertHeadline(
+    event,
+    summary,
+  );
   const canVerify =
     !!finding &&
     (event.type !== "finding.suspected" || !!finding.suggestedFix) &&
@@ -757,7 +834,7 @@ export function chatAlert(
     return {
       ...summaryPayload,
       username: "Lux",
-      avatar_url: origin + "/logo.png",
+      avatar_url: origin + "/brand/lux-avatar.png",
     };
   }
   const clean = (value: string) =>
@@ -804,6 +881,17 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     "content-type": "application/json",
     "user-agent": "Lux-Webhooks/1",
   };
+  if (row.kind === "email") {
+    ensure(
+      emailAlertsAvailable(),
+      "Email alerts are not set up on this Lux instance.",
+      503,
+    );
+    headers.authorization = `Bearer ${process.env.RESEND_API_KEY}`;
+    body = JSON.stringify(emailAlert(event, summary, new URL(target).pathname));
+    ensure(Buffer.byteLength(body) <= 64000, "Webhook payload is too large.");
+    return { target: emailEndpoint(), body, headers };
+  }
   if (row.kind === "github") {
     ensure(secret, "GitHub token is unavailable.");
     body = JSON.stringify({
@@ -934,6 +1022,17 @@ export async function deliverPendingWebhooks(
         )
       ).rows[0] as WebhookRow | undefined;
       if (!row) continue;
+      if (row.kind === "email") {
+        const sent = await store.query(
+          "SELECT count(*)::int AS n FROM lux_webhook_deliveries WHERE webhook_id=$1 AND status='delivered' AND delivered_at>now()-interval '1 day'",
+          [row.id],
+        );
+        ensure(
+          sent.rows[0].n < DAILY_EMAIL_LIMIT,
+          `Daily email limit reached. Lux sends at most ${DAILY_EMAIL_LIMIT} alert emails a day.`,
+          409,
+        );
+      }
       let event:
         | ReturnType<typeof eventPayload>
         | {

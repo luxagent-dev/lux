@@ -10,7 +10,7 @@ import type {
   RepairPlan,
   RepairResult,
 } from "../src/repair-plan.ts";
-import { StatusBadge } from "./ui.tsx";
+import { NativeSelect, StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
@@ -191,6 +191,7 @@ export function Repairs({
       (a) => !findingId || a.repair.findingId === findingId,
     ) || [];
   const latest = attempts[0];
+  const loadFailed = Boolean(findingId && !status && error);
   const canRetry = Boolean(
     findingId &&
     latest &&
@@ -266,7 +267,9 @@ export function Repairs({
             ? "Fix in progress"
             : phase === "ended"
               ? "Fix needs attention"
-              : "Fix this bug";
+              : phase === "setup"
+                ? "Let Lux draft this fix"
+                : "Fix this bug";
   if (findingId && phase === "draft" && latest?.result)
     return (
       <LayerCard className="panel repair-panel finding-fix-panel">
@@ -335,7 +338,7 @@ export function Repairs({
                   ) : null}
                   {heading}
                 </h3>
-                {phase === "ready" || phase === "setup" ? (
+                {phase === "ready" ? (
                   <Button
                     variant="ghost"
                     className="fix-settings-trigger"
@@ -376,10 +379,20 @@ export function Repairs({
                 </dl>
               ) : null}
               {phase === "setup" ? (
-                <p className="hint">
-                  Choose a repository and enable draft fixes in project
-                  settings.
-                </p>
+                <>
+                  <p className="fix-setup-copy">
+                    Lux writes the change in your repository and opens a draft
+                    pull request. Nothing merges until you approve it.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    className="primary-action fix-primary"
+                    onClick={configure}
+                  >
+                    <Sparkles size={16} aria-hidden="true" />
+                    Set up draft fixes
+                  </Button>
+                </>
               ) : null}
               {phase === "ready" ? (
                 <Button
@@ -433,7 +446,7 @@ export function Repairs({
               {installations.length ? (
                 <label className="repair-account">
                   GitHub account
-                  <select
+                  <NativeSelect
                     value={String(
                       settings.installationId ||
                         installations[0]?.installation_id ||
@@ -454,12 +467,12 @@ export function Repairs({
                         {item.account_login}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </label>
               ) : null}
               <label className="repair-account">
                 Repository
-                <select
+                <NativeSelect
                   value={settings.repository || ""}
                   onChange={(event) =>
                     setSettings({
@@ -479,7 +492,7 @@ export function Repairs({
                       {name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
                 <span className="hint">
                   Public repositories only. Fixes run in a hosted sandbox
                   without saved credentials. Up to 3 per day.
@@ -624,14 +637,19 @@ export function Repairs({
           ) : null}
         </div>
       ) : null}
-      {findingId && !status && error ? (
-        <Button
-          variant="secondary"
-          disabled={busy}
-          onClick={() => void act(async () => {})}
-        >
-          Retry status
-        </Button>
+      {loadFailed ? (
+        <div className="fix-status-error">
+          <p className="form-error" role="alert">
+            Could not load fix status.
+          </p>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void act(async () => {})}
+          >
+            Retry status
+          </Button>
+        </div>
       ) : null}
       {pollError ? (
         <div className="fix-status-error">
@@ -647,7 +665,7 @@ export function Repairs({
           </Button>
         </div>
       ) : null}
-      {error ? (
+      {error && !loadFailed ? (
         <p className="form-error" role="alert">
           {error}
         </p>

@@ -1,9 +1,17 @@
 .page {
+  --info-bg: light-dark(#fffaf6, #1a1619);
+  --info-surface: light-dark(#ffffff, #221d21);
+  --info-text: light-dark(#292129, #f3ece8);
+  --info-muted: light-dark(#6f646c, #b3a8ae);
+  --info-line: light-dark(#eadfd8, #3a3237);
+  --info-soft: light-dark(#f6eee8, #2b2529);
+  --info-action: light-dark(#292129, #f3ece8);
+  --info-on-action: light-dark(#ffffff, #1a1619);
   min-height: 100svh;
-  background: var(--color-kumo-canvas);
-  color: var(--color-strong);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 14px;
+  background: var(--info-bg);
+  color: var(--info-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
   line-height: 1.65;
 }
 .page a {
@@ -14,56 +22,56 @@
 .links a:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .header {
   max-width: 1040px;
   margin: 0 auto;
-  padding: 24px;
+  padding: var(--space-6);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: var(--space-6);
 }
 .header > a {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
 }
-.logo {
-  gap: 8px;
-  font-size: 18px;
-  font-weight: 500;
-  text-decoration: none;
+/* The logo is dark line art; invert it on dark surfaces. */
+:global([data-mode="dark"]) .logo img {
+  filter: invert(1);
 }
-.logo img {
-  height: auto;
-  filter: brightness(0) invert(1);
+.logo {
+  gap: var(--space-2);
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
 }
 .article {
   max-width: 688px;
   margin: 0 auto;
-  padding: 48px 24px 24px;
+  padding: var(--space-12) var(--space-6) var(--space-6);
 }
 .article h1 {
   color: inherit;
-  font-size: 24px;
-  font-weight: 500;
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-medium);
   line-height: 1.3;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 .article h2 {
   color: inherit;
-  font-size: 18px;
-  font-weight: 500;
-  margin-bottom: 8px;
+  font-size: var(--text-xl);
+  font-weight: var(--font-weight-medium);
+  margin-bottom: var(--space-2);
 }
 .intro {
-  font-size: 16px;
-  margin-bottom: 32px;
+  font-size: var(--text-lg);
+  margin-bottom: var(--space-8);
 }
 .article section {
-  margin-bottom: 32px;
+  margin-bottom: var(--space-8);
 }
 .article section p {
   margin: 0;
@@ -72,21 +80,21 @@
   display: inline-flex;
   min-height: 32px;
   align-items: center;
-  margin-bottom: 32px;
+  margin-bottom: var(--space-8);
   overflow-wrap: anywhere;
 }
 .footer {
   max-width: 688px;
   margin: 0 auto;
-  padding: 8px 24px 32px;
+  padding: var(--space-2) var(--space-6) var(--space-8);
 }
 .links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 13px;
+  gap: var(--space-2) var(--space-4);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
 }
 .links a {
   display: inline-flex;
@@ -98,27 +106,27 @@
 }
 @media (max-width: 600px) {
   .header {
-    padding: 20px;
-    gap: 16px;
+    padding: var(--space-5);
+    gap: var(--space-4);
   }
   .article {
-    padding: 24px 20px;
+    padding: var(--space-6) var(--space-5);
   }
   .footer {
-    padding: 8px 20px 32px;
+    padding: var(--space-2) var(--space-5) var(--space-8);
   }
 }
 
 .article section p + p,
 .article section ul + p {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .article section ul {
-  margin: 12px 0 0;
-  padding-left: 20px;
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-5);
   list-style: disc;
 }
 .article section li + li {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }

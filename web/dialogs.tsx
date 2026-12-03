@@ -44,7 +44,7 @@ import type {
   State,
 } from "./model.ts";
 import { date, navigate } from "./model.ts";
-import { DialogFrame, type RunStartPhase } from "./ui.tsx";
+import { DialogFrame, NativeSelect, type RunStartPhase } from "./ui.tsx";
 
 export interface Confirmation {
   title: string;
@@ -531,7 +531,7 @@ export function OpenAISettingsDialog({
         >
           <label className="model-choice">
             Provider
-            <select
+            <NativeSelect
               aria-label="Provider"
               value={provider}
               disabled={busy}
@@ -548,7 +548,7 @@ export function OpenAISettingsDialog({
                   {label}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           {catalog.state === "error" ? (
             <Button
@@ -563,7 +563,7 @@ export function OpenAISettingsDialog({
             <>
               <label className="model-choice">
                 Saved key
-                <select
+                <NativeSelect
                   aria-label="Saved key"
                   value={selectedId}
                   disabled={busy}
@@ -579,7 +579,7 @@ export function OpenAISettingsDialog({
                     </option>
                   ))}
                   <option value="__new">Add a key</option>
-                </select>
+                </NativeSelect>
               </label>
               <Input
                 label="Key name"

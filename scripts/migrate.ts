@@ -15,7 +15,12 @@ if (
 ) {
   const pool = migrationDatabase();
   try {
-    await migrate(pool);
+    const { applied, restorePoint } = await migrate(pool);
+    console.log(
+      restorePoint
+        ? `Applied migrations ${applied.join(", ")}. To undo them, restore the database to ${restorePoint.capturedAt} (log position ${restorePoint.lsn}).`
+        : "The database schema is already current.",
+    );
   } finally {
     await pool.end();
   }

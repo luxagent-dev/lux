@@ -90,7 +90,11 @@ export async function findingFeatureFixture() {
     const path = new URL(req.url || "/", app.origin).pathname;
     if (
       !/^\/api(?:\/v1)?\/findings(?:\/|$)/.test(path) &&
-      !/^\/api(?:\/v1)?\/projects\/[^/]+\/repairs$/.test(path)
+      !/^\/api(?:\/v1)?\/projects\/[^/]+\/(repairs|linear)$/.test(path) &&
+      !/^\/api(?:\/v1)?\/integrations\/linear(?:\/|$)/.test(path) &&
+      !/^\/api(?:\/v1)?\/(?:account\/webhooks?(?:\/|$)|integrations\/jira$)/.test(
+        path,
+      )
     )
       return (original as (r: typeof req, s: typeof res) => void)(req, res);
     const chunks = [];
@@ -130,10 +134,16 @@ export async function findingFeatureFixture() {
             ? {
                 id: credential,
                 owner: account,
-                scopes: credential === "read" ? ["read"] : ["read", "write"],
+                scopes:
+                  credential === "read"
+                    ? ["read"]
+                    : ["read", "write", "credentials"],
               }
             : undefined,
           new PostgresStore(account, database.pool),
+          account === owner
+            ? { userId: reader, email: "reader@fieldwork.example" }
+            : { userId: "user_other" },
         );
       }
     } catch (cause) {

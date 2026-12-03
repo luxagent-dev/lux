@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { modelProvider, type ModelId } from "../src/models.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import type { RequestFn } from "./model.ts";
+import { NativeSelect } from "./ui.tsx";
+import { Button } from "@cloudflare/kumo/components/button";
 export function ProviderKeySelect({
   model,
   value,
@@ -49,7 +51,7 @@ export function ProviderKeySelect({
     <div className="billing-key-choice">
       <label className="model-choice">
         Billing account
-        <select
+        <NativeSelect
           aria-label="Billing account"
           value={value || ""}
           disabled={disabled}
@@ -70,18 +72,19 @@ export function ProviderKeySelect({
               {!k.validated ? " (needs validation)" : ""}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
       {error ? (
         <p className="form-error" role="alert">
           {error}{" "}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={disabled}
             onClick={() => setRetry((v) => v + 1)}
           >
             Retry
-          </button>
+          </Button>
         </p>
       ) : null}
     </div>

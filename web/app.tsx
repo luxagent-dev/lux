@@ -1,4 +1,7 @@
 "use client";
+import { FindingNoteDialog } from "./finding-note.tsx";
+import { isNotABugState } from "../src/finding-decision.ts";
+import { runDuration } from "../src/run-cost-copy.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
@@ -42,8 +45,7 @@ import {
   urlLabel,
   webUrl,
 } from "./finding-links.tsx";
-import { findingReviewLabel } from "../src/finding-reading.ts";
-import { FindingEvidence } from "./finding-evidence.tsx";
+import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
 import {
   BugFeed,
   initialFixFeedView,
@@ -81,6 +83,7 @@ import {
   AdminIcon,
   BugIcon,
   PreviousIcon,
+  NextIcon,
   PullRequestIcon,
   BillingIcon,
   SettingsIcon,
@@ -122,6 +125,7 @@ import {
   routeFromLocation,
   terminalRun,
   weekDays,
+  testsSite,
   type Detail,
   type CostReport,
   type FindingQueueDetail,
@@ -129,12 +133,14 @@ import {
   type RequestFn,
   type Route,
   type RunSummary,
+  type FindingSummary,
   type State,
   type WebhookStatus,
 } from "./model.ts";
 import {
   EmptyState,
   DialogFrame,
+  FilterTabs,
   Disclosure,
   ControlTooltip,
   StatusBadge,
@@ -224,9 +230,14 @@ const AgentConnectionDialog = lazy(() =>
     default: module.AgentConnectionDialog,
   })),
 );
-const LinearFindingDialog = lazy(() =>
+const JiraFindingDialog = lazy(() =>
+  import("./jira.tsx").then((module) => ({
+    default: module.JiraFindingDialog,
+  })),
+);
+const LinearFindingAction = lazy(() =>
   import("./linear.tsx").then((module) => ({
-    default: module.LinearFindingDialog,
+    default: module.LinearFindingAction,
   })),
 );
 
@@ -237,9 +248,13 @@ const navigationItems = [
   { path: "runs", label: "Runs", icon: HistoryIcon },
   { path: "findings", label: "All findings", icon: AllFindingsIcon },
 ] as const;
-// The mobile bar holds the working destinations beside Settings. All
-// findings is linked from the Fixes page on phones.
-const mobileBarItems = navigationItems.slice(0, 3);
+// The mobile bar holds the working destinations beside Settings. Runs is
+// linked from the Agents page on phones.
+const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
+const mobileBarLabels: Partial<Record<string, string>> = {
+  reviews: "Reviews",
+  findings: "Findings",
+};
 
 type DialogName =
   | "command"
@@ -283,6 +298,8 @@ export function Dashboard({
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
+  const [agentView, setAgentView] = useState<AgentStatus>("active");
+  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const [feedView, setFeedView] = useState(initialFixFeedView);
@@ -410,6 +427,11 @@ export function Dashboard({
         throw new Error("Sign in to continue.");
       }
       const reference = response.headers.get("X-Lux-Request-Id") || undefined;
+      if (
+        response.ok &&
+        response.headers.get("content-type")?.startsWith("text/csv")
+      )
+        return (await response.text()) as T;
       let result: T & { error?: string };
       try {
         result = await response.json();
@@ -911,14 +933,11 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
-                {route.name === "feed" || route.name === "agents" ? (
-                  <LinkButton
-                    variant="secondary"
-                    className="mobile-page-link"
-                    href={route.name === "feed" ? "#findings" : "#runs"}
-                  >
-                    {route.name === "feed" ? "All findings" : "Runs"}
-                  </LinkButton>
+                {route.name === "agents" ? (
+                  <a className="mobile-page-link" href="#runs">
+                    Runs
+                    <NextIcon />
+                  </a>
                 ) : null}
                 {canCreate &&
                 !(route.name === "agents" && !state.agents.length) ? (
@@ -943,6 +962,7 @@ export function Dashboard({
               <QuickStart
                 request={request}
                 refresh={refresh}
+                sites={state.projects.map((project) => project.origin)}
                 start={start}
                 modal={
                   state.agents.length
@@ -1019,6 +1039,20 @@ export function Dashboard({
                     }}
                   />
                 )}
+                {route.name === "agents" ? (
+                  <AgentOrganizationControls
+                    view={agentView}
+                    sort={agentSort}
+                    setView={(value) => {
+                      setAgentView(value);
+                      setRunPage(1);
+                    }}
+                    setSort={(value) => {
+                      setAgentSort(value);
+                      setRunPage(1);
+                    }}
+                  />
+                ) : null}
               </div>
             ) : null}
             <div id="content">
@@ -1061,6 +1095,8 @@ export function Dashboard({
                     }}
                     projectFilter={projectFilter}
                     setProjectFilter={setProjectFilter}
+                    agentView={agentView}
+                    agentSort={agentSort}
                     runPage={runPage}
                     setRunPage={setRunPage}
                     runTab={runTab}
@@ -1501,6 +1537,7 @@ function MobileNavigation({
         <div className="mobile-menu-shell">
           <div className="mobile-menu-bar">
             {mobileBarItems.map((item) => (
+              // design-system: native button: the mobile tab bar stacks an icon over its label.
               <button
                 key={item.path}
                 type="button"
@@ -1508,7 +1545,7 @@ function MobileNavigation({
                 onClick={() => go(item.path)}
               >
                 <item.icon />
-                <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
+                <span>{mobileBarLabels[item.path] || item.label}</span>
               </button>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>
@@ -1538,6 +1575,7 @@ function MobileNavigation({
           </div>
           <div className="mobile-settings-actions">
             {actions.map((action) => (
+              // design-system: native button: each mobile menu row is a full-width target.
               <button
                 className="mobile-menu-row"
                 key={action.label}
@@ -1642,6 +1680,8 @@ function WorkspaceView(props: {
   clearSearch: () => void;
   projectFilter: string;
   setProjectFilter: (value: string) => void;
+  agentView: AgentStatus;
+  agentSort: AgentSort;
   runPage: number;
   setRunPage: (page: number) => void;
   runTab: string;
@@ -1720,8 +1760,48 @@ type AgentListItem = Agent & {
   projectName?: string;
   projectOrigin?: string;
 };
+function AgentOrganizationControls({
+  view,
+  sort,
+  setView,
+  setSort,
+}: {
+  view: AgentStatus;
+  sort: AgentSort;
+  setView: (value: AgentStatus) => void;
+  setSort: (value: AgentSort) => void;
+}) {
+  return (
+    <>
+      <Select
+        aria-label="Agent view"
+        items={{
+          active: "Not archived",
+          archived: "Archived",
+          all: "All agents",
+        }}
+        value={view}
+        onValueChange={(value) => setView((value || "active") as AgentStatus)}
+      />
+      <Select
+        aria-label="Sort agents"
+        items={{
+          custom: "Custom order",
+          newest: "Newest first",
+          oldest: "Oldest first",
+          name: "Name",
+        }}
+        value={sort}
+        onValueChange={(value) => setSort((value || "custom") as AgentSort)}
+      />
+    </>
+  );
+}
+
 function AgentsView({
   state,
+  agentView,
+  agentSort,
   search,
   clearSearch,
   projectFilter,
@@ -1734,8 +1814,6 @@ function AgentsView({
   act,
   confirmChoice,
 }: Parameters<typeof WorkspaceView>[0]) {
-  const [agentView, setAgentView] = useState<AgentStatus>("active");
-  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
   const [organizing, setOrganizing] = useState(false);
   if (!state.agents.length) return null;
   const organize = async (agent: Agent, action: AgentOrganizationAction) => {
@@ -1822,35 +1900,6 @@ function AgentsView({
   const current = Math.min(runPage, pages);
   return (
     <>
-      <div className="agent-organization-controls">
-        <Select
-          aria-label="Agent view"
-          items={{
-            active: "Not archived",
-            archived: "Archived",
-            all: "All agents",
-          }}
-          value={agentView}
-          onValueChange={(value) => {
-            setAgentView((value || "active") as AgentStatus);
-            setRunPage(1);
-          }}
-        />
-        <Select
-          aria-label="Sort agents"
-          items={{
-            custom: "Custom order",
-            newest: "Newest first",
-            oldest: "Oldest first",
-            name: "Name",
-          }}
-          value={agentSort}
-          onValueChange={(value) => {
-            setAgentSort((value || "custom") as AgentSort);
-            setRunPage(1);
-          }}
-        />
-      </div>
       {state.bounded ? (
         <PagedHistory<AgentListItem>
           kind="agent"
@@ -1945,7 +1994,22 @@ function AgentRow({
           ) : agent.queuedStart ? (
             <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
           ) : run ? (
-            <StatusBadge value={run.regressionResult || run.state} />
+            <>
+              <StatusBadge value={run.regressionResult || run.state} />
+              <span>
+                {[
+                  `${active ? "Started" : "Last run"} ${date(run.createdAt)}`,
+                  confirmedFindingsLabel(
+                    run.confirmedFindings ??
+                      state.findings.filter(
+                        (finding) =>
+                          finding.runId === run.id &&
+                          finding.status === "confirmed",
+                      ).length,
+                  ),
+                ].join(" · ")}
+              </span>
+            </>
           ) : (
             <span>Not started</span>
           )}
@@ -2087,7 +2151,7 @@ function AgentView({
             <span>
               ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
             </span>
-            <span>{scheduleText(agent)}</span>
+            <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
         <div className="agent-primary-controls">
@@ -2183,7 +2247,11 @@ function AgentView({
             agentId={id}
             request={request}
             revision={state.revision}
-            latestRunId={state.bounded ? undefined : runs[0]?.id || null}
+            latestRunId={
+              state.bounded
+                ? undefined
+                : (runs.find(testsSite) ?? runs[0])?.id || null
+            }
           />
           {state.bounded ? (
             <PagedHistory<RunSummary>
@@ -2381,14 +2449,72 @@ function ContractGoals({
   );
 }
 
+const every = (count: number, unit: string) =>
+  count === 1 ? `every ${unit}` : `every ${count} ${unit}s`;
+
+// How often an agent runs, in words: "every day on weekdays, 09:00–17:00 UTC".
+function scheduleFrequency(agent: Agent) {
+  if (agent.cronExpression)
+    return `on cron ${agent.cronExpression} (${agent.scheduleTimeZone})`;
+  const minutes = agent.intervalMinutes;
+  const interval =
+    minutes % 10080 === 0
+      ? every(minutes / 10080, "week")
+      : minutes % 1440 === 0
+        ? every(minutes / 1440, "day")
+        : minutes % 60 === 0
+          ? every(minutes / 60, "hour")
+          : every(minutes, "minute");
+  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted();
+  const daysText =
+    days.length === 7
+      ? ""
+      : days.join() === "1,2,3,4,5"
+        ? " on weekdays"
+        : days.join() === "0,6"
+          ? " on weekends"
+          : ` on ${days.map((day) => weekDays[day]).join(", ")}`;
+  const start = agent.scheduleWindow?.start ?? "00:00";
+  const end = agent.scheduleWindow?.end ?? "24:00";
+  const window =
+    start === "00:00" && end === "24:00" ? "" : `, ${start}–${end} UTC`;
+  return `${interval}${daysText}${window}`;
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// One line for the agent's header: how often it runs and when it runs next.
+function scheduleSummary(agent: Agent) {
+  if (!agent.intervalMinutes && !agent.cronExpression)
+    return agent.scheduleDisabledReason ?? "Manual";
+  return `Runs ${scheduleFrequency(agent)}${agent.nextRunAt ? ` · next ${date(new Date(agent.nextRunAt).toISOString())}` : ""}`;
+}
+
+// The settings view adds how much of the schedule's allowance is used.
 function scheduleText(agent: Agent) {
   if (!agent.intervalMinutes && !agent.cronExpression)
     return agent.scheduleDisabledReason ?? "Manual";
-  const frequency = agent.cronExpression
-    ? `Cron: ${agent.cronExpression} (${agent.scheduleTimeZone})`
-    : `At least ${agent.intervalMinutes} minutes apart · ${(agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", ")} · ${agent.scheduleWindow?.start ?? "00:00"}–${agent.scheduleWindow?.end ?? "24:00"} UTC`;
   const total = scheduledRunLimit(agent);
-  return `${frequency} · ${agent.scheduledRunsTotal ?? 0}${total ? ` of ${total}` : ""} scheduled runs · ${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} this month · ${agent.skippedScheduledRuns ?? 0} skipped · Next ${agent.nextRunAt ? new Date(agent.nextRunAt).toLocaleString() : "none"}${agent.scheduleEndAt ? ` · Ends ${new Date(agent.scheduleEndAt).toLocaleString()}` : ""}${agent.maxScheduledMinutes ? ` · ${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes` : ""}${agent.maxScheduledCostCents ? ` · $${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity` : ""}${agent.lastScheduleSkipReason ? ` · Last skip: ${agent.lastScheduleSkipReason}` : ""}`;
+  return [
+    sentence(scheduleFrequency(agent)),
+    `${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} runs this month`,
+    total ? `${agent.scheduledRunsTotal ?? 0} of ${total} in total` : "",
+    agent.skippedScheduledRuns ? `${agent.skippedScheduledRuns} skipped` : "",
+    agent.scheduleEndAt
+      ? `ends ${date(new Date(agent.scheduleEndAt).toISOString())}`
+      : "",
+    agent.maxScheduledMinutes
+      ? `${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes`
+      : "",
+    agent.maxScheduledCostCents
+      ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
+      : "",
+    agent.lastScheduleSkipReason
+      ? `last skipped: ${agent.lastScheduleSkipReason}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
@@ -2458,6 +2584,7 @@ function RunList({
     () => confirmedFindingCounts(state.findings),
     [state.findings],
   );
+  const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
   return (
     <>
@@ -2467,17 +2594,19 @@ function RunList({
             <div>
               {!compact ? <span className="name">{run.agentName}</span> : null}
               <span className="sub">
-                {date(run.createdAt)} ·{" "}
-                {compact ? "" : `${run.actions} actions · `}confirmed findings:{" "}
-                {run.confirmedFindings ?? counts.get(run.id) ?? 0}
+                {runFacts(
+                  run,
+                  run.confirmedFindings ?? counts.get(run.id) ?? 0,
+                  compact,
+                ).join(" · ")}
               </span>
-              <span className="sub">{run.stopReason ?? ""}</span>
+              <span className="sub">{runOutcome(run, titles)}</span>
             </div>
             <StatusBadge value={run.regressionResult || run.state} />
           </Link>
         ))}
       </div>
-      {setPage ? (
+      {setPage && runs.length > 50 ? (
         <Pagination
           page={current}
           setPage={setPage}
@@ -2488,6 +2617,75 @@ function RunList({
       ) : null}
     </>
   );
+}
+
+function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+type FindingTitles = {
+  byId: Map<string, string>;
+  // Titles of each run's confirmed findings.
+  byRun: Map<string, string[]>;
+};
+
+function findingTitles(findings: FindingSummary[]): FindingTitles {
+  const byId = new Map<string, string>();
+  const byRun = new Map<string, string[]>();
+  for (const finding of findings) {
+    byId.set(finding.id, finding.title);
+    if (finding.status === "confirmed")
+      byRun.set(finding.runId, [
+        ...(byRun.get(finding.runId) ?? []),
+        finding.title,
+      ]);
+  }
+  return { byId, byRun };
+}
+
+// What a run did, under its facts. Fix checks and drafted fixes say which bug
+// they were for; test runs name the bugs they confirmed.
+function runOutcome(run: RunSummary, titles: FindingTitles) {
+  const quoted = (id: string) => {
+    const title = titles.byId.get(id);
+    return title ? ` for “${title}”` : "";
+  };
+  if (run.repairFindingId)
+    return `Draft fix${quoted(run.repairFindingId)}${run.repairResult?.number ? ` · PR #${run.repairResult.number}` : ""}`;
+  if (run.fixCheck)
+    return `Fix check${quoted(run.fixCheck.findingId)}${
+      run.fixResult?.status === "fixed"
+        ? " · Passed"
+        : run.fixResult?.status === "still_failing"
+          ? " · Bug still happens"
+          : ""
+    }`;
+  const found = titles.byRun.get(run.id) ?? [];
+  if (found.length)
+    return `${found[0]}${found.length > 1 ? ` · ${found.length - 1} more` : ""}`;
+  return run.stopReason ?? "";
+}
+
+// The facts line under each row in the Runs list.
+function runFacts(run: RunSummary, confirmed: number, compact = false) {
+  const minutes = run.completedAt
+    ? Math.round(
+        (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
+      )
+    : undefined;
+  return [
+    date(run.createdAt),
+    ...(minutes === undefined
+      ? []
+      : [minutes < 1 ? "Under 1 minute" : runDuration(minutes)]),
+    ...(!compact && run.actions ? [plural(run.actions, "action")] : []),
+    // Fix checks and drafted fixes don't look for new bugs.
+    ...(testsSite(run) ? [confirmedFindingsLabel(confirmed)] : []),
+  ];
+}
+
+function confirmedFindingsLabel(count: number) {
+  return count ? plural(count, "confirmed finding") : "No confirmed findings";
 }
 
 function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
@@ -2649,18 +2847,16 @@ function FindingView({
   >({ state: "loading" });
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
-  const [linearOpen, setLinearOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
+  const [jiraOpen, setJiraOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const closeActions = () => {
     setActionsOpen(false);
     actionsTrigger.current?.focus();
   };
-  useEffect(() => {
-    if (resumeLinearFindingId === id) setLinearOpen(true);
-  }, [resumeLinearFindingId, id]);
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
@@ -2721,7 +2917,21 @@ function FindingView({
   const canSnooze =
     workflow.find((item) => item.key === (finding.queueState || "triage"))
       ?.category === "open";
-  const hasMoreActions = canSnooze || finding.status === "confirmed";
+  const notABugState = workflow.find(isNotABugState);
+  const canMarkNotABug =
+    canSnooze &&
+    !!notABugState &&
+    !finding.duplicateOf &&
+    ["confirmed", "suspected"].includes(finding.status);
+  const transitionTarget = transition
+    ? workflow.find((item) => item.key === transition.state)
+    : undefined;
+  const transitionNotABug =
+    !!transitionTarget && isNotABugState(transitionTarget);
+  const hasMoreActions =
+    !finding.note || canSnooze || finding.status === "confirmed";
+  const focusActions = () =>
+    requestAnimationFrame(() => actionsTrigger.current?.focus());
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
@@ -2732,6 +2942,17 @@ function FindingView({
             url={surfaceUrl}
             notify={notify}
           />
+          {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
+            <DeferredContent>
+              <LinearFindingAction
+                key={finding.id}
+                finding={finding}
+                request={request}
+                resume={resumeLinearFindingId === id}
+                onResumeHandled={clearResumeLinearFinding}
+              />
+            </DeferredContent>
+          ) : null}
           {hasMoreActions ? (
             <Collapsible.Root
               className="finding-action-menu"
@@ -2761,6 +2982,17 @@ function FindingView({
                 role="group"
                 aria-label="Finding actions"
               >
+                {!finding.note ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setNoteOpen(true);
+                    }}
+                  >
+                    Add note
+                  </Button>
+                ) : null}
                 {canSnooze ? (
                   <Button
                     variant="ghost"
@@ -2770,6 +3002,22 @@ function FindingView({
                     }}
                   >
                     Snooze finding
+                  </Button>
+                ) : null}
+                {canMarkNotABug ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setError("");
+                      setTransition({
+                        state: notABugState!.key,
+                        reason: "",
+                        phase: "editing",
+                      });
+                    }}
+                  >
+                    Not a bug
                   </Button>
                 ) : null}
                 {finding.status === "confirmed" && !finding.duplicateOf ? (
@@ -2783,19 +3031,21 @@ function FindingView({
                     GitHub issue
                   </Button>
                 ) : null}
-                {finding.status === "confirmed" ? (
+                {finding.status === "confirmed" && !finding.duplicateOf ? (
                   <Button
                     variant="ghost"
                     onClick={() => {
                       closeActions();
-                      setLinearOpen(true);
+                      setJiraOpen(true);
                     }}
                   >
-                    Linear issue
+                    Jira issue
                   </Button>
                 ) : null}
                 {canVerify &&
-                ["confirmed", "suspected"].includes(finding.status) ? (
+                (finding.status === "confirmed" ||
+                  // A closed suspected finding needs no verification.
+                  (finding.status === "suspected" && canSnooze)) ? (
                   <FindingResolution
                     finding={finding}
                     state={state}
@@ -2812,6 +3062,24 @@ function FindingView({
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
           </p>
+        ) : null}
+        {finding.notABugReason ? (
+          <p className="finding-decision">Not a bug: {finding.notABugReason}</p>
+        ) : null}
+        {finding.note ? (
+          <section className="finding-note" aria-label="Team note">
+            <div>
+              <h3>Note</h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setNoteOpen(true)}
+              >
+                Edit note
+              </Button>
+            </div>
+            <p>{finding.note}</p>
+          </section>
         ) : null}
         <FindingContent
           finding={finding}
@@ -2885,6 +3153,30 @@ function FindingView({
             }}
           />
         ) : null}
+        {noteOpen ? (
+          <FindingNoteDialog
+            id={finding.id}
+            note={finding.note}
+            request={request}
+            saved={() => refresh(true)}
+            close={() => {
+              setNoteOpen(false);
+              focusActions();
+            }}
+          />
+        ) : null}
+        {jiraOpen ? (
+          <DeferredContent close={() => setJiraOpen(false)}>
+            <JiraFindingDialog
+              id={finding.id}
+              request={request}
+              close={() => {
+                setJiraOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
+        ) : null}
         {snoozeOpen ? (
           <FindingSnoozeDialog
             finding={finding}
@@ -2895,23 +3187,6 @@ function FindingView({
               requestAnimationFrame(() => actionsTrigger.current?.focus());
             }}
           />
-        ) : null}
-        {linearOpen && finding.status === "confirmed" ? (
-          <DeferredContent
-            close={() => {
-              setLinearOpen(false);
-              clearResumeLinearFinding();
-            }}
-          >
-            <LinearFindingDialog
-              finding={finding}
-              request={request}
-              close={() => {
-                setLinearOpen(false);
-                clearResumeLinearFinding();
-              }}
-            />
-          </DeferredContent>
         ) : null}
 
         <Collapsible.Root>
@@ -2984,7 +3259,11 @@ function FindingView({
                         ? event.toValue
                           ? `Snoozed until ${date(String(event.toValue))}`
                           : "Snooze ended"
-                        : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
+                        : event.kind === "note"
+                          ? event.toValue
+                            ? "Note updated"
+                            : "Note removed"
+                          : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
                     </span>
                     <span className="sub">
                       {event.reason || event.actor || event.actorUserId} ·{" "}
@@ -3020,7 +3299,16 @@ function FindingView({
         >
           <DialogFrame
             id="finding-transition"
-            title={`Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`}
+            title={
+              transitionNotABug
+                ? "Not a bug"
+                : `Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`
+            }
+            description={
+              transitionNotABug
+                ? "Lux agents will treat this behavior as expected and stop reporting it."
+                : undefined
+            }
             onClose={() => {
               if (transition.phase === "editing") setTransition(undefined);
             }}
@@ -3041,7 +3329,11 @@ function FindingView({
                     transition.phase === "saving" || !transition.reason.trim()
                   }
                 >
-                  {transition.phase === "saving" ? "Saving…" : "Move bug"}
+                  {transition.phase === "saving"
+                    ? "Saving…"
+                    : transitionNotABug
+                      ? "Mark not a bug"
+                      : "Move bug"}
                 </Button>
               </>
             }
@@ -3064,7 +3356,7 @@ function FindingView({
               }}
             >
               <Input
-                label="Reason"
+                label={transitionNotABug ? "Why is this expected?" : "Reason"}
                 required
                 autoFocus
                 maxLength={2000}
@@ -3356,6 +3648,10 @@ function RunView(
   const unconfirmedCount = detail.findings.filter((finding) =>
     unconfirmedStatuses.includes(finding.status),
   ).length;
+  // Bugs seen again count as found: they still happen on the site.
+  const foundCount =
+    confirmedCount +
+    detail.findings.filter((finding) => finding.status === "duplicate").length;
   const outcome =
     run.fixCheck || run.nativeCheck
       ? run.snapshot.agent.regression
@@ -3373,23 +3669,25 @@ function RunView(
                   : terminalRun(run.state)
                     ? "Verification inconclusive"
                     : "Verifying the finding"
-      : confirmedCount
-        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
-        : run.state === "completed" && unconfirmedCount
-          ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
-          : run.state === "completed"
-            ? "No confirmed bugs found"
-            : run.state === "failed"
-              ? "Testing failed"
-              : run.state === "blocked"
-                ? "Testing blocked"
-                : run.state === "stopped"
-                  ? "Testing stopped"
-                  : run.state === "queued"
-                    ? "Waiting to start"
-                    : run.state === "paused"
-                      ? "Testing paused"
-                      : "Testing in progress";
+      : foundCount > confirmedCount
+        ? `${foundCount} ${foundCount === 1 ? "bug" : "bugs"} found${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
+        : confirmedCount
+          ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
+          : run.state === "completed" && unconfirmedCount
+            ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
+            : run.state === "completed"
+              ? "No confirmed bugs found"
+              : run.state === "failed"
+                ? "Testing failed"
+                : run.state === "blocked"
+                  ? "Testing blocked"
+                  : run.state === "stopped"
+                    ? "Testing stopped"
+                    : run.state === "queued"
+                      ? "Waiting to start"
+                      : run.state === "paused"
+                        ? "Testing paused"
+                        : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -3597,7 +3895,8 @@ function RunView(
         </section>
       ) : null}
       {detail.resources.length ||
-      detail.worker ||
+      (detail.worker &&
+        (terminalRun(run.state) || cleanupNeedsAttention(detail))) ||
       ["stopping", "cleaning"].includes(run.state) ? (
         <RunCleanup
           detail={detail}
@@ -3630,6 +3929,7 @@ function RunView(
       ) : detail.cost ? (
         <RunCostSummary
           cost={detail.cost}
+          final={terminalRun(run.state)}
           open={disclosures.cost || false}
           onOpenChange={(open) => setDisclosure("cost", open)}
         />
@@ -3712,10 +4012,13 @@ function RunView(
 
 function RunCostSummary({
   cost,
+  final,
   open,
   onOpenChange,
 }: {
   cost: CostReport;
+  // Billing always lags a live run, so its pending note waits for the end.
+  final: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -3753,7 +4056,7 @@ function RunCostSummary({
             Some usage is missing. The final cost is unknown.
           </p>
         ) : null}
-        {!open && !unknown && !settled && cost.status === "pending" ? (
+        {final && !open && !unknown && !settled && cost.status === "pending" ? (
           <p className="hint" role="status">
             Billing data is pending.
           </p>
@@ -4127,9 +4430,19 @@ function RunOverview({
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
+  // Reopened bugs came back after a fix, so they lead.
+  const repeats = findings
+    .filter((finding) => finding.status === "duplicate")
+    .toSorted(
+      (left, right) =>
+        Number(!!right.regressionOf) - Number(!!left.regressionOf) ||
+        severityOrder[left.severity] - severityOrder[right.severity],
+    );
+  const reopened = repeats.filter((finding) => finding.regressionOf).length;
   return (
     <div className="run-overview">
       {run.stopReason &&
+      !repeats.length &&
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
@@ -4221,28 +4534,31 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {findings.some((f) => f.status === "duplicate") ? (
-        <Collapsible.Root className="run-disclosure">
-          <Collapsible.DefaultTrigger>
-            Known bugs observed again
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel">
-            {findings
-              .filter((f) => f.status === "duplicate")
-              .map((f) => (
-                <p key={f.id}>
-                  <Link href={`#finding/${f.id}`}>{f.title}</Link>
-                  {f.regressionOf
-                    ? " · Bug returned after a fix"
-                    : " · Linked to an existing bug"}
-                </p>
-              ))}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
+      {repeats.length ? (
+        <section className="run-repeat-bugs" aria-label="Bugs seen again">
+          {confirmed.length ? null : (
+            <p className="hint">
+              {[
+                reopened ? `${reopened} reopened` : "",
+                repeats.length - reopened
+                  ? `${repeats.length - reopened} known`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+          {repeats.map((finding) => (
+            <RepeatBugCard
+              key={finding.id}
+              finding={finding}
+              evidence={evidence}
+              expired={detail.evidenceExpired}
+            />
+          ))}
+        </section>
       ) : null}
-      {!terminalRun(run.state) ? (
-        <RunProgress detail={detail} request={request} />
-      ) : null}
+      {!terminalRun(run.state) ? <RunProgress detail={detail} /> : null}
       {coverage.length ? (
         <Collapsible.Root
           className="coverage-checks run-disclosure"
@@ -4482,6 +4798,45 @@ function FindingAttachments({
 
 const unconfirmedStatuses = ["suspected", "candidate", "unresolved"];
 
+// A bug this run saw again. Reopened means it returned after a fix.
+function RepeatBugCard({
+  finding,
+  evidence,
+  expired,
+}: {
+  finding: Finding;
+  evidence: Evidence[];
+  expired?: boolean;
+}) {
+  const item = expired ? undefined : findingEvidenceItem(finding, evidence);
+  const screenshot =
+    item && (item.observation.hasScreenshot || item.observation.screenshot);
+  return (
+    <Link className="repeat-bug" href={`#finding/${finding.id}`}>
+      {screenshot ? (
+        <img
+          src={`/api/evidence/${item.id}/screenshot`}
+          alt=""
+          loading="lazy"
+        />
+      ) : (
+        <span className="repeat-bug-placeholder" aria-hidden="true" />
+      )}
+      <span className="repeat-bug-text">
+        <span className="repeat-bug-title">{finding.title}</span>
+        <span className="repeat-bug-meta">
+          <StatusBadge value={finding.regressionOf ? "reopened" : "known"} />
+          <span>
+            {finding.severity.charAt(0).toUpperCase() +
+              finding.severity.slice(1)}{" "}
+            severity
+          </span>
+        </span>
+      </span>
+    </Link>
+  );
+}
+
 function FindingSummaryCard({
   finding,
   detail,
@@ -4512,41 +4867,91 @@ function FindingSummaryCard({
       />
       <div className="finding-summary-footer">
         <Link className="finding-review-link" href={`#finding/${finding.id}`}>
-          {findingReviewLabel(finding)}
+          Review report
         </Link>
       </div>
     </section>
   );
 }
 
-// Compact trace adapted from https://www.beautifului.dev/r/thinking-state.json.
-// Show saved events only; no simulated progress.
-function RunProgress({
-  detail,
-  request,
-}: {
-  detail: Detail;
-  request: RequestFn;
-}) {
-  const events = [...detail.events].reverse();
-  const latest = events[0];
+// The page the agent saw last, beside its most recent steps. Only saved
+// events and screenshots are shown; nothing is simulated.
+const RECENT_STEPS = 6;
+function RunProgress({ detail }: { detail: Detail }) {
+  const events = detail.events.slice(-RECENT_STEPS);
+  const earlier = detail.events.length - events.length;
   const active =
     !terminalRun(detail.run.state) && detail.run.state !== "paused";
+  const shot = detail.evidence
+    .filter(
+      (item) =>
+        item.observation.hasScreenshot || Boolean(item.observation.screenshot),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .at(-1);
+  const shotUrl =
+    typeof shot?.observation.url === "string" ? shot.observation.url : "";
   return (
-    <LayerCard
-      className="run-progress"
-      role="region"
+    <section
+      className={`run-progress${shot ? " run-progress-with-page" : ""}`}
       aria-label="Latest activity"
     >
-      <h3>{active ? <Loader /> : null} Latest activity</h3>
-      <div aria-live="polite" aria-atomic="true">
-        {latest ? (
-          <ActivityEntry
-            key={latest.id}
-            event={latest}
-            detail={detail}
-            request={request}
+      {shot ? (
+        <a
+          className="run-progress-page"
+          href={`/api/evidence/${shot.id}/screenshot`}
+          target="_blank"
+          rel="noopener"
+          aria-label="Open the latest screenshot"
+        >
+          <span className="run-progress-address">
+            {shotUrl ? shotUrl.replace(/^https?:\/\//, "") : "Latest page"}
+          </span>
+          <img
+            key={shot.id}
+            src={`/api/evidence/${shot.id}/screenshot`}
+            alt="The page the agent saw last"
           />
+        </a>
+      ) : null}
+      <div className="run-progress-steps">
+        <h3>Steps</h3>
+        {events.length ? (
+          <ol aria-live="polite">
+            {earlier ? (
+              <li className="run-progress-earlier">
+                <span>
+                  {earlier} earlier {earlier === 1 ? "step" : "steps"} in
+                  Activity
+                </span>
+              </li>
+            ) : null}
+            {events.map((event, index) => {
+              const current = active && index === events.length - 1;
+              return (
+                <li
+                  key={event.id}
+                  className={current ? "current" : undefined}
+                  aria-current={current ? "step" : undefined}
+                >
+                  <span className="run-progress-mark" aria-hidden="true">
+                    {current ? <Loader size="sm" /> : null}
+                  </span>
+                  <span>
+                    {event.message === "coverage completed."
+                      ? "Test plan updated (legacy event)."
+                      : event.message}
+                  </span>
+                  <time dateTime={event.createdAt}>
+                    {new Date(event.createdAt).toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
         ) : (
           <p>
             {detail.run.state === "queued"
@@ -4555,24 +4960,7 @@ function RunProgress({
           </p>
         )}
       </div>
-      {events.length > 1 ? (
-        <Collapsible.Root>
-          <Collapsible.DefaultTrigger>
-            Earlier activity ({events.length - 1})
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="activity-history">
-            {events.slice(1).map((event) => (
-              <ActivityEntry
-                key={event.id}
-                event={event}
-                detail={detail}
-                request={request}
-              />
-            ))}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
-      ) : null}
-    </LayerCard>
+    </section>
   );
 }
 
@@ -4755,29 +5143,18 @@ function RunEvidenceView({
   return (
     <section className="run-evidence" aria-label="Run evidence">
       <div className="evidence-toolbar">
-        <div
-          className="evidence-filters"
-          role="group"
-          aria-label="Evidence type"
-        >
-          {(
-            [
-              ["linked", "Linked to findings"],
-              ["browser", "Browser actions"],
-              ["network", "Network"],
-              ["all", "All records"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter === value}
-              onClick={() => setCurrentFilter(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <FilterTabs
+          variant="pills"
+          label="Evidence type"
+          value={filter}
+          options={[
+            ["linked", "Linked to findings"],
+            ["browser", "Browser actions"],
+            ["network", "Network"],
+            ["all", "All records"],
+          ]}
+          onChange={setCurrentFilter}
+        />
         <Input
           aria-label="Search evidence"
           type="search"

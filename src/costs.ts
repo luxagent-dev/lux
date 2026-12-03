@@ -10,6 +10,7 @@ import type { PostgresStore } from "./postgres.ts";
 import { WORKER_GUEST } from "./worker-size.ts";
 
 import { modelProvider, modelPrice } from "./models.ts";
+import { OPENAI_CONTAINER_BLOCK } from "./pricing.ts";
 export const MODEL_PRICE = modelPrice();
 
 export function modelEstimate(
@@ -359,10 +360,10 @@ async function calculateRunCost(store: PostgresStore, run: Run) {
                 Math.ceil(
                   (new Date(row.machine_stopped_at || Date.now()).getTime() -
                     new Date(row.machine_started_at).getTime()) /
-                    1200000,
+                    OPENAI_CONTAINER_BLOCK.ms,
                 ),
               ) *
-                30000,
+                OPENAI_CONTAINER_BLOCK.micros,
             0,
           )
         : legacySandboxMicros;

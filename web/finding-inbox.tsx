@@ -33,7 +33,7 @@ import {
   CloseIcon as RemoveIcon,
 } from "./icons.tsx";
 import { FindingReports } from "./finding-reports.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, FilterTabs } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
@@ -88,6 +88,38 @@ type Notification = {
   kind: string;
   readAt?: string;
 };
+type Status = "needs_review" | "reviewed" | "snoozed" | "all";
+// The list and its CSV export read the same filters.
+function listQuery(
+  search: string,
+  projectId: string,
+  filters: Filters,
+  sort: FindingViewQuery["sort"],
+  status: Status,
+  workspaceOwner: string,
+) {
+  return {
+    sort,
+    createdPeriod: filters.createdPeriod,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+    timeZone: filters.timeZone,
+    search,
+    projectId: projectId || undefined,
+    state: filters.state || undefined,
+    priority: filters.priority || undefined,
+    severity: filters.severity || undefined,
+    assigneeId:
+      filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    unreadOnly: filters.unreadOnly,
+    feedStatus: status === "all" || status === "snoozed" ? undefined : status,
+    snooze:
+      status === "all" ? "all" : status === "snoozed" ? "snoozed" : "active",
+    includeClosed: status === "all",
+    workspaceOwner,
+  };
+}
+
 export function FindingInbox({
   request,
   search,
@@ -116,9 +148,8 @@ export function FindingInbox({
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }));
   const [sort, setSort] = useState<FindingViewQuery["sort"]>("default");
-  const [status, setStatus] = useState<
-    "needs_review" | "reviewed" | "snoozed" | "all"
-  >("needs_review");
+  const [status, setStatus] = useState<Status>("needs_review");
+  const [exporting, setExporting] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null),
     [settings, setSettings] = useState(false);
   const [selecting, setSelecting] = useState(false),
@@ -279,31 +310,7 @@ export function FindingInbox({
       setLoading(true);
       setError("");
       void request<FindingQueue>("/api/findings/search", "POST", {
-        sort,
-        createdPeriod: filters.createdPeriod,
-        createdFrom: filters.createdFrom,
-        createdTo: filters.createdTo,
-        timeZone: filters.timeZone,
-        search,
-        projectId: projectId || undefined,
-        state: filters.state || undefined,
-        priority: filters.priority || undefined,
-        severity: filters.severity || undefined,
-        assigneeId:
-          filters.assignee === "unassigned"
-            ? ""
-            : filters.assignee || undefined,
-        unreadOnly: filters.unreadOnly,
-        feedStatus:
-          status === "all" || status === "snoozed" ? undefined : status,
-        snooze:
-          status === "all"
-            ? "all"
-            : status === "snoozed"
-              ? "snoozed"
-              : "active",
-        includeClosed: status === "all",
-        workspaceOwner,
+        ...listQuery(search, projectId, filters, sort, status, workspaceOwner),
         page,
         pageSize: 50,
       })
@@ -508,6 +515,32 @@ export function FindingInbox({
       );
     }
   };
+  const exportCsv = async () => {
+    if (!workspaceOwner) return;
+    setExporting(true);
+    setError("");
+    try {
+      const csv = await request<string>(
+        "/api/findings/export",
+        "POST",
+        listQuery(search, projectId, filters, sort, status, workspaceOwner),
+      );
+      const url = URL.createObjectURL(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `lux-findings-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not export findings.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
   return (
     <section
       ref={inbox}
@@ -544,6 +577,13 @@ export function FindingInbox({
             {selecting ? "Done" : "Select"}
           </Button>
           <Button
+            variant="ghost"
+            disabled={busy || exporting || !queue?.total}
+            onClick={() => void exportCsv()}
+          >
+            {exporting ? "Exporting…" : "Export CSV"}
+          </Button>
+          <Button
             disabled={busy}
             variant="ghost"
             onClick={(e) => open({ kind: "options" }, e)}
@@ -565,86 +605,85 @@ export function FindingInbox({
             onValueChange={setSearch}
           />
         </div>
-        <Select
-          aria-label="Filter by project"
-          placeholder="All projects"
-          value={projectId || null}
-          items={{
-            "": "All projects",
-            ...Object.fromEntries(
-              (queue?.projects || []).map((p) => [p.id, p.name]),
-            ),
-          }}
-          onValueChange={(v) => {
-            setProjectId(String(v || ""));
-            setPage(1);
-          }}
-        />
-        <Button
-          variant="secondary"
-          onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
-          disabled={busy}
-          icon={<FilterIcon />}
-        >
-          Filters
-          {active.length + Number(hasDate)
-            ? ` (${active.length + Number(hasDate)})`
-            : ""}
-        </Button>
-        <Select
-          aria-label="Sort findings"
-          value={sort}
-          items={{
-            default: "Default order",
-            newest: "Newest first",
-            oldest: "Oldest first",
-            severity: "Highest severity",
-            priority: "Highest priority",
-          }}
-          onValueChange={(value) => {
-            setSort(value as FindingViewQuery["sort"]);
-            setPage(1);
-            setSelected([]);
-          }}
-        />
-        <FindingViews
-          key={workspaceOwner}
-          request={request}
-          workspaceOwner={workspaceOwner}
-          query={viewQuery}
-          filtered={
-            hasFilters || sort !== "default" || status !== "needs_review"
-          }
-          apply={applyView}
-        />
+        <div className="finding-inbox-controls">
+          <Select
+            aria-label="Filter by project"
+            placeholder="All projects"
+            value={projectId || null}
+            items={{
+              "": "All projects",
+              ...Object.fromEntries(
+                (queue?.projects || []).map((p) => [p.id, p.name]),
+              ),
+            }}
+            onValueChange={(v) => {
+              setProjectId(String(v || ""));
+              setPage(1);
+            }}
+          />
+          <Button
+            variant="secondary"
+            onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
+            disabled={busy}
+            icon={<FilterIcon />}
+          >
+            Filters
+            {active.length + Number(hasDate)
+              ? ` (${active.length + Number(hasDate)})`
+              : ""}
+          </Button>
+          <Select
+            aria-label="Sort findings"
+            value={sort}
+            items={{
+              default: "Default order",
+              newest: "Newest first",
+              oldest: "Oldest first",
+              severity: "Highest severity",
+              priority: "Highest priority",
+            }}
+            onValueChange={(value) => {
+              setSort(value as FindingViewQuery["sort"]);
+              setPage(1);
+              setSelected([]);
+            }}
+          />
+          <FindingViews
+            key={workspaceOwner}
+            request={request}
+            workspaceOwner={workspaceOwner}
+            query={viewQuery}
+            filtered={
+              hasFilters || sort !== "default" || status !== "needs_review"
+            }
+            apply={applyView}
+          />
+        </div>
       </div>
-      <div
+      <FilterTabs
         className="finding-inbox-tabs"
-        role="group"
-        aria-label="Review status"
-      >
-        {(
+        label="Review status"
+        value={status}
+        options={(
           [
             ["needs_review", "Needs review"],
             ["reviewed", "Reviewed"],
             ["snoozed", "Snoozed"],
             ["all", "All"],
           ] as const
-        ).map(([key, label]) => (
-          <button
-            type="button"
-            key={key}
-            aria-pressed={status === key}
-            onClick={() => {
-              setStatus(key);
-              setPage(1);
-              setSelected([]);
-            }}
-          >
+        ).map(([key, label]) => [
+          key,
+          <>
             {label}
             {status === key && queue ? <span>{queue.total}</span> : null}
-          </button>
-        ))}
+          </>,
+        ])}
+        onChange={(next) => {
+          setStatus(next);
+          setPage(1);
+          setSelected([]);
+        }}
+      >
         {selecting ? (
           <Button
             variant="ghost"
@@ -661,7 +700,7 @@ export function FindingInbox({
               : "Select page"}
           </Button>
         ) : null}
-      </div>
+      </FilterTabs>
       {active.length || hasDate ? (
         <div className="finding-inbox-active">
           {hasDate ? (

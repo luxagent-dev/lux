@@ -17,7 +17,6 @@ import {
 import type { Evidence, Finding } from "../src/domain.ts";
 import {
   failureSurface,
-  findingReviewLabel,
   findingVerificationLabel,
 } from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
@@ -42,28 +41,16 @@ export type BugFeedItem = Pick<
   actual?: string;
   queueState?: Finding["queueState"];
   snoozedUntil?: string;
+  note?: string;
 };
 
-const severityLevels = {
-  low: { bars: 1, label: "Low severity" },
-  medium: { bars: 2, label: "Medium severity" },
-  high: { bars: 3, label: "High severity" },
-  critical: { bars: 4, label: "Critical severity" },
-} satisfies Record<Finding["severity"], { bars: number; label: string }>;
-
-function FindingSeverity({ severity }: { severity: Finding["severity"] }) {
-  const level = severityLevels[severity];
-  return (
-    <span className="finding-severity" data-severity={severity}>
-      <span className="finding-severity-meter" aria-hidden="true">
-        {[1, 2, 3, 4].map((bar) => (
-          <span key={bar} data-active={bar <= level.bars} />
-        ))}
-      </span>
-      {level.label}
-    </span>
-  );
-}
+// A short preview keeps cards compact. The finding page shows the full text.
+const notePreview = (note: string) => {
+  const line = note.split("\n", 1)[0]!;
+  return line.length > 140 || line !== note
+    ? `${line.slice(0, 140).trimEnd()}…`
+    : line;
+};
 
 type Reproduction = {
   finding: {
@@ -195,9 +182,7 @@ export function FindingReports({
   }, [viewer]);
   const groups = new Map<string, { label: string; items: BugFeedItem[] }>();
   const severityRank = (item: BugFeedItem) =>
-    variant === "feed"
-      ? ["critical", "high", "medium", "low"].indexOf(item.severity || "") >>> 0
-      : 0;
+    ["critical", "high", "medium", "low"].indexOf(item.severity || "") >>> 0;
   for (const item of queryOrder
     ? items
     : [...items].sort(
@@ -209,13 +194,11 @@ export function FindingReports({
       groups.set(key, { label: dayLabel(item.createdAt, timeZone), items: [] });
     groups.get(key)!.items.push(item);
   }
-  // Within a day, the feed puts the most severe fixes first.
+  // Within a day, both lists put the most severe findings first.
   for (const group of groups.values())
     if (!queryOrder)
       group.items.sort((a, b) => severityRank(a) - severityRank(b));
   const Group = queryOrder ? "section" : "details";
-  const DayHeading = variant === "inbox" ? "h2" : "h3";
-  const ItemHeading = variant === "inbox" ? "h3" : "h2";
   return (
     <div className={`finding-reports finding-reports-${variant}`}>
       {readError ? (
@@ -238,7 +221,7 @@ export function FindingReports({
           {!queryOrder ? (
             <summary>
               <Down />
-              <DayHeading>{group.label}</DayHeading>
+              <h3>{group.label}</h3>
               <span>{group.items.length}</span>
             </summary>
           ) : null}
@@ -258,29 +241,43 @@ export function FindingReports({
                 >
                   <div className="finding-report-top">
                     {selection?.render(item)}
-                    {variant === "feed" && !read ? (
+                    {!read ? (
                       <span
                         className="unread-dot"
                         role="img"
                         aria-label="Unread"
                       />
                     ) : null}
-                    {variant === "feed" && item.severity ? (
-                      <StatusBadge value={item.severity} />
-                    ) : null}
-                    {target.href ? (
-                      <a
-                        className="fix-page-url"
-                        href={target.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {target.label}
-                      </a>
-                    ) : (
-                      <span className="fix-page-url">{target.label}</span>
-                    )}
+                    <div className="finding-report-context">
+                      {item.severity ? (
+                        <StatusBadge value={item.severity} />
+                      ) : null}
+                      {target.href ? (
+                        <a
+                          className="fix-page-url"
+                          href={target.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {target.label}
+                        </a>
+                      ) : (
+                        <span className="fix-page-url">{target.label}</span>
+                      )}
+                      {item.status === "suspected" || item.verificationRunId ? (
+                        <span className="finding-report-label">
+                          {findingVerificationLabel(item) === "verified"
+                            ? "Verified"
+                            : "Reported"}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="finding-report-tools">
+                      {workflowState ? (
+                        <span className="finding-workflow-state">
+                          {workflowState.name}
+                        </span>
+                      ) : null}
                       {queryOrder ? (
                         <time
                           className="finding-created"
@@ -293,51 +290,15 @@ export function FindingReports({
                           )}
                         </time>
                       ) : null}
-                      {variant === "inbox" && !read ? (
-                        <span
-                          className="unread-dot"
-                          role="img"
-                          aria-label="Unread"
-                        />
-                      ) : null}
                       {tools?.(item)}
                     </div>
                   </div>
-                  <ItemHeading>
+                  <h2>
                     <a href={`#finding/${item.id}`}>{item.title}</a>
-                  </ItemHeading>
-                  {item.impact || item.actual ? (
-                    <p>{item.impact || item.actual}</p>
-                  ) : null}
-                  {isFindingSnoozed(item) ? (
-                    <p className="finding-snooze-until">
-                      Snoozed until {date(item.snoozedUntil!)}.
-                    </p>
-                  ) : null}
-                  <div className="finding-report-footer">
-                    {variant === "inbox" ||
-                    item.status === "suspected" ||
-                    item.verificationRunId ? (
-                      <div className="finding-report-meta">
-                        <div className="finding-report-classification">
-                          {variant === "inbox" && item.severity ? (
-                            <FindingSeverity severity={item.severity} />
-                          ) : null}
-                          {item.status === "suspected" ||
-                          item.verificationRunId ? (
-                            <span>
-                              {findingVerificationLabel(item) === "verified"
-                                ? "Verified"
-                                : "Reported"}
-                            </span>
-                          ) : null}
-                        </div>
-                        {variant === "inbox" && workflowState ? (
-                          <span className="finding-workflow-state">
-                            {workflowState.name}
-                          </span>
-                        ) : null}
-                      </div>
+                  </h2>
+                  <div className="finding-report-body">
+                    {item.impact || item.actual ? (
+                      <p>{item.impact || item.actual}</p>
                     ) : null}
                     <div className="bug-feed-actions">
                       <Button
@@ -350,19 +311,33 @@ export function FindingReports({
                       >
                         {item.hasRecording
                           ? "Watch reproduction"
-                          : variant === "inbox"
-                            ? "View evidence"
-                            : "View reproduction"}
+                          : "View reproduction"}
                       </Button>
                       <a
                         className="fix-review-link"
                         href={`#finding/${item.id}`}
                       >
-                        {findingReviewLabel(item)}
+                        Review report
                         <Right />
                       </a>
                     </div>
                   </div>
+                  {isFindingSnoozed(item) ? (
+                    <p className="finding-snooze-until">
+                      Snoozed until {date(item.snoozedUntil!)}.
+                    </p>
+                  ) : null}
+                  {item.suggestedFix && item.status !== "suspected" ? (
+                    <p className="finding-card-note">
+                      <span>Suggested fix</span>{" "}
+                      {notePreview(item.suggestedFix)}
+                    </p>
+                  ) : null}
+                  {variant === "inbox" && item.note ? (
+                    <p className="finding-card-note">
+                      <span>Note</span> {notePreview(item.note)}
+                    </p>
+                  ) : null}
                 </article>
               );
             })}
@@ -387,9 +362,7 @@ export function FindingReports({
                 href={`#finding/${viewer.id}`}
                 onClick={() => setViewer(null)}
               >
-                {findingReviewLabel(
-                  items.find((item) => item.id === viewer.id),
-                )}
+                Review report
               </a>
             }
           >
