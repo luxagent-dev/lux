@@ -719,7 +719,7 @@ export const customerGuide = {
       "PUT",
       "/findings/{id}/queue",
       "write",
-      "Update queue state, priority, assigneeId, reason, note, or snoozedUntil (ISO timestamp or null). note is shared team context up to 4,000 characters; an empty string or null clears it. Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
+      "Update queue state, priority, assigneeId, reason, note, or snoozedUntil (ISO timestamp or null). note is shared team context up to 4,000 characters; an empty string or null clears it. Closing with a canceled state other than duplicate (Invalid by default) marks the finding not a bug: its reason is saved as notABugReason, and agents read it in known findings and stop reporting matching behavior. Reopening clears it. Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
     ],
     [
       "GET",

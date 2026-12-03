@@ -1,5 +1,6 @@
 "use client";
 import { FindingNoteDialog } from "./finding-note.tsx";
+import { isNotABugState } from "../src/finding-decision.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
@@ -2718,6 +2719,17 @@ function FindingView({
   const canSnooze =
     workflow.find((item) => item.key === (finding.queueState || "triage"))
       ?.category === "open";
+  const notABugState = workflow.find(isNotABugState);
+  const canMarkNotABug =
+    canSnooze &&
+    !!notABugState &&
+    !finding.duplicateOf &&
+    ["confirmed", "suspected"].includes(finding.status);
+  const transitionTarget = transition
+    ? workflow.find((item) => item.key === transition.state)
+    : undefined;
+  const transitionNotABug =
+    !!transitionTarget && isNotABugState(transitionTarget);
   const hasMoreActions =
     !finding.note || canSnooze || finding.status === "confirmed";
   const focusActions = () =>
@@ -2794,6 +2806,22 @@ function FindingView({
                     Snooze finding
                   </Button>
                 ) : null}
+                {canMarkNotABug ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setError("");
+                      setTransition({
+                        state: notABugState!.key,
+                        reason: "",
+                        phase: "editing",
+                      });
+                    }}
+                  >
+                    Not a bug
+                  </Button>
+                ) : null}
                 {finding.status === "confirmed" && !finding.duplicateOf ? (
                   <Button
                     variant="ghost"
@@ -2823,6 +2851,9 @@ function FindingView({
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
           </p>
+        ) : null}
+        {finding.notABugReason ? (
+          <p className="finding-decision">Not a bug: {finding.notABugReason}</p>
         ) : null}
         {finding.note ? (
           <section className="finding-note" aria-label="Team note">
@@ -3045,7 +3076,16 @@ function FindingView({
         >
           <DialogFrame
             id="finding-transition"
-            title={`Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`}
+            title={
+              transitionNotABug
+                ? "Not a bug"
+                : `Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`
+            }
+            description={
+              transitionNotABug
+                ? "Lux agents will treat this behavior as expected and stop reporting it."
+                : undefined
+            }
             onClose={() => {
               if (transition.phase === "editing") setTransition(undefined);
             }}
@@ -3066,7 +3106,11 @@ function FindingView({
                     transition.phase === "saving" || !transition.reason.trim()
                   }
                 >
-                  {transition.phase === "saving" ? "Saving…" : "Move bug"}
+                  {transition.phase === "saving"
+                    ? "Saving…"
+                    : transitionNotABug
+                      ? "Mark not a bug"
+                      : "Move bug"}
                 </Button>
               </>
             }
@@ -3089,7 +3133,7 @@ function FindingView({
               }}
             >
               <Input
-                label="Reason"
+                label={transitionNotABug ? "Why is this expected?" : "Reason"}
                 required
                 autoFocus
                 maxLength={2000}

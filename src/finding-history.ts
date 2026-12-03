@@ -40,6 +40,8 @@ export interface KnownFinding {
   resolution: NonNullable<Finding["resolution"]>;
   lastObservedAt: string;
   occurrenceCount: number;
+  // The team's reason for closing this as intended behavior.
+  notABug?: string;
 }
 export interface KnownFindings {
   revision: number;
@@ -147,6 +149,9 @@ export async function readKnownFindings(
         resolution: item.resolution || "open",
         lastObservedAt: item.lastObservedAt || f.verifiedAt || f.createdAt,
         occurrenceCount: item.occurrenceCount || 1,
+        ...(root.notABugReason
+          ? { notABug: root.notABugReason.slice(0, limit) }
+          : {}),
       },
     ];
   });
