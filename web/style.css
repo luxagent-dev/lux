@@ -4379,9 +4379,7 @@ ol.reproduction-steps li {
 .finding-evidence-preview img {
   display: block;
   width: 100%;
-  max-height: 280px;
-  object-fit: contain;
-  object-position: left top;
+  height: auto;
 }
 .finding-evidence-preview a,
 .finding-summary-footer a {
@@ -4542,9 +4540,6 @@ ol.reproduction-steps li {
   }
 }
 
-.finding-evidence-preview img {
-  height: 240px;
-}
 @media (max-width: 900px) {
   .detail-head .actions {
     gap: var(--space-2);
