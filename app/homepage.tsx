@@ -1,51 +1,51 @@
 import PublicLinks from "./public-links";
 import styles from "./homepage.module.css";
 import HomepageDemo from "./homepage-demo";
+import NightSky from "./homepage-sky";
 
 export default function Homepage() {
   return (
     <main className={styles.home}>
-      <div className={styles.frame}>
-        <aside className={styles.sidebar}>
-          <a className={styles.logo} href="#home" aria-label="Lux home">
-            <img src="/logo.png" alt="" width={40} height={40} />
-            Lux
+      <header className={styles.topBar}>
+        <a className={styles.logo} href="/" aria-label="Lux home">
+          <img src="/logo.png" alt="" width={28} height={28} />
+          Lux
+        </a>
+        <nav className={styles.topNav} aria-label="Main navigation">
+          <a href="/pricing">Pricing</a>
+          <a href="/sign-in">Sign in</a>
+          <a className={styles.topCta} href="/sign-up">
+            Create an agent
           </a>
-          <nav className={styles.nav} aria-label="Main navigation">
-            <a href="#home">Home</a>
-            <a href="/sign-up">Create an agent</a>
-            <a href="/sign-in">
-              Sign in <span aria-hidden="true">↗</span>
-            </a>
-          </nav>
-        </aside>
+        </nav>
+      </header>
 
-        <div className={styles.content}>
-          <section
-            className={styles.hero}
-            id="home"
-            aria-labelledby="hero-title"
-          >
-            <h1 id="hero-title">Find bugs in your web app.</h1>
-            <p className={styles.heroIntro}>
-              Lux uses your app and reports what doesn’t work as expected.
-            </p>
-            <HomepageDemo />
-          </section>
-          <footer className={styles.informationFooter}>
-            <PublicLinks />
-          </footer>
+      <section className={styles.hero} id="home" aria-labelledby="hero-title">
+        <div className={styles.heroGrid} aria-hidden="true" />
+        <h1 id="hero-title">Find bugs in your web app.</h1>
+        <p className={styles.heroIntro}>
+          Lux tests your app like a customer, checks every bug a second time,
+          and drafts the fix.
+        </p>
+        <div className={styles.heroActions}>
+          <a className={styles.heroPrimary} href="/sign-up">
+            Create an agent
+          </a>
+          <a className={styles.heroSecondary} href="/pricing">
+            See pricing
+          </a>
         </div>
+      </section>
 
-        <aside className={styles.rightRail} aria-label="Account">
-          <a href="/sign-in">
-            Open your workspace <span aria-hidden="true">↗</span>
-          </a>
-          <div className={styles.railFooter}>
-            <span>© Lux</span>
-          </div>
-        </aside>
-      </div>
+      <section className={styles.showcase} aria-label="Lux workspace example">
+        <NightSky />
+        <HomepageDemo />
+      </section>
+
+      <footer className={styles.footer}>
+        <PublicLinks />
+        <span>© Lux</span>
+      </footer>
     </main>
   );
 }
