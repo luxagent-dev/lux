@@ -532,6 +532,7 @@ export async function createLinearIssue(
     `Actual: ${safe.actual}`,
     `Steps: ${safe.steps}`,
     ...(safe.suggestedFix ? [`Suggested fix: ${safe.suggestedFix}`] : []),
+    ...(safe.note ? [`Team note: ${safe.note}`] : []),
   ].join("\n\n");
   try {
     const created = await graphQL<{

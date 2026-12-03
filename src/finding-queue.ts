@@ -52,6 +52,7 @@ export const findingQueueUpdateSchema = z
     priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
     assigneeId: z.string().max(200).nullable().optional(),
     reason: z.string().trim().max(2000).optional(),
+    note: z.string().max(4000).nullable().optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, "Choose a queue change.");
@@ -373,6 +374,8 @@ export async function updateFindingQueue(
       }
       changes.assigneeId = input.assigneeId || undefined;
     }
+    if (input.note !== undefined)
+      changes.note = input.note?.trim() || undefined;
     if (input.state && nextState.category !== "open")
       changes.closeReason = reason;
     if (

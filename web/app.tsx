@@ -1,4 +1,5 @@
 "use client";
+import { FindingNoteDialog } from "./finding-note.tsx";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
@@ -2650,6 +2651,7 @@ function FindingView({
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const closeActions = () => {
@@ -2716,7 +2718,10 @@ function FindingView({
   const canSnooze =
     workflow.find((item) => item.key === (finding.queueState || "triage"))
       ?.category === "open";
-  const hasMoreActions = canSnooze || finding.status === "confirmed";
+  const hasMoreActions =
+    !finding.note || canSnooze || finding.status === "confirmed";
+  const focusActions = () =>
+    requestAnimationFrame(() => actionsTrigger.current?.focus());
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
@@ -2767,6 +2772,17 @@ function FindingView({
                 role="group"
                 aria-label="Finding actions"
               >
+                {!finding.note ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setNoteOpen(true);
+                    }}
+                  >
+                    Add note
+                  </Button>
+                ) : null}
                 {canSnooze ? (
                   <Button
                     variant="ghost"
@@ -2807,6 +2823,21 @@ function FindingView({
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
           </p>
+        ) : null}
+        {finding.note ? (
+          <section className="finding-note" aria-label="Team note">
+            <div>
+              <h3>Note</h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setNoteOpen(true)}
+              >
+                Edit note
+              </Button>
+            </div>
+            <p>{finding.note}</p>
+          </section>
         ) : null}
         <FindingContent
           finding={finding}
@@ -2877,6 +2908,18 @@ function FindingView({
             close={() => {
               setGithubIssueOpen(false);
               requestAnimationFrame(() => actionsTrigger.current?.focus());
+            }}
+          />
+        ) : null}
+        {noteOpen ? (
+          <FindingNoteDialog
+            id={finding.id}
+            note={finding.note}
+            request={request}
+            saved={() => refresh(true)}
+            close={() => {
+              setNoteOpen(false);
+              focusActions();
             }}
           />
         ) : null}
@@ -2962,7 +3005,11 @@ function FindingView({
                         ? event.toValue
                           ? `Snoozed until ${date(String(event.toValue))}`
                           : "Snooze ended"
-                        : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
+                        : event.kind === "note"
+                          ? event.toValue
+                            ? "Note updated"
+                            : "Note removed"
+                          : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
                     </span>
                     <span className="sub">
                       {event.reason || event.actor || event.actorUserId} ·{" "}

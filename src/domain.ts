@@ -895,6 +895,8 @@ export interface Finding extends RecordBase {
   queueState?: string;
   assigneeId?: string;
   closeReason?: string;
+  // A team member's free-text context. Shown to people, not to agents.
+  note?: string;
 }
 export interface Coverage extends RecordBase {
   runId: string;

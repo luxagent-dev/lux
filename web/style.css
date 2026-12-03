@@ -6809,3 +6809,41 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   align-items: center;
   gap: 8px;
 }
+.finding-note {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 8px;
+}
+.finding-note > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.finding-note h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.finding-note p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#finding-note-form {
+  display: grid;
+  gap: 8px;
+}
+.finding-inbox .bug-feed-item > .finding-card-note {
+  color: var(--text-color-kumo-subtle);
+  font-size: 12px;
+  line-height: 18px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.finding-card-note span {
+  color: var(--color-kumo-default);
+  font-weight: 500;
+}
