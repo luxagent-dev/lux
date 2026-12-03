@@ -1,11 +1,12 @@
 import PublicLinks from "./public-links";
 import styles from "./homepage.module.css";
 import HomepageDemo from "./homepage-demo";
-import NightSky from "./homepage-sky";
+import HomepageEye from "./homepage-eye";
 
 export default function Homepage() {
   return (
     <main className={styles.home}>
+      <HomepageEye />
       <header className={styles.topBar}>
         <a className={styles.logo} href="/" aria-label="Lux home">
           <img src="/logo.png" alt="" width={28} height={28} />
@@ -21,7 +22,6 @@ export default function Homepage() {
       </header>
 
       <section className={styles.hero} id="home" aria-labelledby="hero-title">
-        <div className={styles.heroGrid} aria-hidden="true" />
         <h1 id="hero-title">Find bugs in your web app.</h1>
         <p className={styles.heroIntro}>
           Lux tests your app like a customer, checks every bug a second time,
@@ -38,7 +38,6 @@ export default function Homepage() {
       </section>
 
       <section className={styles.showcase} aria-label="Lux workspace example">
-        <NightSky />
         <HomepageDemo />
       </section>
 

@@ -1,6 +1,6 @@
 .home {
   /* Workspace colors match the signed-in app's dark theme. */
-  --page-bg: #0b0b0d;
+  --page-bg: #04060d;
   --text: #f4f4f6;
   --text-default: #bdbdc5;
   --text-subtle: #939399;
@@ -12,6 +12,8 @@
   --app-border: #2a2a2e;
   --verified: #6fd3a0;
   color-scheme: dark;
+  position: relative;
+  isolation: isolate;
   min-height: 100svh;
   overflow-x: clip;
   color: var(--text);
@@ -93,14 +95,6 @@
   padding: 88px 24px 72px;
   text-align: center;
 }
-.heroGrid {
-  position: absolute;
-  inset: -80px 0 0;
-  z-index: -1;
-  background: radial-gradient(#ffffff17 1px, transparent 1px) 0 0 / 22px 22px;
-  mask-image: radial-gradient(55% 75% at 50% 45%, #000, transparent);
-  pointer-events: none;
-}
 .home h1 {
   font-size: 24px;
   font-weight: 500;
@@ -135,62 +129,25 @@
   background: #ffffff1a;
 }
 
-/* Night sky behind the workspace */
-.showcase {
-  position: relative;
-  isolation: isolate;
-  padding: 120px 24px 120px;
-}
-.sky {
+/* Pixel eye behind the page */
+.backdrop {
   position: absolute;
   inset: 0;
   z-index: -1;
   overflow: hidden;
-  background:
-    radial-gradient(60% 45% at 50% 100%, #7b4fd6aa, transparent 70%),
-    radial-gradient(40% 35% at 15% 30%, #2f6fd666, transparent 70%),
-    radial-gradient(35% 30% at 88% 22%, #c25fb24d, transparent 70%),
-    linear-gradient(#0b0b0d, #0e1530 18%, #17204a 50%, #2a1f5c 80%, #0b0b0d);
-  mask-image: linear-gradient(transparent, #000 10%, #000 86%, transparent);
+  pointer-events: none;
 }
-.star {
+.backdrop > svg {
   position: absolute;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 0 4px #ffffffaa;
+  top: 0;
+  left: 50%;
+  height: auto;
+  transform: translateX(-50%);
 }
-.cloud {
-  position: absolute;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, #dfe5ff40, transparent);
-  filter: blur(18px);
-}
-.cloudOne {
-  left: -8%;
-  top: 14%;
-  width: 46%;
-  height: 22%;
-}
-.cloudTwo {
-  right: -6%;
-  top: 6%;
-  width: 40%;
-  height: 18%;
-  opacity: 0.8;
-}
-.cloudThree {
-  left: 20%;
-  bottom: 8%;
-  width: 60%;
-  height: 26%;
-  background: radial-gradient(closest-side, #d3c4ff45, transparent);
-}
-.cloudFour {
-  right: 4%;
-  bottom: 30%;
-  width: 28%;
-  height: 16%;
-  opacity: 0.7;
+.showcase {
+  position: relative;
+  isolation: isolate;
+  padding: 120px 24px 120px;
 }
 
 /* Workspace window */
@@ -749,6 +706,10 @@
   }
 }
 @media (max-width: 700px) {
+  /* Phones show the middle of the drawing at a smaller scale. */
+  .backdrop > svg {
+    width: 1667px;
+  }
   .topNav {
     gap: 16px;
   }
