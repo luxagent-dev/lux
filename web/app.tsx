@@ -4751,7 +4751,10 @@ function RunProgress({ detail }: { detail: Detail }) {
           <ol aria-live="polite">
             {earlier ? (
               <li className="run-progress-earlier">
-                {earlier} earlier {earlier === 1 ? "step" : "steps"} in Activity
+                <span>
+                  {earlier} earlier {earlier === 1 ? "step" : "steps"} in
+                  Activity
+                </span>
               </li>
             ) : null}
             {events.map((event, index) => {
