@@ -89,3 +89,42 @@ export function slackChatChoices(
     ],
   };
 }
+
+export type SlackActionReply =
+  | { kind: "fix-started"; link: string }
+  | { kind: "fix-unavailable" }
+  | { kind: "canceled" }
+  | { kind: "started"; link: string; replayed?: boolean }
+  | { kind: "waiting"; link: string; waiting: string | undefined }
+  | { kind: "failed"; message?: string };
+
+// Replies to Slack buttons and menus. The action route and the screen inventory
+// share them.
+export function slackActionReply(reply: SlackActionReply) {
+  if (reply.kind === "fix-started")
+    return {
+      response_type: "ephemeral" as const,
+      text: `Fix check started: <${reply.link}|View run>`,
+    };
+  if (reply.kind === "fix-unavailable")
+    return {
+      response_type: "ephemeral" as const,
+      text: "Lux could not start the fix check. Open Lux to review this finding.",
+    };
+  if (reply.kind === "canceled")
+    return { text: "Canceled.", replace_original: true };
+  if (reply.kind === "waiting")
+    return {
+      text: `${reply.waiting} <${reply.link}|View agent>`,
+      replace_original: true,
+    };
+  if (reply.kind === "started")
+    return {
+      text: `${reply.replayed ? "Run already started" : "Run queued"}. <${reply.link}|View progress>`,
+      replace_original: true,
+    };
+  return {
+    response_type: "ephemeral" as const,
+    text: reply.message ?? "Lux could not complete this action. Ask Lux again.",
+  };
+}

@@ -122,6 +122,42 @@ async function existingMessage(
   );
 }
 
+// The channel message that heads a run thread. Delivery and the screen
+// inventory share it.
+export function discordRunRootContent(
+  stage: "queued" | "running" | "outcome",
+  run: Run,
+  origin: string,
+  findings?: Finding[],
+) {
+  const link = `${origin.replace(/\/$/, "")}/#run/${run.id}`;
+  const name = safeText(run.snapshot.agent.name)
+    .replace(/([\\[\]()])/g, "\\$1")
+    .replace(/\s+/g, " ");
+  const label =
+    stage === "queued"
+      ? "Queued"
+      : stage === "running"
+        ? "Running"
+        : discordRunOutcome(run, findings);
+  return `[${label}: ${name}](${link})`;
+}
+export function discordRunRootComponents(run: Run, origin: string) {
+  return [
+    {
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 5,
+          label: "View run",
+          url: `${origin.replace(/\/$/, "")}/#run/${run.id}`,
+        },
+      ],
+    },
+  ];
+}
+
 async function sendOnce(
   channel: string,
   run: Run,
@@ -139,19 +175,7 @@ async function sendOnce(
     {
       content: content.slice(0, 1900),
       ...(stage === "root" ? { flags: 1 << 2 } : {}),
-      components: [
-        {
-          type: 1,
-          components: [
-            {
-              type: 2,
-              style: 5,
-              label: "View run",
-              url: `${process.env.APP_ORIGIN?.replace(/\/$/, "")}/#run/${run.id}`,
-            },
-          ],
-        },
-      ],
+      components: discordRunRootComponents(run, process.env.APP_ORIGIN || ""),
       nonce: nonce(run.id, stage),
       enforce_nonce: true,
       allowed_mentions: { parse: [], ...(mention ? { users: [mention] } : {}) },
@@ -322,10 +346,6 @@ async function processThread(
   const run = await store.get("run", row.run_id);
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
-  const link = `${origin.replace(/\/$/, "")}/#run/${run.id}`;
-  const name = safeText(run.snapshot.agent.name)
-    .replace(/([\\[\]()])/g, "\\$1")
-    .replace(/\s+/g, " ");
   const hook = (
     await store.query(
       "SELECT discord_channel_id,mention_id,target_box FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -376,7 +396,7 @@ async function processThread(
       channel,
       run,
       "root",
-      `[Queued: ${name}](${link})`,
+      discordRunRootContent("queued", run, origin),
       row.created_at,
       undefined,
       send,
@@ -444,7 +464,7 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: `[Running: ${name}](${link})`,
+        content: discordRunRootContent("running", run, origin),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
@@ -460,7 +480,7 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: `[${discordRunOutcome(run)}: ${name}](${link})`,
+        content: discordRunRootContent("outcome", run, origin),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
@@ -499,7 +519,7 @@ async function processThread(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: `[${discordRunOutcome(run, report.findings)}: ${name}](${link})`,
+        content: discordRunRootContent("outcome", run, origin, report.findings),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },

@@ -29,3 +29,5 @@ next-env.d.ts
 /artifacts/usage/
 
 /artifacts/performance/
+
+/artifacts/integration-screens/
