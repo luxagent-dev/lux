@@ -267,7 +267,9 @@ export function Repairs({
             ? "Fix in progress"
             : phase === "ended"
               ? "Fix needs attention"
-              : "Fix this bug";
+              : phase === "setup"
+                ? "Let Lux draft this fix"
+                : "Fix this bug";
   if (findingId && phase === "draft" && latest?.result)
     return (
       <LayerCard className="panel repair-panel finding-fix-panel">
@@ -336,7 +338,7 @@ export function Repairs({
                   ) : null}
                   {heading}
                 </h3>
-                {phase === "ready" || phase === "setup" ? (
+                {phase === "ready" ? (
                   <Button
                     variant="ghost"
                     className="fix-settings-trigger"
@@ -377,10 +379,20 @@ export function Repairs({
                 </dl>
               ) : null}
               {phase === "setup" ? (
-                <p className="hint">
-                  Choose a repository and enable draft fixes in project
-                  settings.
-                </p>
+                <>
+                  <p className="fix-setup-copy">
+                    Lux writes the change in your repository and opens a draft
+                    pull request. Nothing merges until you approve it.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    className="primary-action fix-primary"
+                    onClick={configure}
+                  >
+                    <Sparkles size={16} aria-hidden="true" />
+                    Set up draft fixes
+                  </Button>
+                </>
               ) : null}
               {phase === "ready" ? (
                 <Button

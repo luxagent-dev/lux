@@ -5905,6 +5905,10 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-size: var(--text-md);
   font-weight: var(--font-weight-medium);
 }
+.fix-setup-copy {
+  margin: 0;
+  color: var(--color-kumo-default);
+}
 .fix-settings-trigger {
   min-height: 44px;
   color: var(--color-kumo-subtle);
