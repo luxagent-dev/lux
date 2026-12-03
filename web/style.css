@@ -6853,3 +6853,10 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   color: var(--color-kumo-default);
   font-weight: 500;
 }
+.jira-form {
+  display: grid;
+  gap: 16px;
+}
+.jira-form .hint {
+  margin: 0;
+}

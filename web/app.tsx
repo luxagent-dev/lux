@@ -225,6 +225,11 @@ const AgentConnectionDialog = lazy(() =>
     default: module.AgentConnectionDialog,
   })),
 );
+const JiraFindingDialog = lazy(() =>
+  import("./jira.tsx").then((module) => ({
+    default: module.JiraFindingDialog,
+  })),
+);
 const LinearFindingAction = lazy(() =>
   import("./linear.tsx").then((module) => ({
     default: module.LinearFindingAction,
@@ -2657,6 +2662,7 @@ function FindingView({
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
+  const [jiraOpen, setJiraOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -2838,6 +2844,17 @@ function FindingView({
                     GitHub issue
                   </Button>
                 ) : null}
+                {finding.status === "confirmed" && !finding.duplicateOf ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setJiraOpen(true);
+                    }}
+                  >
+                    Jira issue
+                  </Button>
+                ) : null}
                 {canVerify &&
                 ["confirmed", "suspected"].includes(finding.status) ? (
                   <FindingResolution
@@ -2958,6 +2975,18 @@ function FindingView({
               focusActions();
             }}
           />
+        ) : null}
+        {jiraOpen ? (
+          <DeferredContent close={() => setJiraOpen(false)}>
+            <JiraFindingDialog
+              id={finding.id}
+              request={request}
+              close={() => {
+                setJiraOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
         ) : null}
         {snoozeOpen ? (
           <FindingSnoozeDialog

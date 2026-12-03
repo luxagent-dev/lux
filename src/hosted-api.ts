@@ -2,6 +2,13 @@ import {
   linearFindingInputSchema,
   linearSearchSchema,
 } from "./linear-inputs.ts";
+import {
+  connectJira,
+  createJiraIssue,
+  disconnectJira,
+  jiraLink,
+  jiraStatus,
+} from "./jira.ts";
 import { exportFindingQueue } from "./finding-export.ts";
 import { prepareVerification } from "./verification.ts";
 import {
@@ -1172,6 +1179,24 @@ async function handleHostedAPI(
         "Content-Disposition": `attachment; filename="finding-${sharedReport}.json"`,
       },
     });
+  }
+  if (path === "/api/integrations/jira") {
+    if (method === "GET") return send(await jiraStatus(store));
+    if (method === "PUT")
+      return send(await connectJira(store, await jsonBody(request, 4096)));
+    if (method === "DELETE") return send(await disconnectJira(store));
+    ensure(false, "Method not allowed.", 405);
+  }
+  const jiraFinding = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/jira$/,
+  )?.[1];
+  if (jiraFinding) {
+    if (method === "GET") return send(await jiraLink(store, jiraFinding));
+    if (method === "POST")
+      return send(
+        await createJiraIssue(store, jiraFinding, await jsonBody(request, 256)),
+      );
+    ensure(false, "Method not allowed.", 405);
   }
   const linearProject = path.match(
     /^\/api\/projects\/([a-f0-9-]{36})\/linear$/,

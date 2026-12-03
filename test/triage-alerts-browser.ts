@@ -13,6 +13,9 @@
 //   when the instance cannot send it; an account without a verified email
 //   saves a destination; provider failures look delivered; daily volume is
 //   unbounded; the provider key leaks into status.
+// Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
+//   API token leaks back to the browser; retries create duplicate issues;
+//   unconfirmed findings are sent; disconnecting keeps the token.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -35,7 +38,8 @@ import policy from "../ui-policy.json" with { type: "json" };
 process.env.LUX_RUNTIME = "local";
 process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 type Captured = { path: string; auth: string; body: Record<string, unknown> };
-const emails: Captured[] = [];
+const emails: Captured[] = [],
+  jira: Captured[] = [];
 let emailStatus = 200;
 const provider = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
@@ -50,6 +54,29 @@ const provider = createServer(async (req, res) => {
   if (req.url === "/emails" && req.method === "POST") {
     emails.push({ path: req.url, auth, body });
     return reply(emailStatus, { id: randomUUID() });
+  }
+  if (req.url?.startsWith("/rest/api/3/")) {
+    jira.push({ path: `${req.method} ${req.url}`, auth, body });
+    const expected = `Basic ${Buffer.from("qa@fieldwork.example:jira-test-token").toString("base64")}`;
+    if (auth !== expected)
+      return reply(401, { errorMessages: ["Unauthorized"] });
+    if (req.url === "/rest/api/3/project/FW" && req.method === "GET")
+      return reply(200, {
+        id: "10000",
+        key: "FW",
+        name: "Fieldwork",
+        issueTypes: [
+          { id: "10001", name: "Task", subtask: false },
+          { id: "10004", name: "Bug", subtask: false },
+        ],
+      });
+    if (req.url === "/rest/api/3/issue" && req.method === "POST")
+      return reply(201, {
+        id: "10100",
+        key: `FW-${jira.filter((r) => r.path === "POST /rest/api/3/issue").length + 41}`,
+        self: "ignored",
+      });
+    return reply(404, { errorMessages: ["Not found"] });
   }
   reply(404, {});
 });
@@ -250,8 +277,42 @@ try {
       .status,
     403,
   );
+  // Jira validation before the browser journey.
+  for (const siteUrl of [
+    "http://fieldwork.atlassian.net",
+    "https://evil.example",
+    "https://fieldwork.atlassian.net.evil.example",
+  ])
+    assert.equal(
+      (
+        await request("PUT", "/integrations/jira", {
+          siteUrl,
+          email: "qa@fieldwork.example",
+          apiToken: "jira-test-token",
+          projectKey: "FW",
+        })
+      ).status,
+      400,
+      siteUrl,
+    );
+  assert.equal(
+    (
+      await request("PUT", "/integrations/jira", {
+        siteUrl: providerOrigin,
+        email: "qa@fieldwork.example",
+        apiToken: "wrong-token",
+        projectKey: "FW",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await request("POST", `/findings/${finding.id}/jira`, {})).status,
+    409,
+    "connect first",
+  );
   checks.push(
-    "Email: no caller-chosen recipient, unavailable instance, unverified account.",
+    "Email: no caller-chosen recipient, unavailable instance, unverified account. Jira: site validation and bad credentials.",
   );
 
   // The browser journey, recorded once for review.
@@ -317,7 +378,7 @@ try {
   assert(downloaded.includes(finding.id));
   await writeFile(`${output}/exported-findings.csv`, downloaded);
   await pause();
-  // Connections: email.
+  // Connections: email and Jira.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("menuitem", { name: "Connections", exact: true })
@@ -341,9 +402,58 @@ try {
   assert.equal(emails[0]!.auth, "Bearer email-test-key");
   await pause();
   await connections
+    .getByRole("button", { name: "Connect Jira", exact: true })
+    .click();
+  await connections
+    .getByLabel("Jira site", { exact: true })
+    .fill(providerOrigin);
+  await connections
+    .getByLabel("Atlassian email", { exact: true })
+    .fill("qa@fieldwork.example");
+  await connections
+    .getByLabel("API token", { exact: true })
+    .fill("jira-test-token");
+  await connections.getByLabel("Project key", { exact: true }).fill("FW");
+  await pause(500);
+  await shot("6-connect-jira");
+  await connections
+    .getByRole("button", { name: "Save Jira", exact: true })
+    .click();
+  await connections.getByText("Fieldwork (FW)").waitFor();
+  await pause();
+  await connections
+    .getByRole("heading", { name: "Jira", exact: true })
+    .scrollIntoViewIfNeeded();
+  await connections
     .getByRole("heading", { name: "Email", exact: true })
     .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
-  await shot("6-connections");
+  await shot("7-connections");
+  const status = await (await request("GET", "/integrations/jira")).text();
+  assert(!status.includes("jira-test-token"), "token never returns");
+  await page.keyboard.press("Escape");
+  // Create a Jira issue from the finding.
+  await page.goto(app.origin + `/#finding/${finding.id}`);
+  await page
+    .getByRole("button", { name: "More finding actions", exact: true })
+    .click();
+  await pause(500);
+  await page.getByRole("button", { name: "Jira issue", exact: true }).click();
+  await page.getByRole("dialog").getByText("Fieldwork (FW)").waitFor();
+  await pause(500);
+  await shot("8-jira-dialog");
+  await page
+    .getByRole("button", { name: "Create Jira issue", exact: true })
+    .click();
+  await page.getByRole("link", { name: "Open FW-42", exact: true }).waitFor();
+  await pause(1200);
+  await shot("9-jira-created");
+  const created = jira.filter((r) => r.path === "POST /rest/api/3/issue");
+  assert.equal(created.length, 1);
+  const fields = created[0]!.body.fields as Record<string, unknown>;
+  assert.deepEqual(fields.project, { key: "FW" });
+  assert.deepEqual(fields.issuetype, { id: "10004" });
+  assert.equal(fields.summary, finding.title);
+  assert.match(JSON.stringify(fields.description), /owned by checkout/);
   await page.keyboard.press("Escape");
   await pause(500);
   await journey.close();
@@ -364,7 +474,29 @@ try {
     `${output}/journey.mp4`,
   ]);
   checks.push(
-    "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test.",
+    "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
+  );
+
+  // Jira retries reuse the issue; unconfirmed findings stay out.
+  const again = await (
+    await request("POST", `/findings/${finding.id}/jira`, {})
+  ).json();
+  assert.equal(again.key, "FW-42");
+  assert.equal(
+    jira.filter((r) => r.path === "POST /rest/api/3/issue").length,
+    1,
+  );
+  await app.pool.query(
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
+    [app.owner, second.id],
+  );
+  assert.equal(
+    (await request("POST", `/findings/${second.id}/jira`, {})).status,
+    409,
+  );
+  await app.pool.query(
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"confirmed\"') WHERE owner=$1 AND id=$2",
+    [app.owner, second.id],
   );
 
   // Email deliveries go through the shared alert queue with a daily cap.
@@ -414,7 +546,7 @@ try {
     1,
   );
   checks.push(
-    "Email: queued alert, subject and link, retry status, no key leak, daily cap.",
+    "Jira retry reuse and unconfirmed rejection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
   );
 
   // Visual policy at both widths and themes for the changed states.
@@ -475,7 +607,7 @@ try {
         .waitFor();
       await audit("inbox");
       await openConnections(view, width);
-      await view.getByText("Sending new confirmed bugs to").waitFor();
+      await view.getByText("Fieldwork (FW)").waitFor();
       await audit("connections");
       await view.close();
       checks.push(
@@ -483,6 +615,13 @@ try {
       );
     }
 
+  await request("DELETE", "/integrations/jira");
+  assert.equal(
+    await count(
+      "SELECT count(*)::int AS n FROM lux_jira_connections WHERE owner=$1",
+    ),
+    0,
+  );
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
@@ -491,7 +630,7 @@ try {
         command:
           "LC_ALL=en_US.UTF-8 TMPDIR=/tmp node --import ./test/offline-openai.ts test/triage-alerts-browser.ts",
         source:
-          "Browser and REST -> production handlers -> PostgreSQL. Synthetic findings. Email uses a local fake provider; nothing leaves the machine.",
+          "Browser and REST -> production handlers -> PostgreSQL. Synthetic findings. Email and Jira use a local fake provider; nothing leaves the machine.",
         checks,
       },
       null,

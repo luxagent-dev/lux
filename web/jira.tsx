@@ -1,0 +1,290 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Input } from "@cloudflare/kumo/components/input";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import type { RequestFn } from "./model.ts";
+import { DialogFrame, Disclosure } from "./ui.tsx";
+
+type Status =
+  | { connected: false }
+  | {
+      connected: true;
+      site: string;
+      email: string;
+      projectKey: string;
+      projectName: string;
+    };
+type Link = { key: string; url: string };
+const projectLabel = (status: Extract<Status, { connected: true }>) =>
+  `${status.projectName} (${status.projectKey})`;
+
+export function JiraConnection({ request }: { request: RequestFn }) {
+  const [status, setStatus] = useState<Status>();
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({
+    siteUrl: "",
+    email: "",
+    apiToken: "",
+    projectKey: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void request<Status>("/api/integrations/jira")
+      .then(setStatus)
+      .catch((cause) =>
+        setError(
+          cause instanceof Error ? cause.message : "Could not load Jira.",
+        ),
+      );
+  }, [request]);
+  const act = async (action: () => Promise<Status>) => {
+    setBusy(true);
+    setError("");
+    try {
+      setStatus(await action());
+      setEditing(false);
+      setForm((value) => ({ ...value, apiToken: "" }));
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not update Jira.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void act(() => request<Status>("/api/integrations/jira", "PUT", form));
+  };
+  const field = (key: keyof typeof form) => ({
+    value: form[key],
+    disabled: busy,
+    onValueChange: (value: string) => setForm({ ...form, [key]: value }),
+  });
+  return (
+    <LayerCard className="chat-destination">
+      <div>
+        <h3>Jira</h3>
+        <p>
+          {status?.connected
+            ? `${status.site} · ${projectLabel(status)}`
+            : status
+              ? "Not connected. Create Jira issues from confirmed findings."
+              : error
+                ? "Connection status unavailable."
+                : "Loading connection status..."}
+        </p>
+      </div>
+      {editing ? (
+        <form className="jira-form" onSubmit={save}>
+          <Input
+            label="Jira site"
+            type="url"
+            required
+            placeholder="https://your-team.atlassian.net"
+            autoComplete="off"
+            spellCheck={false}
+            {...field("siteUrl")}
+          />
+          <Input
+            label="Atlassian email"
+            type="email"
+            required
+            autoComplete="off"
+            {...field("email")}
+          />
+          <Input
+            label="API token"
+            type="password"
+            required
+            autoComplete="off"
+            {...field("apiToken")}
+          />
+          <Input
+            label="Project key"
+            required
+            placeholder="WEB"
+            autoComplete="off"
+            spellCheck={false}
+            {...field("projectKey")}
+          />
+          <p className="hint">
+            <a
+              href="https://id.atlassian.com/manage-profile/security/api-tokens"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Create an API token
+            </a>{" "}
+            with your Atlassian account. Lux files new issues as Bug when the
+            project has that type.
+          </p>
+          <div className="chat-actions">
+            <Button type="submit" disabled={busy}>
+              {busy ? "Checking…" : "Save Jira"}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setEditing(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : status?.connected ? (
+        <Disclosure className="connection-controls" label="Manage Jira">
+          <p className="hint">Signed in as {status.email}.</p>
+          <div className="chat-actions">
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setEditing(true)}
+            >
+              Change project or token
+            </Button>
+            <Button
+              variant="secondary-destructive"
+              disabled={busy}
+              onClick={() =>
+                void act(() =>
+                  request<Status>("/api/integrations/jira", "DELETE"),
+                )
+              }
+            >
+              Disconnect Jira
+            </Button>
+          </div>
+        </Disclosure>
+      ) : (
+        <div className="chat-actions">
+          <Button disabled={!status || busy} onClick={() => setEditing(true)}>
+            Connect Jira
+          </Button>
+        </div>
+      )}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </LayerCard>
+  );
+}
+
+// Loading -> ready (connected or not, linked or not) or failed. Creating
+// reuses an existing issue, so a retry after a lost response is safe.
+export function JiraFindingDialog({
+  id,
+  request,
+  close,
+}: {
+  id: string;
+  request: RequestFn;
+  close: () => void;
+}) {
+  const [status, setStatus] = useState<Status>();
+  const [link, setLink] = useState<Link | null>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      request<Status>("/api/integrations/jira"),
+      request<Link | null>(`/api/findings/${id}/jira`),
+    ])
+      .then(([connection, saved]) => {
+        if (!active) return;
+        setStatus(connection);
+        setLink(saved);
+      })
+      .catch((cause) => {
+        if (active)
+          setError(
+            cause instanceof Error ? cause.message : "Could not load Jira.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, request]);
+  const create = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setLink(await request<Link>(`/api/findings/${id}/jira`, "POST", {}));
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not create the issue.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog.Root
+      open
+      disablePointerDismissal={busy}
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogFrame
+        id="finding-jira"
+        title="Jira issue"
+        onClose={() => !busy && close()}
+        footer={
+          link ? (
+            <>
+              <Button variant="secondary" onClick={close}>
+                Close
+              </Button>
+              <LinkButton href={link.url} target="_blank" rel="noreferrer">
+                Open {link.key}
+              </LinkButton>
+            </>
+          ) : status?.connected ? (
+            <>
+              <Button variant="secondary" disabled={busy} onClick={close}>
+                Cancel
+              </Button>
+              <Button
+                className="primary-action"
+                disabled={busy}
+                onClick={() => void create()}
+              >
+                {busy ? "Creating…" : "Create Jira issue"}
+              </Button>
+            </>
+          ) : (
+            <Button variant="secondary" onClick={close}>
+              Close
+            </Button>
+          )
+        }
+      >
+        {link ? (
+          <p>This finding is linked to {link.key}.</p>
+        ) : status?.connected ? (
+          <p>
+            Lux will create an issue in {projectLabel(status)} with the report
+            and reproduction steps.
+          </p>
+        ) : status ? (
+          <p>Connect Jira in Settings, under Connections, first.</p>
+        ) : !error ? (
+          <p role="status">Loading Jira…</p>
+        ) : null}
+        {error ? (
+          <p role="alert" className="form-error">
+            {error}
+          </p>
+        ) : null}
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}
