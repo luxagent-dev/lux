@@ -10,6 +10,18 @@ import {
 test("dependency lookup accepts a pulled image and rebuilds only a missing manifest", () => {
   assert.equal(dependencyCacheHit(null), false);
   assert.equal(dependencyCacheHit({ status: 0, stderr: "" }), true);
+  // A pull killed at its deadline can still exit 0 without the image.
+  assert.throws(
+    () =>
+      dependencyCacheHit({
+        status: 0,
+        stderr: "",
+        error: Object.assign(new Error("spawnSync podman ETIMEDOUT"), {
+          code: "ETIMEDOUT",
+        }),
+      }),
+    /lookup failed.*ETIMEDOUT/,
+  );
   assert.equal(
     dependencyCacheHit({ status: 125, stderr: "manifest unknown: not found" }),
     false,
