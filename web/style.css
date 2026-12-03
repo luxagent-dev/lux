@@ -580,6 +580,45 @@ pre {
 .quickstart-plan ul {
   padding-left: var(--space-5);
 }
+.quickstart-task {
+  display: grid;
+  gap: var(--space-1);
+}
+.quickstart-task > span,
+.quickstart-facts dt {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+}
+.quickstart-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+.quickstart-facts > div {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--radius-md);
+}
+.quickstart-facts dd {
+  margin: 0;
+  color: var(--color-kumo-contrast);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+.quickstart-facts .quickstart-fact-note {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-normal);
+}
+@media (max-width: 640px) {
+  .quickstart-facts {
+    grid-template-columns: 1fr;
+  }
+}
 .quickstart-choices {
   display: grid;
   gap: var(--space-2);

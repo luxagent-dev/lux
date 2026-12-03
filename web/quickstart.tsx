@@ -41,6 +41,10 @@ const EXAMPLES = [
   "Add an item to the cart and check out",
 ];
 
+// The site URL is shown on its own, so the task reads without a leading copy.
+const taskText = (task: string, origin: string) =>
+  task.startsWith(origin) ? task.slice(origin.length).trim() || task : task;
+
 const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
 const siteLabel = (origin: string) => {
   try {
@@ -71,6 +75,7 @@ export function QuickStart({
   const [site, setSite] = useState<string>();
   const [proposal, setProposal] = useState<Proposal>();
   const [values, setValues] = useState<Record<string, string>>({});
+  const [name, setName] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
 
@@ -80,11 +85,11 @@ export function QuickStart({
     setWorking(true);
     setError("");
     try {
-      setProposal(
-        await request<Proposal>("/api/quickstart/plan", "POST", {
-          prompt: site && !hasUrl(prompt) ? `${site} ${prompt}`.trim() : prompt,
-        }),
-      );
+      const planned = await request<Proposal>("/api/quickstart/plan", "POST", {
+        prompt: site && !hasUrl(prompt) ? `${site} ${prompt}`.trim() : prompt,
+      });
+      setName(planned.agent.name);
+      setProposal(planned);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -106,7 +111,10 @@ export function QuickStart({
         "POST",
         {
           project: proposal.project,
-          agent: proposal.agent,
+          agent: {
+            ...proposal.agent,
+            name: name.trim() || proposal.agent.name,
+          },
           credentials: (proposal.agent.software?.credentials ?? []).map(
             (item) => ({
               name: softwareSecretName(item.variable),
@@ -274,7 +282,6 @@ export function QuickStart({
           <DialogFrame
             id="quickstart-review"
             title="Review test plan"
-            description={proposal.project.origin}
             onClose={closeReview}
             closeDisabled={working}
             wide
@@ -304,30 +311,52 @@ export function QuickStart({
             }
           >
             <div className="quickstart-plan">
-              <p>
-                <strong>Test:</strong> {proposal.agent.name}
-              </p>
-              <p>
-                <strong>Assignment:</strong> {proposal.agent.task}
-              </p>
-              <p>
-                <strong>Web scope:</strong> {proposal.project.origin}
-              </p>
-              {proposal.project.references.length ? (
-                <p>
-                  <strong>References:</strong>{" "}
-                  {proposal.project.references.join(", ")}
-                </p>
-              ) : null}
-              <p>
-                <strong>Projected cost limit:</strong> $
-                {(proposal.agent.maxCostCents / 100).toFixed(2)}
-              </p>
-              <p>{COST_LIMIT_NOTICE}</p>
-              <p>
-                <strong>Time limit:</strong>{" "}
-                {runDuration(proposal.agent.maxMinutes)}
-              </p>
+              <Input
+                label="Name"
+                value={name}
+                onValueChange={setName}
+                maxLength={200}
+                required
+              />
+              <div className="quickstart-task">
+                <span>Task</span>
+                <p>{taskText(proposal.agent.task, proposal.project.origin)}</p>
+              </div>
+              <dl className="quickstart-facts">
+                <div>
+                  <dt>Stays on</dt>
+                  <dd>{siteLabel(proposal.project.origin)}</dd>
+                  {proposal.project.references.length > 1 ? (
+                    <dd className="quickstart-fact-note">
+                      Reads {proposal.project.references.length - 1} more{" "}
+                      {proposal.project.references.length === 2
+                        ? "reference"
+                        : "references"}
+                    </dd>
+                  ) : null}
+                </div>
+                <div>
+                  <dt>Stops at</dt>
+                  <dd>
+                    ${(proposal.agent.maxCostCents / 100).toFixed(2)} or{" "}
+                    {runDuration(proposal.agent.maxMinutes)}
+                  </dd>
+                  <dd className="quickstart-fact-note">{COST_LIMIT_NOTICE}</dd>
+                </div>
+                <div>
+                  <dt>Uses</dt>
+                  <dd>
+                    {proposal.agent.software
+                      ? "Browser, HTTP, and installed software"
+                      : "Browser and HTTP"}
+                  </dd>
+                  {proposal.agent.software ? null : (
+                    <dd className="quickstart-fact-note">
+                      No software is installed
+                    </dd>
+                  )}
+                </div>
+              </dl>
               {proposal.agent.software ? (
                 <>
                   <p>
@@ -388,12 +417,7 @@ export function QuickStart({
                     />
                   ))}
                 </>
-              ) : (
-                <p>
-                  Lux will use browser and HTTP actions. No software will be
-                  installed.
-                </p>
-              )}
+              ) : null}
               {error ? (
                 <p className="form-error" role="alert">
                   {error}
