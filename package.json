@@ -38,6 +38,7 @@
     "test:performance-ui": "node test/performance-ui.mjs && node test/deferred-browser.ts --ui",
     "demo": "node test/target.ts",
     "screens": "node scripts/integration-screens.ts",
+    "brand": "node scripts/brand-assets.ts",
     "doctor": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/doctor.ts",
     "verify": "node scripts/verify.mjs",
     "local:stop": "node scripts/local.ts stop",

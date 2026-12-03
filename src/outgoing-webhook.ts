@@ -834,7 +834,7 @@ export function chatAlert(
     return {
       ...summaryPayload,
       username: "Lux",
-      avatar_url: origin + "/logo.png",
+      avatar_url: origin + "/brand/lux-avatar.png",
     };
   }
   const clean = (value: string) =>

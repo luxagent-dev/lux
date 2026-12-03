@@ -1,6 +1,8 @@
 // Failures this catches: a builder that throws on realistic data, a component
 // type the inventory can't draw, output that changes between identical builds,
-// screens that overflow at phone width, and UI policy findings.
+// screens that overflow at phone width, and UI policy findings. For the brand:
+// colors in brand/brand.json that drift from web/style.css, logo files that
+// no longer match their recipe, and logos that don't load on the page.
 // Repeat: node test/integration-screens-browser.ts
 // Evidence: test-results/integration-screens/ (screenshots, Lintapple reports,
 // receipt.json with the page hash and per-size results).
@@ -9,8 +11,25 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
+import { buildBrandAssets, readBrand } from "../scripts/brand-assets.ts";
 import { writeInventory } from "../scripts/integration-screens.ts";
 import { checkPage } from "./ui-audit.ts";
+
+const brand = readBrand();
+const appStyle = await readFile("web/style.css", "utf8");
+for (const role of brand.colors.roles)
+  assert.ok(
+    appStyle.includes(
+      `${role.token}: light-dark(${role.light}, ${role.dark});`,
+    ),
+    `brand/brand.json ${role.name} must match ${role.token} in web/style.css`,
+  );
+const { stale } = await buildBrandAssets({ check: true });
+assert.deepEqual(
+  stale,
+  [],
+  "Brand files must match brand/brand.json. Run node scripts/brand-assets.ts.",
+);
 
 const output = resolve("test-results/integration-screens");
 await rm(output, { recursive: true, force: true });
@@ -84,6 +103,25 @@ try {
         `${name}: screens fit and have content`,
       );
 
+      // Every logo file loads, and message avatars use the brand avatar.
+      const logos = await page
+        .locator("[data-brand-file] img")
+        .evaluateAll((images) =>
+          (images as HTMLImageElement[]).map((image) => image.naturalWidth),
+        );
+      assert.ok(
+        logos.length >= brand.logo.files.length && logos.every(Boolean),
+        `${name}: brand logos load`,
+      );
+      assert.match(
+        await page
+          .locator(".avatar")
+          .first()
+          .evaluate((avatar) => getComputedStyle(avatar).backgroundImage),
+        /^url\("data:image\/png/,
+        `${name}: avatar uses the brand file`,
+      );
+
       // The nav reaches each flow, and a menu opens to show its options.
       await page.getByRole("link", { name: "Agent settings" }).click();
       assert.equal(new URL(page.url()).hash, "#discord-agent-settings");
@@ -108,6 +146,9 @@ try {
 
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(output, name, "overview.png") });
+      await page
+        .locator("[data-brand]")
+        .screenshot({ path: join(output, name, "brand.png") });
       for (const flow of flows)
         await page
           .locator(`[data-flow="${flow}"]`)
