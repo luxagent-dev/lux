@@ -157,6 +157,10 @@ export type Db = {
     // Each project's default team for new issues.
     defaults?: Record<string, { id: string; name: string }>;
   };
+  jira: {
+    connected: boolean;
+    links: Record<string, { key: string; url: string }>;
+  };
   reviews: Review[];
   files: Record<
     string,
@@ -384,6 +388,7 @@ export function createDb(): Db {
     limits: { concurrent_runs: 2, monthly_minutes: 600 },
     github: { installations: [], rules: [] },
     linear: { connected: false, links: {} },
+    jira: { connected: false, links: {} },
     reviews: [],
     files: {},
     apiTokens: {},
