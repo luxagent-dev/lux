@@ -366,7 +366,7 @@ try {
           "back link and browser Back",
           "date expansion, keyboard focus and delayed-result scroll restoration",
           "independent agent filters",
-          "All findings origin and direct-link fallback",
+          "Findings origin and direct-link fallback",
           "fresh results replace the initial server snapshot on return",
         ],
         results: receipts,
