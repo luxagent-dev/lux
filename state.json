@@ -8336,11 +8336,19 @@
       "number": 741,
       "head": "7ac48649ddf114d769d282ac1bffacef87ec75dd",
       "devSha": "7ac48649ddf114d769d282ac1bffacef87ec75dd",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-03T01:56:26.057Z",
       "requestedAt": "2026-12-03T01:56:01.000Z",
       "separateRelease": true,
-      "checkId": 143944367443
+      "checkId": 143944367443,
+      "base": "ff0c7a413a59f50ea41860c8cacd4d14439a953d",
+      "candidate": {
+        "sha": "e0da9db7f06c4c90d29f8d603e4e6aa919ab529d",
+        "tree": "de2668d48555fe5817de0677bed480f3d057db2d",
+        "base": "ff0c7a413a59f50ea41860c8cacd4d14439a953d",
+        "head": "7ac48649ddf114d769d282ac1bffacef87ec75dd",
+        "branch": "lux-queue/candidate/741-7ac48649ddf1-ff0c7a413a59"
+      }
     }
   ],
   "release": null,
