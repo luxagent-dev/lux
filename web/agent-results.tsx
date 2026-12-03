@@ -5,6 +5,7 @@ import { regressionOutcome } from "../src/regression-result.ts";
 import {
   date,
   terminalRun,
+  testsSite,
   type Detail,
   type RequestFn,
   type RunSummary,
@@ -37,7 +38,7 @@ export function AgentLatestResult({
     // A new identity/retry loads; only this attempt may publish a response.
     setResult({ phase: "loading" });
     const load = async () => {
-      const id =
+      const items =
         latestRunId === undefined
           ? (
               await requestPage<RunSummary>({
@@ -45,8 +46,9 @@ export function AgentLatestResult({
                 agentId,
                 pageSize: 25,
               })
-            ).items[0]?.id
-          : latestRunId;
+            ).items
+          : undefined;
+      const id = items ? (items.find(testsSite) ?? items[0])?.id : latestRunId;
       if (!current) return;
       if (!id) {
         setResult({ phase: "empty" });
@@ -72,7 +74,11 @@ export function AgentLatestResult({
   const detail = result.phase === "ready" ? result.detail : undefined;
   const confirmed =
     detail?.findings.filter((finding) => finding.status === "confirmed") || [];
-  const finding = confirmed[0];
+  // Bugs seen again still happen on the site, so they count as found.
+  const repeats =
+    detail?.findings.filter((finding) => finding.status === "duplicate") || [];
+  const finding = confirmed[0] ?? repeats[0];
+  const found = confirmed.length + repeats.length;
   const regression =
     detail &&
     (detail.run.snapshot.agent.regression ||
@@ -107,13 +113,15 @@ export function AgentLatestResult({
           <h3 className="agent-result-count">
             {regression
               ? `Regression ${regression}`
-              : count
-                ? `${count} confirmed ${count === 1 ? "bug" : "bugs"}`
-                : detail.run.state === "completed"
-                  ? "No confirmed bugs"
-                  : terminalRun(detail.run.state)
-                    ? "Run did not finish"
-                    : "Run in progress"}
+              : repeats.length
+                ? `${found} ${found === 1 ? "bug" : "bugs"} found`
+                : count
+                  ? `${count} confirmed ${count === 1 ? "bug" : "bugs"}`
+                  : detail.run.state === "completed"
+                    ? "No confirmed bugs"
+                    : terminalRun(detail.run.state)
+                      ? "Run did not finish"
+                      : "Run in progress"}
           </h3>
           {finding ? (
             <>
@@ -125,7 +133,7 @@ export function AgentLatestResult({
               </p>
             </>
           ) : null}
-          {detail.run.stopReason ? (
+          {detail.run.stopReason && !repeats.length ? (
             <p className="agent-result-impact">{detail.run.stopReason}</p>
           ) : null}
           <div className="agent-result-footer">

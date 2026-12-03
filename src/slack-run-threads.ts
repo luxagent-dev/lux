@@ -30,6 +30,69 @@ const escapeText = (value: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
+export type SlackRunMessage =
+  | { stage: "queued"; run: Run; origin: string }
+  | { stage: "running"; run: Run; origin: string }
+  | {
+      stage: "blocked";
+      run: Run;
+      origin: string;
+      mentionId?: string | null;
+    }
+  | {
+      stage: "final";
+      run: Run;
+      origin: string;
+      mentionId?: string | null;
+      findings: Finding[];
+      cost: { totalEstimatedMicros: number; meteringUnknown: boolean };
+    };
+
+// The text of each run-thread message. Delivery and the screen inventory share it.
+export function slackRunMessage(message: SlackRunMessage) {
+  const { run } = message;
+  const base = message.origin.replace(/\/$/, "");
+  const link = `${base}/#run/${run.id}`;
+  const name = escapeText(run.snapshot.agent.name);
+  if (message.stage === "queued" || message.stage === "running")
+    return `<${link}|${message.stage === "queued" ? "Queued" : "Running"}: ${name}>`;
+  if (message.stage === "blocked")
+    return `${message.mentionId ? `<@${message.mentionId}>\n` : ""}Blocked: ${name}\n${link}\n${escapeText(run.error || run.stopReason || "Open the run for details.")}`;
+  const { findings, cost } = message;
+  const mention =
+    (run.state === "failed" || findings.length) && message.mentionId
+      ? `<@${message.mentionId}>\n`
+      : "";
+  const minutes = Math.max(
+    0,
+    Math.round(
+      (new Date(run.updatedAt || Date.now()).getTime() -
+        new Date(run.createdAt).getTime()) /
+        60000,
+    ),
+  );
+  const findingLines = findings
+    .slice(0, 8)
+    .map(
+      (finding) =>
+        `<${base}/#finding/${finding.duplicateOf || finding.id}|${escapeText(finding.title)}>${finding.impact && finding.suggestedFix ? `\n${escapeText(finding.impact)}\nSuggested fix: ${escapeText(finding.suggestedFix)}` : ""}`,
+    );
+  return [
+    `${mention}Run result: ${run.state === "failed" ? "Failed" : run.state === "stopped" ? "Stopped" : "Completed"} — ${name}`,
+    link,
+    run.snapshot.agent.mode === "vanilla"
+      ? `${findings.length} suggested ${findings.length === 1 ? "fix" : "fixes"}.`
+      : `${run.actions} actions · ${minutes} min · ${findings.length} confirmed ${findings.length === 1 ? "bug" : "bugs"}${cost.meteringUnknown ? "" : ` · about $${(cost.totalEstimatedMicros / 1_000_000).toFixed(2)}`}`,
+    ...findingLines,
+    ...(findings.length > findingLines.length
+      ? [`${findings.length - findingLines.length} more bugs are in the run.`]
+      : []),
+    ...(run.error || run.stopReason
+      ? [escapeText(run.error || run.stopReason || "")]
+      : []),
+  ].join("\n");
+}
+
 export async function queueSlackRunThread(
   store: PostgresStore,
   run: Run,
@@ -208,8 +271,6 @@ async function processThread(
   const run = await store.get("run", row.run_id);
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
-  const link = `${origin.replace(/\/$/, "")}/#run/${run.id}`;
-  const name = escapeText(run.snapshot.agent.name);
   const hook = (
     await store.query(
       "SELECT slack_channel_id,slack_token_box,mention_id FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -241,7 +302,7 @@ async function processThread(
       "root",
       channel,
       token,
-      `<${link}|Queued: ${name}>`,
+      slackRunMessage({ stage: "queued", run, origin }),
       null,
       send,
     );
@@ -267,7 +328,7 @@ async function processThread(
       {
         channel,
         ts: root,
-        text: `<${link}|Running: ${name}>`,
+        text: slackRunMessage({ stage: "running", run, origin }),
       },
       send,
     );
@@ -277,7 +338,6 @@ async function processThread(
     );
   }
   if (run.state === "blocked" && !row.blocked_sent) {
-    const mention = hook.mention_id ? `<@${hook.mention_id}>\n` : "";
     await sendOnce(
       store,
       row,
@@ -285,7 +345,12 @@ async function processThread(
       "blocked",
       channel,
       token,
-      `${mention}Blocked: ${name}\n${link}\n${escapeText(run.error || run.stopReason || "Open the run for details.")}`,
+      slackRunMessage({
+        stage: "blocked",
+        run,
+        origin,
+        mentionId: hook.mention_id,
+      }),
       root,
       send,
     );
@@ -301,39 +366,7 @@ async function processThread(
         [row.owner, run.id],
       )
     ).rows as { data: Finding }[];
-    const mention =
-      (run.state === "failed" || findings.length) && hook.mention_id
-        ? `<@${hook.mention_id}>\n`
-        : "";
-    const minutes = Math.max(
-      0,
-      Math.round(
-        (new Date(run.updatedAt || Date.now()).getTime() -
-          new Date(run.createdAt).getTime()) /
-          60000,
-      ),
-    );
     const cost = await runCost(store, run);
-    const findingLines = findings
-      .slice(0, 8)
-      .map(
-        ({ data }) =>
-          `<${origin.replace(/\/$/, "")}/#finding/${data.duplicateOf || data.id}|${escapeText(data.title)}>${data.impact && data.suggestedFix ? `\n${escapeText(data.impact)}\nSuggested fix: ${escapeText(data.suggestedFix)}` : ""}`,
-      );
-    const lines = [
-      `${mention}Run result: ${run.state === "failed" ? "Failed" : run.state === "stopped" ? "Stopped" : "Completed"} — ${name}`,
-      link,
-      run.snapshot.agent.mode === "vanilla"
-        ? `${findings.length} suggested ${findings.length === 1 ? "fix" : "fixes"}.`
-        : `${run.actions} actions · ${minutes} min · ${findings.length} confirmed ${findings.length === 1 ? "bug" : "bugs"}${cost.meteringUnknown ? "" : ` · about $${(cost.totalEstimatedMicros / 1_000_000).toFixed(2)}`}`,
-      ...findingLines,
-      ...(findings.length > findingLines.length
-        ? [`${findings.length - findingLines.length} more bugs are in the run.`]
-        : []),
-      ...(run.error || run.stopReason
-        ? [escapeText(run.error || run.stopReason || "")]
-        : []),
-    ];
     await sendOnce(
       store,
       row,
@@ -341,7 +374,14 @@ async function processThread(
       "final",
       channel,
       token,
-      lines.join("\n"),
+      slackRunMessage({
+        stage: "final",
+        run,
+        origin,
+        mentionId: hook.mention_id,
+        findings: findings.map(({ data }) => data),
+        cost,
+      }),
       root,
       send,
     );

@@ -354,6 +354,7 @@ const badgeVariant = (value: string) => {
       "paused",
       "unresolved",
       "suspected",
+      "reopened",
     ].includes(value)
   )
     return "warning" as const;

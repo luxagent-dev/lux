@@ -45,8 +45,7 @@ import {
   urlLabel,
   webUrl,
 } from "./finding-links.tsx";
-import { findingReviewLabel } from "../src/finding-reading.ts";
-import { FindingEvidence } from "./finding-evidence.tsx";
+import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
 import {
   BugFeed,
   initialFixFeedView,
@@ -126,6 +125,7 @@ import {
   routeFromLocation,
   terminalRun,
   weekDays,
+  testsSite,
   type Detail,
   type CostReport,
   type FindingQueueDetail,
@@ -133,6 +133,7 @@ import {
   type RequestFn,
   type Route,
   type RunSummary,
+  type FindingSummary,
   type State,
   type WebhookStatus,
 } from "./model.ts";
@@ -155,6 +156,7 @@ import {
 import { QuickStart } from "./quickstart.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
+import { leaveFor } from "./leave.ts";
 
 const FindingInbox = lazy(() =>
   import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
@@ -960,6 +962,7 @@ export function Dashboard({
               <QuickStart
                 request={request}
                 refresh={refresh}
+                sites={state.projects.map((project) => project.origin)}
                 start={start}
                 modal={
                   state.agents.length
@@ -1121,7 +1124,7 @@ export function Dashboard({
                             settings.configured &&
                             !settings.installations.length
                           ) {
-                            window.location.assign(
+                            leaveFor(
                               `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
                             );
                           } else {
@@ -2148,7 +2151,7 @@ function AgentView({
             <span>
               ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
             </span>
-            <span>{scheduleText(agent)}</span>
+            <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
         <div className="agent-primary-controls">
@@ -2244,7 +2247,11 @@ function AgentView({
             agentId={id}
             request={request}
             revision={state.revision}
-            latestRunId={state.bounded ? undefined : runs[0]?.id || null}
+            latestRunId={
+              state.bounded
+                ? undefined
+                : (runs.find(testsSite) ?? runs[0])?.id || null
+            }
           />
           {state.bounded ? (
             <PagedHistory<RunSummary>
@@ -2442,14 +2449,72 @@ function ContractGoals({
   );
 }
 
+const every = (count: number, unit: string) =>
+  count === 1 ? `every ${unit}` : `every ${count} ${unit}s`;
+
+// How often an agent runs, in words: "every day on weekdays, 09:00–17:00 UTC".
+function scheduleFrequency(agent: Agent) {
+  if (agent.cronExpression)
+    return `on cron ${agent.cronExpression} (${agent.scheduleTimeZone})`;
+  const minutes = agent.intervalMinutes;
+  const interval =
+    minutes % 10080 === 0
+      ? every(minutes / 10080, "week")
+      : minutes % 1440 === 0
+        ? every(minutes / 1440, "day")
+        : minutes % 60 === 0
+          ? every(minutes / 60, "hour")
+          : every(minutes, "minute");
+  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted();
+  const daysText =
+    days.length === 7
+      ? ""
+      : days.join() === "1,2,3,4,5"
+        ? " on weekdays"
+        : days.join() === "0,6"
+          ? " on weekends"
+          : ` on ${days.map((day) => weekDays[day]).join(", ")}`;
+  const start = agent.scheduleWindow?.start ?? "00:00";
+  const end = agent.scheduleWindow?.end ?? "24:00";
+  const window =
+    start === "00:00" && end === "24:00" ? "" : `, ${start}–${end} UTC`;
+  return `${interval}${daysText}${window}`;
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// One line for the agent's header: how often it runs and when it runs next.
+function scheduleSummary(agent: Agent) {
+  if (!agent.intervalMinutes && !agent.cronExpression)
+    return agent.scheduleDisabledReason ?? "Manual";
+  return `Runs ${scheduleFrequency(agent)}${agent.nextRunAt ? ` · next ${date(new Date(agent.nextRunAt).toISOString())}` : ""}`;
+}
+
+// The settings view adds how much of the schedule's allowance is used.
 function scheduleText(agent: Agent) {
   if (!agent.intervalMinutes && !agent.cronExpression)
     return agent.scheduleDisabledReason ?? "Manual";
-  const frequency = agent.cronExpression
-    ? `Cron: ${agent.cronExpression} (${agent.scheduleTimeZone})`
-    : `At least ${agent.intervalMinutes} minutes apart · ${(agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", ")} · ${agent.scheduleWindow?.start ?? "00:00"}–${agent.scheduleWindow?.end ?? "24:00"} UTC`;
   const total = scheduledRunLimit(agent);
-  return `${frequency} · ${agent.scheduledRunsTotal ?? 0}${total ? ` of ${total}` : ""} scheduled runs · ${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} this month · ${agent.skippedScheduledRuns ?? 0} skipped · Next ${agent.nextRunAt ? new Date(agent.nextRunAt).toLocaleString() : "none"}${agent.scheduleEndAt ? ` · Ends ${new Date(agent.scheduleEndAt).toLocaleString()}` : ""}${agent.maxScheduledMinutes ? ` · ${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes` : ""}${agent.maxScheduledCostCents ? ` · $${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity` : ""}${agent.lastScheduleSkipReason ? ` · Last skip: ${agent.lastScheduleSkipReason}` : ""}`;
+  return [
+    sentence(scheduleFrequency(agent)),
+    `${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} runs this month`,
+    total ? `${agent.scheduledRunsTotal ?? 0} of ${total} in total` : "",
+    agent.skippedScheduledRuns ? `${agent.skippedScheduledRuns} skipped` : "",
+    agent.scheduleEndAt
+      ? `ends ${date(new Date(agent.scheduleEndAt).toISOString())}`
+      : "",
+    agent.maxScheduledMinutes
+      ? `${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes`
+      : "",
+    agent.maxScheduledCostCents
+      ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
+      : "",
+    agent.lastScheduleSkipReason
+      ? `last skipped: ${agent.lastScheduleSkipReason}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
@@ -2519,6 +2584,7 @@ function RunList({
     () => confirmedFindingCounts(state.findings),
     [state.findings],
   );
+  const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
   return (
     <>
@@ -2534,7 +2600,7 @@ function RunList({
                   compact,
                 ).join(" · ")}
               </span>
-              <span className="sub">{run.stopReason ?? ""}</span>
+              <span className="sub">{runOutcome(run, titles)}</span>
             </div>
             <StatusBadge value={run.regressionResult || run.state} />
           </Link>
@@ -2557,6 +2623,49 @@ function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+type FindingTitles = {
+  byId: Map<string, string>;
+  // Titles of each run's confirmed findings.
+  byRun: Map<string, string[]>;
+};
+
+function findingTitles(findings: FindingSummary[]): FindingTitles {
+  const byId = new Map<string, string>();
+  const byRun = new Map<string, string[]>();
+  for (const finding of findings) {
+    byId.set(finding.id, finding.title);
+    if (finding.status === "confirmed")
+      byRun.set(finding.runId, [
+        ...(byRun.get(finding.runId) ?? []),
+        finding.title,
+      ]);
+  }
+  return { byId, byRun };
+}
+
+// What a run did, under its facts. Fix checks and drafted fixes say which bug
+// they were for; test runs name the bugs they confirmed.
+function runOutcome(run: RunSummary, titles: FindingTitles) {
+  const quoted = (id: string) => {
+    const title = titles.byId.get(id);
+    return title ? ` for “${title}”` : "";
+  };
+  if (run.repairFindingId)
+    return `Draft fix${quoted(run.repairFindingId)}${run.repairResult?.number ? ` · PR #${run.repairResult.number}` : ""}`;
+  if (run.fixCheck)
+    return `Fix check${quoted(run.fixCheck.findingId)}${
+      run.fixResult?.status === "fixed"
+        ? " · Passed"
+        : run.fixResult?.status === "still_failing"
+          ? " · Bug still happens"
+          : ""
+    }`;
+  const found = titles.byRun.get(run.id) ?? [];
+  if (found.length)
+    return `${found[0]}${found.length > 1 ? ` · ${found.length - 1} more` : ""}`;
+  return run.stopReason ?? "";
+}
+
 // The facts line under each row in the Runs list.
 function runFacts(run: RunSummary, confirmed: number, compact = false) {
   const minutes = run.completedAt
@@ -2570,7 +2679,8 @@ function runFacts(run: RunSummary, confirmed: number, compact = false) {
       ? []
       : [minutes < 1 ? "Under 1 minute" : runDuration(minutes)]),
     ...(!compact && run.actions ? [plural(run.actions, "action")] : []),
-    confirmedFindingsLabel(confirmed),
+    // Fix checks and drafted fixes don't look for new bugs.
+    ...(testsSite(run) ? [confirmedFindingsLabel(confirmed)] : []),
   ];
 }
 
@@ -3538,6 +3648,10 @@ function RunView(
   const unconfirmedCount = detail.findings.filter((finding) =>
     unconfirmedStatuses.includes(finding.status),
   ).length;
+  // Bugs seen again count as found: they still happen on the site.
+  const foundCount =
+    confirmedCount +
+    detail.findings.filter((finding) => finding.status === "duplicate").length;
   const outcome =
     run.fixCheck || run.nativeCheck
       ? run.snapshot.agent.regression
@@ -3555,23 +3669,25 @@ function RunView(
                   : terminalRun(run.state)
                     ? "Verification inconclusive"
                     : "Verifying the finding"
-      : confirmedCount
-        ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
-        : run.state === "completed" && unconfirmedCount
-          ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
-          : run.state === "completed"
-            ? "No confirmed bugs found"
-            : run.state === "failed"
-              ? "Testing failed"
-              : run.state === "blocked"
-                ? "Testing blocked"
-                : run.state === "stopped"
-                  ? "Testing stopped"
-                  : run.state === "queued"
-                    ? "Waiting to start"
-                    : run.state === "paused"
-                      ? "Testing paused"
-                      : "Testing in progress";
+      : foundCount > confirmedCount
+        ? `${foundCount} ${foundCount === 1 ? "bug" : "bugs"} found${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
+        : confirmedCount
+          ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
+          : run.state === "completed" && unconfirmedCount
+            ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
+            : run.state === "completed"
+              ? "No confirmed bugs found"
+              : run.state === "failed"
+                ? "Testing failed"
+                : run.state === "blocked"
+                  ? "Testing blocked"
+                  : run.state === "stopped"
+                    ? "Testing stopped"
+                    : run.state === "queued"
+                      ? "Waiting to start"
+                      : run.state === "paused"
+                        ? "Testing paused"
+                        : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -3779,7 +3895,8 @@ function RunView(
         </section>
       ) : null}
       {detail.resources.length ||
-      detail.worker ||
+      (detail.worker &&
+        (terminalRun(run.state) || cleanupNeedsAttention(detail))) ||
       ["stopping", "cleaning"].includes(run.state) ? (
         <RunCleanup
           detail={detail}
@@ -3812,6 +3929,7 @@ function RunView(
       ) : detail.cost ? (
         <RunCostSummary
           cost={detail.cost}
+          final={terminalRun(run.state)}
           open={disclosures.cost || false}
           onOpenChange={(open) => setDisclosure("cost", open)}
         />
@@ -3894,10 +4012,13 @@ function RunView(
 
 function RunCostSummary({
   cost,
+  final,
   open,
   onOpenChange,
 }: {
   cost: CostReport;
+  // Billing always lags a live run, so its pending note waits for the end.
+  final: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -3935,7 +4056,7 @@ function RunCostSummary({
             Some usage is missing. The final cost is unknown.
           </p>
         ) : null}
-        {!open && !unknown && !settled && cost.status === "pending" ? (
+        {final && !open && !unknown && !settled && cost.status === "pending" ? (
           <p className="hint" role="status">
             Billing data is pending.
           </p>
@@ -4309,9 +4430,19 @@ function RunOverview({
   const pending = findings.filter((finding) =>
     ["candidate", "unresolved"].includes(finding.status),
   );
+  // Reopened bugs came back after a fix, so they lead.
+  const repeats = findings
+    .filter((finding) => finding.status === "duplicate")
+    .toSorted(
+      (left, right) =>
+        Number(!!right.regressionOf) - Number(!!left.regressionOf) ||
+        severityOrder[left.severity] - severityOrder[right.severity],
+    );
+  const reopened = repeats.filter((finding) => finding.regressionOf).length;
   return (
     <div className="run-overview">
       {run.stopReason &&
+      !repeats.length &&
       (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
@@ -4403,28 +4534,31 @@ function RunOverview({
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : null}
-      {findings.some((f) => f.status === "duplicate") ? (
-        <Collapsible.Root className="run-disclosure">
-          <Collapsible.DefaultTrigger>
-            Known bugs observed again
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel">
-            {findings
-              .filter((f) => f.status === "duplicate")
-              .map((f) => (
-                <p key={f.id}>
-                  <Link href={`#finding/${f.id}`}>{f.title}</Link>
-                  {f.regressionOf
-                    ? " · Bug returned after a fix"
-                    : " · Linked to an existing bug"}
-                </p>
-              ))}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
+      {repeats.length ? (
+        <section className="run-repeat-bugs" aria-label="Bugs seen again">
+          {confirmed.length ? null : (
+            <p className="hint">
+              {[
+                reopened ? `${reopened} reopened` : "",
+                repeats.length - reopened
+                  ? `${repeats.length - reopened} known`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+          {repeats.map((finding) => (
+            <RepeatBugCard
+              key={finding.id}
+              finding={finding}
+              evidence={evidence}
+              expired={detail.evidenceExpired}
+            />
+          ))}
+        </section>
       ) : null}
-      {!terminalRun(run.state) ? (
-        <RunProgress detail={detail} request={request} />
-      ) : null}
+      {!terminalRun(run.state) ? <RunProgress detail={detail} /> : null}
       {coverage.length ? (
         <Collapsible.Root
           className="coverage-checks run-disclosure"
@@ -4664,6 +4798,45 @@ function FindingAttachments({
 
 const unconfirmedStatuses = ["suspected", "candidate", "unresolved"];
 
+// A bug this run saw again. Reopened means it returned after a fix.
+function RepeatBugCard({
+  finding,
+  evidence,
+  expired,
+}: {
+  finding: Finding;
+  evidence: Evidence[];
+  expired?: boolean;
+}) {
+  const item = expired ? undefined : findingEvidenceItem(finding, evidence);
+  const screenshot =
+    item && (item.observation.hasScreenshot || item.observation.screenshot);
+  return (
+    <Link className="repeat-bug" href={`#finding/${finding.id}`}>
+      {screenshot ? (
+        <img
+          src={`/api/evidence/${item.id}/screenshot`}
+          alt=""
+          loading="lazy"
+        />
+      ) : (
+        <span className="repeat-bug-placeholder" aria-hidden="true" />
+      )}
+      <span className="repeat-bug-text">
+        <span className="repeat-bug-title">{finding.title}</span>
+        <span className="repeat-bug-meta">
+          <StatusBadge value={finding.regressionOf ? "reopened" : "known"} />
+          <span>
+            {finding.severity.charAt(0).toUpperCase() +
+              finding.severity.slice(1)}{" "}
+            severity
+          </span>
+        </span>
+      </span>
+    </Link>
+  );
+}
+
 function FindingSummaryCard({
   finding,
   detail,
@@ -4694,41 +4867,91 @@ function FindingSummaryCard({
       />
       <div className="finding-summary-footer">
         <Link className="finding-review-link" href={`#finding/${finding.id}`}>
-          {findingReviewLabel(finding)}
+          Review report
         </Link>
       </div>
     </section>
   );
 }
 
-// Compact trace adapted from https://www.beautifului.dev/r/thinking-state.json.
-// Show saved events only; no simulated progress.
-function RunProgress({
-  detail,
-  request,
-}: {
-  detail: Detail;
-  request: RequestFn;
-}) {
-  const events = [...detail.events].reverse();
-  const latest = events[0];
+// The page the agent saw last, beside its most recent steps. Only saved
+// events and screenshots are shown; nothing is simulated.
+const RECENT_STEPS = 6;
+function RunProgress({ detail }: { detail: Detail }) {
+  const events = detail.events.slice(-RECENT_STEPS);
+  const earlier = detail.events.length - events.length;
   const active =
     !terminalRun(detail.run.state) && detail.run.state !== "paused";
+  const shot = detail.evidence
+    .filter(
+      (item) =>
+        item.observation.hasScreenshot || Boolean(item.observation.screenshot),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .at(-1);
+  const shotUrl =
+    typeof shot?.observation.url === "string" ? shot.observation.url : "";
   return (
-    <LayerCard
-      className="run-progress"
-      role="region"
+    <section
+      className={`run-progress${shot ? " run-progress-with-page" : ""}`}
       aria-label="Latest activity"
     >
-      <h3>{active ? <Loader /> : null} Latest activity</h3>
-      <div aria-live="polite" aria-atomic="true">
-        {latest ? (
-          <ActivityEntry
-            key={latest.id}
-            event={latest}
-            detail={detail}
-            request={request}
+      {shot ? (
+        <a
+          className="run-progress-page"
+          href={`/api/evidence/${shot.id}/screenshot`}
+          target="_blank"
+          rel="noopener"
+          aria-label="Open the latest screenshot"
+        >
+          <span className="run-progress-address">
+            {shotUrl ? shotUrl.replace(/^https?:\/\//, "") : "Latest page"}
+          </span>
+          <img
+            key={shot.id}
+            src={`/api/evidence/${shot.id}/screenshot`}
+            alt="The page the agent saw last"
           />
+        </a>
+      ) : null}
+      <div className="run-progress-steps">
+        <h3>Steps</h3>
+        {events.length ? (
+          <ol aria-live="polite">
+            {earlier ? (
+              <li className="run-progress-earlier">
+                <span>
+                  {earlier} earlier {earlier === 1 ? "step" : "steps"} in
+                  Activity
+                </span>
+              </li>
+            ) : null}
+            {events.map((event, index) => {
+              const current = active && index === events.length - 1;
+              return (
+                <li
+                  key={event.id}
+                  className={current ? "current" : undefined}
+                  aria-current={current ? "step" : undefined}
+                >
+                  <span className="run-progress-mark" aria-hidden="true">
+                    {current ? <Loader size="sm" /> : null}
+                  </span>
+                  <span>
+                    {event.message === "coverage completed."
+                      ? "Test plan updated (legacy event)."
+                      : event.message}
+                  </span>
+                  <time dateTime={event.createdAt}>
+                    {new Date(event.createdAt).toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
         ) : (
           <p>
             {detail.run.state === "queued"
@@ -4737,24 +4960,7 @@ function RunProgress({
           </p>
         )}
       </div>
-      {events.length > 1 ? (
-        <Collapsible.Root>
-          <Collapsible.DefaultTrigger>
-            Earlier activity ({events.length - 1})
-          </Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="activity-history">
-            {events.slice(1).map((event) => (
-              <ActivityEntry
-                key={event.id}
-                event={event}
-                detail={detail}
-                request={request}
-              />
-            ))}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
-      ) : null}
-    </LayerCard>
+    </section>
   );
 }
 

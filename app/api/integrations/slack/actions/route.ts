@@ -5,7 +5,10 @@ import { failure } from "../../../../../src/hosted-api";
 import { startChatFix } from "../../../../../src/chat-fix-action";
 import { safeRequest } from "../../../../../src/network";
 import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
-import { slackChatPreview } from "../../../../../src/chat-preview";
+import {
+  slackActionReply,
+  slackChatPreview,
+} from "../../../../../src/chat-preview";
 import { UserError } from "../../../../../src/domain";
 
 export const runtime = "nodejs";
@@ -20,10 +23,7 @@ export async function POST(request: Request) {
       try {
         if (action.action === "fix") {
           const link = await startChatFix(action.input);
-          result = {
-            response_type: "ephemeral",
-            text: `Fix check started: <${link}|View run>`,
-          };
+          result = slackActionReply({ kind: "fix-started", link });
         } else if (action.action === "select") {
           const preview = await prepareChatRun(
             action.input,
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
             ...action.input,
             text: "find a bug in my app",
           });
-          result = { text: "Canceled.", replace_original: true };
+          result = slackActionReply({ kind: "canceled" });
         } else {
           const run = await startChatRun(
             action.input,
@@ -49,22 +49,17 @@ export async function POST(request: Request) {
             action.input.agentId,
             action.input.revision,
           );
-          result = {
-            text:
-              "waiting" in run
-                ? `${run.waiting} <${run.link}|View agent>`
-                : `${run.replayed ? "Run already started" : "Run queued"}. <${run.link}|View progress>`,
-            replace_original: true,
-          };
+          result = slackActionReply(
+            "waiting" in run
+              ? { kind: "waiting", link: run.link, waiting: run.waiting }
+              : { kind: "started", link: run.link, replayed: run.replayed },
+          );
         }
       } catch (error) {
-        result = {
-          response_type: "ephemeral",
-          text:
-            error instanceof UserError
-              ? error.message
-              : "Lux could not complete this action. Ask Lux again.",
-        };
+        result = slackActionReply({
+          kind: "failed",
+          ...(error instanceof UserError ? { message: error.message } : {}),
+        });
       }
       try {
         await safeRequest(action.responseUrl, {
@@ -82,12 +77,8 @@ export async function POST(request: Request) {
     return new Response(null, { status: 200 });
   } catch (error) {
     const response = failure(error);
-    return Response.json(
-      {
-        response_type: "ephemeral",
-        text: "Lux could not start the fix check. Open Lux to review this finding.",
-      },
-      { status: response.status },
-    );
+    return Response.json(slackActionReply({ kind: "fix-unavailable" }), {
+      status: response.status,
+    });
   }
 }

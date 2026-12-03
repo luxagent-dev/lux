@@ -66,17 +66,6 @@ export function failureSurface(value: string): {
     return { label: value || "Target not recorded" };
   }
 }
-// A verified finding with a suggested fix opens to that fix; otherwise to its
-// report. Suspected findings are not yet verified, so their fix is not offered
-// as the thing to review.
-export function findingReviewLabel(
-  finding?: Partial<Pick<Finding, "status" | "suggestedFix">>,
-) {
-  return finding?.suggestedFix && finding.status !== "suspected"
-    ? "Review fix"
-    : "Review report";
-}
-
 // Reproduction during the original run is a report. A completed separate check
 // carries verificationRunId; raw legacy statuses stay compatible with clients.
 export function findingVerificationLabel(

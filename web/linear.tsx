@@ -11,6 +11,7 @@ import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
 import { SettingsIcon } from "./icons.tsx";
+import { leaveFor } from "./leave.ts";
 
 type Status = { connected: boolean; workspace?: string };
 type Team = { id: string; name: string; key: string };
@@ -96,7 +97,7 @@ export function LinearConnection({ request }: { request: RequestFn }) {
             icon={<LinearMark />}
             disabled={!status || busy}
             onClick={() => {
-              window.location.href = "/api/integrations/linear/start";
+              leaveFor("/api/integrations/linear/start");
             }}
           >
             Connect Linear
@@ -422,7 +423,7 @@ export function LinearFindingDialog({
               <Button
                 icon={<LinearMark />}
                 onClick={() =>
-                  window.location.assign(
+                  leaveFor(
                     `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
                   )
                 }

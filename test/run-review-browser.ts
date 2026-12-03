@@ -147,7 +147,7 @@ try {
     assert.equal(
       await summary
         .getByRole("link", {
-          name: width >= 1100 ? "Open full report" : "Review fix",
+          name: width >= 1100 ? "Open full report" : "Review report",
           exact: true,
         })
         .getAttribute("href"),

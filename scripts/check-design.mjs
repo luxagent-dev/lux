@@ -13,6 +13,8 @@ const ICON_MODULE = "web/icons.tsx";
 const COMPONENT_MODULE = "web/ui.tsx";
 // The marketing homepage keeps its own art direction and controls.
 const OWN_CONTROLS = /^app\/homepage[\w-]*\.tsx$/;
+// Illustrations, not icons, may draw their own SVG.
+const ILLUSTRATIONS = new Set(["app/homepage-eye.tsx"]);
 const ICON_PACKAGES =
   /from\s+["'](@phosphor-icons\/|@primer\/octicons|lucide|react-icons|@heroicons|nucleo)/;
 const COLOR =
@@ -128,7 +130,7 @@ function checkTsx(file) {
   if (file !== ICON_MODULE)
     for (const match of source.matchAll(new RegExp(ICON_PACKAGES, "g")))
       report(file, source, match.index, `Import icons from ${ICON_MODULE}.`);
-  if (file !== ICON_MODULE)
+  if (file !== ICON_MODULE && !ILLUSTRATIONS.has(file))
     for (const match of source.matchAll(/<svg\b/g))
       report(
         file,

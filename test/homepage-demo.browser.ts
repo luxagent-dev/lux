@@ -1,112 +1,154 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { mkdir, writeFile } from "node:fs/promises";
+import { chromium, type Page } from "playwright";
+import policy from "../ui-policy.json" with { type: "json" };
+import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
 const browser = await chromium.launch();
-const url = process.env.LUX_HOME_URL || "http://localhost:3000";
+const url = process.env.LUX_HOME_URL || "http://localhost:3000/home";
+const artifacts = process.env.LUX_HOME_ARTIFACTS || "test-results/homepage";
+await mkdir(artifacts, { recursive: true });
+
+const audit = async (page: Page, name: string) => {
+  // A dev server adds Next's tools button, which is not part of the page.
+  await page.evaluate(() => document.querySelector("nextjs-portal")?.remove());
+  const report = await checkPage(page, policy);
+  // Decorative layers behind the text stop automatic measurement. Prove those
+  // cases from the opaque background the text actually sits on.
+  const contrastProof = await reviewUnmeasuredContrast(page, report.findings);
+  await writeFile(
+    `${artifacts}/${name}-lintapple.json`,
+    JSON.stringify({ ...report, contrastProof }, null, 2),
+  );
+  const measured = new Set(contrastProof.map((item) => item.selector));
+  assert.deepEqual(
+    report.findings.filter((item) => !measured.has(item.selector)),
+    [],
+    name,
+  );
+};
 
 try {
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    const name = String(viewport.width);
+    const page = await browser.newPage({ viewport });
+    // The demo answers the dashboard from memory. No API request may leave
+    // the page, and no sample site may be opened.
+    const leaks: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api") || url.host.endsWith("example.com"))
+        leaks.push(`${request.method()} ${request.url()}`);
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(url);
+
+    // The header leads to sign-up and pricing.
+    assert.equal(
+      await page
+        .getByRole("link", { name: "Create an agent" })
+        .first()
+        .getAttribute("href"),
+      "/sign-up",
+    );
+    assert(
+      await page
+        .getByRole("heading", { level: 1, name: "Find bugs in your web app." })
+        .isVisible(),
+    );
+    for (const target of [page.locator("html"), page.locator("#demo")])
+      assert(
+        await target.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+        `${name}: no horizontal overflow`,
+      );
+    await audit(page, `${name}-home`);
+
+    // The real dashboard opens on Fixes with the sample workspace.
+    await page.locator("#demo").scrollIntoViewIfNeeded();
+    const demo = page.frameLocator("#demo iframe");
+    await demo
+      .getByRole("heading", { name: "Search can’t find the rate limits page" })
+      .waitFor();
+    await page.screenshot({ path: `${artifacts}/${name}-fixes.png` });
+    assert.deepEqual(leaks, [], `${name}: no API or sample-site requests`);
+    assert.deepEqual(errors, [], `${name}: no page errors`);
+    await page.close();
+  }
+
+  // Desktop journey through the demo: create and run an agent, review the
+  // drafted fix, and connect a channel. Runs replay scripted steps.
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
-  const externalRequests: string[] = [];
+  const leaks: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("docs.example.com"))
-      externalRequests.push(request.url());
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api") || url.host.endsWith("example.com"))
+      leaks.push(`${request.method()} ${request.url()}`);
   });
-  await page.goto(url);
-  const demo = page.locator("#demo");
-  assert.equal(await demo.locator("input, textarea").count(), 0);
-  assert.equal(await demo.locator("h2").count(), 0);
-  await demo.getByRole("button", { name: "Run example" }).click();
-  await demo
-    .getByText("Navigate to https://docs.example.com", { exact: true })
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(new URL("/demo", url).href);
+  // A marker on the window shows the demo never left the page.
+  await page.evaluate(() => Object.assign(window, { demoLoaded: true }));
+  const go = (hash: string) =>
+    page.evaluate((value) => (window.location.hash = value), hash);
+
+  await page.getByText("Search can’t find the rate limits page").waitFor();
+  await go("agents");
+  await page.getByText("Account settings").waitFor();
+  await page.getByRole("button", { name: "Create agent" }).first().click();
+  await page
+    .getByLabel("What should Lux test?")
+    .fill("https://docs.example.com check every guide link");
+  await page.getByRole("button", { name: "Prepare test" }).click();
+  await page.getByRole("heading", { name: "Review test plan" }).waitFor();
+  await page.getByRole("button", { name: "Start run" }).click();
+  await page.waitForURL(/#run\//);
+  await page.getByText("Testing in progress").waitFor();
+  await page.screenshot({ path: `${artifacts}/run-live.png` });
+  await page
+    .getByText("Completed", { exact: true })
+    .first()
+    .waitFor({ timeout: 60_000 });
+  await page.screenshot({ path: `${artifacts}/run-finished.png` });
+
+  // The seeded draft fix is ready for review. Merging checks the fix.
+  await go("reviews");
+  await page
+    .getByText("Fix: Checkout fails for returning customers")
+    .first()
     .waitFor();
-  assert.equal(await demo.locator("ol > li").count(), 1);
-  assert.equal(await demo.getByText("Find a bug on my docs site").count(), 0);
-  assert.equal(
-    await demo.getByText("Webhook guide links to a missing page").count(),
-    0,
-  );
-  await demo
-    .getByText("Navigate to https://docs.example.com", { exact: true })
+  await page.screenshot({ path: `${artifacts}/review-queue.png` });
+  await page.getByRole("button", { name: "Merge to main" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Merge/ })
+    .last()
     .click();
-  assert(await demo.getByText("browser · navigate").isVisible());
-  await demo.getByText("Inspect /guides/webhooks", { exact: true }).waitFor();
-  assert.equal(await demo.locator("ol > li").count(), 2);
-  assert.equal(
-    await demo.locator("ol > li summary").first().textContent(),
-    "Inspect /guides/webhooks",
-  );
-  assert.equal(await demo.locator("ol > li[aria-current=step]").count(), 1);
-  assert.equal(
-    await demo.locator("ol > li").first().getAttribute("aria-current"),
-    "step",
-  );
-  assert(
-    await demo
-      .getByText("Navigate to https://docs.example.com", { exact: true })
-      .isVisible(),
-  );
-  assert(await demo.getByText("browser · navigate").isVisible());
-  assert.equal(
-    await demo.getByRole("button", { name: "Skip to finding" }).count(),
-    0,
-  );
-  await demo
-    .getByRole("heading", { name: "Webhook guide links to a missing page" })
-    .waitFor();
-  assert.equal(await demo.locator("h2").count(), 1);
-  assert.equal(await demo.locator("ol > li").count(), 5);
-  assert(await demo.getByText("browser · navigate").last().isVisible());
-  assert.deepEqual(await demo.locator("ol > li summary").allTextContents(), [
-    "Inspect the 404 response",
-    "Reopen the link in a new session",
-    "Click “Verify signatures”",
-    "Inspect /guides/webhooks",
-    "Navigate to https://docs.example.com",
-  ]);
-  assert(
-    await demo.evaluate(
-      (element) =>
-        element.querySelector("h2")!.getBoundingClientRect().top <
-        element.querySelector("ol")!.getBoundingClientRect().top,
-    ),
-  );
-  assert.equal(await page.evaluate(() => scrollY), 0);
-  await page.setViewportSize({ width: 390, height: 844 });
-  assert(
-    await demo.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth,
-    ),
-  );
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await demo.getByRole("button", { name: "Run again" }).click();
-  await demo
-    .getByText("Navigate to https://docs.example.com", { exact: true })
-    .waitFor();
-  await demo
-    .getByRole("heading", { name: "Webhook guide links to a missing page" })
-    .waitFor({ timeout: 15000 });
-  assert.equal(await demo.locator("h2").count(), 1);
-  assert.equal(await demo.locator("ol > li").count(), 5);
-  assert.deepEqual(externalRequests, []);
+  await page.getByText("Merged pull request #41 to main.").waitFor();
+  await page.getByText("Nothing waiting for review").waitFor();
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.reload();
-  assert(
-    await demo.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth,
-    ),
-  );
+  // Connecting Slack returns to Connections without leaving the demo.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("menuitem", { name: "Connections" }).click();
+  await page.getByRole("button", { name: "Connect Slack" }).click();
+  await page.getByText("Acme · qa-alerts").waitFor();
+  await page.screenshot({ path: `${artifacts}/connections.png` });
+  assert(await page.evaluate(() => "demoLoaded" in window), "same page");
 
-  const reduced = await browser.newPage({ reducedMotion: "reduce" });
-  await reduced.goto(url);
-  const reducedDemo = reduced.locator("#demo");
-  await reducedDemo.getByRole("button", { name: "Run example" }).click();
-  await reducedDemo
-    .getByRole("heading", { name: "Webhook guide links to a missing page" })
-    .waitFor();
-  console.log("Homepage example: passed");
+  assert.deepEqual(leaks, [], "no API or sample-site requests");
+  assert.deepEqual(errors, [], "no page errors");
+  await page.close();
+
+  console.log("Homepage demo: passed");
 } finally {
   await browser.close();
 }
