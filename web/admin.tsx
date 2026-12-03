@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Disclosure } from "./ui.tsx";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Disclosure, NativeSelect } from "./ui.tsx";
 import { logSearchSchema } from "../src/operational-log-inputs.ts";
 import type {
   operatorLogsStatus,
@@ -137,11 +138,11 @@ export default function Admin({
         <div className="admin-search">
           <label className="admin-text">
             Search text
-            <input name="text" type="search" maxLength={200} />
+            <Input name="text" type="search" maxLength={200} />
           </label>
           <label>
             Time range
-            <select
+            <NativeSelect
               name="minutes"
               value={range}
               onChange={(event) => setRange(event.target.value)}
@@ -151,11 +152,11 @@ export default function Admin({
               <option value="360">Last 6 hours</option>
               <option value="1440">Last 24 hours</option>
               <option value="custom">Custom range</option>
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Level
-            <select name="level" defaultValue="">
+            <NativeSelect name="level" defaultValue="">
               <option value="">All levels</option>
               {["debug", "info", "warn", "error"].map((level) => (
                 <option key={level} value={level}>
@@ -164,7 +165,7 @@ export default function Admin({
                     : level[0]!.toUpperCase() + level.slice(1)}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <Button
             type="submit"
@@ -186,30 +187,30 @@ export default function Admin({
           <div className="admin-filters admin-time-range">
             <label>
               Start time
-              <input name="start" type="datetime-local" required />
+              <Input name="start" type="datetime-local" required />
             </label>
             <label>
               End time
-              <input name="end" type="datetime-local" required />
+              <Input name="end" type="datetime-local" required />
             </label>
           </div>
         )}
         <div id="admin-filters" className="admin-filters" hidden={!filters}>
           <label>
             Run ID
-            <input name="runId" />
+            <Input name="runId" />
           </label>
           <label>
             Request ID
-            <input name="requestId" />
+            <Input name="requestId" />
           </label>
           <label>
             Service
-            <input name="service" maxLength={80} />
+            <Input name="service" maxLength={80} />
           </label>
           <label>
             Environment
-            <select name="environment" defaultValue="">
+            <NativeSelect name="environment" defaultValue="">
               <option value="">All environments</option>
               {["production", "preview", "development", "local"].map(
                 (value) => (
@@ -218,15 +219,15 @@ export default function Admin({
                   </option>
                 ),
               )}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Results
-            <select name="limit" defaultValue="100">
+            <NativeSelect name="limit" defaultValue="100">
               <option value="50">50</option>
               <option value="100">100</option>
               <option value="200">200</option>
-            </select>
+            </NativeSelect>
           </label>
         </div>
       </form>

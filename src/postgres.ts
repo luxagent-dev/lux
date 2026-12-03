@@ -21,7 +21,10 @@ import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import { withDatabaseClient } from "./database-client.ts";
 import { log } from "./operational-logs.ts";
-import { requireRestrictedDatabase } from "./database-permissions.ts";
+import {
+  databaseTimeouts,
+  requireRestrictedDatabase,
+} from "./database-permissions.ts";
 import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
@@ -71,7 +74,8 @@ function createDatabasePool(url: string, max = 5) {
     connectionString: url,
     max,
     connectionTimeoutMillis: 10000,
-    statement_timeout: 10000,
+    statement_timeout: databaseTimeouts.statementMs,
+    idle_in_transaction_session_timeout: databaseTimeouts.idleInTransactionMs,
     query_timeout: 12000,
     idleTimeoutMillis: 10000,
   });

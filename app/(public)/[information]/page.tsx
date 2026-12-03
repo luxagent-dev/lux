@@ -157,7 +157,7 @@ export default async function Page({ params }: PageProps) {
   const information = (await params).information;
   const page = publicPage(information);
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-mode="light">
       <header className={styles.header}>
         <a className={styles.logo} href="/home" aria-label="Lux home">
           <img src="/logo.png" alt="" width={32} height={32} />

@@ -29,6 +29,13 @@ Resources:
             Prefix: evidence/
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # Lux deletes evidence when each account's retention ends (at most
+          # 365 days after a run finishes). This catches objects that cleanup
+          # misses. It counts from upload, so it allows a year more.
+          - Id: EvidenceCleanupBackstop
+            Status: Enabled
+            Prefix: evidence/
+            ExpirationInDays: 730
   BucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:

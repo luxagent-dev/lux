@@ -996,6 +996,15 @@ export async function createLux(
         "/style.css": ["web/style.css", "text/css"],
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],
+        "/integrations/linear/logo-dark.svg": [
+          "public/integrations/linear/logo-dark.svg",
+          "image/svg+xml",
+        ],
+        "/integrations/linear/logo-light.svg": [
+          "public/integrations/linear/logo-light.svg",
+          "image/svg+xml",
+        ],
+        "/theme.js": ["public/theme.js", "text/javascript"],
       };
       const file = /^\/chunks\/[a-zA-Z0-9_-]+\.js$/.test(path)
         ? ([`dist/web${path}`, "text/javascript"] as [string, string])

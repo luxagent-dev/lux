@@ -38,12 +38,14 @@ test(
         await reader.query("BEGIN");
         await reader.query("SELECT * FROM lux_jobs LIMIT 0");
         const began = performance.now();
-        await migrate(current);
+        const unchanged = await migrate(current);
         const elapsedMs = performance.now() - began;
         assert(
           elapsedMs < 750,
           "Current schema must not wait for an application reader",
         );
+        // Nothing changed, so there is nothing to restore.
+        assert.deepEqual(unchanged, { applied: [] });
         results.push({ currentSchema: true, elapsedMs });
       } finally {
         await reader.query("ROLLBACK");
@@ -66,13 +68,41 @@ test(
       );
       await writeFile(join(root, last), changed);
       const clients = await Promise.all([pending.connect(), pending.connect()]);
+      const before = (
+        await db.pool.query("SELECT pg_current_wal_lsn()::text AS lsn")
+      ).rows[0].lsn;
+      let runs;
       try {
-        await Promise.all(
+        runs = await Promise.all(
           clients.map((client) => applyDatabaseMigrations(client, root)),
         );
       } finally {
         for (const client of clients) client.release();
       }
+      // Only the runner that changed the schema reports where to restore to,
+      // and that point is before its changes were written.
+      const changing = runs.filter((run) => run.applied.length);
+      assert.equal(changing.length, 1);
+      assert.deepEqual(
+        changing[0]!.applied,
+        Array.from({ length: SCHEMA_VERSION }, (_, index) => index + 1),
+      );
+      assert.deepEqual(
+        runs.find((run) => !run.applied.length),
+        {
+          applied: [],
+        },
+      );
+      const restorePoint = changing[0]!.restorePoint!;
+      assert(!Number.isNaN(Date.parse(restorePoint.capturedAt)));
+      const order = (
+        await db.pool.query(
+          "SELECT $1::pg_lsn <= $2::pg_lsn AS after_start, $2::pg_lsn < pg_current_wal_lsn() AS before_changes",
+          [before, restorePoint.lsn],
+        )
+      ).rows[0];
+      assert.deepEqual(order, { after_start: true, before_changes: true });
+      results.push({ restorePoint, reportedByChangingRunnerOnly: true });
       assert.equal(
         (await pending.query("SELECT applications FROM migration_once")).rows[0]
           .applications,

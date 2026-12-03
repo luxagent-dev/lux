@@ -1,5 +1,6 @@
 import { isOperator } from "./account-allowances.ts";
 import { ensure } from "./domain.ts";
+import { monitoringSetup } from "./monitoring.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
 import { expiredRun, evidenceExpiresAt } from "./evidence-retention.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -154,5 +155,5 @@ export async function readOperationalHealth(
     "An observe scope is required.",
     403,
   );
-  return operationalHealth(store);
+  return { ...(await operationalHealth(store)), monitoring: monitoringSetup() };
 }
