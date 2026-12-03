@@ -37,6 +37,8 @@ export async function planQuickstart(store: PostgresStore, input: unknown) {
   );
   const project = projectSchema.parse({ origin: references[0], references });
   const agent = agentDraftSchema.parse({
+    // Name a new agent after its site; the review step lets people rename it.
+    name: new URL(project.origin).host,
     ...(prompt === references[0] ? {} : { task: prompt }),
     mode: "first",
     maxFindings: 1,
