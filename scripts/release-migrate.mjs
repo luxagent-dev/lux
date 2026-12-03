@@ -61,6 +61,11 @@ export async function migrateStagedDeployment(url, sha) {
     );
     const receipt = JSON.parse(output);
     assert.equal(receipt.passed, true, "Production migration did not pass.");
+    assert.equal(
+      receipt.storage?.passed,
+      true,
+      "Production evidence storage check did not pass.",
+    );
     assert.equal(receipt.sha, sha);
     assert.equal(receipt.runId, process.env.GITHUB_RUN_ID);
     assert.equal(receipt.runAttempt, process.env.GITHUB_RUN_ATTEMPT || "1");

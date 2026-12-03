@@ -23,6 +23,28 @@ for (const exhausted of [false, true])
           number: 1,
           devSha: "dev",
           phase: "failed",
+          integrationRunId: 42,
+          candidate: { sha: "candidate" },
+          integrationFailure: {
+            partitions: [
+              {
+                suite: "unit",
+                shard: 1,
+                kind: "test-failure",
+                diagnostic: {
+                  seed: 7,
+                  concurrency: 2,
+                  files: ["test/auth.test.ts", "test/queue.test.ts"],
+                  failedTests: [
+                    {
+                      file: "test/auth.test.ts",
+                      name: "rejects expired tokens",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
           release: exhausted ? release : undefined,
         },
       ],
@@ -54,6 +76,38 @@ for (const exhausted of [false, true])
       assert.equal(result.admission.state, exhausted ? "held" : "ready");
       assert.equal(result.admission.usedMicros, exhausted ? 100000 : 0);
       assert.equal(result.latestBatch.number, 1);
+      const diagnosis = JSON.parse(
+        (
+          await promisify(execFile)(
+            process.execPath,
+            [
+              "--import",
+              join(dir, "transport.mjs"),
+              new URL("../scripts/queue.mjs", import.meta.url).pathname,
+              "diagnose",
+            ],
+            { cwd: dir, env: process.env, timeout: 10000 },
+          )
+        ).stdout,
+      );
+      assert.equal(
+        diagnosis.runUrl,
+        "https://github.com/gholtzap/lux/actions/runs/42",
+      );
+      assert.equal(
+        diagnosis.partitions[0].focused.environment.LUX_TEST_SEED,
+        "7",
+      );
+      assert.deepEqual(diagnosis.partitions[0].focused.args, [
+        "scripts/test-suite.mjs",
+        "unit",
+        "--concurrency=2",
+        "test/auth.test.ts",
+      ]);
+      assert.equal(
+        diagnosis.retry,
+        "Push a fix before starting another full integration run.",
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

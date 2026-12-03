@@ -65,6 +65,7 @@ test("only the production release workflow can migrate its exact staged source",
     apply: async () => {
       migrations++;
     },
+    checkStorage: async () => ({ passed: true as const }),
   };
   const request = (authorization = `Bearer ${token}`, source = sha) =>
     new Request("https://staged.vercel.app/api/release/migrate", {
@@ -101,6 +102,7 @@ test("only the production release workflow can migrate its exact staged source",
   assert.equal(result.status, 200);
   const receipt = await result.json();
   assert.equal(receipt.passed, true);
+  assert.equal(receipt.storage.passed, true);
   assert.equal(receipt.sha, sha);
   assert.equal(receipt.runId, "123");
   assert.equal(JSON.stringify(receipt).includes(token), false);

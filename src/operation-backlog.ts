@@ -1,7 +1,7 @@
 import { isOperator } from "./account-allowances.ts";
 import { ensure } from "./domain.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
-import { expiredRun } from "./evidence-retention.ts";
+import { expiredRun, evidenceExpiresAt } from "./evidence-retention.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 export async function recordReconciliation(
@@ -40,6 +40,7 @@ const thresholds = {
   schedule: 600,
   notification: 900,
   retention: 86400,
+  evidence_sweep: 86400,
   deleted_account: 300,
 } as const;
 type Stage = keyof typeof thresholds;
@@ -60,6 +61,8 @@ interface Backlog {
 
 // Aggregate authoritative progress. A recent attempt or a successful cron HTTP
 // response cannot reset an individual operation's last successful reconciliation.
+// Prefix sweeps stay pending from expiry through partial/failed attempts. Only a
+// completed sweep removes them; attempts never reset the retention grace period.
 export async function operationalHealth(store: PostgresStore) {
   const clock = (
     await store.query(
@@ -91,13 +94,18 @@ export async function operationalHealth(store: PostgresStore) {
     UNION ALL SELECT 'notification','discord:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_discord_run_threads d WHERE d.status IN ('pending','sending','failed')
     UNION ALL SELECT 'notification','slack:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_slack_run_threads d WHERE d.status IN ('pending','sending','failed')
     UNION ALL SELECT 'retention',e.id::text,r.id::text,NULL,
-      COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz+make_interval(days=>COALESCE(p.days,30)),NULL,
+      ${evidenceExpiresAt},NULL,
       CASE WHEN e.evidence_cleanup_attempted_at IS NULL THEN 0 ELSE 1 END
       FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
       LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${expiredRun}
+    UNION ALL SELECT 'evidence_sweep',r.id::text,r.id::text,NULL,
+      ${evidenceExpiresAt},NULL,0
+      FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+      LEFT JOIN lux_evidence_sweeps s ON s.owner=r.owner AND s.run_id=r.id
+      WHERE r.kind='run' AND ${expiredRun} AND s.completed_at IS NULL
     UNION ALL SELECT 'deleted_account',k.owner,NULL,NULL,k.deleted_at,NULL,0 FROM lux_openai_keys k
       WHERE k.deleted_at IS NOT NULL AND (k.value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))
-  ), assessed AS (SELECT *,(at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'retention' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage='notification' AND failures>=5)) AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
+  ), assessed AS (SELECT *,(at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'retention' THEN 86400 WHEN 'evidence_sweep' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage='notification' AND failures>=5)) AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
     SELECT stage,count(*)::int pending,
       COALESCE(max(GREATEST(0,extract(epoch FROM now()-at))),0)::float8 oldest_age_seconds,
       count(*) FILTER(WHERE overdue)::int overdue,

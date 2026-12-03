@@ -39,13 +39,19 @@ assert.equal(await readFile(header.slice(1),'utf8'),'Authorization: Bearer ${tok
 assert.equal(args[args.indexOf('--data')+1],JSON.stringify({sha:'a'.repeat(40)}));
 await writeFile('invoked.json',JSON.stringify({args}));
 if(process.env.RESULT==='failure') process.exit(22);
-console.log(JSON.stringify({passed:true,sha:process.env.RESULT==='foreign'?'b'.repeat(40):'a'.repeat(40),runId:'123',runAttempt:'1',schemaVersion:38}));
+console.log(JSON.stringify({passed:true,sha:process.env.RESULT==='foreign'?'b'.repeat(40):'a'.repeat(40),runId:'123',runAttempt:'1',schemaVersion:38,storage:process.env.RESULT==='missing-storage'?undefined:{passed:process.env.RESULT!=='failed-storage'}}));
 `,
     { mode: 0o755 },
   );
   const code = `import {migrateStagedDeployment} from ${JSON.stringify(resolve("scripts/release-migrate.mjs"))}; console.log(JSON.stringify(await migrateStagedDeployment('https://lux-fixture.vercel.app','a'.repeat(40))));`;
   try {
-    for (const result of ["success", "failure", "foreign"]) {
+    for (const result of [
+      "success",
+      "failure",
+      "foreign",
+      "missing-storage",
+      "failed-storage",
+    ]) {
       const invocation = promisify(execFile)(
         process.execPath,
         [

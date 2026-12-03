@@ -167,6 +167,39 @@ export function partitionIdentity() {
     runAttempt: identity.runAttempt,
   };
 }
+export function partitionFailures(plan, receipts, identity) {
+  return plan.flatMap((partition) => {
+    const matches = receipts.filter(
+      (receipt) =>
+        receipt.suite === partition.suite && receipt.shard === partition.shard,
+    );
+    const receipt = matches[0];
+    const invalid =
+      matches.length !== 1 ||
+      ["sourceSha", "runId", "runAttempt"].some(
+        (key) => receipt[key] !== identity[key],
+      );
+    if (invalid)
+      return [
+        {
+          suite: partition.suite,
+          shard: partition.shard,
+          kind: matches.length ? "invalid" : "missing",
+        },
+      ];
+    if (receipt.passed === true) return [];
+    return [
+      {
+        suite: partition.suite,
+        shard: partition.shard,
+        kind: receipt.diagnostic?.failedTests?.length
+          ? "test-failure"
+          : "failed",
+        ...(receipt.diagnostic ? { diagnostic: receipt.diagnostic } : {}),
+      },
+    ];
+  });
+}
 export async function savePartition(suite, shard, passed) {
   // Non-browser partition ownership is independent of optional UI selection.
   // In particular, the security job keeps its dependency-free receipt writer.
@@ -176,90 +209,129 @@ export async function savePartition(suite, shard, passed) {
   const partition = plan.find((p) => p.suite === suite && p.shard === shard);
   assert(partition, "Unknown CI partition.");
   let tasks = partition.tasks;
-  if (["unit", "browser", "hosted"].includes(suite)) {
-    const actual = JSON.parse(
-      await readFile(`test-results/suite-${suite}.json`, "utf8"),
-    );
-    assert.equal(actual.sourceSha, partitionIdentity().sourceSha);
-    assert.equal(actual.passed, true);
-    assert.equal(actual.databasesRemoved, true);
-    assert.equal(actual.shard.index, shard);
-    tasks = actual.tasks;
-  }
-  const read = async (path) => JSON.parse(await readFile(path, "utf8"));
+  let diagnostic;
+  let receiptError;
   const proofs = {};
-  if (passed && suite === "worker") {
-    const worker = await read("test-results/worker-cases.json");
-    assert.equal(worker.sourceSha, partitionIdentity().sourceSha);
-    assert.equal(worker.passed, true);
-    assert.equal(worker.workersRemoved, true);
-    assert.deepEqual(worker.cases, tasks);
-    proofs.worker = worker;
-  }
-  if (passed && suite === "unit") {
-    const owns = (file) => partition.tasks.includes(`test/${file}.test.ts`);
-    if (owns("managed-payments"))
-      assert.equal(
-        (proofs.payments = await read(
-          "test-results/managed-payments/receipt.json",
-        )).passed,
-        true,
+  try {
+    if (["unit", "browser", "hosted"].includes(suite)) {
+      const actual = JSON.parse(
+        await readFile(`test-results/suite-${suite}.json`, "utf8"),
       );
-    if (owns("managed-cleanup"))
-      assert.equal(
-        (proofs.cleanup = await read(
-          "test-results/managed-cleanup/receipt.json",
-        )).passed,
-        true,
-      );
-    if (owns("payment-choice")) {
-      proofs.admission = await read("test-results/payment-choice/receipt.json");
-      assert.equal(proofs.admission.prepaidStartsBlocked, true);
-      assert.equal(proofs.admission.ownKeyStartsWithManagedApi, true);
+      assert.equal(actual.sourceSha, partitionIdentity().sourceSha);
+      diagnostic = {
+        seed: actual.seed,
+        files: actual.files,
+        failedTests: actual.failedTests || [],
+        concurrency: actual.concurrency,
+        databasesRemoved: actual.databasesRemoved,
+      };
+      if (passed) {
+        assert.equal(actual.passed, true);
+        assert.equal(actual.databasesRemoved, true);
+      }
+      assert.equal(actual.shard.index, shard);
+      tasks = actual.tasks;
     }
-    if (owns("prepaid-settlement"))
-      assert.equal(
-        (proofs.settlement = await read(
-          "test-results/prepaid-settlement/receipt.json",
-        )).laterRunSettled,
-        true,
+    const read = async (path) => JSON.parse(await readFile(path, "utf8"));
+    if (passed && suite === "worker") {
+      const worker = await read("test-results/worker-cases.json");
+      assert.equal(worker.sourceSha, partitionIdentity().sourceSha);
+      assert.equal(worker.passed, true);
+      assert.equal(worker.workersRemoved, true);
+      assert.deepEqual(worker.cases, tasks);
+      proofs.worker = worker;
+    }
+    if (passed && suite === "unit") {
+      const owns = (file) => partition.tasks.includes(`test/${file}.test.ts`);
+      if (owns("managed-payments"))
+        assert.equal(
+          (proofs.payments = await read(
+            "test-results/managed-payments/receipt.json",
+          )).passed,
+          true,
+        );
+      if (owns("managed-cleanup"))
+        assert.equal(
+          (proofs.cleanup = await read(
+            "test-results/managed-cleanup/receipt.json",
+          )).passed,
+          true,
+        );
+      if (owns("payment-choice")) {
+        proofs.admission = await read(
+          "test-results/payment-choice/receipt.json",
+        );
+        assert.equal(proofs.admission.prepaidStartsBlocked, true);
+        assert.equal(proofs.admission.ownKeyStartsWithManagedApi, true);
+      }
+      if (owns("prepaid-settlement"))
+        assert.equal(
+          (proofs.settlement = await read(
+            "test-results/prepaid-settlement/receipt.json",
+          )).laterRunSettled,
+          true,
+        );
+    }
+    if (passed && suite === "prepare") {
+      const contract = await read("test-results/release-contract.json");
+      assert.equal(contract.sourceSha, partitionIdentity().sourceSha);
+      assert.equal(contract.passed, true);
+      proofs.packagedContract = contract;
+    }
+    if (passed && suite === "contracts") {
+      proofs.trace = await read("test-results/agent-traces/receipt.json");
+      assert(
+        proofs.trace.runId && proofs.trace.checks.includes("No browser errors"),
       );
-  }
-  if (passed && suite === "prepare") {
-    const contract = await read("test-results/release-contract.json");
-    assert.equal(contract.sourceSha, partitionIdentity().sourceSha);
-    assert.equal(contract.passed, true);
-    proofs.packagedContract = contract;
-  }
-  if (passed && suite === "contracts") {
-    proofs.trace = await read("test-results/agent-traces/receipt.json");
-    assert(
-      proofs.trace.runId && proofs.trace.checks.includes("No browser errors"),
-    );
-    proofs.review = await read("artifacts/reviews/lintapple.json");
-  }
-  if (passed && suite === "security") {
-    proofs.security = await read("test-results/ci-security.json");
-    assert.equal(proofs.security.sourceSha, partitionIdentity().sourceSha);
-    assert.equal(proofs.security.passed, true);
-  }
-  if (passed && suite === "local") {
-    proofs.local = await read("test-results/local-browser.json");
-    assert.equal(proofs.local.passed, true);
-    assert.equal(
-      (await read("test-results/checked-worker.json")).sha,
-      partitionIdentity().sourceSha,
-    );
+      proofs.review = await read("artifacts/reviews/lintapple.json");
+    }
+    if (passed && suite === "security") {
+      proofs.security = await read("test-results/ci-security.json");
+      assert.equal(proofs.security.sourceSha, partitionIdentity().sourceSha);
+      assert.equal(proofs.security.passed, true);
+    }
+    if (passed && suite === "local") {
+      proofs.local = await read("test-results/local-browser.json");
+      assert.equal(proofs.local.passed, true);
+      assert.equal(
+        (await read("test-results/checked-worker.json")).sha,
+        partitionIdentity().sourceSha,
+      );
+    }
+  } catch (error) {
+    receiptError = error;
+    passed = false;
+    if (!diagnostic && ["unit", "browser", "hosted"].includes(suite)) {
+      try {
+        const checkpoint = JSON.parse(
+          await readFile(`test-results/failures-${suite}.json`, "utf8"),
+        );
+        assert.equal(checkpoint.sourceSha, partitionIdentity().sourceSha);
+        const { sourceSha: _sourceSha, ...saved } = checkpoint;
+        diagnostic = saved;
+      } catch {
+        /* Missing or stale checkpoints cannot supply diagnostics. */
+      }
+    }
   }
   await mkdir("test-results", { recursive: true });
   await writeFile(
     "test-results/ci-partition.json",
     JSON.stringify(
-      { ...partitionIdentity(), suite, shard, tasks, passed, proofs },
+      {
+        ...partitionIdentity(),
+        suite,
+        shard,
+        tasks,
+        passed,
+        proofs,
+        diagnostic,
+      },
       null,
       2,
     ) + "\n",
   );
+  if (receiptError) throw receiptError;
 }
 if (
   process.argv[1] &&
@@ -296,18 +368,33 @@ if (
   } else if (mode === "verify") {
     const directory = ".cache/ci-results";
     const receipts = [];
-    for (const name of await readdir(directory))
+    for (const name of await readdir(directory).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return [];
+    }))
       receipts.push(
         JSON.parse(
           await readFile(join(directory, name, "ci-partition.json"), "utf8"),
         ),
       );
-    verifyPartitions(
-      partitionPlan(await fullInventory()),
-      receipts,
-      partitionIdentity(),
-    );
+    const plan = partitionPlan(await fullInventory());
     const identity = productionBuildIdentity();
+    await mkdir("test-results", { recursive: true });
+    const failure = {
+      ...partitionIdentity(),
+      queueAttempt: Number(process.env.QUEUE_ATTEMPT || "1"),
+      partitions: partitionFailures(plan, receipts, partitionIdentity()),
+    };
+    await writeFile(
+      "test-results/integration-failure.json",
+      JSON.stringify(failure, null, 2) + "\n",
+    );
+    if (failure.partitions.length && process.env.GITHUB_STEP_SUMMARY)
+      await appendFile(
+        process.env.GITHUB_STEP_SUMMARY,
+        `Release blocked. Failed partitions and test seeds are saved in the queue-gate artifact.\n\n\`\`\`json\n${JSON.stringify(failure, null, 2)}\n\`\`\`\n`,
+      );
+    verifyPartitions(plan, receipts, partitionIdentity());
     await writeFile(
       "receipt.json",
       JSON.stringify(

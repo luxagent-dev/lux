@@ -107,6 +107,36 @@ test("operational heartbeat withholds false success and reports recovery", async
     assert.equal(payload.backlogs[0].samples.length, 3);
     assert(!calls[1]!.body.includes("must-not-appear"));
     assert(Buffer.byteLength(calls[1]!.body) <= 8192);
+    // Adding a stage must not silently truncate another overdue queue.
+    const stages = [
+      "queued",
+      "run_reconciliation",
+      "stop_cleanup",
+      "schedule",
+      "notification",
+      "retention",
+      "deleted_account",
+      "evidence_sweep",
+    ];
+    assert.equal(
+      await reportOperationalHeartbeat(
+        {
+          ...degraded,
+          backlogs: stages.map((stage) => ({
+            ...degraded.backlogs[0]!,
+            stage,
+          })),
+        },
+        { success: origin + "/success", failure: origin + "/failure" },
+      ),
+      "sent",
+    );
+    const completeSignal = JSON.parse(calls.at(-1)!.body);
+    assert.deepEqual(
+      completeSignal.backlogs.map((item: { stage: string }) => item.stage),
+      stages,
+    );
+    assert(Buffer.byteLength(calls.at(-1)!.body) <= 8192);
     assert.equal(
       await reportOperationalHeartbeat(healthy, {
         success: origin + "/redirect",

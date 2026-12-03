@@ -1,3 +1,9 @@
+import { FindingDateFields } from "./finding-date-fields.tsx";
+import {
+  datePeriodLabels,
+  findingDateInputSchema,
+  type FindingDates,
+} from "../src/finding-dates.ts";
 import { SnoozeField } from "./finding-snooze.tsx";
 import { FindingViews } from "./finding-views.tsx";
 import {
@@ -36,7 +42,7 @@ const FindingQueueSettingsDialog = lazy(() =>
 );
 import type { FindingQueue, FindingWorkspace, RequestFn } from "./model.ts";
 
-type Filters = {
+type Filters = FindingDates & {
   state: string;
   priority: string;
   severity: string;
@@ -44,6 +50,8 @@ type Filters = {
   unreadOnly: boolean;
 };
 const noFilters: Filters = {
+  createdPeriod: "all",
+  timeZone: "UTC",
   state: "",
   priority: "",
   severity: "",
@@ -103,7 +111,11 @@ export function FindingInbox({
     { userId: string; email: string; role: string }[]
   >([]);
   const [queue, setQueue] = useState<FindingQueue>();
-  const [filters, setFilters] = useState<Filters>(noFilters);
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...noFilters,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }));
+  const [sort, setSort] = useState<FindingViewQuery["sort"]>("default");
   const [status, setStatus] = useState<
     "needs_review" | "reviewed" | "snoozed" | "all"
   >("needs_review");
@@ -134,9 +146,14 @@ export function FindingInbox({
   const [locationReady, setLocationReady] = useState(false);
   const [locationError, setLocationError] = useState("");
   const applyView = (query: FindingViewQuery) => {
+    setSort(query.sort);
     setSearch(query.search);
     setProjectId(query.projectId || "");
     setFilters({
+      createdPeriod: query.createdPeriod,
+      createdFrom: query.createdFrom,
+      createdTo: query.createdTo,
+      timeZone: query.timeZone,
       state: query.state || "",
       priority: query.priority || "",
       severity: query.severity || "",
@@ -176,6 +193,11 @@ export function FindingInbox({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const viewQuery = findingViewQuerySchema.parse({
+    sort,
+    createdPeriod: filters.createdPeriod,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+    timeZone: filters.timeZone,
     search,
     projectId: projectId || undefined,
     state: filters.state || undefined,
@@ -257,6 +279,11 @@ export function FindingInbox({
       setLoading(true);
       setError("");
       void request<FindingQueue>("/api/findings/search", "POST", {
+        sort,
+        createdPeriod: filters.createdPeriod,
+        createdFrom: filters.createdFrom,
+        createdTo: filters.createdTo,
+        timeZone: filters.timeZone,
         search,
         projectId: projectId || undefined,
         state: filters.state || undefined,
@@ -302,6 +329,7 @@ export function FindingInbox({
     search,
     projectId,
     filters,
+    sort,
     status,
     workspaceOwner,
     locationReady,
@@ -359,7 +387,7 @@ export function FindingInbox({
   const clear = () => {
     setSearch("");
     setProjectId("");
-    changeFilters(noFilters);
+    changeFilters({ ...noFilters, timeZone: filters.timeZone });
   };
   const selectedWorkspace = workspaces.find((w) => w.owner === workspaceOwner);
   const assignees: Record<string, string> = {
@@ -371,11 +399,14 @@ export function FindingInbox({
       ]),
     ),
   };
-  const active = Object.entries(filters).filter(([, v]) => !!v) as [
-    keyof Filters,
-    string | boolean,
-  ][];
-  const hasFilters = !!(search || projectId || active.length);
+  const active = Object.entries(filters).filter(
+    ([key, v]) =>
+      !["createdPeriod", "createdFrom", "createdTo", "timeZone"].includes(
+        key,
+      ) && !!v,
+  ) as [keyof Filters, string | boolean][];
+  const hasDate = filters.createdPeriod !== "all";
+  const hasFilters = !!(search || projectId || active.length || hasDate);
   const workflow = Object.fromEntries(
     (queue?.workflow || []).map((s) => [s.key, s.name]),
   );
@@ -555,14 +586,35 @@ export function FindingInbox({
           disabled={busy}
           icon={<FilterIcon />}
         >
-          Filters{active.length ? ` (${active.length})` : ""}
+          Filters
+          {active.length + Number(hasDate)
+            ? ` (${active.length + Number(hasDate)})`
+            : ""}
         </Button>
+        <Select
+          aria-label="Sort findings"
+          value={sort}
+          items={{
+            default: "Default order",
+            newest: "Newest first",
+            oldest: "Oldest first",
+            severity: "Highest severity",
+            priority: "Highest priority",
+          }}
+          onValueChange={(value) => {
+            setSort(value as FindingViewQuery["sort"]);
+            setPage(1);
+            setSelected([]);
+          }}
+        />
         <FindingViews
           key={workspaceOwner}
           request={request}
           workspaceOwner={workspaceOwner}
           query={viewQuery}
-          filtered={hasFilters || status !== "needs_review"}
+          filtered={
+            hasFilters || sort !== "default" || status !== "needs_review"
+          }
           apply={applyView}
         />
       </div>
@@ -610,8 +662,28 @@ export function FindingInbox({
           </Button>
         ) : null}
       </div>
-      {active.length ? (
+      {active.length || hasDate ? (
         <div className="finding-inbox-active">
+          {hasDate ? (
+            <Button
+              variant="secondary"
+              aria-label={`Remove Created: ${filters.createdPeriod === "custom" ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}` : datePeriodLabels[filters.createdPeriod]} filter`}
+              onClick={() =>
+                changeFilters({
+                  ...filters,
+                  createdPeriod: "all",
+                  createdFrom: undefined,
+                  createdTo: undefined,
+                })
+              }
+            >
+              Created:{" "}
+              {filters.createdPeriod === "custom"
+                ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
+                : datePeriodLabels[filters.createdPeriod]}
+              <RemoveIcon />
+            </Button>
+          ) : null}
           {active.map(([key, value]) => (
             <Button
               key={key}
@@ -668,6 +740,7 @@ export function FindingInbox({
         <FindingReports
           key={workspaceOwner}
           variant="inbox"
+          queryOrder={sort !== "default"}
           items={queue?.items || []}
           workflow={queue?.workflow}
           focusFallback={() =>
@@ -808,6 +881,9 @@ export function FindingInbox({
                     Reset
                   </Button>
                   <Button
+                    disabled={
+                      !findingDateInputSchema.safeParse(panel.draft).success
+                    }
                     onClick={() => {
                       changeFilters(panel.draft);
                       close();
@@ -854,6 +930,20 @@ export function FindingInbox({
           >
             {panel.kind === "filters" ? (
               <div className="finding-inbox-fields">
+                <FindingDateFields
+                  value={panel.draft}
+                  change={(dates) =>
+                    setPanel({
+                      ...panel,
+                      draft: {
+                        ...panel.draft,
+                        ...dates,
+                        createdFrom: dates.createdFrom,
+                        createdTo: dates.createdTo,
+                      },
+                    })
+                  }
+                />
                 <Select
                   label="Severity"
                   aria-label="Filter by severity"
