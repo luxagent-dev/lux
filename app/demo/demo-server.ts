@@ -1733,7 +1733,8 @@ export function createServer(db: Db, onChange: () => void) {
         id: randomId(),
         email,
         role: (input.role === "admin" ? "admin" : "member") as
-          "admin" | "member",
+          | "admin"
+          | "member",
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
       };
