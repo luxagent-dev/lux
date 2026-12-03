@@ -1,3 +1,7 @@
+import {
+  linearFindingInputSchema,
+  linearSearchSchema,
+} from "./linear-inputs.ts";
 import { prepareVerification } from "./verification.ts";
 import {
   agentVerificationDefault,
@@ -220,6 +224,9 @@ import {
 } from "./outgoing-webhook.ts";
 import {
   createLinearIssue,
+  findingLinearContext,
+  projectLinearSettings,
+  saveProjectLinear,
   disconnectLinear,
   linearIssues,
   linearLink,
@@ -1136,15 +1143,75 @@ async function handleHostedAPI(
       },
     });
   }
-  if (
-    path.startsWith("/api/integrations/linear") ||
-    /^\/api\/findings\/[a-f0-9-]{36}\/linear$/.test(path)
-  ) {
-    ensure(!access, "Manage Linear through a signed-in browser session.", 403);
-    if (path === "/api/integrations/linear") {
-      if (method === "GET") return send(await linearStatus(store));
-      if (method === "DELETE") return send(await disconnectLinear(store));
+  const linearProject = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/linear$/,
+  )?.[1];
+  if (linearProject && ["GET", "PUT"].includes(method)) {
+    // Connection and default changes remain with the account that authorized
+    // Linear. Members can use an explicitly configured project destination.
+    return send(
+      method === "GET"
+        ? await projectLinearSettings(store, linearProject)
+        : await saveProjectLinear(
+            store,
+            linearProject,
+            await jsonBody(request, 1024),
+          ),
+    );
+  }
+  const linearFinding = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/linear(?:\/(context|teams|search))?$/,
+  );
+  if (linearFinding) {
+    const id = linearFinding[1]!;
+    const workspace = await storeForFindingMember(store, owner, userId, id);
+    if (workspace.owner !== owner) {
+      const finding = await workspace.get("finding", id);
+      ensure(
+        await projectLinearSettings(workspace, finding.projectId),
+        "The workspace owner must configure a Linear destination for this project first.",
+        403,
+      );
     }
+    const suffix = linearFinding[2];
+    if (suffix === "context" && method === "GET")
+      return send({
+        ...(await findingLinearContext(workspace, id)),
+        canSaveDefault:
+          workspace.owner === owner &&
+          (!access || access.scopes.includes("credentials")),
+      });
+    if (suffix === "teams" && method === "GET")
+      return send(await linearTeams(workspace));
+    if (suffix === "search" && method === "POST") {
+      const input = linearSearchSchema.parse(await jsonBody(request, 1024));
+      return send(await linearIssues(workspace, input.query));
+    }
+    if (!suffix && method === "GET")
+      return send(await linearLink(workspace, id));
+    if (!suffix && method === "POST") {
+      const input = linearFindingInputSchema.parse(
+        await jsonBody(request, 1024),
+      );
+      return send(
+        "issueId" in input
+          ? await linkLinearIssue(workspace, id, input)
+          : await createLinearIssue(workspace, id, input),
+        201,
+      );
+    }
+    ensure(false, "Method not allowed.", 405);
+  }
+  if (path.startsWith("/api/integrations/linear")) {
+    if (path === "/api/integrations/linear" && method === "GET")
+      return send(await linearStatus(store));
+    ensure(
+      !access,
+      "Manage the Linear connection through a signed-in browser session.",
+      403,
+    );
+    if (path === "/api/integrations/linear" && method === "DELETE")
+      return send(await disconnectLinear(store));
     if (path === "/api/integrations/linear/teams" && method === "GET")
       return send(await linearTeams(store));
     if (path === "/api/integrations/linear/issues" && method === "GET")
@@ -1154,21 +1221,6 @@ async function handleHostedAPI(
           new URL(request.url).searchParams.get("query") || "",
         ),
       );
-    const linearFinding = path.match(
-      /^\/api\/findings\/([a-f0-9-]{36})\/linear$/,
-    )?.[1];
-    if (linearFinding) {
-      if (method === "GET") return send(await linearLink(store, linearFinding));
-      if (method === "POST") {
-        const input = await jsonBody(request, 1024);
-        return send(
-          input && typeof input === "object" && "teamId" in input
-            ? await createLinearIssue(store, linearFinding, input)
-            : await linkLinearIssue(store, linearFinding, input),
-          201,
-        );
-      }
-    }
     ensure(false, "Method not allowed.", 405);
   }
   const lifecycle = await customerLifecycle(request, store, path);

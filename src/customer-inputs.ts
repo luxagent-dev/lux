@@ -1,4 +1,9 @@
 import {
+  linearFindingInputSchema,
+  linearSearchSchema,
+  linearProjectSchema,
+} from "./linear-inputs.ts";
+import {
   verificationMinutesSchema,
   agentVerificationDefaultSchema,
 } from "./verification-settings.ts";
@@ -145,6 +150,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
+  "POST /findings/{id}/linear": linearFindingInputSchema,
+  "POST /findings/{id}/linear/search": linearSearchSchema,
+  "PUT /projects/{id}/linear": linearProjectSchema,
   "POST /findings/search": findingQueueQuerySchema,
   "PUT /findings/{id}/read": findingReadSchema,
   "POST /history/search": historyQuerySchema,

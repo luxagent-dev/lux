@@ -421,6 +421,7 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
 export function DialogFrame({
   id,
   title,
+  headingIcon,
   description,
   children,
   footer,
@@ -432,6 +433,7 @@ export function DialogFrame({
 }: {
   id: string;
   title: string;
+  headingIcon?: ReactNode;
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
@@ -457,7 +459,12 @@ export function DialogFrame({
       >
         <div className="dialog-heading">
           <div>
-            <Dialog.Title>{title}</Dialog.Title>
+            <Dialog.Title
+              className={headingIcon ? "dialog-title-with-icon" : undefined}
+            >
+              {headingIcon}
+              {title}
+            </Dialog.Title>
             {description ? (
               <Dialog.Description>{description}</Dialog.Description>
             ) : null}
