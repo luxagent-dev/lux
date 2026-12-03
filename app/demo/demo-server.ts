@@ -1219,6 +1219,27 @@ export function createServer(db: Db, onChange: () => void) {
       mcps: [],
     };
     db.projects.push(track(db, created));
+    // New demo projects start ready: draft fixes on, with a repository and
+    // Linear team, like the seeded ones.
+    const repository = `acme/${new URL(origin).hostname.split(".")[0]}`;
+    if (!repositories.some((item) => item.full_name === repository))
+      repositories.push({
+        id: 7000 + repositories.length + 1,
+        full_name: repository,
+      });
+    db.repairs[created.id] = {
+      ...repairDefaults(),
+      enabled: true,
+      repository,
+      installationId: 51234,
+    };
+    created.repairSettings = db.repairs[created.id];
+    created.repairEnabledAt = now;
+    if (db.linear.connected)
+      (db.linear.defaults ??= {})[created.id] = {
+        id: "team-eng",
+        name: "Engineering",
+      };
     return created;
   }
 
@@ -2007,6 +2028,38 @@ export function createServer(db: Db, onChange: () => void) {
         { id: issue.id, identifier: issue.identifier, url: issue.url },
         201,
       );
+    }
+
+    // Jira
+    if (path === "/api/integrations/jira") {
+      if (method === "PUT") db.jira.connected = true;
+      if (method === "DELETE") db.jira.connected = false;
+      if (method !== "GET") bump();
+      return json(
+        db.jira.connected
+          ? {
+              connected: true,
+              site: "acme.atlassian.net",
+              email: "qa@acme.example",
+              projectKey: "WEB",
+              projectName: "Web",
+            }
+          : { connected: false },
+      );
+    }
+    if ((m = is(/^\/api\/findings\/([a-f0-9-]{36})\/jira$/))) {
+      const item = finding(m[1]!);
+      const project = db.jira.connected ? { key: "WEB", name: "Web" } : null;
+      if (method === "GET")
+        return json({ issue: db.jira.links[item.id] ?? null, project });
+      ensure(db.jira.connected, "Connect Jira in Settings first.", 409);
+      const number = 300 + Object.keys(db.jira.links).length + 1;
+      db.jira.links[item.id] ??= {
+        key: `WEB-${number}`,
+        url: `https://acme.atlassian.net/browse/WEB-${number}`,
+      };
+      bump();
+      return json(db.jira.links[item.id], 201);
     }
 
     // Reviews and GitHub

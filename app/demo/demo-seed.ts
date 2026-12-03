@@ -167,13 +167,49 @@ export function seed(db: Db, hooks: RunHooks) {
     account: "acme",
     created_at: ago(60 * 24 * 10),
   });
-  db.repairs[shop.id] = {
-    ...repairDefaults(),
+  // Every service is connected, so nothing in the demo asks for setup.
+  const repositories = ["acme/storefront", "acme/docs", "acme/account"];
+  db.projects.forEach((item, index) => {
+    db.repairs[item.id] = {
+      ...repairDefaults(),
+      enabled: true,
+      repository: repositories[index] ?? "acme/storefront",
+      installationId: 51234,
+    };
+    item.repairSettings = db.repairs[item.id];
+    item.repairEnabledAt = ago(60 * 24 * 10);
+  });
+  db.linear.connected = true;
+  db.linear.defaults = Object.fromEntries(
+    db.projects.map((item) => [
+      item.id,
+      { id: "team-eng", name: "Engineering" },
+    ]),
+  );
+  db.jira.connected = true;
+  db.webhooks.push(
+    ...(["slack", "discord"] as const).map((kind) => ({
+      kind,
+      target: kind === "slack" ? "#qa-alerts" : "#bugs",
+      channelName: kind === "slack" ? "qa-alerts" : "bugs",
+      workspaceName: "Acme",
+      oauthManaged: true,
+      updatedAt: ago(60 * 24 * 10),
+      lastDeliveryAt: ago(60 * 4),
+      lastDeliveryStatus: "delivered" as const,
+    })),
+  );
+  db.logins[shop.id] = true;
+  db.github.rules.push({
+    id: uid(),
+    installation_id: 51234,
+    repository_id: 7001,
+    repository_name: "acme/storefront",
+    agent_id: db.agents.find((item) => item.projectId === shop.id)!.id,
+    environment: "production",
     enabled: true,
-    repository: "acme/storefront",
-    installationId: 51234,
-  };
-  shop.repairSettings = db.repairs[shop.id];
+    created_at: ago(60 * 24 * 10),
+  });
   const source = db.runs.find((item) => item.id === checkout.runId)!;
   const agent = db.agents.find((item) => item.id === source.agentId)!;
   const when = ago(60 * 2);
