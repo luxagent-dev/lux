@@ -595,8 +595,7 @@ pre {
 }
 .quickstart-chips > button[aria-pressed="true"] {
   color: var(--color-kumo-contrast);
-  background: var(--color-kumo-tint);
-  box-shadow: inset 0 0 0 1px var(--color-kumo-fill-hover);
+  background: var(--color-kumo-fill-hover);
 }
 #quickstart-create .dialog-footer .quickstart-manual {
   margin-right: auto;
