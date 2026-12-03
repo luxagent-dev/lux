@@ -2598,16 +2598,102 @@ textarea,
   overflow: hidden;
 }
 .run-progress {
-  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-6);
+  align-items: start;
 }
-.run-progress h3 {
+.run-progress-with-page {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+.run-progress-page {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--radius-md);
+  color: inherit;
+  background: var(--color-kumo-elevated);
+  text-decoration: none;
+}
+.run-progress-page:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: 2px;
+}
+.run-progress-address {
+  display: block;
+  overflow: hidden;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-kumo-line);
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-progress-page img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top;
+  animation: activity-enter 220ms ease-out;
+}
+.run-progress-steps h3 {
+  margin: 0 0 var(--space-2);
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-normal);
+}
+.run-progress-steps ol {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.run-progress-steps li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-2) 0;
+  color: var(--color-kumo-default);
+  overflow-wrap: anywhere;
+  animation: activity-enter 220ms ease-out;
+}
+.run-progress-steps li.current {
+  color: var(--color-kumo-contrast);
+}
+.run-progress-steps li time {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.run-progress-mark {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-2);
+  justify-content: center;
+  height: 20px;
 }
-.run-progress .event {
-  animation: activity-enter 220ms ease-out;
+.run-progress-mark:empty::before {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-kumo-success);
+  content: "";
+}
+.run-progress-steps li.run-progress-earlier > span {
+  grid-column: 2;
+}
+.run-progress-steps li.run-progress-earlier {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
+}
+.run-progress-steps p {
+  margin: 0;
+  color: var(--color-kumo-subtle);
+}
+@media (max-width: 760px) {
+  .run-progress-with-page {
+    grid-template-columns: 1fr;
+  }
 }
 .check-disclosure > button {
   width: 100%;
@@ -2627,7 +2713,8 @@ textarea,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .run-progress .event {
+  .run-progress-steps li,
+  .run-progress-page img {
     animation: none;
   }
 }
