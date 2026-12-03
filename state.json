@@ -8415,7 +8415,7 @@
       "number": 760,
       "head": "0813f80ab49f3b80970189671fd125e834eacd15",
       "devSha": "0813f80ab49f3b80970189671fd125e834eacd15",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-03T03:48:47.247Z",
       "requestedAt": "2026-12-03T03:48:21.000Z",
       "separateRelease": true,
@@ -8427,7 +8427,75 @@
         "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
         "head": "0813f80ab49f3b80970189671fd125e834eacd15",
         "branch": "lux-queue/candidate/760-0813f80ab49f-815e98bb2caa"
-      }
+      },
+      "integrationRunId": 47030531425,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "eb3dbac62880e06ab624cb5f828341958bdee714",
+        "runId": "47030531425",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 4080858465,
+              "files": [
+                "test/browser-check.ts",
+                "test/bug-feed-hydration-browser.ts",
+                "test/design-system-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/settings-hydration-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/run-review-browser.ts",
+                  "name": "test/run-review-browser.ts"
+                },
+                {
+                  "file": "test/design-system-browser.ts",
+                  "name": "test/design-system-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 4080858465,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/run-link-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/operational-health-http.ts",
+                "test/finding-inbox-browser.ts",
+                "test/finding-snooze-browser.ts",
+                "test/finding-linear-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/finding-snooze-browser.ts",
+                  "name": "test/finding-snooze-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47030531425 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
