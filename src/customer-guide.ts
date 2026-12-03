@@ -498,7 +498,13 @@ export const customerGuide = {
       "PUT",
       "/account/webhook",
       "credentials",
-      "Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, or Discord {kind,url}",
+      'Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, Discord {kind,url}, or email {kind:"email"}. Email goes only to the account\'s verified sign-in address, at most 50 a day.',
+    ],
+    [
+      "GET",
+      "/account/webhook/email",
+      "read",
+      "Return {available, address}: whether this Lux instance can send email alerts, and the verified sign-in address they go to.",
     ],
     [
       "DELETE",

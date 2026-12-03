@@ -301,7 +301,7 @@ export interface TokenRecord {
 
 export interface WebhookStatus {
   configured: boolean;
-  kind?: "automation" | "github" | "slack" | "discord";
+  kind?: "automation" | "github" | "slack" | "discord" | "email";
   target?: string;
   mentionId?: string;
   canMentionMe?: boolean;
