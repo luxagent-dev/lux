@@ -72,6 +72,12 @@ export async function migrateStagedDeployment(url, sha) {
     assert(
       Number.isInteger(receipt.schemaVersion) && receipt.schemaVersion > 0,
     );
+    // Stdout carries the receipt; tell the operator on stderr.
+    const restorePoint = receipt.migration?.restorePoint;
+    if (restorePoint)
+      console.error(
+        `Applied migrations ${receipt.migration.applied.join(", ")}. To undo them, restore the production database to ${restorePoint.capturedAt} (log position ${restorePoint.lsn}).`,
+      );
     return receipt;
   } finally {
     await rm(directory, { recursive: true, force: true });

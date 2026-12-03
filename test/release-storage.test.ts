@@ -85,6 +85,7 @@ test("release promotion requires the staged identity's bounded evidence lifecycl
     verify: async () => ({ run_id: "123", run_attempt: "1" }),
     apply: async () => {
       migrations++;
+      return { applied: [] };
     },
     checkStorage: checkEvidenceStorage,
   };

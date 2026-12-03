@@ -3,11 +3,20 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCHEMA_VERSION } from "./schema.ts";
 import type { PoolClient } from "pg";
+import { log } from "./operational-logs.ts";
+
+// Where point-in-time recovery returns the database to its state just before
+// this batch: the write-ahead log position and the time it was read.
+export type MigrationRestorePoint = { lsn: string; capturedAt: string };
+export type MigrationResult = {
+  applied: number[];
+  restorePoint?: MigrationRestorePoint;
+};
 
 export async function applyDatabaseMigrations(
   connection: PoolClient,
   directory: string | URL,
-) {
+): Promise<MigrationResult> {
   const root = directory instanceof URL ? fileURLToPath(directory) : directory;
   const files = (await readdir(root))
     .filter((file) => /^\d+_.*\.sql$/.test(file))
@@ -48,6 +57,25 @@ export async function applyDatabaseMigrations(
           ).rows.map((row) => Number(row.version))
         : [],
     );
+    const pending = versions.filter((version) => !applied.has(version));
+    let restorePoint: MigrationRestorePoint | undefined;
+    if (pending.length) {
+      // Read after taking the lock and before any change, so no other runner
+      // can write schema changes between this point and this batch.
+      const row = (
+        await connection.query(
+          "SELECT pg_current_wal_lsn()::text AS lsn, clock_timestamp() AS captured_at",
+        )
+      ).rows[0];
+      restorePoint = {
+        lsn: row.lsn,
+        capturedAt: new Date(row.captured_at).toISOString(),
+      };
+      log.info("database.migration.restore_point", {
+        ...restorePoint,
+        pending,
+      });
+    }
     for (let index = 0; index < files.length; index++) {
       if (!applied.has(versions[index]!))
         await connection.query(scripts[index]!);
@@ -60,6 +88,9 @@ export async function applyDatabaseMigrations(
     if (versions.some((version) => !saved.has(version)))
       throw new Error("Database migration failed.");
     await connection.query("COMMIT");
+    return restorePoint
+      ? { applied: pending, restorePoint }
+      : { applied: pending };
   } catch (error) {
     try {
       await connection.query("ROLLBACK");

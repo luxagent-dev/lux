@@ -63,9 +63,8 @@ export async function verifyReleaseIdentity(
 async function applyProductionMigrations() {
   return withDatabaseClient(
     migrationDatabase(),
-    async (client) => {
-      await applyDatabaseMigrations(client, join(process.cwd(), "migrations"));
-    },
+    (client) =>
+      applyDatabaseMigrations(client, join(process.cwd(), "migrations")),
     { close: true },
   );
 }
@@ -111,12 +110,14 @@ export async function releaseMigration(
   try {
     const storage = await dependencies.checkStorage();
     stage = "migration";
-    await dependencies.apply();
+    const migration = await dependencies.apply();
     return Response.json(
       {
         passed: true,
         sha,
         schemaVersion: SCHEMA_VERSION,
+        // Kept in the 90-day release receipt: where to restore the database to.
+        migration,
         storage,
         runId: identity.run_id,
         runAttempt: identity.run_attempt,
