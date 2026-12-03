@@ -6537,6 +6537,26 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   flex-wrap: wrap;
 }
 
+/* Linear setup is a secondary step beside the issue action. Touch screens
+   show its name because they have no hover tooltip. */
+.linear-options-button svg {
+  width: 16px;
+  height: 16px;
+}
+.linear-options-label {
+  display: none;
+}
+@media (hover: none), (max-width: 900px) {
+  .linear-options-button {
+    width: auto;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+  }
+  .linear-options-label {
+    display: inline;
+  }
+}
+
 .linear-linked-issue {
   font-size: var(--text-base);
   font-weight: var(--font-weight-medium);
@@ -6613,7 +6633,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 @media (max-width: 640px) {
-  .linear-finding-buttons > button,
+  .linear-finding-buttons button,
   .linear-linked-issue {
     min-height: 44px;
   }
@@ -6634,8 +6654,14 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 .queue-detail-heading .linear-finding-action {
+  display: contents;
+}
+.queue-detail-heading .linear-finding-buttons {
   grid-area: linear;
-  margin-left: 0;
+}
+.queue-detail-heading .linear-finding-action > .form-error {
+  grid-column: 1 / -1;
+  justify-self: end;
 }
 
 @media (max-width: 900px) {

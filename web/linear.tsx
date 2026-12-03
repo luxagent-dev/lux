@@ -9,7 +9,8 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { SettingsIcon } from "./icons.tsx";
 
 type Status = { connected: boolean; workspace?: string };
 type Team = { id: string; name: string; key: string };
@@ -142,20 +143,15 @@ export function LinearFindingAction({
   const [context, setContext] = useState<Context>();
   const [operation, setOperation] = useState<Operation>({ state: "idle" });
   const [open, setOpen] = useState(false);
+  // A failed background load stays quiet: the button loads it again and
+  // reports a failure only after the user asks for an issue.
   useEffect(() => {
     let active = true;
     void request<Context>(`/api/findings/${finding.id}/linear/context`)
       .then((value) => {
         if (active) setContext(value);
       })
-      .catch((cause) => {
-        if (active)
-          setOperation({
-            state: "error",
-            message:
-              cause instanceof Error ? cause.message : "Could not load Linear.",
-          });
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -232,8 +228,11 @@ export function LinearFindingAction({
               else {
                 setOpen(true);
                 if (!context)
-                  void reload().catch((cause) =>
-                    setOperation({ state: "error", message: cause.message }),
+                  void reload().catch(() =>
+                    setOperation({
+                      state: "error",
+                      message: "Could not reach Linear. Try again.",
+                    }),
                   );
               }
             }}
@@ -247,14 +246,21 @@ export function LinearFindingAction({
                 : "Create Linear issue"}
           </Button>
         )}
-        <Button
-          variant="ghost"
-          aria-label="Linear issue options"
-          disabled={operation.state === "creating"}
-          onClick={() => setOpen(true)}
-        >
-          Options
-        </Button>
+        <ControlTooltip label="Linear options">
+          <Button
+            variant="ghost"
+            shape="square"
+            className="linear-options-button"
+            aria-label="Linear options"
+            disabled={operation.state === "creating"}
+            onClick={() => setOpen(true)}
+          >
+            <SettingsIcon aria-hidden="true" />
+            <span className="linear-options-label" aria-hidden="true">
+              Linear options
+            </span>
+          </Button>
+        </ControlTooltip>
       </div>
       {operation.state === "error" ? (
         <p className="form-error" role="alert">
