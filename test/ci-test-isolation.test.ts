@@ -201,6 +201,17 @@ test('finished files release their databases before another file starts', async 
           assert.equal(receipt.sourceSha, null);
           assert.equal(receipt.databasesRemoved, true);
           assert.equal(receipt.concurrency, 2);
+          assert.equal(receipt.seed, 2);
+          if (failure)
+            assert(
+              receipt.failedTests.some(
+                (failed: { file: string; name: string }) =>
+                  failed.file === `test/second${extension}` &&
+                  failed.name === "second",
+              ),
+              "A failed suite must preserve the test and source file",
+            );
+          if (outcome !== "fail") assert.deepEqual(receipt.failedTests, []);
           assert.equal(
             (await admin.query("SELECT current_database() AS name")).rows[0]
               .name,

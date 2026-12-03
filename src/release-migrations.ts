@@ -7,6 +7,7 @@ import { withDatabaseClient } from "./database-client.ts";
 import { applyDatabaseMigrations } from "./database-migrations.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { log } from "./operational-logs.ts";
+import { checkEvidenceStorage } from "./evidence-storage-check.ts";
 
 const issuer = "https://token.actions.githubusercontent.com";
 const githubKeys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks`), {
@@ -74,6 +75,7 @@ export async function releaseMigration(
   dependencies = {
     verify: verifyReleaseIdentity,
     apply: applyProductionMigrations,
+    checkStorage: checkEvidenceStorage,
   },
 ) {
   const authorization = request.headers.get("authorization") || "";
@@ -105,13 +107,17 @@ export async function releaseMigration(
   } catch {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
+  let stage = "storage";
   try {
+    const storage = await dependencies.checkStorage();
+    stage = "migration";
     await dependencies.apply();
     return Response.json(
       {
         passed: true,
         sha,
         schemaVersion: SCHEMA_VERSION,
+        storage,
         runId: identity.run_id,
         runAttempt: identity.run_attempt,
         completedAt: new Date().toISOString(),
@@ -119,9 +125,14 @@ export async function releaseMigration(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    log.error("release.migration.failed", { sourceSha: sha, error });
+    log.error(`release.${stage}.failed`, { sourceSha: sha, error });
     return Response.json(
-      { error: "Release migration failed" },
+      {
+        error:
+          stage === "storage"
+            ? "Release storage check failed"
+            : "Release migration failed",
+      },
       { status: 503 },
     );
   }

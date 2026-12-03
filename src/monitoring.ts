@@ -99,7 +99,7 @@ export function reportOperationalHeartbeat(
     },
     backlogs: report.backlogs
       .filter((stage) => stage.overdue > 0)
-      .slice(0, 7)
+      .slice(0, 8)
       .map((stage) => ({
         stage: stage.stage.slice(0, 64),
         pending: stage.pending,

@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 // queued/live   | schedule    | same active batch     | unchanged | no new CI
 // failed        | schedule    | unchanged source      | failed    | no retry
 // failed        | schedule    | changed source        | queued    | pin new PR
-// failed        | manual retry| first failure only    | queued    | one retry
+// failed tests  | manual retry| unchanged source      | failed    | require fix
+// failed/unknown| manual retry| first failure only    | queued    | one retry
 // testing       | CI complete | success + exact tree  | merged    | guarded merge
 // testing       | CI complete | failure/cancellation  | failed    | keep main
 // merged        | release     | hold cleared + budget | releasing | deploy artifact
