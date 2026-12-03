@@ -223,9 +223,9 @@ const AgentConnectionDialog = lazy(() =>
     default: module.AgentConnectionDialog,
   })),
 );
-const LinearFindingDialog = lazy(() =>
+const LinearFindingAction = lazy(() =>
   import("./linear.tsx").then((module) => ({
-    default: module.LinearFindingDialog,
+    default: module.LinearFindingAction,
   })),
 );
 
@@ -2648,7 +2648,6 @@ function FindingView({
   >({ state: "loading" });
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
-  const [linearOpen, setLinearOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -2657,9 +2656,6 @@ function FindingView({
     setActionsOpen(false);
     actionsTrigger.current?.focus();
   };
-  useEffect(() => {
-    if (resumeLinearFindingId === id) setLinearOpen(true);
-  }, [resumeLinearFindingId, id]);
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
@@ -2731,6 +2727,17 @@ function FindingView({
             url={surfaceUrl}
             notify={notify}
           />
+          {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
+            <DeferredContent>
+              <LinearFindingAction
+                key={finding.id}
+                finding={finding}
+                request={request}
+                resume={resumeLinearFindingId === id}
+                onResumeHandled={clearResumeLinearFinding}
+              />
+            </DeferredContent>
+          ) : null}
           {hasMoreActions ? (
             <Collapsible.Root
               className="finding-action-menu"
@@ -2780,17 +2787,6 @@ function FindingView({
                     }}
                   >
                     GitHub issue
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setLinearOpen(true);
-                    }}
-                  >
-                    Linear issue
                   </Button>
                 ) : null}
                 {canVerify &&
@@ -2894,23 +2890,6 @@ function FindingView({
               requestAnimationFrame(() => actionsTrigger.current?.focus());
             }}
           />
-        ) : null}
-        {linearOpen && finding.status === "confirmed" ? (
-          <DeferredContent
-            close={() => {
-              setLinearOpen(false);
-              clearResumeLinearFinding();
-            }}
-          >
-            <LinearFindingDialog
-              finding={finding}
-              request={request}
-              close={() => {
-                setLinearOpen(false);
-                clearResumeLinearFinding();
-              }}
-            />
-          </DeferredContent>
         ) : null}
 
         <Collapsible.Root>

@@ -1,0 +1,9 @@
+{
+  "source": "https://linear.app/brand",
+  "download": "https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3",
+  "files": {
+    "logo-dark.svg": "e683e95a5eb9b360ae06360c0350fd1b5fcf3d2222ef9de8e71fa0bc413dccc3",
+    "logo-light.svg": "32f9883452188b39787f8242c7bfce723ded255f35f13254e727871d3dae2fd1"
+  },
+  "usage": "Official unmodified Linear logomark. Dark artwork on light surfaces; light artwork on dark surfaces."
+}

@@ -78,6 +78,10 @@ export function requiredScope(
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
   if (method === "POST" && /^\/findings\/[^/]+\/github-issue$/.test(path))
     return "read";
+  if (method === "POST" && /^\/findings\/[^/]+\/linear\/search$/.test(path))
+    return "read";
+  if (method === "PUT" && /^\/projects\/[^/]+\/linear$/.test(path))
+    return "credentials";
   if (path.endsWith("/reviews/decision")) return "review";
   if (method === "GET") return "read";
   if (/^\/findings\/views\/[^/]+$/.test(path)) return "write";

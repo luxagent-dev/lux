@@ -6645,3 +6645,167 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     width: 100%;
   }
 }
+
+.linear-finding-action {
+  min-width: 0;
+}
+
+.linear-finding-buttons,
+.linear-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.linear-linked-issue {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.linear-issue-form {
+  display: grid;
+  gap: 16px;
+}
+
+.linear-issue-preview {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.linear-issue-preview h3 {
+  font-size: 14px;
+  margin: 0 0 16px;
+  font-weight: 500;
+}
+
+.linear-issue-preview dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.linear-issue-preview dt {
+  font-size: 12px;
+  color: var(--color-default);
+}
+
+.linear-issue-preview dd {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.linear-verification {
+  margin-bottom: 16px;
+}
+
+.linear-search {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+
+.linear-search > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.linear-issue-matches {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.linear-issue-matches li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.linear-issue-matches a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .linear-finding-buttons > button,
+  .linear-linked-issue {
+    min-height: 44px;
+  }
+
+  .linear-issue-matches li {
+    align-items: start;
+    flex-direction: column;
+  }
+}
+
+.queue-detail-heading:has(.linear-finding-action) {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "location exports linear more";
+}
+
+.queue-detail-heading:has(.linear-finding-action):has(.finding-action-list) {
+  grid-template-areas: "location exports linear more" "more-panel more-panel more-panel more-panel";
+}
+
+.queue-detail-heading .linear-finding-action {
+  grid-area: linear;
+  margin-left: 0;
+}
+
+@media (max-width: 900px) {
+  .queue-detail-heading:has(.linear-finding-action) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "location more" "linear linear" "exports exports";
+  }
+
+  .queue-detail-heading:has(.linear-finding-action):has(.finding-action-list) {
+    grid-template-areas: "location more" "more-panel more-panel" "linear linear" "exports exports";
+  }
+}
+
+.linear-mark {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  align-items: center;
+  justify-content: center;
+}
+
+.linear-mark img {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.linear-mark .linear-mark-on-light {
+  display: none;
+}
+
+:root[data-mode="light"] .linear-mark .linear-mark-on-light {
+  display: block;
+}
+
+:root[data-mode="light"] .linear-mark .linear-mark-on-dark {
+  display: none;
+}
+
+.dialog-title-with-icon,
+.linear-brand-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.linear-linked-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

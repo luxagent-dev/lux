@@ -63,6 +63,54 @@ export const customerGuide = {
     "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. Verification is on demand by default. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls optional automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   operations: [
     [
+      "GET",
+      "/integrations/linear",
+      "read",
+      "Read this account's Linear connection status. Connect through the browser OAuth flow.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/linear/context",
+      "read",
+      "Read Linear connection, project destination, linked issue and creation state for an authorized finding workspace.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/linear",
+      "read",
+      "Read the linked Linear issue, or null. Duplicate reports use the original finding's link.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/linear/teams",
+      "read",
+      "List teams available through this finding workspace's Linear connection. Shared members see only the project's configured team.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/linear/search",
+      "read",
+      "Search existing Linear issues with {query} (3–100 characters) before linking. Shared members are limited to the project's configured Linear team.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/linear",
+      "write",
+      "Create with {teamId?} or link with {issueId}. An omitted team uses the project default. Supports confirmed and unverified reported findings. Repeated creation returns the existing link; an uncertain mutation reconciles before another create. No paid verification is started.",
+    ],
+    [
+      "GET",
+      "/projects/{id}/linear",
+      "read",
+      "Read the project's default Linear team, or null.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/linear",
+      "credentials",
+      "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members. Members can create, search and link only within that team.",
+    ],
+    [
       "POST",
       "/diagnostics/browser",
       "write",
