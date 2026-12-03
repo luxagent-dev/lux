@@ -8536,22 +8536,11 @@
       "number": 765,
       "head": "49ee1e8bf81dd7667af1ddcdfd3fd40459319286",
       "devSha": "49ee1e8bf81dd7667af1ddcdfd3fd40459319286",
-      "phase": "failed",
+      "phase": "queued",
       "queuedAt": "2026-12-03T08:07:20.343Z",
       "requestedAt": "2026-12-03T08:06:54.000Z",
       "separateRelease": true,
-      "checkId": 144105224309,
-      "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
-      "candidate": {
-        "sha": "120db2f5aaf5094014e9a60984ad7ef69e2f5937",
-        "tree": "42b37bfb46473988a246dfe0ad9d4caa1905925c",
-        "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
-        "head": "49ee1e8bf81dd7667af1ddcdfd3fd40459319286",
-        "branch": "lux-queue/candidate/765-49ee1e8bf81d-815e98bb2caa"
-      },
-      "integrationRunId": 47063744878,
-      "integrationConclusion": "cancelled",
-      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47063744878 and bun run release:diagnose before retrying."
+      "attempts": 2
     }
   ],
   "release": null,
