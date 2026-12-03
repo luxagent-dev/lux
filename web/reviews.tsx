@@ -424,7 +424,10 @@ function ReviewSession({
     ),
     [dialog, setDialog] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [descriptionOpen, setDescriptionOpen] = useState(true);
+  // Phones open on the comparison; the description is one tap away.
+  const [descriptionOpen, setDescriptionOpen] = useState(
+    () => matchMedia("(min-width: 761px)").matches,
+  );
   const [comparisonPreferences, setComparisonPreferences] = useState(
     defaultComparisonPreferences,
   );
