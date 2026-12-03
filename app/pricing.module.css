@@ -1,0 +1,170 @@
+/* Colors come from the --info-* tokens in public-information.module.css. */
+.plans {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  margin-bottom: var(--space-10);
+}
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-xl);
+  background: var(--info-surface);
+}
+/* Beat the article's section margin and heading size. */
+.plans .plan {
+  margin-bottom: 0;
+}
+.plans .plan h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.plan ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+  list-style: disc;
+}
+.plans .plan li + li {
+  margin-top: 0;
+}
+.plan li::marker {
+  color: var(--info-muted);
+}
+.plan > a {
+  align-self: flex-start;
+  margin-top: auto;
+}
+.price {
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.2;
+}
+.muted {
+  color: var(--info-muted);
+  font-size: var(--text-base);
+}
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-lg);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.primary {
+  background: var(--info-action);
+}
+/* Beat the information page's inherited link color. */
+.plans .primary,
+.cta .primary {
+  color: var(--info-on-action);
+}
+.secondary {
+  border: 1px solid var(--info-line);
+  background: var(--info-surface);
+}
+.table {
+  width: 100%;
+  margin-top: var(--space-3);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-xl);
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--info-surface);
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+}
+.table th,
+.table td {
+  padding: var(--space-3) var(--space-5);
+  text-align: right;
+}
+.table th:first-child,
+.table td:first-child {
+  text-align: left;
+}
+.table th {
+  border-bottom: 1px solid var(--info-line);
+  color: var(--info-muted);
+  font-weight: var(--font-weight-medium);
+}
+.table tr + tr td {
+  border-top: 1px solid var(--info-soft);
+}
+.table .total td {
+  border-top: 1px solid var(--info-line);
+  font-weight: var(--font-weight-medium);
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tag {
+  margin-left: var(--space-2);
+  color: var(--info-muted);
+  font-size: var(--text-xs);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.note {
+  margin-top: var(--space-2);
+  color: var(--info-muted);
+  font-size: var(--text-base);
+}
+.faq {
+  margin: var(--space-3) 0 0;
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-xl);
+  background: var(--info-surface);
+}
+.faq > div {
+  padding: var(--space-4) var(--space-5);
+}
+.faq > div + div {
+  border-top: 1px solid var(--info-line);
+}
+.faq dt {
+  margin-bottom: var(--space-1);
+  font-weight: var(--font-weight-medium);
+}
+.faq dd {
+  margin: 0;
+}
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--info-line);
+}
+@media (max-width: 640px) {
+  .plans {
+    grid-template-columns: 1fr;
+  }
+  .plan {
+    padding: var(--space-5);
+  }
+  .table th,
+  .table td {
+    padding: var(--space-3);
+  }
+  .faq > div {
+    padding: var(--space-4);
+  }
+}
