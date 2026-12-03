@@ -605,58 +605,60 @@ export function FindingInbox({
             onValueChange={setSearch}
           />
         </div>
-        <Select
-          aria-label="Filter by project"
-          placeholder="All projects"
-          value={projectId || null}
-          items={{
-            "": "All projects",
-            ...Object.fromEntries(
-              (queue?.projects || []).map((p) => [p.id, p.name]),
-            ),
-          }}
-          onValueChange={(v) => {
-            setProjectId(String(v || ""));
-            setPage(1);
-          }}
-        />
-        <Button
-          variant="secondary"
-          onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
-          disabled={busy}
-          icon={<FilterIcon />}
-        >
-          Filters
-          {active.length + Number(hasDate)
-            ? ` (${active.length + Number(hasDate)})`
-            : ""}
-        </Button>
-        <Select
-          aria-label="Sort findings"
-          value={sort}
-          items={{
-            default: "Default order",
-            newest: "Newest first",
-            oldest: "Oldest first",
-            severity: "Highest severity",
-            priority: "Highest priority",
-          }}
-          onValueChange={(value) => {
-            setSort(value as FindingViewQuery["sort"]);
-            setPage(1);
-            setSelected([]);
-          }}
-        />
-        <FindingViews
-          key={workspaceOwner}
-          request={request}
-          workspaceOwner={workspaceOwner}
-          query={viewQuery}
-          filtered={
-            hasFilters || sort !== "default" || status !== "needs_review"
-          }
-          apply={applyView}
-        />
+        <div className="finding-inbox-controls">
+          <Select
+            aria-label="Filter by project"
+            placeholder="All projects"
+            value={projectId || null}
+            items={{
+              "": "All projects",
+              ...Object.fromEntries(
+                (queue?.projects || []).map((p) => [p.id, p.name]),
+              ),
+            }}
+            onValueChange={(v) => {
+              setProjectId(String(v || ""));
+              setPage(1);
+            }}
+          />
+          <Button
+            variant="secondary"
+            onClick={(e) => open({ kind: "filters", draft: { ...filters } }, e)}
+            disabled={busy}
+            icon={<FilterIcon />}
+          >
+            Filters
+            {active.length + Number(hasDate)
+              ? ` (${active.length + Number(hasDate)})`
+              : ""}
+          </Button>
+          <Select
+            aria-label="Sort findings"
+            value={sort}
+            items={{
+              default: "Default order",
+              newest: "Newest first",
+              oldest: "Oldest first",
+              severity: "Highest severity",
+              priority: "Highest priority",
+            }}
+            onValueChange={(value) => {
+              setSort(value as FindingViewQuery["sort"]);
+              setPage(1);
+              setSelected([]);
+            }}
+          />
+          <FindingViews
+            key={workspaceOwner}
+            request={request}
+            workspaceOwner={workspaceOwner}
+            query={viewQuery}
+            filtered={
+              hasFilters || sort !== "default" || status !== "needs_review"
+            }
+            apply={applyView}
+          />
+        </div>
       </div>
       <FilterTabs
         className="finding-inbox-tabs"

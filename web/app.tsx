@@ -244,9 +244,13 @@ const navigationItems = [
   { path: "runs", label: "Runs", icon: HistoryIcon },
   { path: "findings", label: "All findings", icon: AllFindingsIcon },
 ] as const;
-// The mobile bar holds the working destinations beside Settings. All
-// findings is linked from the Fixes page on phones.
-const mobileBarItems = navigationItems.slice(0, 3);
+// The mobile bar holds the working destinations beside Settings. Runs is
+// linked from the Agents page on phones.
+const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
+const mobileBarLabels: Partial<Record<string, string>> = {
+  reviews: "Reviews",
+  findings: "Findings",
+};
 
 type DialogName =
   | "command"
@@ -923,13 +927,13 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
-                {route.name === "feed" || route.name === "agents" ? (
+                {route.name === "agents" ? (
                   <LinkButton
                     variant="secondary"
                     className="mobile-page-link"
-                    href={route.name === "feed" ? "#findings" : "#runs"}
+                    href="#runs"
                   >
-                    {route.name === "feed" ? "All findings" : "Runs"}
+                    Runs
                   </LinkButton>
                 ) : null}
                 {canCreate &&
@@ -1521,7 +1525,7 @@ function MobileNavigation({
                 onClick={() => go(item.path)}
               >
                 <item.icon />
-                <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
+                <span>{mobileBarLabels[item.path] || item.label}</span>
               </button>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>
