@@ -2,6 +2,9 @@
 // Notes: a read-only or foreign token edits a note; other queue changes drop it;
 //   clearing leaves stale text; oversized notes are stored; edits leave no
 //   activity; the finding page, inbox card or issue drafts omit it.
+// Not a bug: closing as invalid never reaches agents' known findings; a manual
+//   duplicate close is treated as intended behavior; reopening keeps a stale
+//   decision; a reason is optional.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -12,6 +15,7 @@ import {
   reviewBoxlessControlContrast,
   reviewUnmeasuredContrast,
 } from "./ui-contrast.ts";
+import { readKnownFindings } from "../src/finding-history.ts";
 import policy from "../ui-policy.json" with { type: "json" };
 
 const app = await findingFeatureFixture(),
@@ -20,7 +24,10 @@ const output = "test-results/triage-alerts";
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 const checks: string[] = [];
-const finding = app.findings[0]!;
+const [finding, second] = app.findings as [
+  (typeof app.findings)[0],
+  (typeof app.findings)[0],
+];
 const request = (
   method: string,
   path: string,
@@ -75,6 +82,48 @@ try {
     "Notes: scopes, foreign account, size limit, survives other changes, clears, activity, GitHub draft.",
   );
 
+  // Not a bug.
+  assert.equal(
+    (await queue(second.id, { state: "invalid" })).status,
+    400,
+    "a reason is required",
+  );
+  await queue(second.id, {
+    state: "duplicate",
+    reason: "Same as the discount bug.",
+  });
+  assert.equal(
+    (await app.store.get("finding", second.id)).notABugReason,
+    undefined,
+  );
+  await queue(second.id, { state: "triage", reason: "Different cause." });
+  await queue(second.id, {
+    state: "invalid",
+    reason: "Saved addresses are cleared on purpose after 90 days.",
+  });
+  const known = await readKnownFindings(app.store, finding.runId, {});
+  const decision = known.findings.find((item) => item.id === second.id);
+  assert.equal(
+    decision?.notABug,
+    "Saved addresses are cleared on purpose after 90 days.",
+  );
+  assert.equal(
+    known.findings.find((item) => item.id === finding.id)?.notABug,
+    undefined,
+  );
+  await queue(second.id, { state: "triage", reason: "Retest" });
+  assert.equal(
+    (await app.store.get("finding", second.id)).notABugReason,
+    undefined,
+  );
+  await queue(second.id, {
+    state: "invalid",
+    reason: "Saved addresses are cleared on purpose after 90 days.",
+  });
+  checks.push(
+    "Not a bug: reason required, duplicate close excluded, agents see the reason in known findings, reopen clears it.",
+  );
+
   // The browser journey, recorded once for review.
   const journey = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -102,6 +151,29 @@ try {
   await page.getByText("owned by checkout.").waitFor();
   await pause();
   await shot("2-note-saved");
+  // Mark the second finding as not a bug from its page.
+  await queue(second.id, { state: "triage", reason: "Demo" });
+  await page.goto(app.origin + `/#finding/${second.id}`);
+  await page
+    .getByRole("button", { name: "More finding actions", exact: true })
+    .click();
+  await pause(500);
+  await page.getByRole("button", { name: "Not a bug", exact: true }).click();
+  await page
+    .getByLabel("Why is this expected?", { exact: true })
+    .fill("Saved addresses are cleared on purpose after 90 days.");
+  await pause(500);
+  await shot("3-not-a-bug-dialog");
+  await page
+    .getByRole("button", { name: "Mark not a bug", exact: true })
+    .click();
+  await page
+    .getByText(
+      "Not a bug: Saved addresses are cleared on purpose after 90 days.",
+    )
+    .waitFor();
+  await pause();
+  await shot("4-not-a-bug-saved");
   // Inbox with the note.
   await page.goto(app.origin + "/#findings");
   await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
@@ -126,7 +198,7 @@ try {
     "+faststart",
     `${output}/journey.mp4`,
   ]);
-  checks.push("Browser journey: edit note, inbox note.");
+  checks.push("Browser journey: edit note, not a bug, inbox note.");
 
   // Visual policy at both widths and themes for the changed states.
   for (const width of [1440, 390])
@@ -177,11 +249,14 @@ try {
       await view.goto(app.origin + `/#finding/${finding.id}`);
       await view.getByText("owned by checkout.").waitFor();
       await audit("finding-note");
+      await view.goto(app.origin + `/#finding/${second.id}`);
+      await view.getByText(/^Not a bug: /).waitFor();
+      await audit("not-a-bug");
       await view.goto(app.origin + "/#findings");
       await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await audit("inbox");
       await view.close();
-      checks.push(`${width}px ${theme}: UI policy on note and inbox.`);
+      checks.push(`${width}px ${theme}: UI policy on note, not a bug, inbox.`);
     }
 
   await writeFile(

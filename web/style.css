@@ -6809,6 +6809,11 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   align-items: center;
   gap: 8px;
 }
+.finding-decision {
+  margin: 0;
+  color: var(--text-color-kumo-subtle);
+  font-size: 13px;
+}
 .finding-note {
   display: grid;
   gap: 4px;

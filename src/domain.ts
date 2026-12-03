@@ -897,6 +897,9 @@ export interface Finding extends RecordBase {
   closeReason?: string;
   // A team member's free-text context. Shown to people, not to agents.
   note?: string;
+  // Set when the team closes the finding as intended behavior. Agents read it
+  // through known findings and stop reporting matching behavior.
+  notABugReason?: string;
 }
 export interface Coverage extends RecordBase {
   runId: string;
