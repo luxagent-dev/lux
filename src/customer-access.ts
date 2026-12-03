@@ -69,6 +69,7 @@ export function requiredScope(
     [
       "/history/search",
       "/findings/search",
+      "/findings/export",
       "/findings/views/search",
       "/findings/team",
       "/findings/workflow",

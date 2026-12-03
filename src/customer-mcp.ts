@@ -34,6 +34,7 @@ export const mcpOperations = customerGuide.operations.map(
       "/history/search",
       "/findings/search",
       "/findings/{id}/linear/search",
+      "/findings/export",
       "/findings/{id}/github-issue",
       "/findings/views/search",
       "/findings/team",

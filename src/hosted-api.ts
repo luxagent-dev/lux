@@ -2,6 +2,7 @@ import {
   linearFindingInputSchema,
   linearSearchSchema,
 } from "./linear-inputs.ts";
+import { exportFindingQueue } from "./finding-export.ts";
 import { prepareVerification } from "./verification.ts";
 import {
   agentVerificationDefault,
@@ -823,6 +824,17 @@ async function handleHostedAPI(
       access,
     );
     return send(await listFindingQueue(workspace, input, userId));
+  }
+  if (path === "/api/findings/export" && method === "POST") {
+    const input = await jsonBody(request);
+    const workspace = await requireFindingWorkspace(
+      store,
+      owner,
+      typeof input.workspaceOwner === "string" ? input.workspaceOwner : null,
+      userId,
+      access,
+    );
+    return exportFindingQueue(workspace, input, userId);
   }
   const readFindingId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/read$/,

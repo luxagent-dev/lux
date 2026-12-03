@@ -5,9 +5,13 @@
 // Not a bug: closing as invalid never reaches agents' known findings; a manual
 //   duplicate close is treated as intended behavior; reopening keeps a stale
 //   decision; a reason is optional.
+// CSV export: spreadsheet formulas run (= + - @ tab CR prefixes); quotes,
+//   commas or newlines split rows; filters are ignored and snoozed or closed
+//   findings leak; another account's findings appear; a token without read
+//   scope exports; exports are unbounded.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -124,6 +128,56 @@ try {
     "Not a bug: reason required, duplicate close excluded, agents see the reason in known findings, reopen clears it.",
   );
 
+  // CSV export.
+  await queue(finding.id, {
+    note: '=HYPERLINK("https://evil.example","Click")\n+1, "quoted"',
+  });
+  assert.equal(
+    (await request("POST", "/findings/export", {}, "other")).status,
+    200,
+  );
+  assert.equal(
+    (await (await request("POST", "/findings/export", {}, "other")).text())
+      .trim()
+      .split("\n").length,
+    1,
+    "another account exports only its header",
+  );
+  const exported = await request("POST", "/findings/export", {});
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get("content-type") || "", /^text\/csv/);
+  assert.match(
+    exported.headers.get("content-disposition") || "",
+    /attachment; filename="lux-findings-\d{4}-\d{2}-\d{2}\.csv"/,
+  );
+  const csv = await exported.text();
+  assert.equal(
+    csv.split("\r\n")[0],
+    "Finding ID,Title,Project,Severity,Status,State,Priority,Assignee,Surface,Expected,Actual,Steps,Impact,Suggested fix,Note,Not a bug,Observations,Created,Link",
+  );
+  assert(csv.includes(finding.id));
+  assert(!csv.includes(second.id), "closed findings stay out by default");
+  assert(
+    csv.includes(
+      `"'=HYPERLINK(""https://evil.example"",""Click"")\n+1, ""quoted"""`,
+    ),
+    "formula neutralized and quotes escaped",
+  );
+  const all = await (
+    await request("POST", "/findings/export", {
+      includeClosed: true,
+      snooze: "all",
+    })
+  ).text();
+  assert(all.includes(second.id));
+  assert(all.includes("Saved addresses are cleared on purpose"));
+  await queue(finding.id, {
+    note: "Only on saved addresses outside the US. Fix planned with the address form rewrite.",
+  });
+  checks.push(
+    "CSV: content type and filename, filters, closed findings, account isolation, formula neutralization, quote and newline escaping.",
+  );
+
   // The browser journey, recorded once for review.
   const journey = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -174,11 +228,19 @@ try {
     .waitFor();
   await pause();
   await shot("4-not-a-bug-saved");
-  // Inbox with the note.
+  // Inbox with the note and CSV export.
   await page.goto(app.origin + "/#findings");
   await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
   await pause();
   await shot("5-inbox-note");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  const download = await downloadPromise;
+  assert.match(download.suggestedFilename(), /^lux-findings-.*\.csv$/);
+  const downloaded = await readFile((await download.path())!, "utf8");
+  assert(downloaded.includes(finding.id));
+  await writeFile(`${output}/exported-findings.csv`, downloaded);
+  await pause();
   await page.keyboard.press("Escape");
   await pause(500);
   await journey.close();
@@ -198,7 +260,9 @@ try {
     "+faststart",
     `${output}/journey.mp4`,
   ]);
-  checks.push("Browser journey: edit note, not a bug, inbox note.");
+  checks.push(
+    "Browser journey: edit note, not a bug, inbox note, CSV download.",
+  );
 
   // Visual policy at both widths and themes for the changed states.
   for (const width of [1440, 390])
@@ -253,7 +317,9 @@ try {
       await view.getByText(/^Not a bug: /).waitFor();
       await audit("not-a-bug");
       await view.goto(app.origin + "/#findings");
-      await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+      await view
+        .getByRole("button", { name: "Export CSV", exact: true })
+        .waitFor();
       await audit("inbox");
       await view.close();
       checks.push(`${width}px ${theme}: UI policy on note, not a bug, inbox.`);

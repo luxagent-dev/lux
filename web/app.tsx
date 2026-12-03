@@ -411,6 +411,11 @@ export function Dashboard({
         throw new Error("Sign in to continue.");
       }
       const reference = response.headers.get("X-Lux-Request-Id") || undefined;
+      if (
+        response.ok &&
+        response.headers.get("content-type")?.startsWith("text/csv")
+      )
+        return (await response.text()) as T;
       let result: T & { error?: string };
       try {
         result = await response.json();
