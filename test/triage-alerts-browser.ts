@@ -9,18 +9,55 @@
 //   commas or newlines split rows; filters are ignored and snoozed or closed
 //   findings leak; another account's findings appear; a token without read
 //   scope exports; exports are unbounded.
+// Email alerts: the caller chooses an arbitrary recipient; email is offered
+//   when the instance cannot send it; an account without a verified email
+//   saves a destination; provider failures look delivered; daily volume is
+//   unbounded; the provider key leaks into status.
 import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
   reviewBoxlessControlContrast,
   reviewUnmeasuredContrast,
 } from "./ui-contrast.ts";
+import {
+  queueReportedFinding,
+  deliverPendingWebhooks,
+} from "../src/outgoing-webhook.ts";
 import { readKnownFindings } from "../src/finding-history.ts";
 import policy from "../ui-policy.json" with { type: "json" };
+
+process.env.LUX_RUNTIME = "local";
+process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+type Captured = { path: string; auth: string; body: Record<string, unknown> };
+const emails: Captured[] = [];
+let emailStatus = 200;
+const provider = createServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const text = Buffer.concat(chunks).toString();
+  const body = text ? JSON.parse(text) : {};
+  const auth = String(req.headers.authorization || "");
+  const reply = (status: number, data: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(data));
+  };
+  if (req.url === "/emails" && req.method === "POST") {
+    emails.push({ path: req.url, auth, body });
+    return reply(emailStatus, { id: randomUUID() });
+  }
+  reply(404, {});
+});
+await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+const providerOrigin = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
+process.env.EMAIL_API_URL = providerOrigin;
+process.env.RESEND_API_KEY = "email-test-key";
+process.env.LUX_EMAIL_FROM = "Lux <alerts@lux.test>";
 
 const app = await findingFeatureFixture(),
   browser = await chromium.launch();
@@ -48,6 +85,8 @@ const request = (
   });
 const queue = (id: string, data: unknown, token = "write") =>
   request("PUT", `/findings/${id}/queue`, data, token);
+const count = async (sql: string) =>
+  (await app.pool.query(sql, [app.owner])).rows[0].n as number;
 
 try {
   // Notes through the agent API.
@@ -178,6 +217,43 @@ try {
     "CSV: content type and filename, filters, closed findings, account isolation, formula neutralization, quote and newline escaping.",
   );
 
+  // Email alerts: recipient is the verified account email only.
+  assert.equal(
+    (
+      await request("PUT", "/account/webhook", {
+        kind: "email",
+        address: "someone@else.example",
+      })
+    ).status,
+    400,
+  );
+  const unavailable = process.env.RESEND_API_KEY;
+  delete process.env.RESEND_API_KEY;
+  assert.deepEqual(
+    await (await request("GET", "/account/webhook/email")).json(),
+    { available: false },
+  );
+  assert.equal(
+    (await request("PUT", "/account/webhook", { kind: "email" })).status,
+    503,
+  );
+  process.env.RESEND_API_KEY = unavailable;
+  assert.deepEqual(
+    await (
+      await request("GET", "/account/webhook/email", undefined, "other")
+    ).json(),
+    { available: true },
+    "no verified email means no address",
+  );
+  assert.equal(
+    (await request("PUT", "/account/webhook", { kind: "email" }, "other"))
+      .status,
+    403,
+  );
+  checks.push(
+    "Email: no caller-chosen recipient, unavailable instance, unverified account.",
+  );
+
   // The browser journey, recorded once for review.
   const journey = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -241,6 +317,33 @@ try {
   assert(downloaded.includes(finding.id));
   await writeFile(`${output}/exported-findings.csv`, downloaded);
   await pause();
+  // Connections: email.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "Connections", exact: true })
+    .click();
+  const connections = page.getByRole("dialog", {
+    name: "Connections",
+    exact: true,
+  });
+  await connections.getByText("reader@fieldwork.example").waitFor();
+  await pause();
+  await connections
+    .getByRole("button", { name: "Turn on email alerts", exact: true })
+    .click();
+  await connections.getByText("Sending new confirmed bugs to").waitFor();
+  await connections
+    .getByRole("button", { name: "Send test email", exact: true })
+    .click();
+  await page.getByText("Test email sent.").waitFor();
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0]!.body.to, ["reader@fieldwork.example"]);
+  assert.equal(emails[0]!.auth, "Bearer email-test-key");
+  await pause();
+  await connections
+    .getByRole("heading", { name: "Email", exact: true })
+    .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+  await shot("6-connections");
   await page.keyboard.press("Escape");
   await pause(500);
   await journey.close();
@@ -261,7 +364,57 @@ try {
     `${output}/journey.mp4`,
   ]);
   checks.push(
-    "Browser journey: edit note, not a bug, inbox note, CSV download.",
+    "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test.",
+  );
+
+  // Email deliveries go through the shared alert queue with a daily cap.
+  process.env.DATABASE_URL = app.databaseUrl;
+  await queueReportedFinding(
+    app.store,
+    await app.store.get("finding", finding.id),
+  );
+  assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 1);
+  const alert = emails.at(-1)!;
+  assert.equal(alert.body.subject, `Suggested fix: ${finding.title}`);
+  assert.match(String(alert.body.text), new RegExp(`#finding/${finding.id}`));
+  assert(!JSON.stringify(alert.body).includes("email-test-key"));
+  emailStatus = 500;
+  await app.pool.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
+    app.owner,
+  ]);
+  await queueReportedFinding(
+    app.store,
+    await app.store.get("finding", finding.id),
+  );
+  assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 0);
+  const webhooks = await (await request("GET", "/account/webhooks")).json();
+  const emailStatusRow = webhooks.find(
+    (row: { kind: string }) => row.kind === "email",
+  );
+  assert.equal(emailStatusRow.lastDeliveryStatus, "retrying");
+  assert(!JSON.stringify(webhooks).includes("email-test-key"));
+  emailStatus = 200;
+  await app.pool.query(
+    `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id,status,delivered_at)
+     SELECT gen_random_uuid(),$1,id,gen_random_uuid(),'delivered',now()
+     FROM lux_webhooks, generate_series(1,50) WHERE owner=$1 AND kind='email'`,
+    [app.owner],
+  );
+  await app.pool.query(
+    "UPDATE lux_webhook_deliveries SET next_attempt_at=now() WHERE owner=$1 AND status='pending'",
+    [app.owner],
+  );
+  const before = emails.length;
+  assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 0);
+  assert.equal(emails.length, before, "daily cap stops sending");
+  assert.equal(
+    await count(
+      "SELECT count(*)::int AS n FROM lux_webhook_deliveries WHERE owner=$1 AND status='failed' AND last_error LIKE 'Daily email limit%'",
+    ),
+    1,
+  );
+  checks.push(
+    "Email: queued alert, subject and link, retry status, no key leak, daily cap.",
   );
 
   // Visual policy at both widths and themes for the changed states.
@@ -321,8 +474,13 @@ try {
         .getByRole("button", { name: "Export CSV", exact: true })
         .waitFor();
       await audit("inbox");
+      await openConnections(view, width);
+      await view.getByText("Sending new confirmed bugs to").waitFor();
+      await audit("connections");
       await view.close();
-      checks.push(`${width}px ${theme}: UI policy on note, not a bug, inbox.`);
+      checks.push(
+        `${width}px ${theme}: UI policy on note, not a bug, inbox, connections.`,
+      );
     }
 
   await writeFile(
@@ -333,7 +491,7 @@ try {
         command:
           "LC_ALL=en_US.UTF-8 TMPDIR=/tmp node --import ./test/offline-openai.ts test/triage-alerts-browser.ts",
         source:
-          "Browser and REST -> production handlers -> PostgreSQL. Synthetic findings; nothing leaves the machine.",
+          "Browser and REST -> production handlers -> PostgreSQL. Synthetic findings. Email uses a local fake provider; nothing leaves the machine.",
         checks,
       },
       null,
@@ -343,4 +501,20 @@ try {
 } finally {
   await browser.close();
   await app.close();
+  provider.close();
+}
+
+async function openConnections(view: Page, width: number) {
+  await view.getByRole("button", { name: "Settings", exact: true }).click();
+  if (width < 760)
+    await view
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+  else
+    await view
+      .getByRole("menuitem", { name: "Connections", exact: true })
+      .click();
+  await view
+    .getByRole("dialog", { name: "Connections", exact: true })
+    .waitFor();
 }

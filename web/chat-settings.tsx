@@ -243,6 +243,120 @@ function ChatDestination({
   );
 }
 
+// Hidden when this Lux instance cannot send email. The address is always the
+// verified sign-in email; people cannot type another one.
+function EmailDestination({
+  status,
+  request,
+  refresh,
+  notify,
+}: {
+  status?: WebhookStatus;
+  request: RequestFn;
+  refresh: () => Promise<void>;
+  notify: (message: string) => void;
+}) {
+  const [email, setEmail] = useState<{
+    available: boolean;
+    address?: string;
+  }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void request<{ available: boolean; address?: string }>(
+      "/api/account/webhook/email",
+    )
+      .then(setEmail)
+      .catch(() => setEmail({ available: false }));
+  }, [request]);
+  if (!email?.available) return null;
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not update email.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <LayerCard className="chat-destination">
+      <div>
+        <h3>Email</h3>
+        <p>
+          {status?.configured
+            ? `Sending new confirmed bugs to ${status.target}.`
+            : email.address
+              ? `Get new confirmed bugs at ${email.address}.`
+              : "Verify your sign-in email to get email alerts."}
+        </p>
+        {status?.lastDeliveryStatus ? (
+          <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
+        ) : null}
+        {status?.lastError ? (
+          <p className="form-error">{status.lastError}</p>
+        ) : null}
+      </div>
+      <div className="chat-actions">
+        {status?.configured ? (
+          <>
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  await request(
+                    "/api/account/webhook/test?kind=email",
+                    "POST",
+                    {},
+                  );
+                  notify("Test email sent.");
+                })
+              }
+            >
+              Send test email
+            </Button>
+            <Button
+              variant="secondary-destructive"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  await request("/api/account/webhook?kind=email", "DELETE");
+                  notify("Email alerts turned off.");
+                })
+              }
+            >
+              Turn off
+            </Button>
+          </>
+        ) : (
+          <Button
+            disabled={busy || !email.address}
+            onClick={() =>
+              void act(async () => {
+                await request("/api/account/webhook", "PUT", { kind: "email" });
+                notify("Email alerts turned on.");
+              })
+            }
+          >
+            Turn on email alerts
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </LayerCard>
+  );
+}
+
 export function ConnectionsDialog({
   request,
   close,
@@ -349,6 +463,12 @@ export function ConnectionsDialog({
               agentId={agentId}
             />
           ))}
+          <EmailDestination
+            status={statuses.find((status) => status.kind === "email")}
+            request={request}
+            refresh={refresh}
+            notify={notify}
+          />
           <LinearConnection request={request} />
           {hosted ? (
             <div ref={deployments}>

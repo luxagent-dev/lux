@@ -6314,7 +6314,8 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   color: var(--text-color-kumo-subtle);
   font-size: 12px;
 }
-:root[data-mode="light"] #finding-snooze {
+:root[data-mode="light"] #finding-snooze,
+:root[data-mode="light"] #connections-dialog {
   --color-kumo-danger: #a52a2a;
 }
 @media (max-width: 640px) {

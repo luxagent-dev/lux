@@ -222,6 +222,7 @@ import {
   sendTestWebhook,
   setWebhookMention,
   webhookStatus,
+  emailAlertStatus,
 } from "./outgoing-webhook.ts";
 import {
   createLinearIssue,
@@ -262,7 +263,7 @@ export function csrf(owner: string) {
 }
 function webhookKind(request: Request) {
   return z
-    .enum(["automation", "github", "slack", "discord"])
+    .enum(["automation", "github", "slack", "discord", "email"])
     .optional()
     .parse(new URL(request.url).searchParams.get("kind") ?? undefined);
 }
@@ -409,6 +410,13 @@ async function handleHostedAPI(
   const userId =
     identity?.userId || (owner.startsWith("clerk:") ? owner.slice(6) : owner);
   const inviteEmail = identity?.email || "";
+  // Browser sessions carry the verified email. API tokens look it up once.
+  const signInEmail = async () =>
+    identity
+      ? identity.email
+      : owner.startsWith("clerk:")
+        ? (await import("./customer-account.ts")).verifiedAccountEmail(owner)
+        : undefined;
   if (access) {
     ensure(
       !path.startsWith("/api/account/billing") ||
@@ -774,10 +782,20 @@ async function handleHostedAPI(
   }
   if (path === "/api/account/webhooks" && method === "GET")
     return send(await listWebhooks(store));
+  if (path === "/api/account/webhook/email" && method === "GET")
+    return send(emailAlertStatus(await signInEmail()));
   if (path === "/api/account/webhook") {
     if (method === "GET") return send(await webhookStatus(store));
-    if (method === "PUT")
-      return send(await saveWebhook(store, await jsonBody(request, 4096)));
+    if (method === "PUT") {
+      const input = await jsonBody(request, 4096);
+      return send(
+        await saveWebhook(
+          store,
+          input,
+          input?.kind === "email" ? await signInEmail() : undefined,
+        ),
+      );
+    }
     if (method === "DELETE")
       return send(await deleteWebhook(store, webhookKind(request)));
     ensure(false, "Method not allowed.", 405);
