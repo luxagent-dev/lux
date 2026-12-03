@@ -75,11 +75,11 @@ async function pullImage(image, authfile) {
         maxBuffer: 8 * 1024 * 1024,
       },
     );
+    if (result.error) return result;
     const transient = result.stderr?.match(
       /HTTP status:\s*(429|500|502|503|504)\b/i,
     );
-    if (result.status === 0 || result.error || !transient || attempt === 1)
-      return result;
+    if (result.status === 0 || !transient || attempt === 1) return result;
     // Only the idempotent registry read repeats. Neither an image build nor a
     // test is retried, and authentication/integrity errors remain immediate.
     console.warn(
@@ -96,7 +96,8 @@ export function imageRepository(kind) {
 }
 export function dependencyCacheHit(result) {
   if (result === null) return false;
-  if (result.status === 0) return true;
+  // A pull killed at its deadline can still exit 0 without the image.
+  if (result.status === 0 && !result.error) return true;
   const error =
     result.error?.message || result.stderr || "Unknown Podman error";
   assert(
@@ -295,10 +296,9 @@ export async function buildImage(kind) {
           dependencyTag,
         ]);
         const pulled = await pullImage(dependencyTag, authfile);
-        assert.equal(
-          pulled.status,
-          0,
-          `The published dependency image could not be read. ${pulled.stderr?.slice(-1500)}`,
+        assert(
+          pulled.status === 0 && !pulled.error,
+          `The published dependency image could not be read. ${pulled.error?.message || pulled.stderr?.slice(-1500)}`,
         );
       }
       // Pin the dependency manifest itself. A mutable cache tag is never the
@@ -380,10 +380,9 @@ export async function loadWorkerImage() {
       process.env.GH_TOKEN,
     );
     const pulled = await pullImage(receipt.image, authfile);
-    assert.equal(
-      pulled.status,
-      0,
-      `The checked worker image could not be read. ${pulled.stderr?.slice(-1500)}`,
+    assert(
+      pulled.status === 0 && !pulled.error,
+      `The checked worker image could not be read. ${pulled.error?.message || pulled.stderr?.slice(-1500)}`,
     );
     const [image] = JSON.parse(command(["image", "inspect", receipt.image]));
     assert.equal(

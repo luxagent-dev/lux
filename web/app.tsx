@@ -1,4 +1,6 @@
 "use client";
+import { FindingNoteDialog } from "./finding-note.tsx";
+import { isNotABugState } from "../src/finding-decision.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
@@ -135,6 +137,7 @@ import {
 import {
   EmptyState,
   DialogFrame,
+  FilterTabs,
   Disclosure,
   ControlTooltip,
   StatusBadge,
@@ -223,9 +226,14 @@ const AgentConnectionDialog = lazy(() =>
     default: module.AgentConnectionDialog,
   })),
 );
-const LinearFindingDialog = lazy(() =>
+const JiraFindingDialog = lazy(() =>
+  import("./jira.tsx").then((module) => ({
+    default: module.JiraFindingDialog,
+  })),
+);
+const LinearFindingAction = lazy(() =>
   import("./linear.tsx").then((module) => ({
-    default: module.LinearFindingDialog,
+    default: module.LinearFindingAction,
   })),
 );
 
@@ -409,6 +417,11 @@ export function Dashboard({
         throw new Error("Sign in to continue.");
       }
       const reference = response.headers.get("X-Lux-Request-Id") || undefined;
+      if (
+        response.ok &&
+        response.headers.get("content-type")?.startsWith("text/csv")
+      )
+        return (await response.text()) as T;
       let result: T & { error?: string };
       try {
         result = await response.json();
@@ -1500,6 +1513,7 @@ function MobileNavigation({
         <div className="mobile-menu-shell">
           <div className="mobile-menu-bar">
             {mobileBarItems.map((item) => (
+              // design-system: native button: the mobile tab bar stacks an icon over its label.
               <button
                 key={item.path}
                 type="button"
@@ -1537,6 +1551,7 @@ function MobileNavigation({
           </div>
           <div className="mobile-settings-actions">
             {actions.map((action) => (
+              // design-system: native button: each mobile menu row is a full-width target.
               <button
                 className="mobile-menu-row"
                 key={action.label}
@@ -2648,18 +2663,16 @@ function FindingView({
   >({ state: "loading" });
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
-  const [linearOpen, setLinearOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
+  const [jiraOpen, setJiraOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const closeActions = () => {
     setActionsOpen(false);
     actionsTrigger.current?.focus();
   };
-  useEffect(() => {
-    if (resumeLinearFindingId === id) setLinearOpen(true);
-  }, [resumeLinearFindingId, id]);
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
@@ -2720,7 +2733,21 @@ function FindingView({
   const canSnooze =
     workflow.find((item) => item.key === (finding.queueState || "triage"))
       ?.category === "open";
-  const hasMoreActions = canSnooze || finding.status === "confirmed";
+  const notABugState = workflow.find(isNotABugState);
+  const canMarkNotABug =
+    canSnooze &&
+    !!notABugState &&
+    !finding.duplicateOf &&
+    ["confirmed", "suspected"].includes(finding.status);
+  const transitionTarget = transition
+    ? workflow.find((item) => item.key === transition.state)
+    : undefined;
+  const transitionNotABug =
+    !!transitionTarget && isNotABugState(transitionTarget);
+  const hasMoreActions =
+    !finding.note || canSnooze || finding.status === "confirmed";
+  const focusActions = () =>
+    requestAnimationFrame(() => actionsTrigger.current?.focus());
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
@@ -2731,6 +2758,17 @@ function FindingView({
             url={surfaceUrl}
             notify={notify}
           />
+          {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
+            <DeferredContent>
+              <LinearFindingAction
+                key={finding.id}
+                finding={finding}
+                request={request}
+                resume={resumeLinearFindingId === id}
+                onResumeHandled={clearResumeLinearFinding}
+              />
+            </DeferredContent>
+          ) : null}
           {hasMoreActions ? (
             <Collapsible.Root
               className="finding-action-menu"
@@ -2760,6 +2798,17 @@ function FindingView({
                 role="group"
                 aria-label="Finding actions"
               >
+                {!finding.note ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setNoteOpen(true);
+                    }}
+                  >
+                    Add note
+                  </Button>
+                ) : null}
                 {canSnooze ? (
                   <Button
                     variant="ghost"
@@ -2769,6 +2818,22 @@ function FindingView({
                     }}
                   >
                     Snooze finding
+                  </Button>
+                ) : null}
+                {canMarkNotABug ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      closeActions();
+                      setError("");
+                      setTransition({
+                        state: notABugState!.key,
+                        reason: "",
+                        phase: "editing",
+                      });
+                    }}
+                  >
+                    Not a bug
                   </Button>
                 ) : null}
                 {finding.status === "confirmed" && !finding.duplicateOf ? (
@@ -2782,19 +2847,21 @@ function FindingView({
                     GitHub issue
                   </Button>
                 ) : null}
-                {finding.status === "confirmed" ? (
+                {finding.status === "confirmed" && !finding.duplicateOf ? (
                   <Button
                     variant="ghost"
                     onClick={() => {
                       closeActions();
-                      setLinearOpen(true);
+                      setJiraOpen(true);
                     }}
                   >
-                    Linear issue
+                    Jira issue
                   </Button>
                 ) : null}
                 {canVerify &&
-                ["confirmed", "suspected"].includes(finding.status) ? (
+                (finding.status === "confirmed" ||
+                  // A closed suspected finding needs no verification.
+                  (finding.status === "suspected" && canSnooze)) ? (
                   <FindingResolution
                     finding={finding}
                     state={state}
@@ -2811,6 +2878,24 @@ function FindingView({
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
           </p>
+        ) : null}
+        {finding.notABugReason ? (
+          <p className="finding-decision">Not a bug: {finding.notABugReason}</p>
+        ) : null}
+        {finding.note ? (
+          <section className="finding-note" aria-label="Team note">
+            <div>
+              <h3>Note</h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setNoteOpen(true)}
+              >
+                Edit note
+              </Button>
+            </div>
+            <p>{finding.note}</p>
+          </section>
         ) : null}
         <FindingContent
           finding={finding}
@@ -2884,6 +2969,30 @@ function FindingView({
             }}
           />
         ) : null}
+        {noteOpen ? (
+          <FindingNoteDialog
+            id={finding.id}
+            note={finding.note}
+            request={request}
+            saved={() => refresh(true)}
+            close={() => {
+              setNoteOpen(false);
+              focusActions();
+            }}
+          />
+        ) : null}
+        {jiraOpen ? (
+          <DeferredContent close={() => setJiraOpen(false)}>
+            <JiraFindingDialog
+              id={finding.id}
+              request={request}
+              close={() => {
+                setJiraOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
+        ) : null}
         {snoozeOpen ? (
           <FindingSnoozeDialog
             finding={finding}
@@ -2894,23 +3003,6 @@ function FindingView({
               requestAnimationFrame(() => actionsTrigger.current?.focus());
             }}
           />
-        ) : null}
-        {linearOpen && finding.status === "confirmed" ? (
-          <DeferredContent
-            close={() => {
-              setLinearOpen(false);
-              clearResumeLinearFinding();
-            }}
-          >
-            <LinearFindingDialog
-              finding={finding}
-              request={request}
-              close={() => {
-                setLinearOpen(false);
-                clearResumeLinearFinding();
-              }}
-            />
-          </DeferredContent>
         ) : null}
 
         <Collapsible.Root>
@@ -2983,7 +3075,11 @@ function FindingView({
                         ? event.toValue
                           ? `Snoozed until ${date(String(event.toValue))}`
                           : "Snooze ended"
-                        : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
+                        : event.kind === "note"
+                          ? event.toValue
+                            ? "Note updated"
+                            : "Note removed"
+                          : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
                     </span>
                     <span className="sub">
                       {event.reason || event.actor || event.actorUserId} ·{" "}
@@ -3019,7 +3115,16 @@ function FindingView({
         >
           <DialogFrame
             id="finding-transition"
-            title={`Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`}
+            title={
+              transitionNotABug
+                ? "Not a bug"
+                : `Move to ${workflow.find((item) => item.key === transition.state)?.name || transition.state}`
+            }
+            description={
+              transitionNotABug
+                ? "Lux agents will treat this behavior as expected and stop reporting it."
+                : undefined
+            }
             onClose={() => {
               if (transition.phase === "editing") setTransition(undefined);
             }}
@@ -3040,7 +3145,11 @@ function FindingView({
                     transition.phase === "saving" || !transition.reason.trim()
                   }
                 >
-                  {transition.phase === "saving" ? "Saving…" : "Move bug"}
+                  {transition.phase === "saving"
+                    ? "Saving…"
+                    : transitionNotABug
+                      ? "Mark not a bug"
+                      : "Move bug"}
                 </Button>
               </>
             }
@@ -3063,7 +3172,7 @@ function FindingView({
               }}
             >
               <Input
-                label="Reason"
+                label={transitionNotABug ? "Why is this expected?" : "Reason"}
                 required
                 autoFocus
                 maxLength={2000}
@@ -4754,29 +4863,18 @@ function RunEvidenceView({
   return (
     <section className="run-evidence" aria-label="Run evidence">
       <div className="evidence-toolbar">
-        <div
-          className="evidence-filters"
-          role="group"
-          aria-label="Evidence type"
-        >
-          {(
-            [
-              ["linked", "Linked to findings"],
-              ["browser", "Browser actions"],
-              ["network", "Network"],
-              ["all", "All records"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter === value}
-              onClick={() => setCurrentFilter(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <FilterTabs
+          variant="pills"
+          label="Evidence type"
+          value={filter}
+          options={[
+            ["linked", "Linked to findings"],
+            ["browser", "Browser actions"],
+            ["network", "Network"],
+            ["all", "All records"],
+          ]}
+          onChange={setCurrentFilter}
+        />
         <Input
           aria-label="Search evidence"
           type="search"

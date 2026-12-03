@@ -64,6 +64,10 @@ test("only the production release workflow can migrate its exact staged source",
       verifyReleaseIdentity(value, source, keys),
     apply: async () => {
       migrations++;
+      return {
+        applied: [45],
+        restorePoint: { lsn: "0/1A2B3C4", capturedAt: "2026-12-02T00:00:00Z" },
+      };
     },
     checkStorage: async () => ({ passed: true as const }),
   };
@@ -105,6 +109,11 @@ test("only the production release workflow can migrate its exact staged source",
   assert.equal(receipt.storage.passed, true);
   assert.equal(receipt.sha, sha);
   assert.equal(receipt.runId, "123");
+  // The release receipt keeps where to restore the database to.
+  assert.deepEqual(receipt.migration, {
+    applied: [45],
+    restorePoint: { lsn: "0/1A2B3C4", capturedAt: "2026-12-02T00:00:00Z" },
+  });
   assert.equal(JSON.stringify(receipt).includes(token), false);
   assert.equal(migrations, 1);
   assert.equal(

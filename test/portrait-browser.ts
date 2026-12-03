@@ -33,11 +33,10 @@ try {
       });
       await page.goto(app.origin + "/#reviews");
       await page.locator('[data-recording-ready="true"]').waitFor();
-      // Both OS preferences exercise the shipped app, which always starts dark.
-      // Light tokens exist in CSS but are not exposed by a product theme control.
+      // The workspace follows the system color scheme.
       assert.equal(
         await page.locator("html").getAttribute("data-mode"),
-        "dark",
+        colorScheme,
       );
       const audit = async (state: string) => {
         await page.mouse.move(0, 0);

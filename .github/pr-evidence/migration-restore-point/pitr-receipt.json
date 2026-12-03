@@ -1,0 +1,10 @@
+{
+  "postgres": "17 with log archiving (local, disposable)",
+  "migrateOutput": "Applied migrations 44. To undo them, restore the database to 2026-12-03T03:07:54.457Z (log position 0/3000000).",
+  "schemaVersionBeforeRelease": 43,
+  "schemaVersionAfterRelease": 44,
+  "restoredTo": "0/3000000",
+  "restoredSchemaVersion": 43,
+  "restoredHasTableFromNewestMigration": false,
+  "restoredProjects": "Saved before release"
+}

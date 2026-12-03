@@ -383,6 +383,7 @@ export function TokenDialog({
             <h3>{flow.result.name}</h3>
             <p>Copy this token now. It won’t be shown again.</p>
             <pre className="token-secret">
+              {/* design-system: native textarea: the read-only secret must stay selectable as plain text. */}
               <textarea
                 ref={secret}
                 id="new-token"

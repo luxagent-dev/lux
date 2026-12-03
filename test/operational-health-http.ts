@@ -147,7 +147,12 @@ try {
     ).status,
     403,
   );
-  assert.equal((await health()).status, "degraded");
+  const initial = await health();
+  assert.equal(initial.status, "degraded");
+  assert.deepEqual(initial.monitoring, {
+    heartbeat: "configured",
+    failureAlerts: "configured",
+  });
   assert.equal((await fetch(app.origin + "/api/cron")).status, 401);
   assert.equal(healthyPings, 0);
   assert.equal((await cron()).status, 200);

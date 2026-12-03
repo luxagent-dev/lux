@@ -4,7 +4,7 @@ import HomepageDemo from "./homepage-demo";
 
 export default function Homepage() {
   return (
-    <main className={styles.home}>
+    <main className={styles.home} data-mode="dark">
       <div className={styles.frame}>
         <aside className={styles.sidebar}>
           <a className={styles.logo} href="#home" aria-label="Lux home">

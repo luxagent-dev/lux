@@ -69,6 +69,7 @@ export function requiredScope(
     [
       "/history/search",
       "/findings/search",
+      "/findings/export",
       "/findings/views/search",
       "/findings/team",
       "/findings/workflow",
@@ -78,6 +79,10 @@ export function requiredScope(
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
   if (method === "POST" && /^\/findings\/[^/]+\/github-issue$/.test(path))
     return "read";
+  if (method === "POST" && /^\/findings\/[^/]+\/linear\/search$/.test(path))
+    return "read";
+  if (method === "PUT" && /^\/projects\/[^/]+\/linear$/.test(path))
+    return "credentials";
   if (path.endsWith("/reviews/decision")) return "review";
   if (method === "GET") return "read";
   if (/^\/findings\/views\/[^/]+$/.test(path)) return "write";
@@ -89,6 +94,7 @@ export function requiredScope(
     )
   )
     return "credentials";
+  if (path === "/integrations/jira") return "credentials";
   if (/\/projects\/[^/]+\/verification$/.test(path)) return "run";
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))

@@ -10,7 +10,7 @@ import type {
   RepairPlan,
   RepairResult,
 } from "../src/repair-plan.ts";
-import { StatusBadge } from "./ui.tsx";
+import { NativeSelect, StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
@@ -433,7 +433,7 @@ export function Repairs({
               {installations.length ? (
                 <label className="repair-account">
                   GitHub account
-                  <select
+                  <NativeSelect
                     value={String(
                       settings.installationId ||
                         installations[0]?.installation_id ||
@@ -454,12 +454,12 @@ export function Repairs({
                         {item.account_login}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </label>
               ) : null}
               <label className="repair-account">
                 Repository
-                <select
+                <NativeSelect
                   value={settings.repository || ""}
                   onChange={(event) =>
                     setSettings({
@@ -479,7 +479,7 @@ export function Repairs({
                       {name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
                 <span className="hint">
                   Public repositories only. Fixes run in a hosted sandbox
                   without saved credentials. Up to 3 per day.

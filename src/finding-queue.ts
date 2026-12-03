@@ -1,4 +1,5 @@
 import { findingDateBounds } from "./finding-dates.ts";
+import { isNotABugState } from "./finding-decision.ts";
 import { findingQueueQuerySchema } from "./finding-query.ts";
 import {
   snoozedUntilSchema,
@@ -52,6 +53,7 @@ export const findingQueueUpdateSchema = z
     priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
     assigneeId: z.string().max(200).nullable().optional(),
     reason: z.string().trim().max(2000).optional(),
+    note: z.string().max(4000).nullable().optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, "Choose a queue change.");
@@ -373,6 +375,10 @@ export async function updateFindingQueue(
       }
       changes.assigneeId = input.assigneeId || undefined;
     }
+    if (input.note !== undefined)
+      changes.note = input.note?.trim() || undefined;
+    if (input.state && nextState.key !== currentState.key)
+      changes.notABugReason = isNotABugState(nextState) ? reason : undefined;
     if (input.state && nextState.category !== "open")
       changes.closeReason = reason;
     if (
@@ -388,6 +394,7 @@ export async function updateFindingQueue(
     );
     for (const [key, value] of items) {
       const before = finding[key as keyof Finding];
+      if (key === "notABugReason") continue;
       const kind = key === "queueState" ? "state" : key;
       await store.query(
         `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
