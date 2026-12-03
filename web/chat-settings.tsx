@@ -17,6 +17,7 @@ import { LinearConnection } from "./linear.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
 import { DialogFrame, Disclosure } from "./ui.tsx";
+import { leaveFor } from "./leave.ts";
 
 type Kind = NonNullable<WebhookStatus["kind"]>;
 type ChatKind = "slack" | "discord";
@@ -72,9 +73,7 @@ function ChatDestination({
       choice: choice === "me" ? "me" : "channel",
     });
     if (agentId) params.set("agentId", agentId);
-    window.location.assign(
-      `/api/integrations/notifications/${kind}/start?${params}`,
-    );
+    leaveFor(`/api/integrations/notifications/${kind}/start?${params}`);
   };
   return (
     <LayerCard className="chat-destination">

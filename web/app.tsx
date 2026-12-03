@@ -150,6 +150,7 @@ import {
 import { QuickStart } from "./quickstart.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
+import { leaveFor } from "./leave.ts";
 
 const FindingInbox = lazy(() =>
   import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
@@ -1087,7 +1088,7 @@ export function Dashboard({
                             settings.configured &&
                             !settings.installations.length
                           ) {
-                            window.location.assign(
+                            leaveFor(
                               `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
                             );
                           } else {

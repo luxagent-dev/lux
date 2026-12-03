@@ -11,6 +11,8 @@ const artifacts = process.env.LUX_HOME_ARTIFACTS || "test-results/homepage";
 await mkdir(artifacts, { recursive: true });
 
 const audit = async (page: Page, name: string) => {
+  // A dev server adds Next's tools button, which is not part of the page.
+  await page.evaluate(() => document.querySelector("nextjs-portal")?.remove());
   const report = await checkPage(page, policy);
   // Decorative layers behind the text stop automatic measurement. Prove those
   // cases from the opaque background the text actually sits on.
@@ -34,12 +36,16 @@ try {
   ]) {
     const name = String(viewport.width);
     const page = await browser.newPage({ viewport });
-    const externalRequests: string[] = [];
+    // The demo answers the dashboard from memory. No API request may leave
+    // the page, and no sample site may be opened.
+    const leaks: string[] = [];
     page.on("request", (request) => {
-      if (request.url().includes("example.com"))
-        externalRequests.push(request.url());
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api") || url.host.endsWith("example.com"))
+        leaks.push(`${request.method()} ${request.url()}`);
     });
-    await page.clock.install();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
 
     // The header leads to sign-up and pricing.
@@ -62,114 +68,87 @@ try {
         ),
         `${name}: no horizontal overflow`,
       );
+    await audit(page, `${name}-home`);
 
-    // The workspace opens on Fixes, like the real app.
-    const demo = page.locator("#demo");
-    const nav = demo.getByRole("navigation", { name: "Example workspace" });
-    assert.equal(
-      await nav
-        .getByRole("button", { name: "Fixes" })
-        .getAttribute("aria-current"),
-      "page",
-    );
-    const feed = demo.getByRole("region", { name: "Fixes" });
-    assert.equal(await feed.getByRole("article").count(), 3);
+    // The real dashboard opens on Fixes with the sample workspace.
+    await page.locator("#demo").scrollIntoViewIfNeeded();
+    const demo = page.frameLocator("#demo iframe");
+    await demo
+      .getByRole("heading", { name: "Search can’t find the rate limits page" })
+      .waitFor();
     await page.screenshot({ path: `${artifacts}/${name}-fixes.png` });
-    await audit(page, `${name}-fixes`);
-
-    // Search narrows the reports; Reviewed shows reviewed fixes.
-    await feed.getByRole("searchbox", { name: "Search fixes" }).fill("docs");
-    assert.equal(await feed.getByRole("article").count(), 2);
-    await feed.getByRole("searchbox", { name: "Search fixes" }).fill("nothing");
-    await feed.getByText("No fixes match this search.").waitFor();
-    await feed.getByRole("searchbox", { name: "Search fixes" }).fill("");
-    await feed.getByRole("button", { name: "Reviewed" }).click();
-    await feed
-      .getByRole("heading", { name: "Copy button copies an empty snippet" })
-      .waitFor();
-    assert.equal(
-      await feed.getByRole("button", { name: "Fix this bug" }).count(),
-      0,
-    );
-    await feed.getByRole("button", { name: "Needs review" }).click();
-
-    // Fixing a bug follows the product's states and lands in the review queue.
-    const checkout = feed.getByRole("article", {
-      name: "Checkout fails for returning customers",
-    });
-    await checkout.getByRole("button", { name: "Fix this bug" }).click();
-    await checkout.getByText("Fix in progress").waitFor();
-    await page.clock.runFor(2300);
-    await checkout.getByText("Draft fix ready").waitFor();
-    await audit(page, `${name}-fix-ready`);
-    await checkout.getByRole("button", { name: "Review fix" }).click();
-    const reviews = demo.getByRole("region", { name: "Review queue" });
-    await reviews
-      .getByText("Resolve saved addresses before creating orders")
-      .waitFor();
-    assert.equal(await reviews.getByRole("listitem").count(), 2);
-    assert.equal(
-      await nav
-        .getByRole("button", { name: "Review queue" })
-        .getAttribute("aria-current"),
-      "page",
-    );
-    await audit(page, `${name}-review-queue`);
-
-    // A fix stays ready after moving around the workspace.
-    await nav.getByRole("button", { name: "Fixes" }).click();
-    await checkout.getByText("Draft fix ready").waitFor();
-
-    // Agents links to sign-up for creating a real agent.
-    await nav.getByRole("button", { name: "Agents" }).click();
-    const agentsView = demo.getByRole("region", { name: "Agents" });
-    assert.equal(await agentsView.getByRole("listitem").count(), 3);
-    assert.equal(
-      await agentsView
-        .getByRole("link", { name: "Create agent" })
-        .getAttribute("href"),
-      "/sign-up",
-    );
-    await audit(page, `${name}-agents`);
-
-    // Runs plays a live run: explorer steps, then verifier steps.
-    await nav.getByRole("button", { name: "Runs" }).click();
-    const runs = demo.getByRole("region", { name: "Runs" });
-    await runs.getByText("Testing").waitFor();
-    await page.clock.runFor(1300 * 4 + 100);
-    await runs.getByText("Verifier").waitFor();
-    await page.screenshot({ path: `${artifacts}/${name}-runs.png` });
-    await audit(page, `${name}-runs-live`);
-    await page.clock.runFor(1300 * 3);
-    await runs.getByText("2 bugs verified").waitFor();
-    await runs.getByRole("button", { name: "Run again" }).click();
-    await runs.getByText("Testing").waitFor();
-
-    // All findings lists every finding with its review state.
-    await nav.getByRole("button", { name: "All findings" }).click();
-    const all = demo.getByRole("region", { name: "All findings" });
-    assert.equal(await all.getByRole("listitem").count(), 4);
-    await all.getByText("Reviewed").waitFor();
-    await audit(page, `${name}-all-findings`);
-
-    assert.deepEqual(externalRequests, [], `${name}: no external requests`);
+    assert.deepEqual(leaks, [], `${name}: no API or sample-site requests`);
+    assert.deepEqual(errors, [], `${name}: no page errors`);
     await page.close();
   }
 
-  // Reduced motion shows the finished run and fix right away.
-  const reduced = await browser.newPage({ reducedMotion: "reduce" });
-  await reduced.goto(url);
-  const reducedDemo = reduced.locator("#demo");
-  await reducedDemo.getByRole("button", { name: "Runs" }).click();
-  await reducedDemo.getByText("2 bugs verified").waitFor();
-  await reducedDemo.getByRole("button", { name: "Fixes" }).click();
-  await reducedDemo
-    .getByRole("button", { name: "Fix this bug" })
-    .first()
-    .click();
-  await reducedDemo.getByText("Draft fix ready").waitFor();
+  // Desktop journey through the demo: create and run an agent, review the
+  // drafted fix, and connect a channel. Runs replay scripted steps.
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  const leaks: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api") || url.host.endsWith("example.com"))
+      leaks.push(`${request.method()} ${request.url()}`);
+  });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(new URL("/demo", url).href);
+  // A marker on the window shows the demo never left the page.
+  await page.evaluate(() => Object.assign(window, { demoLoaded: true }));
+  const go = (hash: string) =>
+    page.evaluate((value) => (window.location.hash = value), hash);
 
-  console.log("Homepage example: passed");
+  await page.getByText("Search can’t find the rate limits page").waitFor();
+  await go("agents");
+  await page.getByText("Account settings").waitFor();
+  await page.getByRole("button", { name: "Create agent" }).first().click();
+  await page
+    .getByLabel("What should Lux test?")
+    .fill("https://docs.example.com check every guide link");
+  await page.getByRole("button", { name: "Prepare test" }).click();
+  await page.getByRole("heading", { name: "Review test plan" }).waitFor();
+  await page.getByRole("button", { name: "Start run" }).click();
+  await page.waitForURL(/#run\//);
+  await page.getByText("Testing in progress").waitFor();
+  await page.screenshot({ path: `${artifacts}/run-live.png` });
+  await page
+    .getByText("Completed", { exact: true })
+    .first()
+    .waitFor({ timeout: 60_000 });
+  await page.screenshot({ path: `${artifacts}/run-finished.png` });
+
+  // The seeded draft fix is ready for review. Merging checks the fix.
+  await go("reviews");
+  await page
+    .getByText("Fix: Checkout fails for returning customers")
+    .first()
+    .waitFor();
+  await page.screenshot({ path: `${artifacts}/review-queue.png` });
+  await page.getByRole("button", { name: "Merge to main" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Merge/ })
+    .last()
+    .click();
+  await page.getByText("Merged pull request #41 to main.").waitFor();
+  await page.getByText("Nothing waiting for review").waitFor();
+
+  // Connecting Slack returns to Connections without leaving the demo.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("menuitem", { name: "Connections" }).click();
+  await page.getByRole("button", { name: "Connect Slack" }).click();
+  await page.getByText("Acme · qa-alerts").waitFor();
+  await page.screenshot({ path: `${artifacts}/connections.png` });
+  assert(await page.evaluate(() => "demoLoaded" in window), "same page");
+
+  assert.deepEqual(leaks, [], "no API or sample-site requests");
+  assert.deepEqual(errors, [], "no page errors");
+  await page.close();
+
+  console.log("Homepage demo: passed");
 } finally {
   await browser.close();
 }

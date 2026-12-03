@@ -9,6 +9,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
+import { leaveFor } from "./leave.ts";
 
 type Status = { connected: boolean; workspace?: string };
 type Team = { id: string; name: string; key: string };
@@ -68,7 +69,7 @@ export function LinearConnection({ request }: { request: RequestFn }) {
           <Button
             disabled={!status || busy}
             onClick={() => {
-              window.location.href = "/api/integrations/linear/start";
+              leaveFor("/api/integrations/linear/start");
             }}
           >
             Connect Linear
@@ -119,7 +120,7 @@ export function LinearFindingDialog({
         setStatus(connection);
         setLink(saved);
         if (!connection.connected && !saved) {
-          window.location.assign(
+          leaveFor(
             `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
           );
           return;
@@ -276,7 +277,7 @@ export function LinearFindingDialog({
         ) : status ? (
           <Button
             onClick={() => {
-              window.location.assign(
+              leaveFor(
                 `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
               );
             }}

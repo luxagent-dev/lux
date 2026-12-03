@@ -32,6 +32,17 @@ const config: NextConfig = {
         ],
       },
       {
+        // The homepage shows the demo workspace in a frame from this site.
+        source: "/demo",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+          },
+        ],
+      },
+      {
         source: "/oauth/authorize",
         // Native form posts need their same-origin Origin header. The consent
         // response still uses no-referrer when redirecting to the client.
