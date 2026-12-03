@@ -245,17 +245,13 @@ const LinearFindingAction = lazy(() =>
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
-  { path: "reviews", label: "Review queue", icon: PullRequestIcon },
+  { path: "reviews", label: "Reviews", icon: PullRequestIcon },
   { path: "runs", label: "Runs", icon: HistoryIcon },
-  { path: "findings", label: "All findings", icon: AllFindingsIcon },
+  { path: "findings", label: "Findings", icon: AllFindingsIcon },
 ] as const;
 // The mobile bar holds the working destinations beside Settings. Runs is
 // linked from the Agents page on phones.
 const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
-const mobileBarLabels: Partial<Record<string, string>> = {
-  reviews: "Reviews",
-  findings: "Findings",
-};
 
 type DialogName =
   | "command"
@@ -1339,11 +1335,11 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
         state.findings.find((finding) => finding.id === route.id)?.title ??
         "Finding",
     };
-  if (route.name === "reviews") return { title: "Review queue" };
+  if (route.name === "reviews") return { title: "Reviews" };
   if (route.name === "usage") return { title: "Usage and billing" };
   if (route.name === "findings")
     return {
-      title: "All findings",
+      title: "Findings",
     };
   if (route.name === "runs")
     return {
@@ -1546,7 +1542,7 @@ function MobileNavigation({
                 onClick={() => go(item.path)}
               >
                 <item.icon />
-                <span>{mobileBarLabels[item.path] || item.label}</span>
+                <span>{item.label}</span>
               </button>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>

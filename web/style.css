@@ -4952,7 +4952,7 @@ ol.reproduction-steps li {
 .fix-feed-filters .search-field {
   width: 280px;
 }
-/* Fixes and All findings share one row. The unread bar sits in the day
+/* Fixes and Findings share one row. The unread bar sits in the day
    gutter so read and unread text share one edge, and it spans the whole
    item so it does not read as another severity dot. */
 .finding-report-top {
