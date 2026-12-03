@@ -56,6 +56,17 @@ export function migrationDatabase() {
   return (migrationPool ||= createDatabasePool(url, 1));
 }
 function createDatabasePool(url: string, max = 5) {
+  const connectionUrl = new URL(url);
+  if (
+    connectionUrl.searchParams.get("uselibpqcompat") !== "true" &&
+    ["prefer", "require", "verify-ca"].includes(
+      connectionUrl.searchParams.get("sslmode") || "",
+    )
+  ) {
+    // Name pg's existing verification behavior explicitly, without its warning.
+    connectionUrl.searchParams.set("sslmode", "verify-full");
+    url = connectionUrl.toString();
+  }
   const connection = new Pool({
     connectionString: url,
     max,
