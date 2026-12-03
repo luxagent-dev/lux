@@ -24,8 +24,8 @@ export default function Homepage() {
       <section className={styles.hero} id="home" aria-labelledby="hero-title">
         <h1 id="hero-title">Find bugs in your web app.</h1>
         <p className={styles.heroIntro}>
-          Lux tests your app like a customer, checks every bug a second time,
-          and drafts the fix.
+          Lux uses your app like a customer, shows you what broke, and drafts a
+          fix for you to review.
         </p>
         <div className={styles.heroActions}>
           <a className={styles.heroPrimary} href="/sign-up">

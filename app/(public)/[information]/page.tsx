@@ -160,7 +160,7 @@ export default async function Page({ params }: PageProps) {
     <div className={styles.page}>
       <header className={styles.header}>
         <a className={styles.logo} href="/home" aria-label="Lux home">
-          <img src="/logo.png" alt="" width={32} height={32} />
+          <img src="/logo.png" alt="" width={32} height={24} />
           Lux
         </a>
         <a href="/sign-up">Create an account</a>
