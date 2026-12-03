@@ -498,6 +498,31 @@ try {
     "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"confirmed\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
+  // A workspace member files into the owner's project and sees no token.
+  assert.equal(
+    (await request("GET", `/findings/${finding.id}/jira`, undefined, "other"))
+      .status,
+    404,
+  );
+  await app.pool.query(
+    "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,'user_other','member@example.test','member')",
+    [app.owner],
+  );
+  const memberView = await (
+    await request("GET", `/findings/${finding.id}/jira`, undefined, "other")
+  ).json();
+  assert.deepEqual(memberView, {
+    issue: { key: "FW-42", url: `${providerOrigin}/browse/FW-42` },
+    project: { key: "FW", name: "Fieldwork" },
+  });
+  const memberIssue = await (
+    await request("POST", `/findings/${second.id}/jira`, {}, "other")
+  ).json();
+  assert.equal(memberIssue.key, "FW-43");
+  await app.pool.query(
+    "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id='user_other'",
+    [app.owner],
+  );
 
   // Email deliveries go through the shared alert queue with a daily cap.
   process.env.DATABASE_URL = app.databaseUrl;
@@ -546,7 +571,7 @@ try {
     1,
   );
   checks.push(
-    "Jira retry reuse and unconfirmed rejection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
+    "Jira retry reuse, unconfirmed rejection, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
   );
 
   // Visual policy at both widths and themes for the changed states.

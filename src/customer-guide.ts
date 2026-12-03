@@ -522,13 +522,13 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/jira",
       "read",
-      "Return the linked Jira issue {key,url}, or null.",
+      "Return {issue, project}: the linked Jira issue {key,url} or null, and the workspace's connected Jira project {key,name} or null. Workspace members use the owner's connection.",
     ],
     [
       "POST",
       "/findings/{id}/jira",
       "write",
-      "Create a Jira issue for an original confirmed finding in the connected project, or return the issue already linked to it. Body: {}.",
+      "Create a Jira issue for an original confirmed finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
     ],
     [
       "GET",

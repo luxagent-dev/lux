@@ -201,6 +201,17 @@ export async function jiraLink(store: PostgresStore, findingId: string) {
     : null;
 }
 
+// What the finding page needs: the linked issue and where a new one would go.
+// Members read the workspace owner's connection, never its email or token.
+export async function findingJira(store: PostgresStore, findingId: string) {
+  const issue = await jiraLink(store, findingId);
+  const row = await connection(store);
+  return {
+    issue,
+    project: row ? { key: row.project_key, name: row.project_name } : null,
+  };
+}
+
 const paragraph = (text: string) => ({
   type: "paragraph",
   content: text

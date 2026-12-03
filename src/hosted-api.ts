@@ -6,7 +6,7 @@ import {
   connectJira,
   createJiraIssue,
   disconnectJira,
-  jiraLink,
+  findingJira,
   jiraStatus,
 } from "./jira.ts";
 import { exportFindingQueue } from "./finding-export.ts";
@@ -1191,10 +1191,22 @@ async function handleHostedAPI(
     /^\/api\/findings\/([a-f0-9-]{36})\/jira$/,
   )?.[1];
   if (jiraFinding) {
-    if (method === "GET") return send(await jiraLink(store, jiraFinding));
+    // Members file issues in the project the workspace owner connected.
+    const workspace = await storeForFindingMember(
+      store,
+      owner,
+      userId,
+      jiraFinding,
+    );
+    if (method === "GET")
+      return send(await findingJira(workspace, jiraFinding));
     if (method === "POST")
       return send(
-        await createJiraIssue(store, jiraFinding, await jsonBody(request, 256)),
+        await createJiraIssue(
+          workspace,
+          jiraFinding,
+          await jsonBody(request, 256),
+        ),
       );
     ensure(false, "Method not allowed.", 405);
   }

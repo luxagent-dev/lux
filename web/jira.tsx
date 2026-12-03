@@ -18,6 +18,10 @@ type Status =
       projectName: string;
     };
 type Link = { key: string; url: string };
+type FindingJira = {
+  issue: Link | null;
+  project: { key: string; name: string } | null;
+};
 const projectLabel = (status: Extract<Status, { connected: true }>) =>
   `${status.projectName} (${status.projectKey})`;
 
@@ -187,20 +191,16 @@ export function JiraFindingDialog({
   request: RequestFn;
   close: () => void;
 }) {
-  const [status, setStatus] = useState<Status>();
-  const [link, setLink] = useState<Link | null>();
+  const [state, setState] = useState<FindingJira>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const link = state?.issue;
+  const project = state?.project;
   useEffect(() => {
     let active = true;
-    Promise.all([
-      request<Status>("/api/integrations/jira"),
-      request<Link | null>(`/api/findings/${id}/jira`),
-    ])
-      .then(([connection, saved]) => {
-        if (!active) return;
-        setStatus(connection);
-        setLink(saved);
+    request<FindingJira>(`/api/findings/${id}/jira`)
+      .then((value) => {
+        if (active) setState(value);
       })
       .catch((cause) => {
         if (active)
@@ -216,7 +216,8 @@ export function JiraFindingDialog({
     setBusy(true);
     setError("");
     try {
-      setLink(await request<Link>(`/api/findings/${id}/jira`, "POST", {}));
+      const issue = await request<Link>(`/api/findings/${id}/jira`, "POST", {});
+      setState((value) => value && { ...value, issue });
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not create the issue.",
@@ -247,7 +248,7 @@ export function JiraFindingDialog({
                 Open {link.key}
               </LinkButton>
             </>
-          ) : status?.connected ? (
+          ) : project ? (
             <>
               <Button variant="secondary" disabled={busy} onClick={close}>
                 Cancel
@@ -269,12 +270,12 @@ export function JiraFindingDialog({
       >
         {link ? (
           <p>This finding is linked to {link.key}.</p>
-        ) : status?.connected ? (
+        ) : project ? (
           <p>
-            Lux will create an issue in {projectLabel(status)} with the report
-            and reproduction steps.
+            Lux will create an issue in {project.name} ({project.key}) with the
+            report and reproduction steps.
           </p>
-        ) : status ? (
+        ) : state ? (
           <p>Connect Jira in Settings, under Connections, first.</p>
         ) : !error ? (
           <p role="status">Loading Jira…</p>
