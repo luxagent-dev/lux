@@ -5452,26 +5452,24 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .finding-inbox-toolbar button {
     min-height: 44px;
   }
-  /* One scrolling row keeps every filter reachable without pushing the
-     findings below the fold. */
+  /* Two columns keep every filter on screen without sideways scrolling. */
   .finding-inbox-controls {
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin: 0 calc(var(--space-5) * -1);
-    padding: 0 var(--space-5);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .finding-inbox-controls > * {
-    flex-shrink: 0;
+    min-width: 0;
   }
   .finding-inbox-controls > div:has([role="combobox"]) {
     min-width: 0;
   }
-  .finding-inbox-controls {
-    mask-image: linear-gradient(
-      to right,
-      var(--color-strong) calc(100% - 32px),
-      transparent
-    );
+  .finding-inbox-controls > button,
+  .finding-inbox-controls .finding-view-controls > button:first-child {
+    width: 100%;
+  }
+  /* Save view and Clear join Views once a filter is set; give them a row. */
+  .finding-inbox-controls .finding-view-controls:has(> :nth-child(2)) {
+    grid-column: 1 / -1;
   }
   .finding-inbox-tabs {
     gap: var(--space-6);
@@ -6411,16 +6409,10 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .finding-inbox-toolbar {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .finding-view-controls {
-    grid-column: 1 / -1;
-  }
 }
 @media (max-width: 640px) {
   .finding-inbox-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .finding-view-controls {
-    grid-column: 1 / -1;
   }
   .finding-saved-view button {
     min-height: 44px;
@@ -6744,11 +6736,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 @media (max-width: 640px) {
-  .finding-inbox-toolbar .finding-view-controls {
-    grid-column: 1 / -1;
-    flex-wrap: wrap;
-  }
-
   .finding-inbox-toolbar > [aria-label="Sort findings"],
   .finding-inbox-toolbar > :has([aria-label="Sort findings"]) {
     grid-column: 1 / -1;
