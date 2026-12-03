@@ -59,7 +59,8 @@ try {
     ["agent", `#agent/${agent.id}`],
     ["runs", "#runs"],
     ["run", `#run/${run.id}`, ".run-outcome-heading"],
-    ["findings", "#findings"],
+    // The tab count appears once the queue loads and enables Export CSV.
+    ["findings", "#findings", ".finding-inbox-tabs span"],
     ["finding", `#finding/${finding.id}`],
     ["reviews", "#reviews"],
     ["usage", "#usage"],

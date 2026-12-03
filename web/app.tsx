@@ -2859,7 +2859,9 @@ function FindingView({
                   </Button>
                 ) : null}
                 {canVerify &&
-                ["confirmed", "suspected"].includes(finding.status) ? (
+                (finding.status === "confirmed" ||
+                  // A closed suspected finding needs no verification.
+                  (finding.status === "suspected" && canSnooze)) ? (
                   <FindingResolution
                     finding={finding}
                     state={state}

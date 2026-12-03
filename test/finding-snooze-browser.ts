@@ -269,7 +269,12 @@ try {
         .getByRole("button", { name: "Retry failed", exact: true })
         .click();
       await page.getByRole("dialog").waitFor({ state: "hidden" });
-      await page.getByRole("button", { name: "Snoozed", exact: true }).click();
+      // The old list stays on screen until the debounced search returns.
+      await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith("/api/findings/search")),
+        page.getByRole("button", { name: "Snoozed", exact: true }).click(),
+      ]);
+      await page.locator(".inbox-loading").waitFor({ state: "hidden" });
       await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await audit("snoozed");
       await page.reload();
