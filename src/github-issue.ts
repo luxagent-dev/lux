@@ -42,6 +42,7 @@ export async function githubIssueReport(
     `### Actual\n\n${safe.actual}`,
     `### Reproduction steps\n\n${safe.steps}`,
     safe.suggestedFix ? `### Suggested fix\n\n${safe.suggestedFix}` : "",
+    safe.note ? `### Team note\n\n${safe.note}` : "",
     `Verification: ${safe.verification || "Independently reproduced by Lux."}`,
     `[View finding in Lux](${sourceUrl})`,
   ]

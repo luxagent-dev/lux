@@ -42,6 +42,15 @@ export type BugFeedItem = Pick<
   actual?: string;
   queueState?: Finding["queueState"];
   snoozedUntil?: string;
+  note?: string;
+};
+
+// A short preview keeps inbox cards compact. The finding page shows the note.
+const notePreview = (note: string) => {
+  const line = note.split("\n", 1)[0]!;
+  return line.length > 140 || line !== note
+    ? `${line.slice(0, 140).trimEnd()}…`
+    : line;
 };
 
 const severityLevels = {
@@ -312,6 +321,11 @@ export function FindingReports({
                   {isFindingSnoozed(item) ? (
                     <p className="finding-snooze-until">
                       Snoozed until {date(item.snoozedUntil!)}.
+                    </p>
+                  ) : null}
+                  {variant === "inbox" && item.note ? (
+                    <p className="finding-card-note">
+                      <span>Note</span> {notePreview(item.note)}
                     </p>
                   ) : null}
                   <div className="finding-report-footer">
