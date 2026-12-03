@@ -31,11 +31,6 @@ export function FindingContent({
   ) : null;
   return (
     <div className="finding-content">
-      {finding.impact ? (
-        <p className="finding-impact">
-          <FindingText text={finding.impact} />
-        </p>
-      ) : null}
       <div className="queue-facts">
         <StatusBadge value={findingVerificationLabel(finding)} />
         <StatusBadge value={finding.severity} />
@@ -49,6 +44,11 @@ export function FindingContent({
           />
         ) : null}
       </div>
+      {finding.impact ? (
+        <p className="finding-impact">
+          <FindingText text={finding.impact} />
+        </p>
+      ) : null}
       {fixFirst && (suggested || fix) ? (
         <div className="finding-fix-first">
           {suggested}

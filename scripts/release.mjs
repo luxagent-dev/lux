@@ -11,6 +11,7 @@ import {
   verifyProductionEnvironment,
 } from "./ci-vercel-build.mjs";
 import { migrateStagedDeployment } from "./release-migrate.mjs";
+import { checkRestoreWindow } from "./restore-window.mjs";
 
 const mode = process.argv[2];
 assert(["prepare", "promote"].includes(mode), "Choose prepare or promote.");
@@ -155,6 +156,8 @@ assert.match(
   /^[a-f0-9]{40}$/,
   "The current production source is unavailable.",
 );
+receipt.restoreWindow = await checkRestoreWindow();
+await saveReceipt();
 await current(productionMainSha);
 receipt.migration = await migrateStagedDeployment(url, sha);
 await saveReceipt();

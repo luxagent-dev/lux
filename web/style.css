@@ -493,7 +493,7 @@ pre {
   bottom: 4px;
   left: 4px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-2);
 }
 .mobile-menu-bar button {
@@ -543,6 +543,12 @@ pre {
   justify-content: space-between;
   gap: var(--space-6);
   margin-bottom: var(--space-6);
+}
+.page-top:has(> div > h1:only-child) {
+  align-items: center;
+}
+.page-top > div > h1:only-child {
+  margin-bottom: 0;
 }
 .page-top p {
   margin: 0;
@@ -739,7 +745,7 @@ pre {
 }
 .list-heading {
   min-height: 44px;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-kumo-line);
   color: var(--color-kumo-subtle);
   font-size: var(--text-xs);
@@ -815,6 +821,11 @@ pre {
 .finding-list-row:last-child,
 .record-row:last-child {
   border-bottom: 0;
+}
+.list-card .run-row {
+  margin: 0 calc(var(--space-3) * -1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
 }
 .run-row:hover,
 .finding-list-row:hover {
@@ -1894,6 +1905,17 @@ input[aria-hidden="true"][id$="-hidden-input"] {
 @media (max-width: 900px) {
   .mobile-page-link {
     display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 44px;
+    margin-left: auto;
+    font-size: var(--text-sm);
+    color: var(--color-default);
+    text-decoration: none;
+  }
+  .mobile-page-link svg {
+    width: 14px;
+    height: 14px;
   }
   .lux-sidebar:not([data-mobile="true"]) {
     display: none;
@@ -4710,20 +4732,24 @@ ol.reproduction-steps li {
 .fix-feed-filters .search-field {
   width: 280px;
 }
-/* Unread dots sit in the day gutter so read and unread text share one edge. */
-.finding-reports-feed .finding-report-top {
-  position: relative;
+/* Fixes and All findings share one row. The unread bar sits in the day
+   gutter so read and unread text share one edge, and it spans the whole
+   item so it does not read as another severity dot. */
+.finding-report-top {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  min-height: 24px;
 }
-.finding-reports-feed .finding-report-top .unread-dot {
+.finding-report-top .unread-dot {
   position: absolute;
-  left: -16px;
-  right: auto;
-  top: 50%;
-  translate: 0 -50%;
+  top: 14px;
+  bottom: 14px;
+  left: -14px;
+  width: 3px;
+  height: auto;
+  border-radius: var(--radius-xs);
 }
 .bug-feed-day {
   border-bottom: 1px solid var(--color-border);
@@ -4762,12 +4788,12 @@ ol.reproduction-steps li {
 }
 .bug-feed-item {
   position: relative;
-  padding: var(--space-4) 0 var(--space-6);
+  padding: var(--space-3) 0 var(--space-4);
   border: 0;
 }
 .bug-feed-item + .bug-feed-item {
   border-top: 1px solid var(--color-border);
-  padding-top: var(--space-6);
+  padding-top: var(--space-4);
 }
 .fix-page-url {
   color: var(--color-default);
@@ -4778,31 +4804,76 @@ ol.reproduction-steps li {
   display: inline-block;
   text-decoration: none;
 }
+/* Severity, page, and status wrap together; row tools stay on the first line. */
+.finding-report-context {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 24px;
+}
+.finding-report-top .fix-page-url {
+  padding-right: 0;
+  min-width: 0;
+}
 .fix-page-url:hover {
   text-decoration: underline;
 }
 .bug-feed-item h2 {
-  margin: var(--space-2) 0;
+  margin: var(--space-1) 0 0;
   font-size: var(--text-xl);
-  line-height: 1.4;
+  font-weight: var(--font-weight-medium);
+  line-height: 26px;
+  color: var(--color-strong);
+  overflow-wrap: anywhere;
+}
+.bug-feed-item h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+.bug-feed-item h2 a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .bug-feed-item p {
-  font-size: var(--text-md);
-  line-height: 1.6;
+  font-size: var(--text-sm);
+  line-height: 20px;
   max-width: 680px;
+  color: var(--color-default);
+}
+/* Impact and the row's actions share one line, so a row reads in three. */
+.finding-report-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.finding-report-body > p {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.finding-report-label {
+  font-size: var(--text-xs);
   color: var(--color-default);
 }
 .bug-feed-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-4);
-  margin-top: var(--space-3);
+  flex-shrink: 0;
+  margin-left: auto;
 }
 .bug-feed-actions button {
-  padding-left: 0;
-  min-height: 44px;
+  padding: 0;
+  min-height: 32px;
   font-size: var(--text-xs);
+}
+.bug-feed-actions .fix-review-link {
+  min-height: 32px;
 }
 .fix-review-link {
   display: inline-flex;
@@ -4917,8 +4988,24 @@ ol.reproduction-steps li {
     flex: 1 1 0;
     width: 0;
   }
-  .finding-reports-feed .finding-report-top .unread-dot {
-    left: -11px;
+  .finding-report-top {
+    align-items: flex-start;
+  }
+  .finding-report-top .unread-dot {
+    left: -10px;
+  }
+  .finding-report-body {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .bug-feed-actions {
+    justify-content: space-between;
+    margin-left: 0;
+  }
+  .bug-feed-actions button,
+  .bug-feed-actions .fix-review-link {
+    min-height: 44px;
   }
   .bug-feed-day-items {
     padding-left: 0;
@@ -4996,19 +5083,25 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 .finding-inbox-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-5);
 }
+.finding-inbox-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .finding-inbox-toolbar .search-field {
   min-width: 0;
-  max-width: 520px;
   width: 100%;
 }
-.finding-inbox-toolbar > [role="combobox"],
-.finding-inbox-toolbar > div:has([role="combobox"]) {
+.finding-inbox-controls > div:has([role="combobox"]) {
   min-width: 148px;
+}
+.finding-inbox-controls [role="combobox"] {
+  width: 100%;
 }
 .finding-inbox-toolbar button {
   min-height: 40px;
@@ -5034,48 +5127,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   width: 14px;
   height: 14px;
 }
-.finding-inbox .bug-feed-day {
-  border: 0;
-  margin-top: var(--space-4);
-}
-.finding-inbox .bug-feed-day summary {
-  min-height: 48px;
-  gap: var(--space-2);
-}
-.finding-inbox .bug-feed-day summary h2 {
-  font-size: var(--text-xl);
-  line-height: 24px;
-  font-weight: var(--font-weight-medium);
-  margin: 0;
-  color: var(--color-strong);
-}
-.finding-inbox .bug-feed-day summary > span {
-  margin-left: var(--space-1);
-}
-.finding-inbox .bug-feed-day-items {
-  padding: 0;
-}
-.finding-inbox .bug-feed-item,
-.finding-inbox .bug-feed-item + .bug-feed-item {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-kumo-base);
-  padding: var(--space-5) var(--space-6) var(--space-5);
-  margin-bottom: var(--space-3);
-}
-.finding-inbox .finding-report-top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  min-height: 24px;
-  margin-bottom: var(--space-2);
-}
-.finding-inbox .fix-page-url {
-  padding-right: 0;
-  min-width: 0;
-  line-height: 20px;
-}
 .finding-report-tools {
   margin-left: auto;
   display: flex;
@@ -5083,116 +5134,11 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   gap: var(--space-3);
   flex-shrink: 0;
 }
-.finding-inbox .unread-dot {
-  position: static;
-  display: inline-block;
-  flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-}
 .finding-report-tools button {
   font-size: var(--text-xs);
   min-height: 24px;
   padding: 0 0 0 var(--space-1);
   color: var(--color-default);
-}
-.finding-inbox .bug-feed-item h3 {
-  font-size: var(--text-md);
-  line-height: 22px;
-  font-weight: var(--font-weight-medium);
-  margin: 0 0 var(--space-1);
-  color: var(--color-strong);
-  overflow-wrap: anywhere;
-}
-.finding-inbox .bug-feed-item h3 a {
-  text-decoration: none;
-}
-.finding-inbox .bug-feed-item h3 a:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-.finding-inbox .bug-feed-item > p {
-  font-size: var(--text-base);
-  line-height: 21px;
-  margin: 0;
-  max-width: 720px;
-}
-.finding-report-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-top: var(--space-5);
-}
-.finding-report-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  font-size: var(--text-xs);
-  color: var(--color-default);
-  line-height: 20px;
-}
-.finding-inbox .finding-report-footer {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-4);
-}
-.finding-inbox .finding-report-meta {
-  width: 100%;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-}
-.finding-report-classification {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-.finding-severity {
-  --severity-color: var(--color-severity-low);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  white-space: nowrap;
-}
-.finding-severity[data-severity="medium"] {
-  --severity-color: var(--color-severity-medium);
-}
-.finding-severity[data-severity="high"] {
-  --severity-color: var(--color-severity-high);
-}
-.finding-severity[data-severity="critical"] {
-  --severity-color: var(--color-severity-critical);
-}
-.finding-severity-meter {
-  display: inline-flex;
-  align-items: flex-end;
-  flex-shrink: 0;
-  gap: var(--space-1);
-  width: 18px;
-  height: 14px;
-}
-.finding-severity-meter > span {
-  width: 3px;
-  border: 1px solid var(--color-subtle);
-  border-radius: var(--radius-xs);
-}
-.finding-severity-meter > span:nth-child(1) {
-  height: 4px;
-}
-.finding-severity-meter > span:nth-child(2) {
-  height: 7px;
-}
-.finding-severity-meter > span:nth-child(3) {
-  height: 10px;
-}
-.finding-severity-meter > span:nth-child(4) {
-  height: 13px;
-}
-.finding-severity-meter > span[data-active="true"] {
-  border-color: var(--severity-color);
-  background: var(--severity-color);
 }
 .finding-workflow-state {
   max-width: 100%;
@@ -5200,32 +5146,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
-}
-.finding-inbox .bug-feed-actions {
-  width: 100%;
-  margin: 0;
-  gap: var(--space-4);
-  flex-shrink: 0;
-}
-.finding-inbox .bug-feed-actions > button {
-  border: 0;
-  border-radius: var(--radius-md);
-  padding: 0;
-  background: transparent;
-  min-height: 32px;
-}
-.finding-inbox .bug-feed-actions > button svg {
-  width: 16px;
-  height: 16px;
-}
-.finding-inbox .fix-review-link {
-  font-size: var(--text-base);
-  min-height: 32px;
-  padding: 0;
-}
-.finding-inbox .fix-review-link svg {
-  width: 14px;
-  height: 14px;
 }
 .finding-inbox-fields {
   display: grid;
@@ -5284,13 +5204,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .finding-inbox-bulk > span {
   font-size: var(--text-xs);
 }
-.finding-reports-feed .finding-report-footer {
-  display: block;
-  margin-top: 0;
-}
-.finding-reports-feed .finding-report-meta {
-  margin-top: var(--space-2);
-}
 @media (max-width: 900px) {
   .findings-inbox-page .page-shell {
     padding: var(--space-6) var(--space-5)
@@ -5309,31 +5222,39 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     font-size: var(--text-xs);
   }
   .finding-inbox-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
     margin-bottom: var(--space-4);
   }
   .finding-inbox-toolbar .search-field {
-    grid-column: 1/-1;
     max-width: none;
   }
   .finding-inbox-toolbar button {
     min-height: 44px;
   }
-  .finding-inbox-toolbar > [role="combobox"],
-  .finding-inbox-toolbar > div:has([role="combobox"]) {
+  /* One scrolling row keeps every filter reachable without pushing the
+     findings below the fold. */
+  .finding-inbox-controls {
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 calc(var(--space-5) * -1);
+    padding: 0 var(--space-5);
+  }
+  .finding-inbox-controls > * {
+    flex-shrink: 0;
+  }
+  .finding-inbox-controls > div:has([role="combobox"]) {
     min-width: 0;
-    max-width: 220px;
   }
-  .finding-inbox .bug-feed-day {
-    margin-top: var(--space-4);
+  .finding-inbox-controls {
+    mask-image: linear-gradient(
+      to right,
+      var(--color-strong) calc(100% - 32px),
+      transparent
+    );
   }
-  .finding-inbox .bug-feed-item,
-  .finding-inbox .bug-feed-item + .bug-feed-item {
-    padding: var(--space-4) var(--space-4) var(--space-4);
-  }
-  .finding-inbox .finding-report-top {
-    min-height: 28px;
+  .finding-inbox-tabs {
+    gap: var(--space-6);
   }
   .finding-inbox .finding-report-tools {
     gap: var(--space-2);
@@ -5343,22 +5264,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     padding: 0 var(--space-1);
     margin: calc(var(--space-2) * -1) calc(var(--space-1) * -1)
       calc(var(--space-2) * -1) 0;
-  }
-  .finding-inbox .finding-report-footer {
-    margin-top: var(--space-4);
-    gap: var(--space-4);
-  }
-  .finding-inbox .bug-feed-actions {
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-  .finding-inbox .bug-feed-actions > button,
-  .finding-inbox .fix-review-link {
-    min-height: 44px;
-  }
-  .finding-inbox .fix-review-link {
-    gap: var(--space-1);
-    font-size: var(--text-xs);
   }
   .finding-inbox-bulk {
     left: 16px;
@@ -5661,7 +5566,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-2);
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--color-kumo-line);
 }
 .agent-list-copy {
@@ -5697,7 +5602,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-weight: var(--font-weight-normal);
 }
 .toolbar.agent-toolbar {
-  grid-template-columns: minmax(0, 250px) 156px;
+  grid-template-columns: minmax(0, 250px) 156px 148px 148px;
   gap: var(--space-2);
   margin: var(--space-4) 0;
 }
@@ -5709,26 +5614,12 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .toolbar.agent-toolbar {
     grid-template-columns: minmax(0, 1fr) 132px;
   }
-  .agent-list-row {
-    padding: var(--space-3) var(--space-1);
-  }
-}
-
-.agent-organization-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-4);
-}
-.agent-organization-controls > * {
-  min-width: 128px;
-}
-.agent-organization-controls [data-kumo-component="Select"] {
-  width: 100%;
-}
-@media (max-width: 900px) {
-  .agent-organization-controls button {
+  .toolbar.agent-toolbar button,
+  .toolbar.agent-toolbar .search-field input {
     min-height: 44px;
+  }
+  .agent-list-row {
+    padding: var(--space-3) 0;
   }
 }
 
@@ -6334,7 +6225,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .finding-inbox-fields {
   align-items: start;
 }
-.finding-inbox .bug-feed-item > .finding-snooze-until {
+.bug-feed-item > .finding-snooze-until {
   font-size: var(--text-xs);
   margin-top: var(--space-2);
 }
@@ -6654,6 +6545,26 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   flex-wrap: wrap;
 }
 
+/* Linear setup is a secondary step beside the issue action. Touch screens
+   show its name because they have no hover tooltip. */
+.linear-options-button svg {
+  width: 16px;
+  height: 16px;
+}
+.linear-options-label {
+  display: none;
+}
+@media (hover: none), (max-width: 900px) {
+  .linear-options-button {
+    width: auto;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+  }
+  .linear-options-label {
+    display: inline;
+  }
+}
+
 .linear-linked-issue {
   font-size: var(--text-base);
   font-weight: var(--font-weight-medium);
@@ -6730,7 +6641,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 @media (max-width: 640px) {
-  .linear-finding-buttons > button,
+  .linear-finding-buttons button,
   .linear-linked-issue {
     min-height: 44px;
   }
@@ -6751,8 +6662,14 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 .queue-detail-heading .linear-finding-action {
+  display: contents;
+}
+.queue-detail-heading .linear-finding-buttons {
   grid-area: linear;
-  margin-left: 0;
+}
+.queue-detail-heading .linear-finding-action > .form-error {
+  grid-column: 1 / -1;
+  justify-self: end;
 }
 
 @media (max-width: 900px) {
@@ -6837,7 +6754,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   display: grid;
   gap: var(--space-2);
 }
-.finding-inbox .bug-feed-item > .finding-card-note {
+.bug-feed-item > .finding-card-note {
   color: var(--text-color-kumo-subtle);
   font-size: var(--text-xs);
   line-height: 18px;

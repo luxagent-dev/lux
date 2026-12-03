@@ -1,6 +1,7 @@
 "use client";
 import { FindingNoteDialog } from "./finding-note.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
+import { runDuration } from "../src/run-cost-copy.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
@@ -83,6 +84,7 @@ import {
   AdminIcon,
   BugIcon,
   PreviousIcon,
+  NextIcon,
   PullRequestIcon,
   BillingIcon,
   SettingsIcon,
@@ -244,9 +246,13 @@ const navigationItems = [
   { path: "runs", label: "Runs", icon: HistoryIcon },
   { path: "findings", label: "All findings", icon: AllFindingsIcon },
 ] as const;
-// The mobile bar holds the working destinations beside Settings. All
-// findings is linked from the Fixes page on phones.
-const mobileBarItems = navigationItems.slice(0, 3);
+// The mobile bar holds the working destinations beside Settings. Runs is
+// linked from the Agents page on phones.
+const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
+const mobileBarLabels: Partial<Record<string, string>> = {
+  reviews: "Reviews",
+  findings: "Findings",
+};
 
 type DialogName =
   | "command"
@@ -290,6 +296,8 @@ export function Dashboard({
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [projectFilter, setProjectFilter] = useState("");
+  const [agentView, setAgentView] = useState<AgentStatus>("active");
+  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const [feedView, setFeedView] = useState(initialFixFeedView);
@@ -923,14 +931,11 @@ export function Dashboard({
                 <div>
                   <h1>{page.title}</h1>
                 </div>
-                {route.name === "feed" || route.name === "agents" ? (
-                  <LinkButton
-                    variant="secondary"
-                    className="mobile-page-link"
-                    href={route.name === "feed" ? "#findings" : "#runs"}
-                  >
-                    {route.name === "feed" ? "All findings" : "Runs"}
-                  </LinkButton>
+                {route.name === "agents" ? (
+                  <a className="mobile-page-link" href="#runs">
+                    Runs
+                    <NextIcon />
+                  </a>
                 ) : null}
                 {canCreate &&
                 !(route.name === "agents" && !state.agents.length) ? (
@@ -1031,6 +1036,20 @@ export function Dashboard({
                     }}
                   />
                 )}
+                {route.name === "agents" ? (
+                  <AgentOrganizationControls
+                    view={agentView}
+                    sort={agentSort}
+                    setView={(value) => {
+                      setAgentView(value);
+                      setRunPage(1);
+                    }}
+                    setSort={(value) => {
+                      setAgentSort(value);
+                      setRunPage(1);
+                    }}
+                  />
+                ) : null}
               </div>
             ) : null}
             <div id="content">
@@ -1073,6 +1092,8 @@ export function Dashboard({
                     }}
                     projectFilter={projectFilter}
                     setProjectFilter={setProjectFilter}
+                    agentView={agentView}
+                    agentSort={agentSort}
                     runPage={runPage}
                     setRunPage={setRunPage}
                     runTab={runTab}
@@ -1521,7 +1542,7 @@ function MobileNavigation({
                 onClick={() => go(item.path)}
               >
                 <item.icon />
-                <span>{item.path === "reviews" ? "Reviews" : item.label}</span>
+                <span>{mobileBarLabels[item.path] || item.label}</span>
               </button>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>
@@ -1656,6 +1677,8 @@ function WorkspaceView(props: {
   clearSearch: () => void;
   projectFilter: string;
   setProjectFilter: (value: string) => void;
+  agentView: AgentStatus;
+  agentSort: AgentSort;
   runPage: number;
   setRunPage: (page: number) => void;
   runTab: string;
@@ -1734,8 +1757,48 @@ type AgentListItem = Agent & {
   projectName?: string;
   projectOrigin?: string;
 };
+function AgentOrganizationControls({
+  view,
+  sort,
+  setView,
+  setSort,
+}: {
+  view: AgentStatus;
+  sort: AgentSort;
+  setView: (value: AgentStatus) => void;
+  setSort: (value: AgentSort) => void;
+}) {
+  return (
+    <>
+      <Select
+        aria-label="Agent view"
+        items={{
+          active: "Not archived",
+          archived: "Archived",
+          all: "All agents",
+        }}
+        value={view}
+        onValueChange={(value) => setView((value || "active") as AgentStatus)}
+      />
+      <Select
+        aria-label="Sort agents"
+        items={{
+          custom: "Custom order",
+          newest: "Newest first",
+          oldest: "Oldest first",
+          name: "Name",
+        }}
+        value={sort}
+        onValueChange={(value) => setSort((value || "custom") as AgentSort)}
+      />
+    </>
+  );
+}
+
 function AgentsView({
   state,
+  agentView,
+  agentSort,
   search,
   clearSearch,
   projectFilter,
@@ -1748,8 +1811,6 @@ function AgentsView({
   act,
   confirmChoice,
 }: Parameters<typeof WorkspaceView>[0]) {
-  const [agentView, setAgentView] = useState<AgentStatus>("active");
-  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
   const [organizing, setOrganizing] = useState(false);
   if (!state.agents.length) return null;
   const organize = async (agent: Agent, action: AgentOrganizationAction) => {
@@ -1836,35 +1897,6 @@ function AgentsView({
   const current = Math.min(runPage, pages);
   return (
     <>
-      <div className="agent-organization-controls">
-        <Select
-          aria-label="Agent view"
-          items={{
-            active: "Not archived",
-            archived: "Archived",
-            all: "All agents",
-          }}
-          value={agentView}
-          onValueChange={(value) => {
-            setAgentView((value || "active") as AgentStatus);
-            setRunPage(1);
-          }}
-        />
-        <Select
-          aria-label="Sort agents"
-          items={{
-            custom: "Custom order",
-            newest: "Newest first",
-            oldest: "Oldest first",
-            name: "Name",
-          }}
-          value={agentSort}
-          onValueChange={(value) => {
-            setAgentSort((value || "custom") as AgentSort);
-            setRunPage(1);
-          }}
-        />
-      </div>
       {state.bounded ? (
         <PagedHistory<AgentListItem>
           kind="agent"
@@ -1959,7 +1991,22 @@ function AgentRow({
           ) : agent.queuedStart ? (
             <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
           ) : run ? (
-            <StatusBadge value={run.regressionResult || run.state} />
+            <>
+              <StatusBadge value={run.regressionResult || run.state} />
+              <span>
+                {[
+                  `${active ? "Started" : "Last run"} ${date(run.createdAt)}`,
+                  confirmedFindingsLabel(
+                    run.confirmedFindings ??
+                      state.findings.filter(
+                        (finding) =>
+                          finding.runId === run.id &&
+                          finding.status === "confirmed",
+                      ).length,
+                  ),
+                ].join(" · ")}
+              </span>
+            </>
           ) : (
             <span>Not started</span>
           )}
@@ -2481,9 +2528,11 @@ function RunList({
             <div>
               {!compact ? <span className="name">{run.agentName}</span> : null}
               <span className="sub">
-                {date(run.createdAt)} ·{" "}
-                {compact ? "" : `${run.actions} actions · `}confirmed findings:{" "}
-                {run.confirmedFindings ?? counts.get(run.id) ?? 0}
+                {runFacts(
+                  run,
+                  run.confirmedFindings ?? counts.get(run.id) ?? 0,
+                  compact,
+                ).join(" · ")}
               </span>
               <span className="sub">{run.stopReason ?? ""}</span>
             </div>
@@ -2491,7 +2540,7 @@ function RunList({
           </Link>
         ))}
       </div>
-      {setPage ? (
+      {setPage && runs.length > 50 ? (
         <Pagination
           page={current}
           setPage={setPage}
@@ -2502,6 +2551,31 @@ function RunList({
       ) : null}
     </>
   );
+}
+
+function plural(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+// The facts line under each row in the Runs list.
+function runFacts(run: RunSummary, confirmed: number, compact = false) {
+  const minutes = run.completedAt
+    ? Math.round(
+        (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
+      )
+    : undefined;
+  return [
+    date(run.createdAt),
+    ...(minutes === undefined
+      ? []
+      : [minutes < 1 ? "Under 1 minute" : runDuration(minutes)]),
+    ...(!compact && run.actions ? [plural(run.actions, "action")] : []),
+    confirmedFindingsLabel(confirmed),
+  ];
+}
+
+function confirmedFindingsLabel(count: number) {
+  return count ? plural(count, "confirmed finding") : "No confirmed findings";
 }
 
 function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {

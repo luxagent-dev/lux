@@ -191,6 +191,7 @@ export function Repairs({
       (a) => !findingId || a.repair.findingId === findingId,
     ) || [];
   const latest = attempts[0];
+  const loadFailed = Boolean(findingId && !status && error);
   const canRetry = Boolean(
     findingId &&
     latest &&
@@ -624,14 +625,19 @@ export function Repairs({
           ) : null}
         </div>
       ) : null}
-      {findingId && !status && error ? (
-        <Button
-          variant="secondary"
-          disabled={busy}
-          onClick={() => void act(async () => {})}
-        >
-          Retry status
-        </Button>
+      {loadFailed ? (
+        <div className="fix-status-error">
+          <p className="form-error" role="alert">
+            Could not load fix status.
+          </p>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void act(async () => {})}
+          >
+            Retry status
+          </Button>
+        </div>
       ) : null}
       {pollError ? (
         <div className="fix-status-error">
@@ -647,7 +653,7 @@ export function Repairs({
           </Button>
         </div>
       ) : null}
-      {error ? (
+      {error && !loadFailed ? (
         <p className="form-error" role="alert">
           {error}
         </p>

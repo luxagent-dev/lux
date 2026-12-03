@@ -25,7 +25,13 @@ export const weekDays = [
 
 export type RunSummary = Pick<
   Run,
-  "id" | "agentId" | "state" | "stopReason" | "createdAt" | "actions"
+  | "id"
+  | "agentId"
+  | "state"
+  | "stopReason"
+  | "createdAt"
+  | "completedAt"
+  | "actions"
 > & {
   projectId: string;
   confirmedFindings?: number;
