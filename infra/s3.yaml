@@ -22,8 +22,20 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
+      # A delete keeps the previous version for 7 days, so a cleanup bug or a
+      # leaked key that can delete objects cannot destroy data at once. The
+      # app's policy has no s3:DeleteObjectVersion, so only S3 removes them.
+      VersioningConfiguration:
+        Status: Enabled
       LifecycleConfiguration:
         Rules:
+          - Id: DeletedObjectRecovery
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+          - Id: OrphanedDeleteMarkers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
           - Id: IncompleteEvidenceUploads
             Status: Enabled
             Prefix: evidence/
