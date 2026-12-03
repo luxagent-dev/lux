@@ -4,10 +4,17 @@ import { z } from "zod";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
+import { CREDIT_PURCHASE_CENTS } from "./pricing.ts";
 
 const creditEnd = "2099-12-31T00:00:00.000Z";
 const amountSchema = z
-  .object({ amountCents: z.number().int().min(100).max(50000) })
+  .object({
+    amountCents: z
+      .number()
+      .int()
+      .min(CREDIT_PURCHASE_CENTS.min)
+      .max(CREDIT_PURCHASE_CENTS.max),
+  })
   .strict();
 
 type StripeObject = {

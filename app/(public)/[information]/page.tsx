@@ -1,8 +1,11 @@
 import { notFound } from "next/navigation";
 import PublicLinks, { publicPages } from "../../public-links";
 import styles from "../../public-information.module.css";
+import Pricing from "../../pricing";
 
 export const dynamicParams = false;
+// Model rates can change on a set date; rebuild the pages daily.
+export const revalidate = 86400;
 export function generateStaticParams() {
   return Object.keys(publicPages).map((information) => ({ information }));
 }
@@ -14,30 +17,7 @@ type PublicPage = {
 };
 
 const pages: Record<string, PublicPage> = {
-  pricing: {
-    title: "Pricing",
-    intro: "",
-    sections: [
-      [
-        "Use your own model key",
-        "Save an OpenAI, Anthropic, or Google API key for the model you choose. That provider bills your account directly for model use and its hosted sandbox time.",
-      ],
-      [
-        "Provider usage",
-        [
-          "Model usage depends on the model and tokens used.",
-          "OpenAI and Anthropic bill hosted sandbox time separately.",
-          "Gemini runs use a browser that Lux hosts. Lux does not charge for it during the beta, and it counts toward your monthly run minutes.",
-          "Stopping a run does not cancel charges for work already done.",
-        ],
-      ],
-      [
-        "Set a projected limit",
-        "Choose a time limit and projected cost limit. Lux requests a stop when those limits are reached. Cost estimates are not a hard billing cap.",
-        "Your model provider determines the final charges.",
-      ],
-    ],
-  },
+  pricing: { title: "Pricing", intro: "", sections: [] },
   privacy: {
     title: "Privacy",
     intro: "",
@@ -157,7 +137,7 @@ export default async function Page({ params }: PageProps) {
   const information = (await params).information;
   const page = publicPage(information);
   return (
-    <div className={styles.page} data-mode="light">
+    <div className={styles.page}>
       <header className={styles.header}>
         <a className={styles.logo} href="/home" aria-label="Lux home">
           <img src="/logo.png" alt="" width={32} height={32} />
@@ -173,6 +153,7 @@ export default async function Page({ params }: PageProps) {
             holtzapplegavin@gmail.com
           </a>
         )}
+        {information === "pricing" && <Pricing />}
         {page.sections.map(([title, ...blocks]) => (
           <section key={title}>
             <h2>{title}</h2>

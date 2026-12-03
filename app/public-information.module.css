@@ -1,10 +1,15 @@
 .page {
-  --info-bg: #fffaf6;
-  --info-text: #292129;
+  --info-bg: light-dark(#fffaf6, #1a1619);
+  --info-surface: light-dark(#ffffff, #221d21);
+  --info-text: light-dark(#292129, #f3ece8);
+  --info-muted: light-dark(#6f646c, #b3a8ae);
+  --info-line: light-dark(#eadfd8, #3a3237);
+  --info-soft: light-dark(#f6eee8, #2b2529);
+  --info-action: light-dark(#292129, #f3ece8);
+  --info-on-action: light-dark(#ffffff, #1a1619);
   min-height: 100svh;
   background: var(--info-bg);
   color: var(--info-text);
-  color-scheme: light;
   font-family: var(--font-sans);
   font-size: var(--text-md);
   line-height: 1.65;
@@ -32,6 +37,10 @@
   display: inline-flex;
   align-items: center;
   min-height: 32px;
+}
+/* The logo is dark line art; invert it on dark surfaces. */
+:global([data-mode="dark"]) .logo img {
+  filter: invert(1);
 }
 .logo {
   gap: var(--space-2);
