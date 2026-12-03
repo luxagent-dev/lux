@@ -256,21 +256,36 @@ export async function disconnectLinear(store: PostgresStore) {
     return { connected: false };
   });
 }
-export async function linearTeams(store: PostgresStore) {
+export async function linearTeams(
+  store: PostgresStore,
+  allowedTeamId?: string,
+) {
   const data = await graphQL<{ teams: { nodes: unknown[] } }>(
     await accessToken(store),
     "query { teams(first: 100) { nodes { id name key } } }",
   );
-  return z.array(team).parse(data.teams.nodes);
+  const teams = z.array(team).parse(data.teams.nodes);
+  return allowedTeamId
+    ? teams.filter((team) => team.id === allowedTeamId)
+    : teams;
 }
-export async function linearIssues(store: PostgresStore, query: string) {
+export async function linearIssues(
+  store: PostgresStore,
+  query: string,
+  allowedTeamId?: string,
+) {
   const text = z.string().trim().min(3).max(100).parse(query);
   const data = await graphQL<{ issues: { nodes: unknown[] } }>(
     await accessToken(store),
-    `query($text: String!) { issues(first: 10, filter: { title: { containsIgnoreCase: $text } }) {
+    `query($filter: IssueFilter!) { issues(first: 10, filter: $filter) {
       nodes { id identifier title url }
     } }`,
-    { text },
+    {
+      filter: {
+        title: { containsIgnoreCase: text },
+        ...(allowedTeamId ? { team: { id: { eq: allowedTeamId } } } : {}),
+      },
+    },
   );
   return z.array(issue).parse(data.issues.nodes);
 }
@@ -312,6 +327,7 @@ export async function linkLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
+  allowedTeamId?: string,
 ) {
   const { issueId } = linearLinkSchema.parse(input);
   const finding = await originalFinding(store, findingId);
@@ -342,10 +358,20 @@ export async function linkLinearIssue(
     );
     const data = await graphQL<{ issue: unknown }>(
       await accessToken(store),
-      "query($id: String!) { issue(id: $id) { id identifier title url } }",
+      "query($id: String!) { issue(id: $id) { id identifier title url team { id } } }",
       { id: issueId },
     );
     ensure(data.issue, "Linear issue not found.", 404);
+    if (allowedTeamId) {
+      const selected = issue
+        .extend({ team: z.object({ id: z.string().uuid() }) })
+        .parse(data.issue);
+      ensure(
+        selected.team.id === allowedTeamId,
+        "Choose an issue in this project's configured Linear team.",
+        403,
+      );
+    }
     return saveLink(store, findingId, issue.parse(data.issue));
   });
 }
@@ -415,8 +441,14 @@ export async function createLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
+  allowedTeamId?: string,
 ) {
   const data = linearCreateSchema.parse(input);
+  ensure(
+    !allowedTeamId || !data.teamId || data.teamId === allowedTeamId,
+    "Use this project's configured Linear team.",
+    403,
+  );
   const finding = await originalFinding(store, findingId);
   findingId = finding.id;
   ensure(
@@ -436,6 +468,11 @@ export async function createLinearIssue(
     data.teamId ||
     (await projectLinearSettings(store, finding.projectId))?.id;
   ensure(teamId, "Choose a Linear team for this project.", 409);
+  ensure(
+    !allowedTeamId || teamId === allowedTeamId,
+    "Use this project's configured Linear team.",
+    403,
+  );
   const token = await accessToken(store);
   ensure(
     (await linearTeams(store)).some((team) => team.id === teamId),

@@ -1165,13 +1165,19 @@ async function handleHostedAPI(
   if (linearFinding) {
     const id = linearFinding[1]!;
     const workspace = await storeForFindingMember(store, owner, userId, id);
+    let allowedTeamId: string | undefined;
     if (workspace.owner !== owner) {
       const finding = await workspace.get("finding", id);
+      const destination = await projectLinearSettings(
+        workspace,
+        finding.projectId,
+      );
       ensure(
-        await projectLinearSettings(workspace, finding.projectId),
+        destination,
         "The workspace owner must configure a Linear destination for this project first.",
         403,
       );
+      allowedTeamId = destination.id;
     }
     const suffix = linearFinding[2];
     if (suffix === "context" && method === "GET")
@@ -1182,10 +1188,10 @@ async function handleHostedAPI(
           (!access || access.scopes.includes("credentials")),
       });
     if (suffix === "teams" && method === "GET")
-      return send(await linearTeams(workspace));
+      return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      return send(await linearIssues(workspace, input.query));
+      return send(await linearIssues(workspace, input.query, allowedTeamId));
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
@@ -1195,8 +1201,8 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input)
-          : await createLinearIssue(workspace, id, input),
+          ? await linkLinearIssue(workspace, id, input, allowedTeamId)
+          : await createLinearIssue(workspace, id, input, allowedTeamId),
         201,
       );
     }

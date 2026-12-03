@@ -83,6 +83,63 @@ try {
     ).status,
     200,
   );
+  await app.pool.query(
+    "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,'user_other','member@example.test','member')",
+    [app.owner],
+  );
+  const teams = await (
+    await api("GET", `/findings/${base.id}/linear/teams`, undefined, "other")
+  ).json();
+  assert.deepEqual(
+    teams.map((team: { id: string }) => team.id),
+    [linear.team.id],
+  );
+  const matches = await (
+    await api(
+      "POST",
+      `/findings/${base.id}/linear/search`,
+      { query: "checkout" },
+      "other",
+    )
+  ).json();
+  assert(
+    !matches.some(
+      (issue: { id: string }) => issue.id === linear.privateIssue.id,
+    ),
+  );
+  assert.equal(
+    (
+      await api(
+        "POST",
+        `/findings/${app.findings[1]!.id}/linear`,
+        { teamId: linear.otherTeam.id },
+        "other",
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await api(
+        "POST",
+        `/findings/${app.findings[1]!.id}/linear`,
+        { issueId: linear.privateIssue.id },
+        "other",
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await api(
+        "PUT",
+        `/projects/${app.project.id}/linear`,
+        { teamId: linear.otherTeam.id },
+        "other",
+      )
+    ).status,
+    404,
+  );
   const mcpLinked = await callCustomerTool(
     "lux_post_findings_by_id_linear",
     { id: base.id, body: {}, idempotencyKey: "fixture_linear_request_123" },
@@ -148,6 +205,21 @@ try {
   } finally {
     await browser.close();
   }
+  const memberFinding = {
+    ...base,
+    id: randomUUID(),
+    fingerprint: "shared-team-creation",
+  };
+  await app.pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+    [app.owner, memberFinding.id, memberFinding],
+  );
+  assert.equal(
+    (await api("POST", `/findings/${memberFinding.id}/linear`, {}, "other"))
+      .status,
+    201,
+  );
+  assert.equal(linear.created.length, 4);
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
@@ -155,6 +227,7 @@ try {
         passed: true,
         checks: [
           "workspace and read-only denial",
+          "shared members limited to the configured Linear team",
           "unverified reports",
           "concurrent creation",
           "lost-response reconciliation",

@@ -15,6 +15,15 @@ export async function installLinearFixture(
     identifier: "ENG-81",
     title: "Checkout does not retain the selected address",
     url: "https://linear.app/fieldwork/issue/ENG-81",
+    team: { id: team.id },
+  };
+  const privateIssue = {
+    ...existing,
+    id: randomUUID(),
+    identifier: "PROD-7",
+    title: "Checkout planning for Product",
+    url: "https://linear.app/fieldwork/issue/PROD-7",
+    team: { id: otherTeam.id },
   };
   const created: {
     id: string;
@@ -66,10 +75,17 @@ export async function installLinearFixture(
             ? created
                 .filter((issue) => issue.description.includes(variables.marker))
                 .slice(0, 1)
-            : [existing],
+            : [existing, privateIssue].filter(
+                (item) =>
+                  !variables.filter?.team?.id?.eq ||
+                  item.team.id === variables.filter.team.id.eq,
+              ),
         },
       };
-    else if (query.includes("issue(id:")) data = { issue: existing };
+    else if (query.includes("issue(id:"))
+      data = {
+        issue: variables.id === privateIssue.id ? privateIssue : existing,
+      };
     else throw new Error(`Unexpected mock query: ${query}`);
     return Response.json({ data });
   };
@@ -77,6 +93,7 @@ export async function installLinearFixture(
     team,
     otherTeam,
     existing,
+    privateIssue,
     created,
     loseNextResponse: () => {
       lose = true;

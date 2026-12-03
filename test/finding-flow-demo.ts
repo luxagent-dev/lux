@@ -405,13 +405,13 @@ if (process.argv.includes("--serve")) {
         await ticket
           .getByRole("button", { name: "Search", exact: true })
           .click();
-        await ticket
-          .getByRole("button", { name: "Link issue", exact: true })
-          .waitFor();
+        const issueChoice = ticket
+          .getByRole("listitem")
+          .filter({ hasText: linear.existing.identifier })
+          .getByRole("button", { name: "Link issue", exact: true });
+        await issueChoice.waitFor();
         await audit(ticket, `${suffix}-linear-search`);
-        await ticket
-          .getByRole("button", { name: "Link issue", exact: true })
-          .click();
+        await issueChoice.click();
         await ticket
           .getByRole("link", { name: "Open ENG-81", exact: true })
           .waitFor();

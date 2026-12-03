@@ -84,13 +84,13 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/linear/teams",
       "read",
-      "List teams available through this finding workspace's Linear connection.",
+      "List teams available through this finding workspace's Linear connection. Shared members see only the project's configured team.",
     ],
     [
       "POST",
       "/findings/{id}/linear/search",
       "read",
-      "Search existing Linear issues with {query} (3–100 characters) before linking.",
+      "Search existing Linear issues with {query} (3–100 characters) before linking. Shared members are limited to the project's configured Linear team.",
     ],
     [
       "POST",
@@ -108,7 +108,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/linear",
       "credentials",
-      "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members.",
+      "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members. Members can create, search and link only within that team.",
     ],
     [
       "POST",
