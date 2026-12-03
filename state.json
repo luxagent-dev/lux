@@ -8415,11 +8415,19 @@
       "number": 760,
       "head": "0813f80ab49f3b80970189671fd125e834eacd15",
       "devSha": "0813f80ab49f3b80970189671fd125e834eacd15",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-03T03:48:47.247Z",
       "requestedAt": "2026-12-03T03:48:21.000Z",
       "separateRelease": true,
-      "checkId": 143993887397
+      "checkId": 143993887397,
+      "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
+      "candidate": {
+        "sha": "eb3dbac62880e06ab624cb5f828341958bdee714",
+        "tree": "fe514f27ce25f5574921d9763a856aaec7d81afa",
+        "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
+        "head": "0813f80ab49f3b80970189671fd125e834eacd15",
+        "branch": "lux-queue/candidate/760-0813f80ab49f-815e98bb2caa"
+      }
     }
   ],
   "release": null,
