@@ -47,7 +47,7 @@ export const customerGuide = {
   scheduledAgents:
     "Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a confirmed finding or suspected issue report. Overlapping and missed times are skipped, never queued for catch-up. notificationEvents selects finding.confirmed, finding.suspected, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.",
   idempotency:
-    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, findings/{id}/regression, and findings/{id}/repair require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409.",
+    "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, findings/{id}/regression, and findings/{id}/repair require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409. Lux keeps each key for 30 days, then the key can be used again.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total projected cost limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros and budgetKind=projected. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: "GET /runs/{id}/cost reports model tokens, sandbox estimates, missing data and maxCostCents. The limit is a projected stop threshold, not a guaranteed spending cap. OpenAI bills model and sandbox usage to your key. Lux reconciles usage and requests cancellation when the threshold or time limit is reached. Delayed usage can exceed the threshold. Provider account/project spending controls remain important. Historical worker and prepaid charges keep their saved terms.",
@@ -62,6 +62,54 @@ export const customerGuide = {
   verification:
     "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. Verification is on demand by default. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls optional automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   operations: [
+    [
+      "GET",
+      "/integrations/linear",
+      "read",
+      "Read this account's Linear connection status. Connect through the browser OAuth flow.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/linear/context",
+      "read",
+      "Read Linear connection, project destination, linked issue and creation state for an authorized finding workspace.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/linear",
+      "read",
+      "Read the linked Linear issue, or null. Duplicate reports use the original finding's link.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/linear/teams",
+      "read",
+      "List teams available through this finding workspace's Linear connection. Shared members see only the project's configured team.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/linear/search",
+      "read",
+      "Search existing Linear issues with {query} (3–100 characters) before linking. Shared members are limited to the project's configured Linear team.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/linear",
+      "write",
+      "Create with {teamId?} or link with {issueId}. An omitted team uses the project default. Supports confirmed and unverified reported findings. Repeated creation returns the existing link; an uncertain mutation reconciles before another create. No paid verification is started.",
+    ],
+    [
+      "GET",
+      "/projects/{id}/linear",
+      "read",
+      "Read the project's default Linear team, or null.",
+    ],
+    [
+      "PUT",
+      "/projects/{id}/linear",
+      "credentials",
+      "Set {teamId} or clear with null. The project owner configures the destination used by authorized workspace members. Members can create, search and link only within that team.",
+    ],
     [
       "POST",
       "/diagnostics/browser",
@@ -450,7 +498,43 @@ export const customerGuide = {
       "PUT",
       "/account/webhook",
       "credentials",
-      "Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, or Discord {kind,url}",
+      'Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, Discord {kind,url}, or email {kind:"email"}. Email goes only to the account\'s verified sign-in address, at most 50 a day.',
+    ],
+    [
+      "GET",
+      "/integrations/jira",
+      "read",
+      "Return the Jira connection: {connected, site, email, projectKey, projectName}. The API token is never returned.",
+    ],
+    [
+      "PUT",
+      "/integrations/jira",
+      "credentials",
+      "Connect Jira Cloud with {siteUrl (https://your-team.atlassian.net), email, apiToken, projectKey}. Lux checks the token and project first and files new issues as Bug when the project has that type.",
+    ],
+    [
+      "DELETE",
+      "/integrations/jira",
+      "credentials",
+      "Remove the saved Jira token. Existing issues stay linked.",
+    ],
+    [
+      "GET",
+      "/findings/{id}/jira",
+      "read",
+      "Return {issue, project}: the linked Jira issue {key,url} or null, and the workspace's connected Jira project {key,name} or null. Workspace members use the owner's connection.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/jira",
+      "write",
+      "Create a Jira issue for an original confirmed finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
+    ],
+    [
+      "GET",
+      "/account/webhook/email",
+      "read",
+      "Return {available, address}: whether this Lux instance can send email alerts, and the verified sign-in address they go to.",
     ],
     [
       "DELETE",
@@ -650,6 +734,12 @@ export const customerGuide = {
       "List findings. Set actionableOnly:true for the suggested fix feed: findings with user impact, a concrete suggested fix, and evidence. Set site to a hostname (for example example.com) to include HTTP/HTTPS and www aliases while keeping other subdomains and ports separate. projectId still filters one exact project. Date filters: createdPeriod (all, today, last7, last30, custom), createdFrom and createdTo (inclusive YYYY-MM-DD bounds for custom), timeZone (IANA, UTC by default). Relative periods use calendar days including today and are reevaluated on each request. sort accepts default, newest, oldest, severity, priority and applies before pagination. Other filters: feedStatus (needs_review or reviewed), search, state, priority, severity, projectId, assigneeId, page, pageSize, includeClosed, unreadOnly, snooze (active, snoozed or all; active by default), workspaceOwner. unreadOnly filters by the current reader, not another team member. readAt is the current user’s first-read time, independent of workflow state. Pages contain at most 100 findings.",
     ],
     [
+      "POST",
+      "/findings/export",
+      "read",
+      "Download findings as CSV with the same filters as /findings/search, without page or pageSize. Returns up to 5,000 findings, including notes and not-a-bug reasons. Cells that start with =, +, - or @ get a leading apostrophe so spreadsheets keep them as text.",
+    ],
+    [
       "GET",
       "/findings/workspaces",
       "read",
@@ -671,7 +761,7 @@ export const customerGuide = {
       "PUT",
       "/findings/{id}/queue",
       "write",
-      "Update queue state, priority, assigneeId, reason, or snoozedUntil (ISO timestamp or null). Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
+      "Update queue state, priority, assigneeId, reason, note, or snoozedUntil (ISO timestamp or null). note is shared team context up to 4,000 characters; an empty string or null clears it. Closing with a canceled state other than duplicate (Invalid by default) marks the finding not a bug: its reason is saved as notABugReason, and agents read it in known findings and stop reporting matching behavior. Reopening clears it. Snooze an open original finding for up to one year. The deadline hides it from active triage and pauses finding alerts, then returns it and shows an inbox reminder. Closing clears the snooze; repeated deadlines do not create reminders. Already-sending alerts may finish. Invalid and duplicate states need a reason. Fixed needs a successful Lux fix check. Closed findings need a reason to reopen.",
     ],
     [
       "GET",

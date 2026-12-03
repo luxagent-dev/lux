@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
-import { reportOperationalHeartbeat } from "../src/monitoring.ts";
+import {
+  heartbeatProblem,
+  monitoringSetup,
+  reportOperationalHeartbeat,
+} from "../src/monitoring.ts";
 
 test("operational heartbeat withholds false success and reports recovery", async () => {
   const calls: { method: string; path: string; body: string }[] = [];
@@ -194,4 +198,34 @@ test("operational heartbeat withholds false success and reports recovery", async
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("a production cron without a heartbeat monitor is reported", () => {
+  assert.deepEqual(monitoringSetup({}), {
+    heartbeat: "missing",
+    failureAlerts: "missing",
+  });
+  assert.deepEqual(
+    monitoringSetup({ LUX_CRON_HEARTBEAT_URL: "https://hc-ping.com/check" }),
+    { heartbeat: "configured", failureAlerts: "missing" },
+  );
+  assert.match(
+    heartbeatProblem("disabled", { VERCEL_ENV: "production" })!,
+    /LUX_CRON_HEARTBEAT_URL/,
+  );
+  assert.equal(
+    heartbeatProblem("disabled", { VERCEL_ENV: "preview" }),
+    undefined,
+  );
+  assert.equal(heartbeatProblem("disabled", {}), undefined);
+  for (const result of ["failed", "invalid"] as const)
+    assert.equal(
+      heartbeatProblem(result, {}),
+      "Operational heartbeat could not be delivered.",
+    );
+  for (const result of ["sent", "withheld"] as const)
+    assert.equal(
+      heartbeatProblem(result, { VERCEL_ENV: "production" }),
+      undefined,
+    );
 });

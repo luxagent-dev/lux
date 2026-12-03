@@ -16,6 +16,21 @@ import {
 import { jsonBody, csrf } from "./hosted-api.ts";
 import { requiredScope, requireSchedulePermission } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
+import type { Pool } from "pg";
+
+// Request receipts replay a lost response when a client retries. Retries come
+// within minutes, so the scheduled sweep removes receipts after this window.
+export const requestReceiptDays = 30;
+export async function removeOldRequestReceipts(pool: Pool, limit = 500) {
+  // Delete by row address so only the index and the old rows are read.
+  // Receipts are never updated, so an address cannot change mid-statement.
+  await pool.query(
+    `DELETE FROM lux_customer_requests WHERE ctid = ANY(ARRAY(
+       SELECT ctid FROM lux_customer_requests
+       WHERE created_at < now() - make_interval(days => $1) LIMIT $2))`,
+    [requestReceiptDays, limit],
+  );
+}
 
 function executeCustomerRequest(
   request: Request,

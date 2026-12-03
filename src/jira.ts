@@ -1,0 +1,311 @@
+import { requireAccountNotDeleted } from "./account-status.ts";
+import { z } from "zod";
+import { appOrigin } from "./agent-oauth.ts";
+import { ensure, UserError } from "./domain.ts";
+import { findingReportFields } from "./finding-report.ts";
+import { safeRequest } from "./network.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { localRuntime } from "./runtime.ts";
+import { seal, unseal } from "./secrets.ts";
+
+// Jira Cloud sites only. A local Lux may point at a loopback test server.
+const siteSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .transform((value, context) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      url = new URL("invalid:");
+    }
+    const cloud =
+      url.protocol === "https:" &&
+      /^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/i.test(url.hostname) &&
+      !url.port;
+    const loopback =
+      localRuntime() &&
+      url.protocol === "http:" &&
+      ["localhost", "127.0.0.1"].includes(url.hostname);
+    if (
+      (!cloud && !loopback) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !["", "/"].includes(url.pathname)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Use your Jira site, like https://your-team.atlassian.net.",
+      });
+      return z.NEVER;
+    }
+    return url.origin;
+  });
+export const jiraConnectionSchema = z
+  .object({
+    siteUrl: siteSchema,
+    email: z.string().trim().email().max(320),
+    apiToken: z.string().trim().min(8).max(512),
+    projectKey: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z][A-Z0-9_]{1,9}$/, "Use a Jira project key, like WEB."),
+  })
+  .strict();
+export const jiraIssueInputSchema = z.object({}).strict();
+
+type Connection = {
+  site_url: string;
+  email: string;
+  token_box: string;
+  project_key: string;
+  project_name: string;
+  issue_type_id: string;
+};
+const project = z.object({
+  key: z.string(),
+  name: z.string(),
+  issueTypes: z
+    .array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean() }))
+    .default([]),
+});
+const createdIssue = z.object({
+  key: z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/),
+});
+
+async function jiraRequest(
+  site: string,
+  email: string,
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown,
+) {
+  let response;
+  try {
+    response = await safeRequest(`${site}${path}`, {
+      method,
+      headers: {
+        accept: "application/json",
+        authorization: `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`,
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      allowLocal: localRuntime(),
+      signal: AbortSignal.timeout(12000),
+      maxBytes: 500_000,
+    });
+  } catch (cause) {
+    if (cause instanceof UserError) throw cause;
+    throw new UserError("Jira is unavailable. Try again.", 502);
+  }
+  if (response.status === 401 || response.status === 403)
+    throw new UserError(
+      "Jira rejected the email or API token. Check them and try again.",
+      400,
+    );
+  if (response.status === 404)
+    throw new UserError("Jira project not found. Check the project key.", 400);
+  ensure(
+    response.status >= 200 && response.status < 300,
+    "Jira rejected the request.",
+    502,
+  );
+  return JSON.parse(response.bytes.toString() || "{}") as unknown;
+}
+
+function status(
+  row?: Pick<Connection, "site_url" | "email" | "project_key" | "project_name">,
+) {
+  return row
+    ? {
+        connected: true as const,
+        site: new URL(row.site_url).host,
+        email: row.email,
+        projectKey: row.project_key,
+        projectName: row.project_name,
+      }
+    : { connected: false as const };
+}
+
+async function connection(store: PostgresStore) {
+  return (
+    await store.query(
+      "SELECT site_url,email,token_box,project_key,project_name,issue_type_id FROM lux_jira_connections WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0] as Connection | undefined;
+}
+
+export async function jiraStatus(store: PostgresStore) {
+  return status(await connection(store));
+}
+
+// Checks the token and project before saving, so a saved connection works.
+export async function connectJira(store: PostgresStore, input: unknown) {
+  const value = jiraConnectionSchema.parse(input);
+  await requireAccountNotDeleted(store);
+  const found = project.parse(
+    await jiraRequest(
+      value.siteUrl,
+      value.email,
+      value.apiToken,
+      "GET",
+      `/rest/api/3/project/${value.projectKey}`,
+    ),
+  );
+  const types = found.issueTypes.filter((type) => !type.subtask);
+  const issueType =
+    types.find((type) => type.name.toLowerCase() === "bug") || types[0];
+  ensure(issueType, "This Jira project has no issue types Lux can use.", 400);
+  await store.query(
+    `INSERT INTO lux_jira_connections(owner,site_url,email,token_box,project_key,project_name,issue_type_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT(owner) DO UPDATE SET site_url=$2,email=$3,token_box=$4,project_key=$5,
+       project_name=$6,issue_type_id=$7,updated_at=now()`,
+    [
+      store.owner,
+      value.siteUrl,
+      value.email,
+      seal(value.apiToken, `${store.owner}:jira:token`),
+      found.key,
+      found.name,
+      issueType.id,
+    ],
+  );
+  return jiraStatus(store);
+}
+
+// Removes the saved token. Issues already created stay in Jira and in Lux.
+export async function disconnectJira(store: PostgresStore) {
+  await store.query("DELETE FROM lux_jira_connections WHERE owner=$1", [
+    store.owner,
+  ]);
+  return { connected: false as const };
+}
+
+export async function jiraLink(store: PostgresStore, findingId: string) {
+  await store.get("finding", findingId);
+  const row = (
+    await store.query(
+      "SELECT issue_key,issue_url FROM lux_jira_links WHERE owner=$1 AND finding_id=$2",
+      [store.owner, findingId],
+    )
+  ).rows[0];
+  return row
+    ? { key: row.issue_key as string, url: row.issue_url as string }
+    : null;
+}
+
+// What the finding page needs: the linked issue and where a new one would go.
+// Members read the workspace owner's connection, never its email or token.
+export async function findingJira(store: PostgresStore, findingId: string) {
+  const issue = await jiraLink(store, findingId);
+  const row = await connection(store);
+  return {
+    issue,
+    project: row ? { key: row.project_key, name: row.project_name } : null,
+  };
+}
+
+const paragraph = (text: string) => ({
+  type: "paragraph",
+  content: text
+    .split("\n")
+    .flatMap((line, index) => [
+      ...(index ? [{ type: "hardBreak" }] : []),
+      ...(line ? [{ type: "text", text: line }] : []),
+    ]),
+});
+const section = (heading: string, text?: string) =>
+  text
+    ? [
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: heading }],
+        },
+        paragraph(text),
+      ]
+    : [];
+
+// One issue per finding. The workspace lock makes a retry or a second click
+// wait for the first request and reuse its issue.
+export async function createJiraIssue(
+  store: PostgresStore,
+  findingId: string,
+  input: unknown,
+) {
+  jiraIssueInputSchema.parse(input);
+  const finding = await store.get("finding", findingId);
+  ensure(
+    finding.status === "confirmed" && !finding.duplicateOf,
+    "Only an original confirmed finding can be sent to Jira.",
+    409,
+  );
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      `lux-jira:${store.owner}:${findingId}`,
+    ]);
+    const existing = await jiraLink(store, findingId);
+    if (existing) return existing;
+    const row = await connection(store);
+    ensure(row, "Connect Jira in Settings first.", 409);
+    const safe = findingReportFields(finding);
+    const source = `${appOrigin()}/#finding/${finding.id}`;
+    const created = createdIssue.parse(
+      await jiraRequest(
+        row.site_url,
+        row.email,
+        unseal(row.token_box, `${store.owner}:jira:token`),
+        "POST",
+        "/rest/api/3/issue",
+        {
+          fields: {
+            project: { key: row.project_key },
+            issuetype: { id: row.issue_type_id },
+            summary: safe.title.replaceAll("\n", " ").slice(0, 250),
+            labels: ["lux"],
+            description: {
+              type: "doc",
+              version: 1,
+              content: [
+                paragraph(
+                  `Severity: ${safe.severity}\nSurface: ${safe.surface}`,
+                ),
+                ...section("Impact", safe.impact),
+                ...section("Expected", safe.expected),
+                ...section("Actual", safe.actual),
+                ...section("Reproduction steps", safe.steps),
+                ...section("Suggested fix", safe.suggestedFix),
+                ...section("Team note", safe.note),
+                {
+                  type: "paragraph",
+                  content: [
+                    {
+                      type: "text",
+                      text: "View finding in Lux",
+                      marks: [{ type: "link", attrs: { href: source } }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      ),
+    );
+    const url = `${row.site_url}/browse/${created.key}`;
+    await store.query(
+      `INSERT INTO lux_jira_links(owner,finding_id,issue_key,issue_url)
+       VALUES($1,$2,$3,$4) ON CONFLICT(owner,finding_id) DO NOTHING`,
+      [store.owner, findingId, created.key, url],
+    );
+    return { key: created.key, url };
+  });
+}

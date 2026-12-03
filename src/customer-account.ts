@@ -17,6 +17,15 @@ export async function requireActiveAccount(owner: string) {
     throw error;
   }
 }
+// The primary address only, and only once the user has verified it.
+export async function verifiedAccountEmail(owner: string) {
+  const user = await (await clerkClient()).users.getUser(owner.slice(6));
+  return user.emailAddresses.find(
+    (email) =>
+      email.id === user.primaryEmailAddressId &&
+      email.verification?.status === "verified",
+  )?.emailAddress;
+}
 export async function customerAccount(request: Request) {
   const access = await authenticateCustomer(request);
   await requireActiveAccount(access.owner);

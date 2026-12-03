@@ -22,7 +22,9 @@ async function execute(request: Request) {
     const path = new URL(request.url).pathname;
     const needsUser =
       path === "/api/findings/team/invites/accept" ||
-      path === "/api/findings/workspaces";
+      path === "/api/findings/workspaces" ||
+      path === "/api/account/webhook/email" ||
+      (path === "/api/account/webhook" && request.method === "PUT");
     const user = needsUser ? await currentUser() : null;
     const primaryEmail = user?.emailAddresses.find(
       (email) =>

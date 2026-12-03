@@ -66,6 +66,29 @@ async function pingMonitor(endpoint: string | undefined, body?: string) {
   }
 }
 
+// Reports which external monitors are set up, without their URLs.
+export function monitoringSetup(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return {
+    heartbeat: env.LUX_CRON_HEARTBEAT_URL ? "configured" : "missing",
+    failureAlerts: env.LUX_CRON_FAILURE_URL ? "configured" : "missing",
+  } as const;
+}
+
+// Everything depends on the minute cron, and only the external monitor can
+// notice that it stopped. In production a missing monitor is an error.
+export function heartbeatProblem(
+  result: Awaited<ReturnType<typeof reportOperationalHeartbeat>>,
+  env: Record<string, string | undefined> = process.env,
+) {
+  if (result === "failed" || result === "invalid")
+    return "Operational heartbeat could not be delivered.";
+  if (result === "disabled" && env.VERCEL_ENV === "production")
+    return "The cron heartbeat monitor is not set up, so a stopped cron would go unnoticed. Set LUX_CRON_HEARTBEAT_URL.";
+  return undefined;
+}
+
 // This legacy signal proves authenticated cron completion. Backlog-aware callers
 // use reportOperationalHeartbeat so HTTP success cannot hide stalled work.
 export function reportCronHeartbeat(
