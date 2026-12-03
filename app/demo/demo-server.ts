@@ -150,6 +150,8 @@ export function createServer(db: Db, onChange: () => void) {
     completedAt: item.completedAt,
     fixCheck: item.fixCheck,
     fixResult: item.fixResult,
+    repairFindingId: item.repair?.findingId,
+    repairResult: item.repairResult,
     confirmedFindings: confirmedCount(item.id),
   });
   const findingSummary = (item: Finding) => {
@@ -1731,8 +1733,7 @@ export function createServer(db: Db, onChange: () => void) {
         id: randomId(),
         email,
         role: (input.role === "admin" ? "admin" : "member") as
-          | "admin"
-          | "member",
+          "admin" | "member",
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
       };
@@ -2305,7 +2306,7 @@ export function createServer(db: Db, onChange: () => void) {
         ...agent
       } = agentRecord({
         projectId: "",
-        name: "Find any bug",
+        name: new URL(origin).host,
         task: prompt === references[0] ? "Find any bug." : prompt,
         maxFindings: 1,
       });

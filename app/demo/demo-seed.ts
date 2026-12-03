@@ -213,6 +213,14 @@ export function seed(db: Db, hooks: RunHooks) {
     branch: `lux/fix-${checkout.fingerprint}`,
     createdAt: when,
   });
+  // Seeded runs were saved out of time order; list them as if made then.
+  const runs = db.runs.toSorted((a, b) =>
+    a.createdAt.localeCompare(b.createdAt),
+  );
+  const slots = runs
+    .map((item) => db.order.get(item.id)!)
+    .sort((a, b) => a - b);
+  runs.forEach((item, index) => db.order.set(item.id, slots[index]!));
   void hooks;
   db.revision += 1;
 }

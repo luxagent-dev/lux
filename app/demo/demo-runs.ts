@@ -653,6 +653,8 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
   if (root) {
     finding.status = "duplicate";
     finding.duplicateOf = root.id;
+    // A bug seen again after its fix is a regression, as on the real server.
+    if (root.queueState === "fixed") finding.regressionOf = root.id;
     finding.duplicateReason = "Same failure as an earlier report on this page.";
     root.occurrenceCount = (root.occurrenceCount ?? 1) + 1;
     root.lastObservedAt = now;
