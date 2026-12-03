@@ -8501,7 +8501,7 @@
       "number": 762,
       "head": "d02879bda4e3d69cddf61bc06f11b658ba36d9a6",
       "devSha": "d02879bda4e3d69cddf61bc06f11b658ba36d9a6",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-03T04:35:12.477Z",
       "requestedAt": "2026-12-03T04:34:48.000Z",
       "separateRelease": true,
@@ -8513,7 +8513,23 @@
         "base": "815e98bb2caae4b54ff0d1c579271907bf82685e",
         "head": "d02879bda4e3d69cddf61bc06f11b658ba36d9a6",
         "branch": "lux-queue/candidate/762-d02879bda4e3-815e98bb2caa"
-      }
+      },
+      "integrationRunId": 47036384871,
+      "integrationConclusion": "cancelled",
+      "integrationFailure": {
+        "sourceSha": "0fa94b0d83cb4649ea303faac1c327c9ab6a8af9",
+        "runId": "47036384871",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "images",
+            "shard": 2,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47036384871 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
