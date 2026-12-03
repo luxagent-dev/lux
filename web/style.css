@@ -3419,6 +3419,26 @@ ol.reproduction-steps li {
 .review-workspace .image-surface {
   container-type: size;
 }
+/* Screenshots have a fixed size, so their frames fit them instead of the
+   window. Recordings keep the full-height player for their controls. */
+.review-session:has(.comparison-player[data-media="image"]) {
+  flex: none;
+  height: auto;
+  min-height: 0;
+}
+.review-workspace .comparison-player[data-media="image"] {
+  min-height: 0;
+}
+.review-workspace .comparison-player[data-media="image"] .recordings {
+  align-items: start;
+  min-height: 0;
+}
+.review-workspace .comparison-player[data-media="image"] .image-surface {
+  flex: none;
+  height: auto;
+  min-height: 0;
+  aspect-ratio: var(--image-ratio);
+}
 .review-workspace .image-evidence {
   position: relative;
   grid-area: 1/1;

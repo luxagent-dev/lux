@@ -427,6 +427,7 @@ export function ComparisonViewer({
   return (
     <section
       className="comparison-player"
+      data-media={image ? "image" : "video"}
       data-portrait={portrait}
       data-focused={focused}
       data-zoom={zoom}
