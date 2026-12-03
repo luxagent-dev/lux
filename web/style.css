@@ -4835,7 +4835,7 @@ ol.reproduction-steps li {
   outline: 2px solid var(--color-kumo-focus);
   outline-offset: 4px;
 }
-.bug-feed-day:not([open]) > .bug-feed-day-items {
+.bug-feed-day:is(details):not([open]) > .bug-feed-day-items {
   display: none;
 }
 @media (max-width: 900px) {
@@ -6575,4 +6575,73 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 .verification-advanced .hint {
   margin: 0;
+}
+
+.finding-date-fields {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  border: 0;
+  padding: 0 0 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.finding-date-fields legend {
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+
+.finding-date-range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-width: 0;
+}
+
+.finding-inbox-toolbar {
+  grid-template-columns: minmax(180px, 1fr) auto auto auto auto;
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .finding-inbox-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .finding-inbox-toolbar .search-field {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .finding-inbox-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+.finding-inbox-fields [role="combobox"] [data-placeholder] {
+  color: var(--color-default);
+}
+
+.finding-created {
+  font-size: 12px;
+  color: var(--color-default);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .finding-inbox-toolbar .finding-view-controls {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+
+  .finding-inbox-toolbar > [aria-label="Sort findings"],
+  .finding-inbox-toolbar > :has([aria-label="Sort findings"]) {
+    grid-column: 1 / -1;
+    max-width: none;
+    width: 100%;
+  }
 }

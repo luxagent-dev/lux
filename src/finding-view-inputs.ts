@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { findingQueueQuerySchema } from "./finding-query.ts";
+import { validFindingDates } from "./finding-dates.ts";
+import { findingQueueQueryBaseSchema } from "./finding-query.ts";
 
-export const findingViewQuerySchema = findingQueueQuerySchema
+export const findingViewQuerySchema = findingQueueQueryBaseSchema
   .omit({
     workspaceOwner: true,
     page: true,
@@ -12,6 +13,7 @@ export const findingViewQuerySchema = findingQueueQuerySchema
   })
   .extend({ snooze: z.enum(["active", "snoozed", "all"]).optional() })
   .strict()
+  .refine(validFindingDates, "Choose a valid created date range.")
   .refine(
     (query) => !query.feedStatus || !query.snooze || query.snooze === "active",
     "Reviewed and needs-review views use active findings.",

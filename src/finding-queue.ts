@@ -1,3 +1,4 @@
+import { findingDateBounds } from "./finding-dates.ts";
 import { findingQueueQuerySchema } from "./finding-query.ts";
 import {
   snoozedUntilSchema,
@@ -127,6 +128,19 @@ export async function listFindingQueue(
     `AND (NOT $${readerIndex + 1}::boolean OR data#>>ARRAY['readBy',$${readerIndex}::text] IS NULL)`;
   const origins = query.site ? siteOrigins(query.site) : null;
   const now = new Date().toISOString();
+  const dates = findingDateBounds(query, new Date(now));
+  const dateFilter = (
+    index: number,
+  ) => `AND ($${index}::date IS NULL OR (data->>'createdAt')::timestamptz >= ($${index}::date::timestamp AT TIME ZONE $${index + 2}::text))
+    AND ($${index + 1}::date IS NULL OR (data->>'createdAt')::timestamptz < (($${index + 1}::date + 1)::timestamp AT TIME ZONE $${index + 2}::text))`;
+  const created = "data->>'createdAt'";
+  const order = {
+    default: `CASE WHEN $12::boolean THEN ${created} ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, coalesce(data->>'updatedAt',${created}) DESC,id DESC`,
+    newest: `${created} DESC,id DESC`,
+    oldest: `${created} ASC,id ASC`,
+    severity: `CASE data->>'severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
+    priority: `CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,${created} DESC,id DESC`,
+  }[query.sort];
   const snoozeFilter = (index: number) =>
     `AND ($${index}::text='all' OR (coalesce(data->>'snoozedUntil','') > $${index + 1}::text)=($${index}::text='snoozed'))`;
   const siteFilter = (index: number) =>
@@ -146,7 +160,7 @@ export async function listFindingQueue(
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
          AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)}`,
+         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)}`,
       [
         store.owner,
         query.projectId || "",
@@ -163,6 +177,9 @@ export async function listFindingQueue(
         origins,
         query.snooze,
         now,
+        dates.from,
+        dates.to,
+        query.timeZone,
       ],
     ),
     store.query(
@@ -176,9 +193,8 @@ export async function listFindingQueue(
        AND ($6::text IS NULL OR data->>'severity'=$6)
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)}
-     ORDER BY CASE WHEN $12::boolean THEN data->>'createdAt' ELSE NULL END DESC, CASE coalesce(data->>'priority','normal') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-       coalesce(data->>'updatedAt',data->>'createdAt') DESC,id DESC
+       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)} ${dateFilter(18)}
+     ORDER BY ${order}
      LIMIT $10 OFFSET $11`,
       [
         store.owner,
@@ -198,6 +214,9 @@ export async function listFindingQueue(
         origins,
         query.snooze,
         now,
+        dates.from,
+        dates.to,
+        query.timeZone,
       ],
     ),
     store
