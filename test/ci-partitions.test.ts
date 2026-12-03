@@ -6,6 +6,7 @@ import {
   partitionPlan,
   verifyPartitions,
   configuredPartitionCounts,
+  partitionFailures,
 } from "../scripts/ci-partitions.mjs";
 
 test("the running workflow owns bounded partition counts across a pipeline upgrade", () => {
@@ -54,6 +55,39 @@ test("a release requires the exact union of every suite and standalone gate", ()
     passed: true,
   }));
   verifyPartitions(plan, receipts, expected);
+  assert.deepEqual(partitionFailures(plan, receipts, expected), []);
+  const failed = receipts.map((receipt: any, index: number) =>
+    index
+      ? receipt
+      : {
+          ...receipt,
+          passed: false,
+          diagnostic: {
+            seed: 42,
+            failedTests: [
+              { file: "test/auth.test.ts", name: "rejects expired tokens" },
+            ],
+            files: ["test/auth.test.ts"],
+            concurrency: 2,
+            databasesRemoved: true,
+          },
+        },
+  );
+  const failures = partitionFailures(plan, failed, expected);
+  assert.equal(failures[0].kind, "test-failure");
+  assert.equal(failures[0].diagnostic.seed, 42);
+  assert.equal(
+    partitionFailures(plan, receipts.slice(1), expected)[0].kind,
+    "missing",
+  );
+  assert.equal(
+    partitionFailures(
+      plan,
+      failed.map((r: any) => ({ ...r, runAttempt: "2" })),
+      expected,
+    )[0].kind,
+    "invalid",
+  );
   for (const invalid of [
     receipts.slice(1),
     [...receipts, receipts[0]],

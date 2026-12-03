@@ -121,6 +121,7 @@ export function FindingReports({
   expanded = false,
   focusFallback,
   workflow,
+  queryOrder = false,
 }: {
   items: BugFeedItem[];
   request: RequestFn;
@@ -131,6 +132,7 @@ export function FindingReports({
   expanded?: boolean;
   focusFallback?: () => void;
   workflow?: FindingQueue["workflow"];
+  queryOrder?: boolean;
 }) {
   const timeZone = useSyncExternalStore(
     subscribeTimeZone,
@@ -196,18 +198,22 @@ export function FindingReports({
     variant === "feed"
       ? ["critical", "high", "medium", "low"].indexOf(item.severity || "") >>> 0
       : 0;
-  for (const item of [...items].sort(
-    (a, b) =>
-      b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-  )) {
-    const key = dayKey(item.createdAt, timeZone);
+  for (const item of queryOrder
+    ? items
+    : [...items].sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+      )) {
+    const key = queryOrder ? "ordered" : dayKey(item.createdAt, timeZone);
     if (!groups.has(key))
       groups.set(key, { label: dayLabel(item.createdAt, timeZone), items: [] });
     groups.get(key)!.items.push(item);
   }
   // Within a day, the feed puts the most severe fixes first.
   for (const group of groups.values())
-    group.items.sort((a, b) => severityRank(a) - severityRank(b));
+    if (!queryOrder)
+      group.items.sort((a, b) => severityRank(a) - severityRank(b));
+  const Group = queryOrder ? "section" : "details";
   const DayHeading = variant === "inbox" ? "h2" : "h3";
   const ItemHeading = variant === "inbox" ? "h3" : "h2";
   return (
@@ -221,17 +227,21 @@ export function FindingReports({
         </div>
       ) : null}
       {[...groups].map(([key, group]) => (
-        <details
+        <Group
           className="bug-feed-day"
           data-feed-day={key}
           key={key}
-          open={expanded || key === groups.keys().next().value}
+          {...(queryOrder
+            ? {}
+            : { open: expanded || key === groups.keys().next().value })}
         >
-          <summary>
-            <Down />
-            <DayHeading>{group.label}</DayHeading>
-            <span>{group.items.length}</span>
-          </summary>
+          {!queryOrder ? (
+            <summary>
+              <Down />
+              <DayHeading>{group.label}</DayHeading>
+              <span>{group.items.length}</span>
+            </summary>
+          ) : null}
           <div className="bug-feed-day-items">
             {group.items.map((item) => {
               const target = failureSurface(item.surface),
@@ -271,6 +281,18 @@ export function FindingReports({
                       <span className="fix-page-url">{target.label}</span>
                     )}
                     <div className="finding-report-tools">
+                      {queryOrder ? (
+                        <time
+                          className="finding-created"
+                          dateTime={item.createdAt}
+                          title={date(item.createdAt)}
+                        >
+                          {new Date(item.createdAt).toLocaleDateString(
+                            undefined,
+                            { timeZone, month: "short", day: "numeric" },
+                          )}
+                        </time>
+                      ) : null}
                       {variant === "inbox" && !read ? (
                         <span
                           className="unread-dot"
@@ -345,7 +367,7 @@ export function FindingReports({
               );
             })}
           </div>
-        </details>
+        </Group>
       ))}
       <Dialog.Root
         open={!!viewer}

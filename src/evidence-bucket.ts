@@ -23,18 +23,34 @@ function bucket() {
   ensure(process.env.S3_BUCKET, "S3_BUCKET is required.", 503);
   return process.env.S3_BUCKET;
 }
-export async function putEvidence(owner: string, evidence: Evidence) {
+export async function putEvidence(
+  owner: string,
+  evidence: Evidence,
+  deadline?: number,
+) {
   return observe(
     "evidence.save",
     { runId: evidence.runId, evidenceId: evidence.id, phase: evidence.phase },
-    () => saveEvidence(owner, evidence),
+    () => saveEvidence(owner, evidence, deadline),
   );
 }
-async function saveEvidence(owner: string, evidence: Evidence) {
+function storageRequest(deadline: number | undefined, maximumMs: number) {
+  const timeout =
+    deadline === undefined
+      ? maximumMs
+      : Math.min(maximumMs, deadline - Date.now());
+  ensure(timeout > 0, "Evidence storage deadline reached.", 503);
+  return { abortSignal: AbortSignal.timeout(timeout) };
+}
+async function saveEvidence(
+  owner: string,
+  evidence: Evidence,
+  deadline?: number,
+) {
   const body = JSON.stringify(evidence),
     hash = digest(body);
   const key = `evidence/${digest(owner)}/${evidence.runId}/${evidence.id}.json`;
-  await s3().send(
+  await (deadline === undefined ? s3() : maintenanceS3()).send(
     new PutObjectCommand({
       Bucket: bucket(),
       Key: key,
@@ -43,7 +59,7 @@ async function saveEvidence(owner: string, evidence: Evidence) {
       ServerSideEncryption: "AES256",
       IfNoneMatch: "*",
     }),
-    { abortSignal: AbortSignal.timeout(15000) },
+    storageRequest(deadline, 15000),
   );
   return { key, hash };
 }
@@ -53,16 +69,18 @@ export async function readEvidence(
   id: string,
   key: string,
   hash: string,
+  deadline?: number,
 ): Promise<Evidence> {
   ensure(
     key === `evidence/${digest(owner)}/${runId}/${id}.json`,
     "Invalid evidence reference.",
     500,
   );
-  const response = await s3()
-    .send(new GetObjectCommand({ Bucket: bucket(), Key: key }), {
-      abortSignal: AbortSignal.timeout(15000),
-    })
+  const response = await (deadline === undefined ? s3() : maintenanceS3())
+    .send(
+      new GetObjectCommand({ Bucket: bucket(), Key: key }),
+      storageRequest(deadline, 15000),
+    )
     .catch((error: unknown) => {
       if (error instanceof Error && error.name === "NoSuchKey")
         throw new UserError(

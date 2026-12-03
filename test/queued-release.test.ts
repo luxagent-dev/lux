@@ -50,7 +50,7 @@ if(cmd===process.execPath)return '';
 if(cmd==='podman'){if(args[0]==='image')return '1'.repeat(64);if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],'${digest}');return '';}
 assert.equal(cmd,'vercel');assert(!args.includes('--token'));
 if(args[0]==='pull'){fs.writeFileSync('.vercel/.env.production.local','NEXT_PUBLIC_TEST=production');return '';}
-if(args[0]==='curl')return JSON.stringify({passed:true,sha:'${sha}',schemaVersion:38,runId:'123',runAttempt:'1'});
+if(args[0]==='curl')return JSON.stringify({passed:true,storage:{passed:true},sha:'${sha}',schemaVersion:38,runId:'123',runAttempt:'1'});
 return 'https://lux-pinned.vercel.app';};syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{const u=new URL(input),p=u.pathname;
 if(u.origin==='https://token.actions.githubusercontent.com')return Response.json({value:'header.payload.signature'});

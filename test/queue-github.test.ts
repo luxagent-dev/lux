@@ -218,6 +218,57 @@ test("a diagnostic validation cannot authorize a production merge", async () => 
   );
 });
 
+// Missing artifacts remain an unknown failure; another candidate or attempt
+// cannot supply diagnostics for this failed run or authorize a merge.
+test("failed integration diagnostics are bound to the exact candidate and attempt", async () => {
+  const cloud = new GithubQueue();
+  const entry = { candidate: { sha: "candidate", tree: "tree" }, attempts: 2 };
+  cloud.api = async (path) =>
+    path.includes("/artifacts")
+      ? {
+          artifacts: [{ name: "queue-gate-candidate", expired: false }],
+        }
+      : {
+          workflow_runs: [
+            {
+              display_title: "Integrate candidate attempt 2",
+              head_branch: "main",
+              head_repository: { full_name: "gholtzap/lux" },
+              event: "workflow_dispatch",
+              id: 123,
+              run_attempt: 1,
+              status: "completed",
+              conclusion: "failure",
+            },
+          ],
+        };
+  const failure = {
+    sourceSha: "candidate",
+    runId: "123",
+    runAttempt: "1",
+    queueAttempt: 2,
+    partitions: [{ suite: "unit", shard: 1, kind: "test-failure" }],
+  };
+  cloud.downloadFiles = async () => ({ "integration-failure.json": failure });
+  assert.deepEqual(
+    (await cloud.integration(entry)).integrationFailure,
+    failure,
+  );
+  for (const key of [
+    "sourceSha",
+    "runId",
+    "runAttempt",
+    "queueAttempt",
+  ] as const) {
+    cloud.downloadFiles = async () => ({
+      "integration-failure.json": { ...failure, [key]: "wrong" },
+    });
+    await assert.rejects(cloud.integration(entry));
+  }
+  cloud.downloadFiles = async () => ({});
+  assert.equal((await cloud.integration(entry)).integrationFailure, undefined);
+});
+
 // Failure cases: a transient tree write strands admitted tests; repeated failures
 // retry forever; authorization errors retry; a mutable branch update is repeated.
 test("state writes retry one uncertain immutable tree creation only", async () => {
