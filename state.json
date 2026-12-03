@@ -8357,7 +8357,7 @@
       "number": 743,
       "head": "f8211f45ee38d3b16f6a894a88637407ff950fa9",
       "devSha": "f8211f45ee38d3b16f6a894a88637407ff950fa9",
-      "phase": "release-failed",
+      "phase": "merged",
       "queuedAt": "2026-12-03T02:01:30.444Z",
       "requestedAt": "2026-12-03T02:00:46.000Z",
       "separateRelease": true,
@@ -8408,7 +8408,8 @@
         "cleanupComplete": true,
         "passed": false,
         "alertId": 143950399957,
-        "abandonedAt": "2026-12-03T02:09:37.358Z"
+        "abandonedAt": "2026-12-03T02:09:37.358Z",
+        "preparationRetryRequestedAt": "2026-12-03T02:11:49.382Z"
       }
     }
   ],
