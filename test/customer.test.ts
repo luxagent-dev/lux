@@ -346,7 +346,34 @@ test(
         "UPDATE lux_tests SET expires_at=now()-interval '1 second' WHERE owner=$1 AND id=$2",
         [owner, expired.id],
       );
+      // Saved request receipts let a lost response be retried safely. The
+      // scheduled sweep removes receipts after 30 days and keeps newer ones.
+      const staleKey = randomUUID(),
+        freshKey = randomUUID();
+      const receiptProject = (origin: string) => ({ ...input.project, origin });
+      await api(
+        "/projects",
+        "POST",
+        receiptProject("https://stale-receipt.test"),
+        staleKey,
+      );
+      const freshProject = receiptProject("https://fresh-receipt.test");
+      const fresh = await api("/projects", "POST", freshProject, freshKey);
+      await store.query(
+        "UPDATE lux_customer_requests SET created_at=now()-interval '31 days' WHERE owner=$1 AND request_key=$2",
+        [owner, staleKey],
+      );
       await dispatch();
+      const receipts = (
+        await store.query(
+          "SELECT request_key FROM lux_customer_requests WHERE owner=$1 AND request_key=ANY($2)",
+          [owner, [staleKey, freshKey]],
+        )
+      ).rows.map((row) => row.request_key);
+      assert.deepEqual(receipts, [freshKey]);
+      const retried = await api("/projects", "POST", freshProject, freshKey);
+      assert.equal(retried.headers.get("Idempotency-Replayed"), "true");
+      assert.equal((await retried.json()).id, (await fresh.json()).id);
       assert.equal((await testReport(store, expired.id)).cleanupComplete, true);
       const isolated = await new PostgresStore(other).insert(
         "project",
