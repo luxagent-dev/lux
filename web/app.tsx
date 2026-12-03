@@ -126,6 +126,7 @@ import {
   routeFromLocation,
   terminalRun,
   weekDays,
+  testsSite,
   type Detail,
   type CostReport,
   type FindingQueueDetail,
@@ -2149,7 +2150,7 @@ function AgentView({
             <span>
               ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
             </span>
-            <span>{scheduleText(agent)}</span>
+            <span>{scheduleSummary(agent)}</span>
           </div>
         </div>
         <div className="agent-primary-controls">
@@ -2245,7 +2246,11 @@ function AgentView({
             agentId={id}
             request={request}
             revision={state.revision}
-            latestRunId={state.bounded ? undefined : runs[0]?.id || null}
+            latestRunId={
+              state.bounded
+                ? undefined
+                : (runs.find(testsSite) ?? runs[0])?.id || null
+            }
           />
           {state.bounded ? (
             <PagedHistory<RunSummary>
@@ -2443,14 +2448,72 @@ function ContractGoals({
   );
 }
 
+const every = (count: number, unit: string) =>
+  count === 1 ? `every ${unit}` : `every ${count} ${unit}s`;
+
+// How often an agent runs, in words: "every day on weekdays, 09:00–17:00 UTC".
+function scheduleFrequency(agent: Agent) {
+  if (agent.cronExpression)
+    return `on cron ${agent.cronExpression} (${agent.scheduleTimeZone})`;
+  const minutes = agent.intervalMinutes;
+  const interval =
+    minutes % 10080 === 0
+      ? every(minutes / 10080, "week")
+      : minutes % 1440 === 0
+        ? every(minutes / 1440, "day")
+        : minutes % 60 === 0
+          ? every(minutes / 60, "hour")
+          : every(minutes, "minute");
+  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted();
+  const daysText =
+    days.length === 7
+      ? ""
+      : days.join() === "1,2,3,4,5"
+        ? " on weekdays"
+        : days.join() === "0,6"
+          ? " on weekends"
+          : ` on ${days.map((day) => weekDays[day]).join(", ")}`;
+  const start = agent.scheduleWindow?.start ?? "00:00";
+  const end = agent.scheduleWindow?.end ?? "24:00";
+  const window =
+    start === "00:00" && end === "24:00" ? "" : `, ${start}–${end} UTC`;
+  return `${interval}${daysText}${window}`;
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// One line for the agent's header: how often it runs and when it runs next.
+function scheduleSummary(agent: Agent) {
+  if (!agent.intervalMinutes && !agent.cronExpression)
+    return agent.scheduleDisabledReason ?? "Manual";
+  return `Runs ${scheduleFrequency(agent)}${agent.nextRunAt ? ` · next ${date(new Date(agent.nextRunAt).toISOString())}` : ""}`;
+}
+
+// The settings view adds how much of the schedule's allowance is used.
 function scheduleText(agent: Agent) {
   if (!agent.intervalMinutes && !agent.cronExpression)
     return agent.scheduleDisabledReason ?? "Manual";
-  const frequency = agent.cronExpression
-    ? `Cron: ${agent.cronExpression} (${agent.scheduleTimeZone})`
-    : `At least ${agent.intervalMinutes} minutes apart · ${(agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).map((day) => weekDays[day]).join(", ")} · ${agent.scheduleWindow?.start ?? "00:00"}–${agent.scheduleWindow?.end ?? "24:00"} UTC`;
   const total = scheduledRunLimit(agent);
-  return `${frequency} · ${agent.scheduledRunsTotal ?? 0}${total ? ` of ${total}` : ""} scheduled runs · ${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} this month · ${agent.skippedScheduledRuns ?? 0} skipped · Next ${agent.nextRunAt ? new Date(agent.nextRunAt).toLocaleString() : "none"}${agent.scheduleEndAt ? ` · Ends ${new Date(agent.scheduleEndAt).toLocaleString()}` : ""}${agent.maxScheduledMinutes ? ` · ${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes` : ""}${agent.maxScheduledCostCents ? ` · $${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity` : ""}${agent.lastScheduleSkipReason ? ` · Last skip: ${agent.lastScheduleSkipReason}` : ""}`;
+  return [
+    sentence(scheduleFrequency(agent)),
+    `${agent.scheduledRuns ?? 0} of ${agent.scheduleWindow.maxRunsPerMonth} runs this month`,
+    total ? `${agent.scheduledRunsTotal ?? 0} of ${total} in total` : "",
+    agent.skippedScheduledRuns ? `${agent.skippedScheduledRuns} skipped` : "",
+    agent.scheduleEndAt
+      ? `ends ${date(new Date(agent.scheduleEndAt).toISOString())}`
+      : "",
+    agent.maxScheduledMinutes
+      ? `${agent.scheduledReservedMinutes ?? 0} of ${agent.maxScheduledMinutes} reserved minutes`
+      : "",
+    agent.maxScheduledCostCents
+      ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
+      : "",
+    agent.lastScheduleSkipReason
+      ? `last skipped: ${agent.lastScheduleSkipReason}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
