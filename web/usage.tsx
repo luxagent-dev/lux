@@ -13,6 +13,7 @@ import { Meter } from "@cloudflare/kumo/components/meter";
 import { Table } from "@cloudflare/kumo/components/table";
 import {
   dollars,
+  exactDollars,
   type AccountCost,
   type RequestFn,
   type State,
@@ -237,7 +238,7 @@ export function UsagePage({
                               </small>
                             </Table.Cell>
                             <Table.Cell>
-                              {dollars(costs.monthly.modelEstimatedMicros)}
+                              {exactDollars(costs.monthly.modelEstimatedMicros)}
                             </Table.Cell>
                           </Table.Row>
                           <Table.Row>
@@ -245,14 +246,18 @@ export function UsagePage({
                               Workers <small>Paid by Lux</small>
                             </Table.Cell>
                             <Table.Cell>
-                              {dollars(costs.monthly.workerEstimatedMicros)}
+                              {exactDollars(
+                                costs.monthly.workerEstimatedMicros,
+                              )}
                             </Table.Cell>
                           </Table.Row>
                           {costs.monthly.sandboxEstimatedMicros > 0 && (
                             <Table.Row>
                               <Table.Cell>Sandbox use</Table.Cell>
                               <Table.Cell>
-                                {dollars(costs.monthly.sandboxEstimatedMicros)}
+                                {exactDollars(
+                                  costs.monthly.sandboxEstimatedMicros,
+                                )}
                               </Table.Cell>
                             </Table.Row>
                           )}
@@ -281,7 +286,7 @@ export function UsagePage({
                                   </Table.Cell>
                                   <Table.Cell>{item.runs}</Table.Cell>
                                   <Table.Cell>
-                                    {dollars(
+                                    {exactDollars(
                                       item.modelEstimatedMicros +
                                         item.workerEstimatedMicros +
                                         item.sandboxEstimatedMicros,
@@ -354,11 +359,11 @@ export function UsagePage({
                   <dl>
                     <div>
                       <dt>Model provider estimates</dt>
-                      <dd>{dollars(costs.modelEstimatedMicros)}</dd>
+                      <dd>{exactDollars(costs.modelEstimatedMicros)}</dd>
                     </div>
                     <div>
                       <dt>Worker estimates</dt>
-                      <dd>{dollars(costs.workerEstimatedMicros)}</dd>
+                      <dd>{exactDollars(costs.workerEstimatedMicros)}</dd>
                     </div>
                   </dl>
                   {(costs.unknownSessions > 0 ||
@@ -401,9 +406,10 @@ export function UsagePage({
                         >
                           {item.provider === "fly" ? "Fly" : "OpenAI"} ·{" "}
                           {item.scope} · {item.period_start} to{" "}
-                          {item.period_end}: {dollars(item.actual_usd_micros)}
+                          {item.period_end}:{" "}
+                          {exactDollars(item.actual_usd_micros)}
                           {item.period_estimated_usd_micros !== null
-                            ? ` billed; ${dollars(item.period_estimated_usd_micros)} estimated for recorded workers; ${dollars(Math.abs(item.unallocated_usd_micros || 0))} ${item.unallocated_usd_micros && item.unallocated_usd_micros < 0 ? "above" : "below"} the bill`
+                            ? ` billed; ${exactDollars(item.period_estimated_usd_micros)} estimated for recorded workers; ${exactDollars(Math.abs(item.unallocated_usd_micros || 0))} ${item.unallocated_usd_micros && item.unallocated_usd_micros < 0 ? "above" : "below"} the bill`
                             : " billed"}
                           {` · Source: ${item.source}`}
                         </p>
