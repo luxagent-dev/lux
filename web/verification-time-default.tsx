@@ -3,6 +3,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import type { RequestFn } from "./model.ts";
+import { DownIcon } from "./icons.tsx";
 
 export function VerificationTimeDefault({
   agentId,
@@ -56,7 +57,10 @@ export function VerificationTimeDefault({
         if (event.currentTarget.open && !loaded) void load();
       }}
     >
-      <summary>Advanced verification</summary>
+      <summary>
+        Advanced verification
+        <DownIcon />
+      </summary>
       {loaded ? (
         <form
           onSubmit={async (event) => {
