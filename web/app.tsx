@@ -2128,6 +2128,7 @@ function AgentView({
   openProjectFixSettings,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
+  const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
   const agent = state.agents.find((item) => item.id === id);
   if (!agent) return <SkeletonView />;
   const runs = state.runs.filter((run) => run.agentId === id);
@@ -2267,25 +2268,31 @@ function AgentView({
                 ? undefined
                 : (runs.find(testsSite) ?? runs[0])?.id || null
             }
+            findings={state.findings}
+            runs={state.runs}
           />
           {state.bounded ? (
-            <PagedHistory<RunSummary>
-              kind="run"
-              revision={state.revision}
-              request={request}
-              query={{ agentId: id }}
-            >
-              {(items) => (
-                <section className="agent-run-history" aria-label="Run history">
-                  <h2>Run history</h2>
-                  <RunList runs={items} state={state} compact />
-                </section>
-              )}
-            </PagedHistory>
+            <section className="agent-run-history" aria-label="Runs">
+              <div className="agent-section-heading">
+                <h2>Runs</h2>
+                <span className="toolbar-refresh" ref={setRefreshRuns} />
+              </div>
+              <PagedHistory<RunSummary>
+                kind="run"
+                compactControls
+                refreshTarget={refreshRuns}
+                empty={<p className="hint">No runs yet.</p>}
+                revision={state.revision}
+                request={request}
+                query={{ agentId: id }}
+              >
+                {(items) => <AgentRunTable runs={items} state={state} />}
+              </PagedHistory>
+            </section>
           ) : runs.length ? (
-            <section className="agent-run-history" aria-label="Run history">
-              <h2>Run history</h2>
-              <RunList runs={runs} state={state} compact />
+            <section className="agent-run-history" aria-label="Runs">
+              <h2>Runs</h2>
+              <AgentRunTable runs={runs} state={state} />
             </section>
           ) : null}
         </div>
@@ -2589,13 +2596,11 @@ function RunList({
   state,
   page = 1,
   setPage,
-  compact = false,
 }: {
   runs: RunSummary[];
   state: State;
   page?: number;
   setPage?: (page: number) => void;
-  compact?: boolean;
 }) {
   const counts = useMemo(
     () => confirmedFindingCounts(state.findings),
@@ -2609,12 +2614,11 @@ function RunList({
         {runs.slice((current - 1) * 50, current * 50).map((run) => (
           <Link className="run-row" href={`#run/${run.id}`} key={run.id}>
             <div>
-              {!compact ? <span className="name">{run.agentName}</span> : null}
+              <span className="name">{run.agentName}</span>
               <span className="sub">
                 {runFacts(
                   run,
                   run.confirmedFindings ?? counts.get(run.id) ?? 0,
-                  compact,
                 ).join(" · ")}
               </span>
               <span className="sub">{runOutcome(run, titles)}</span>
@@ -2633,6 +2637,111 @@ function RunList({
         />
       ) : null}
     </>
+  );
+}
+
+// What one run of an agent did, in a few words, and which bug it was about.
+function runResult(
+  run: RunSummary,
+  titles: FindingTitles,
+  findings: FindingSummary[],
+) {
+  const done = terminalRun(run.state);
+  const title = (id: string) => titles.byId.get(id) ?? "";
+  if (run.repairFindingId) {
+    const pull = run.repairResult?.number;
+    return {
+      headline: pull
+        ? "Drafted a fix"
+        : done
+          ? "No fix drafted"
+          : "Drafting a fix",
+      detail: [pull ? `PR #${pull}` : "", title(run.repairFindingId)]
+        .filter(Boolean)
+        .join(" for "),
+    };
+  }
+  if (run.fixCheck)
+    return {
+      headline:
+        run.fixResult?.status === "fixed"
+          ? "Fix worked"
+          : run.fixResult?.status === "still_failing"
+            ? "Bug still happens"
+            : done
+              ? "Checked a fix"
+              : "Checking a fix",
+      detail: title(run.fixCheck.findingId),
+    };
+  if (run.regressionResult)
+    return { headline: `Regression ${run.regressionResult}`, detail: "" };
+  const found = titles.byRun.get(run.id) ?? [];
+  const confirmed = run.confirmedFindings ?? found.length;
+  if (confirmed)
+    return {
+      headline:
+        confirmed === 1 ? "Found a new bug" : `Found ${confirmed} new bugs`,
+      detail: found.length
+        ? `${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`
+        : "",
+    };
+  const repeat = findings.find(
+    (finding) => finding.runId === run.id && finding.status === "duplicate",
+  );
+  if (repeat)
+    return {
+      headline: "Bug happened again",
+      detail: title(repeat.duplicateOf ?? repeat.id) || repeat.title,
+    };
+  if (!done) return { headline: "Testing the site", detail: "" };
+  if (run.state === "completed")
+    return { headline: "No bugs found", detail: "" };
+  return { headline: "Run did not finish", detail: run.stopReason ?? "" };
+}
+
+// An agent's runs: what each did, when it started, how long it took and how
+// it ended. Phones fold the date, length and status under the result.
+function AgentRunTable({ runs, state }: { runs: RunSummary[]; state: State }) {
+  const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
+  return (
+    <table className="agent-run-table">
+      <thead>
+        <tr>
+          <th scope="col">Result</th>
+          <th scope="col">Started</th>
+          <th scope="col">Duration</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {runs.map((run) => {
+          const result = runResult(run, titles, state.findings);
+          const length = runLength(run);
+          const status = (
+            <StatusBadge value={run.regressionResult || run.state} />
+          );
+          return (
+            <tr key={run.id}>
+              <td>
+                <Link className="agent-run-result" href={`#run/${run.id}`}>
+                  {result.headline}
+                </Link>
+                {result.detail ? (
+                  <span className="agent-run-detail">{result.detail}</span>
+                ) : null}
+                <span className="agent-run-compact">
+                  {[date(run.createdAt), length].filter(Boolean).join(", ")}
+                </span>
+                <span className="agent-run-compact">{status}</span>
+              </td>
+              <td>{date(run.createdAt)}</td>
+              <td>{length ?? ""}</td>
+              <td>{status}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -2683,19 +2792,21 @@ function runOutcome(run: RunSummary, titles: FindingTitles) {
   return run.stopReason ?? "";
 }
 
+function runLength(run: RunSummary) {
+  if (!run.completedAt) return undefined;
+  const minutes = Math.round(
+    (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
+  );
+  return minutes < 1 ? "Under 1 minute" : runDuration(minutes);
+}
+
 // The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, confirmed: number, compact = false) {
-  const minutes = run.completedAt
-    ? Math.round(
-        (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
-      )
-    : undefined;
+function runFacts(run: RunSummary, confirmed: number) {
+  const length = runLength(run);
   return [
     date(run.createdAt),
-    ...(minutes === undefined
-      ? []
-      : [minutes < 1 ? "Under 1 minute" : runDuration(minutes)]),
-    ...(!compact && run.actions ? [plural(run.actions, "action")] : []),
+    ...(length === undefined ? [] : [length]),
+    ...(run.actions ? [plural(run.actions, "action")] : []),
     // Fix checks and drafted fixes don't look for new bugs.
     ...(testsSite(run) ? [confirmedFindingsLabel(confirmed)] : []),
   ];

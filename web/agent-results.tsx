@@ -7,10 +7,11 @@ import {
   terminalRun,
   testsSite,
   type Detail,
+  type FindingSummary,
   type RequestFn,
   type RunSummary,
 } from "./model.ts";
-import { StatusBadge } from "./ui.tsx";
+import { reviewPath } from "../src/review-route.ts";
 import { useHistoryRequest } from "./history.tsx";
 
 type Result =
@@ -24,11 +25,15 @@ export function AgentLatestResult({
   revision,
   request,
   latestRunId,
+  findings,
+  runs,
 }: {
   agentId: string;
   revision?: string;
   request: RequestFn;
   latestRunId?: string | null;
+  findings: FindingSummary[];
+  runs: RunSummary[];
 }) {
   const [result, setResult] = useState<Result>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -72,25 +77,33 @@ export function AgentLatestResult({
     };
   }, [agentId, latestRunId, requestPage, request, attempt]);
   const detail = result.phase === "ready" ? result.detail : undefined;
-  const confirmed =
-    detail?.findings.filter((finding) => finding.status === "confirmed") || [];
-  // Bugs seen again still happen on the site, so they count as found.
-  const repeats =
-    detail?.findings.filter((finding) => finding.status === "duplicate") || [];
-  const finding = confirmed[0] ?? repeats[0];
-  const found = confirmed.length + repeats.length;
   const regression =
     detail &&
     (detail.run.snapshot.agent.regression ||
       detail.run.snapshot.agent.nativeRegression)
       ? regressionOutcome(detail.run)
       : undefined;
-  const count = confirmed.length;
+  // Bugs the latest test run confirmed or saw again, minus any marked fixed.
+  const bugs = detail
+    ? detail.findings
+        .filter(
+          (finding) =>
+            finding.status === "confirmed" || finding.status === "duplicate",
+        )
+        .map((finding) =>
+          openBug(finding, detail.run.createdAt, findings, runs),
+        )
+        .filter((bug) => bug !== undefined)
+    : [];
   return (
-    <section className="agent-latest-result" aria-label="Latest result">
+    <section className="agent-open-bugs" aria-label="Open bugs">
       <div className="agent-section-heading">
-        <h2>Latest result</h2>
-        {detail ? <StatusBadge value={regression || detail.run.state} /> : null}
+        <h2>{regression ? "Latest result" : "Open bugs"}</h2>
+        {detail ? (
+          <LinkButton variant="secondary" href={`#run/${detail.run.id}`}>
+            View result
+          </LinkButton>
+        ) : null}
       </div>
       {result.phase === "loading" ? (
         <p role="status">Loading latest result…</p>
@@ -109,45 +122,106 @@ export function AgentLatestResult({
         </div>
       ) : null}
       {detail ? (
-        <>
-          <h3 className="agent-result-count">
-            {regression
-              ? `Regression ${regression}`
-              : repeats.length
-                ? `${found} ${found === 1 ? "bug" : "bugs"} found`
-                : count
-                  ? `${count} confirmed ${count === 1 ? "bug" : "bugs"}`
-                  : detail.run.state === "completed"
-                    ? "No confirmed bugs"
-                    : terminalRun(detail.run.state)
-                      ? "Run did not finish"
-                      : "Run in progress"}
-          </h3>
-          {finding ? (
-            <>
-              <p className="agent-result-title">
-                <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
-              </p>
-              <p className="agent-result-impact">
-                {finding.impact || finding.actual}
-              </p>
-            </>
-          ) : null}
-          {detail.run.stopReason && !repeats.length ? (
-            <p className="agent-result-impact">{detail.run.stopReason}</p>
-          ) : null}
-          <div className="agent-result-footer">
-            <span>{date(detail.run.createdAt)}</span>
-            <LinkButton
-              variant="secondary"
-              className="primary-action"
-              href={`#run/${detail.run.id}`}
-            >
-              View result
-            </LinkButton>
-          </div>
-        </>
+        <p className="agent-open-bugs-checked">
+          {regression
+            ? `Regression ${regression} on ${date(detail.run.createdAt)}`
+            : !terminalRun(detail.run.state)
+              ? `Testing now, started ${date(detail.run.createdAt)}`
+              : detail.run.state === "completed"
+                ? `Last checked ${date(detail.run.createdAt)}`
+                : `The last run did not finish${
+                    detail.run.stopReason ? `: ${detail.run.stopReason}` : "."
+                  }`}
+        </p>
       ) : null}
+      {detail &&
+      !regression &&
+      bugs.length === 0 &&
+      detail.run.state === "completed" ? (
+        <p className="agent-open-bugs-empty">No open bugs.</p>
+      ) : null}
+      {bugs.map((bug) => (
+        <article className="agent-bug-card" key={bug.id}>
+          <div>
+            <p className="agent-result-title">
+              <Link href={`#finding/${bug.id}`}>{bug.title}</Link>
+            </p>
+            {bug.impact ? (
+              <p className="agent-result-impact">{bug.impact}</p>
+            ) : null}
+          </div>
+          <div className="agent-bug-footer">
+            <dl className="agent-bug-facts">
+              {bug.firstFound ? (
+                <div>
+                  <dt>First found</dt>
+                  <dd>{date(bug.firstFound)}</dd>
+                </div>
+              ) : null}
+              <div>
+                <dt>Last seen</dt>
+                <dd>{date(bug.lastSeen)}</dd>
+              </div>
+              {bug.fix ? (
+                <div>
+                  <dt>Fix</dt>
+                  <dd>{bug.fix.label}</dd>
+                </div>
+              ) : null}
+            </dl>
+            {bug.fix?.review ? (
+              <LinkButton
+                variant="secondary"
+                className="primary-action"
+                href={bug.fix.review}
+              >
+                Review fix
+              </LinkButton>
+            ) : null}
+          </div>
+        </article>
+      ))}
     </section>
   );
+}
+
+// One open bug from the latest run. A repeat reports the original bug.
+function openBug(
+  finding: Detail["findings"][number],
+  seenAt: string,
+  findings: FindingSummary[],
+  runs: RunSummary[],
+) {
+  const id = finding.duplicateOf ?? finding.id;
+  const original =
+    findings.find((item) => item.id === id) ??
+    (finding.duplicateOf ? undefined : finding);
+  if (original?.resolution === "fixed") return undefined;
+  const repair = runs
+    .filter((run) => run.repairFindingId === id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const pull = repair?.repairResult;
+  const repository = pull?.url.match(
+    /github\.com\/([^/]+\/[^/]+)\/pull\//,
+  )?.[1];
+  return {
+    id,
+    title: original?.title ?? finding.title,
+    impact: finding.impact || finding.actual,
+    firstFound: original?.createdAt,
+    lastSeen: seenAt,
+    fix: pull
+      ? {
+          label:
+            pull.state === "draft"
+              ? `Draft PR #${pull.number}`
+              : `PR #${pull.number}, waiting for review`,
+          review: repository
+            ? reviewPath(repository, String(pull.number))
+            : undefined,
+        }
+      : repair && !terminalRun(repair.state)
+        ? { label: "Drafting a fix" }
+        : undefined,
+  };
 }
