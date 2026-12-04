@@ -5815,9 +5815,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 /* Search sits left; the filters line up with Create agent on the right. */
 .toolbar.agent-toolbar {
-  grid-template-columns: minmax(0, 1fr) repeat(3, 148px);
+  grid-template-columns: minmax(0, 1fr) repeat(3, 148px) auto;
   gap: var(--space-2);
   margin: var(--space-4) 0;
+}
+.toolbar-refresh {
+  display: flex;
+}
+.toolbar-refresh:empty {
+  display: none;
 }
 .toolbar.agent-toolbar > .search-field {
   max-width: 320px;
@@ -5835,6 +5841,10 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .toolbar.agent-toolbar > .search-field {
     max-width: none;
+  }
+  /* Phones have no hover tooltip to name the icon. */
+  .toolbar-refresh {
+    display: none;
   }
   .toolbar.agent-toolbar button,
   .toolbar.agent-toolbar .search-field input {

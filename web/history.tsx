@@ -10,8 +10,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import type { RequestFn } from "./model.ts";
+import { RefreshIcon } from "./icons.tsx";
+import { ControlTooltip } from "./ui.tsx";
 
 type Page<T> = {
   items: T[];
@@ -83,8 +86,12 @@ export function PagedHistory<T>({
   revision,
   compactControls = false,
   resetOnRevision = false,
+  refreshTarget,
 }: {
   compactControls?: boolean;
+  // A page toolbar slot that shows Refresh as an icon button instead of a
+  // text button under the list.
+  refreshTarget?: HTMLElement | null;
   resetOnRevision?: boolean;
   revision?: string;
   kind: "agent" | "run" | "project" | "finding";
@@ -171,8 +178,32 @@ export function PagedHistory<T>({
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [revision]);
   const result = saved?.result as Page<T> | undefined;
+  const paged = Boolean(
+    result &&
+    (!compactControls ||
+      saved!.number > 1 ||
+      result.previousCursor ||
+      result.nextCursor),
+  );
+  const refreshInToolbar = refreshTarget !== undefined;
   return (
     <>
+      {result && refreshTarget
+        ? createPortal(
+            <ControlTooltip label="Refresh">
+              <Button
+                variant="secondary"
+                shape="square"
+                aria-label={`Refresh ${kind}s`}
+                disabled={pending}
+                onClick={() => void load(1)}
+              >
+                <RefreshIcon aria-hidden="true" />
+              </Button>
+            </ControlTooltip>,
+            refreshTarget,
+          )
+        : null}
       {error ? (
         <div role="alert" className="actions">
           <span>{error}</span>
@@ -196,17 +227,14 @@ export function PagedHistory<T>({
       ) : (
         <div role="status">Loading…</div>
       )}
-      {result ? (
+      {result && (paged || !refreshInToolbar) ? (
         <div
           className={`actions history-controls${compactControls ? " compact-history-controls" : ""}`}
           role="group"
           aria-label={`${kind} history`}
           aria-busy={pending}
         >
-          {!compactControls ||
-          saved!.number > 1 ||
-          result.previousCursor ||
-          result.nextCursor ? (
+          {paged ? (
             <>
               <Button
                 variant="secondary"
@@ -232,13 +260,15 @@ export function PagedHistory<T>({
               </Button>
             </>
           ) : null}
-          <Button
-            variant="secondary"
-            disabled={pending}
-            onClick={() => void load(1)}
-          >
-            Refresh
-          </Button>
+          {refreshInToolbar ? null : (
+            <Button
+              variant="secondary"
+              disabled={pending}
+              onClick={() => void load(1)}
+            >
+              Refresh
+            </Button>
+          )}
         </div>
       ) : null}
     </>
