@@ -2415,12 +2415,14 @@ textarea,
   background: var(--color-kumo-recessed);
   border-radius: var(--radius-md);
 }
-.primary-action[data-kumo-component="Button"] {
+.primary-action[data-kumo-component="Button"],
+.primary-action[data-kumo-component="LinkButton"] {
   color: var(--text-color-kumo-inverse);
   --text-color-kumo-default: var(--text-color-kumo-inverse);
   background: var(--color-kumo-brand);
 }
-.primary-action[data-kumo-component="Button"]:hover {
+.primary-action[data-kumo-component="Button"]:hover,
+.primary-action[data-kumo-component="LinkButton"]:hover {
   background: var(--color-kumo-brand-hover);
 }
 .run-disclosure {
@@ -5626,22 +5628,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     margin-right: calc(var(--space-3) * -1);
   }
 }
-.agent-latest-result {
-  padding: var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-kumo-base);
-}
-.agent-latest-result > p[role="status"],
-.agent-latest-result > p,
-.agent-latest-result > [role="alert"] {
-  margin-top: var(--space-6);
-}
-.agent-latest-result .agent-result-count {
-  margin: var(--space-6) 0 var(--space-2);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
-}
 .agent-result-title {
   margin: 0 0 var(--space-2);
   color: var(--color-strong);
@@ -5649,9 +5635,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-weight: var(--font-weight-medium);
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-.agent-latest-result .agent-result-title {
-  margin-top: 0;
 }
 .agent-result-title a {
   text-decoration: none;
@@ -5664,41 +5647,143 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   color: var(--color-default);
   overflow-wrap: anywhere;
 }
-.agent-latest-result .agent-result-impact {
-  margin-top: var(--space-2);
+.agent-run-history {
+  margin-top: var(--space-8);
 }
-.agent-result-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.agent-run-table {
+  width: 100%;
+  margin-top: var(--space-4);
+  border-collapse: collapse;
+}
+.agent-run-table th {
+  padding: 0 0 var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-normal);
+  text-align: left;
+}
+.agent-run-table td {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-default);
+  vertical-align: top;
+}
+.agent-run-table th:nth-child(2),
+.agent-run-table td:nth-child(2) {
+  width: 160px;
+}
+.agent-run-table th:nth-child(3),
+.agent-run-table td:nth-child(3) {
+  width: 120px;
+}
+.agent-run-table th:nth-child(4),
+.agent-run-table td:nth-child(4) {
+  width: 120px;
+  text-align: right;
+}
+.agent-run-table td:first-child {
+  padding-right: var(--space-4);
+}
+.agent-run-result {
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.agent-run-result:hover {
+  text-decoration: underline;
+}
+.agent-run-detail,
+.agent-run-compact {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.agent-run-compact {
+  display: none;
+}
+@media (max-width: 640px) {
+  .agent-run-table thead,
+  .agent-run-table td:not(:first-child) {
+    display: none;
+  }
+  .agent-run-table td:first-child {
+    padding-right: 0;
+  }
+  .agent-run-compact {
+    display: block;
+  }
+  .agent-run-compact:last-child {
+    margin-top: var(--space-2);
+  }
+}
+.agent-open-bugs {
+  display: grid;
   gap: var(--space-4);
-  flex-wrap: wrap;
-  margin-top: var(--space-6);
 }
-.agent-result-footer > span {
+.agent-open-bugs > p {
+  margin: 0;
+}
+.agent-open-bugs-checked {
   color: var(--color-subtle);
   font-size: var(--text-xs);
 }
-.agent-result-footer > a {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-  text-decoration: none;
+.agent-bug-card {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-kumo-base);
 }
-.agent-run-history {
-  margin-top: var(--space-6);
+.agent-bug-card .agent-result-title {
+  margin: 0;
+  font-size: var(--text-md);
 }
-.agent-run-history .run-list {
-  margin-top: var(--space-4);
+.agent-bug-card .agent-result-impact {
+  margin: var(--space-2) 0 0;
 }
-.agent-run-history .run-row {
-  padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--color-border);
-  border-radius: 0;
+.agent-bug-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
   flex-wrap: wrap;
+}
+.agent-bug-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+}
+.agent-bug-facts > div {
+  display: grid;
+  gap: var(--space-1);
+}
+.agent-bug-facts dt {
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+}
+.agent-bug-facts dd {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .agent-bug-card {
+    padding: var(--space-4);
+  }
+  .agent-bug-facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .agent-bug-facts > div:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  .agent-bug-footer > a {
+    width: 100%;
+    justify-content: center;
+  }
 }
 .agent-configuration .facts {
   margin-top: var(--space-2);
@@ -5774,11 +5859,8 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .agent-primary-controls button,
   .agent-configuration button,
-  .agent-result-footer > a {
+  .agent-open-bugs a[data-kumo-component] {
     min-height: 44px;
-  }
-  .agent-latest-result {
-    padding: var(--space-5);
   }
   .agent-run-limits {
     gap: var(--space-4);
@@ -5808,14 +5890,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   flex-basis: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.agent-result-footer > a.primary-action {
-  color: var(--text-color-kumo-inverse);
-  --text-color-kumo-default: var(--text-color-kumo-inverse);
-  background: var(--color-kumo-brand);
-}
-.agent-result-footer > a.primary-action:hover {
-  background: var(--color-kumo-brand-hover);
 }
 
 .generated-files button {
