@@ -294,6 +294,7 @@ export function Dashboard({
   );
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentSort>("custom");
@@ -1050,6 +1051,9 @@ export function Dashboard({
                     }}
                   />
                 ) : null}
+                {route.name === "agents" ? (
+                  <span className="toolbar-refresh" ref={setRefreshSlot} />
+                ) : null}
               </div>
             ) : null}
             <div id="content">
@@ -1101,6 +1105,7 @@ export function Dashboard({
                     request={request}
                     act={act}
                     refresh={refresh}
+                    refreshSlot={refreshSlot}
                     openEditor={openEditor}
                     editorOpen={Boolean(editor)}
                     start={start}
@@ -1686,6 +1691,7 @@ function WorkspaceView(props: {
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
   refresh: (forceQueueFinding?: boolean) => Promise<void>;
+  refreshSlot?: HTMLElement | null;
   openEditor: (editor: EditorState) => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
@@ -1810,6 +1816,7 @@ function AgentsView({
   request,
   act,
   confirmChoice,
+  refreshSlot,
 }: Parameters<typeof WorkspaceView>[0]) {
   const [organizing, setOrganizing] = useState(false);
   if (!state.agents.length) return null;
@@ -1901,6 +1908,7 @@ function AgentsView({
         <PagedHistory<AgentListItem>
           kind="agent"
           compactControls
+          refreshTarget={refreshSlot}
           resetOnRevision
           revision={state.revision}
           request={request}
