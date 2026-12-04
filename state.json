@@ -9307,11 +9307,19 @@
       "number": 807,
       "head": "723938ab258bed8c97f5c0800f31f590b7525d89",
       "devSha": "723938ab258bed8c97f5c0800f31f590b7525d89",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-04T02:07:15.952Z",
       "requestedAt": "2026-12-04T02:06:48.000Z",
       "separateRelease": true,
-      "checkId": 144759920460
+      "checkId": 144759920460,
+      "base": "f60741ab127e8028168a368738181822bdc9468e",
+      "candidate": {
+        "sha": "ee1b075aac59376c0d1aeadaf24954f7c318641c",
+        "tree": "ba437a8ae36b0d05d897ae3ad60ea42a8aa9eb97",
+        "base": "f60741ab127e8028168a368738181822bdc9468e",
+        "head": "723938ab258bed8c97f5c0800f31f590b7525d89",
+        "branch": "lux-queue/candidate/807-723938ab258b-f60741ab127e"
+      }
     }
   ],
   "release": null,
