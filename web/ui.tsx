@@ -199,6 +199,43 @@ export function TruncatedText({
   );
 }
 
+// A secondary action that is an icon with a tooltip on desktop and a text
+// button on touch screens, which have no hover tooltip.
+export function IconLabelButton({
+  icon,
+  label,
+  tooltip = label,
+  className,
+  "aria-label": ariaLabel,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  tooltip?: string;
+  className?: string;
+  "aria-label": string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <ControlTooltip label={tooltip}>
+      <Button
+        variant="ghost"
+        aria-label={ariaLabel}
+        disabled={disabled}
+        onClick={onClick}
+        className={
+          className ? `icon-label-button ${className}` : "icon-label-button"
+        }
+      >
+        <span className="icon-label-button-icon">{icon}</span>
+        <span className="icon-label-button-label">{label}</span>
+      </Button>
+    </ControlTooltip>
+  );
+}
+
 export function ControlTooltip({
   label,
   children,

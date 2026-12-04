@@ -98,6 +98,7 @@ import {
   ConnectionIcon,
   EditIcon,
   MoreIcon,
+  TrashIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import { RunDiagnosticsView } from "./run-diagnostics.tsx";
@@ -145,6 +146,7 @@ import {
   FilterTabs,
   Disclosure,
   ControlTooltip,
+  IconLabelButton,
   StatusBadge,
   SessionNotice,
   RunButton,
@@ -2038,12 +2040,14 @@ function AgentRow({
                 <Button
                   ref={trigger}
                   variant="ghost"
-                  className="agent-actions-trigger"
+                  className="icon-label-button"
                   aria-label={`Actions for ${agent.name}`}
                   disabled={organizationBusy}
                 >
-                  <MoreIcon className="agent-actions-icon" />
-                  <span className="agent-actions-label">Actions</span>
+                  <span className="icon-label-button-icon">
+                    <MoreIcon />
+                  </span>
+                  <span className="icon-label-button-label">Actions</span>
                 </Button>
               }
             />
@@ -2159,6 +2163,13 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
+          <IconLabelButton
+            className="agent-delete-icon"
+            icon={<TrashIcon />}
+            label="Delete agent"
+            aria-label="Delete agent"
+            onClick={() => void remove()}
+          />
           {!(agent.regression || agent.nativeRegression) ? (
             <Button
               variant="secondary"
@@ -2283,13 +2294,13 @@ function AgentView({
             <div className="agent-section-heading">
               <h2>Agent settings</h2>
               {!(agent.regression || agent.nativeRegression) ? (
-                <Button
+                <IconLabelButton
+                  icon={<SettingsIcon />}
+                  label="Edit"
+                  tooltip="Edit agent settings"
                   aria-label="Edit agent settings"
-                  variant="ghost"
                   onClick={() => openEditor({ type: "agent", id })}
-                >
-                  Edit
-                </Button>
+                />
               ) : null}
             </div>
             <Facts
@@ -2330,7 +2341,7 @@ function AgentView({
             />
             {agent.regression || agent.nativeRegression ? (
               <Button
-                variant="ghost"
+                variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
               >
                 Edit test settings
@@ -2338,7 +2349,7 @@ function AgentView({
             ) : null}
             {state.hosted ? (
               <Button
-                variant="ghost"
+                variant="secondary"
                 onClick={() => openDeploymentConnection(id)}
               >
                 Run after deployment

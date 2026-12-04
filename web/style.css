@@ -5572,6 +5572,60 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-section-heading h2 {
   margin: 0;
 }
+.agent-section-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* IconLabelButton: an icon with a tooltip on desktop, a text button on
+   touch screens. */
+.icon-label-button {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.icon-label-button-icon {
+  display: inline-flex;
+}
+.icon-label-button-label {
+  display: none;
+}
+@media (max-width: 900px) {
+  .icon-label-button {
+    width: auto;
+    min-height: 44px;
+    padding: 0 var(--space-3);
+  }
+  .icon-label-button-icon {
+    display: none;
+  }
+  .icon-label-button-label {
+    display: inline;
+  }
+}
+.agent-delete-icon {
+  color: var(--text-color-kumo-danger);
+}
+/* Desktop deletes from the header icon; phones keep the labeled button at
+   the end of the settings. */
+.agent-delete {
+  display: none;
+}
+@media (max-width: 900px) {
+  .agent-primary-controls .control-tooltip:has(.agent-delete-icon) {
+    display: none;
+  }
+  .agent-delete {
+    display: inline-flex;
+  }
+  /* Ghost buttons line their text up with the column edges. */
+  .agent-configuration > .agent-delete {
+    margin-left: calc(var(--space-3) * -1);
+  }
+  .agent-section-heading .icon-label-button {
+    margin-right: calc(var(--space-3) * -1);
+  }
+}
 .agent-latest-result {
   padding: var(--space-6);
   border: 1px solid var(--color-border);
@@ -5670,9 +5724,12 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-fix-summary h2 {
   margin: 0;
 }
-.agent-delete {
+.agent-configuration > .agent-delete {
   margin-top: var(--space-6);
   color: var(--text-color-kumo-danger);
+}
+.agent-configuration > .verification-settings {
+  margin-top: var(--space-4);
 }
 .agent-scope-details {
   margin-top: var(--space-4);
@@ -5803,16 +5860,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-list-row > button {
   min-height: 44px;
 }
-/* Desktop shows the row menu as a dots icon with a tooltip. Touch screens
-   have no hover tooltip, so they keep the Actions label. */
-.agent-actions-trigger {
-  width: 36px;
-  padding: 0;
-  justify-content: center;
-}
-.agent-actions-label {
-  display: none;
-}
 .agent-actions-menu {
   min-width: 160px;
   padding: var(--space-2);
@@ -5870,17 +5917,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .agent-list-row {
     padding: var(--space-3) 0;
-  }
-  .agent-actions-trigger {
-    width: auto;
-    min-height: 44px;
-    padding: 0 var(--space-3);
-  }
-  .agent-actions-icon {
-    display: none;
-  }
-  .agent-actions-label {
-    display: inline;
   }
 }
 
@@ -6706,7 +6742,21 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 .verification-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  list-style: none;
   cursor: pointer;
+}
+.verification-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.verification-advanced > summary > svg {
+  transform: rotate(-90deg);
+}
+.verification-advanced[open] > summary > svg {
+  transform: none;
 }
 .verification-advanced[open] {
   display: grid;
