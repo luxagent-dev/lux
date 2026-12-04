@@ -1,0 +1,172 @@
+// Repository rules that used to live as prose in AGENTS.md.
+// Failure cases this catches:
+// - a script, workflow, or package script runs the Docker CLI instead of Podman;
+// - a change adds a Markdown file (tracked, or untracked and not ignored);
+// - the dashboard calls an API path that agents cannot reach through MCP.
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { customerGuide } from "../src/customer-guide.ts";
+
+const root = new URL("..", import.meta.url).pathname;
+const problems = [];
+
+function files(directory, pattern) {
+  return readdirSync(join(root, directory), {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isFile() && pattern.test(entry.name))
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)));
+}
+
+function lineOf(source, index) {
+  return source.slice(0, index).split("\n").length;
+}
+
+// Podman only. Image references such as docker.io/... are fine.
+const DOCKER_CLI = /(^|[\s"'`;&|(])docker(?=["'`]|\s+[a-z-]+)(?!\.io)/gm;
+for (const file of [
+  "package.json",
+  ...files("scripts", /\.(m?[jt]s|sh)$/),
+  ...files("src", /\.(m?[jt]s|sh)$/),
+  ...files("test", /\.(m?[jt]s|sh)$/),
+  ...files(".github", /\.ya?ml$/),
+]) {
+  if (file === "scripts/check-repo-rules.mjs") continue;
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(DOCKER_CLI))
+    problems.push(
+      `${file}:${lineOf(source, match.index)} use podman, not docker.`,
+    );
+}
+
+// Markdown is written by people. Agents report in their reply or in a PR.
+const MARKDOWN = new Set([
+  "AGENTS.md",
+  "CHANGELOG.md",
+  "CONTRIBUTING.md",
+  "DEPLOYMENT.md",
+  "README.md",
+  "SECURITY.md",
+]);
+const listed = execFileSync(
+  "git",
+  ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+  { cwd: root, encoding: "utf8" },
+)
+  .split("\n")
+  .filter(Boolean);
+for (const file of listed)
+  if (!MARKDOWN.has(file))
+    problems.push(
+      `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
+    );
+
+// Agent parity: every API path the dashboard calls is an MCP operation, or is
+// listed here with the reason agents should not have it.
+const DASHBOARD_ONLY = {
+  "/connections": "Existing gap before this check.",
+  "/connections/{id}": "Existing gap before this check.",
+  "/runs/{id}/revision": "Existing gap before this check.",
+  "/findings/team/invites/accept":
+    "Accepting an invite is a signed-in person's action.",
+  "/deployments/github": "Existing gap before this check.",
+  "/deployments/github/repositories": "Existing gap before this check.",
+  "/deployments/github/rules": "Existing gap before this check.",
+  "/deployments/github/rules/{id}": "Existing gap before this check.",
+  "/deployments/github/installations/{id}": "Existing gap before this check.",
+  "/integrations/github/start": "Browser OAuth redirect.",
+  "/integrations/linear/start": "Browser OAuth redirect.",
+  "/integrations/notifications/{id}/start": "Browser OAuth redirect.",
+  "/account/webhook/test": "Existing gap before this check.",
+  "/findings/team/invites": "Existing gap before this check.",
+  "/findings/team/invites/{id}": "Existing gap before this check.",
+  "/findings/team/members/{id}": "Existing gap before this check.",
+  "/findings/team/leave": "Existing gap before this check.",
+  "/quickstart/plan": "Existing gap before this check.",
+  "/quickstart/approve": "Existing gap before this check.",
+  "/operator/logs/open": "Operator console, not a customer operation.",
+  "/tokens": "Agents must not mint or list their own API tokens.",
+  "/tokens/{id}": "Agents must not mint or list their own API tokens.",
+};
+const operations = new Set(customerGuide.operations.map(([, path]) => path));
+const used = new Set();
+// Reads the template literal or string that starts at `start` and returns the
+// API paths it can name, plus where it ends.
+function readPaths(source, start) {
+  const quote = source[start];
+  if (quote !== "`") {
+    const end = source.indexOf(quote, start + 1);
+    return { end, paths: [source.slice(start + 1, end)] };
+  }
+  // Template: literal text and ${...} expressions, which may nest templates.
+  const parts = [];
+  let text = "";
+  let index = start + 1;
+  while (source[index] !== "`") {
+    if (source.startsWith("${", index)) {
+      let depth = 1;
+      const from = (index += 2);
+      while (depth) {
+        if (source[index] === "`") index = readPaths(source, index).end;
+        else if (source[index] === "{") depth++;
+        else if (source[index] === "}") depth--;
+        index++;
+      }
+      parts.push(text, { expression: source.slice(from, index - 1) });
+      text = "";
+    } else text += source[index++];
+  }
+  parts.push(text);
+  let paths = [""];
+  for (const part of parts) {
+    if (typeof part === "string") {
+      paths = paths.map((path) => path + part);
+      continue;
+    }
+    // An expression after "/" is a segment: a choice between string literals
+    // is each literal, anything else an id. Elsewhere it is a query suffix.
+    const segment = paths[0].endsWith("/");
+    const literals = [
+      ...part.expression.matchAll(/[?:]\s*["']([\w-]+)["']/g),
+    ].map((match) => match[1]);
+    const choice = /\?/.test(part.expression) && literals.length >= 2;
+    paths = paths.flatMap((path) =>
+      !segment
+        ? [path + "?"]
+        : choice
+          ? literals.map((literal) => path + literal)
+          : [path + "{id}"],
+    );
+  }
+  return { end: index, paths };
+}
+
+// The demo app serves its own fake API; route handlers are server code.
+for (const file of [...files("web", /\.tsx?$/), ...files("app", /\.tsx?$/)]) {
+  if (file.startsWith("app/demo/") || /(^|\/)route\.ts$/.test(file)) continue;
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(/[`"']\/api[/`"']/g))
+    for (const path of readPaths(source, match.index).paths.map(
+      (path) =>
+        path.replace(/^\/api(\/v1)?/, "").replace(/[?#].*$|\/$/g, "") || "/",
+    )) {
+      used.add(path);
+      if (!operations.has(path) && !(path in DASHBOARD_ONLY))
+        problems.push(
+          `${file}:${lineOf(source, match.index)} the dashboard calls /api${path}, which is not an MCP operation. Add it to customerGuide.operations or to DASHBOARD_ONLY with a reason.`,
+        );
+    }
+}
+for (const path of Object.keys(DASHBOARD_ONLY))
+  if (operations.has(path) || !used.has(path))
+    problems.push(
+      `scripts/check-repo-rules.mjs: remove ${path} from DASHBOARD_ONLY; it is no longer dashboard-only.`,
+    );
+
+if (problems.length) {
+  console.error(problems.join("\n"));
+  console.error(`\n${problems.length} repository rule problems.`);
+  process.exit(1);
+}
