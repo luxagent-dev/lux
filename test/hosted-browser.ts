@@ -1006,7 +1006,7 @@ async function verify() {
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
-  await page.locator("a.run-row").first().click();
+  await page.locator("a.agent-run-result").first().click();
   if (
     (await page
       .getByRole("button", { name: "Run details", exact: true })

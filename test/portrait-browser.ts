@@ -71,6 +71,11 @@ try {
         });
         reports.push({ width, colorScheme, state, ...report });
       };
+      // Phones open reviews on the comparison, with the description closed.
+      if (width < 761)
+        await page
+          .getByRole("button", { name: "Description", exact: true })
+          .click();
       await page.locator(".description-panel").waitFor();
       await page.locator(".description-panel").focus();
       await audit("description-open");
