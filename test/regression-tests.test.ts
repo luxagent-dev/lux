@@ -322,7 +322,11 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
       .waitFor();
     await page.goto(`${app.origin}/#agent/${saved.id}`);
     await page.reload();
-    await page.getByText("Passed", { exact: true }).first().waitFor();
+    await page
+      .getByText("Passed", { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor();
     await page
       .getByRole("button", { name: "Edit test settings", exact: true })
       .click();
