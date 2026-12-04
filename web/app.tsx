@@ -97,6 +97,7 @@ import {
   StopIcon,
   ConnectionIcon,
   EditIcon,
+  MoreIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import { RunDiagnosticsView } from "./run-diagnostics.tsx";
@@ -2031,18 +2032,22 @@ function AgentRow({
               requestAnimationFrame(() => trigger.current?.focus());
           }}
         >
-          <DropdownMenu.Trigger
-            render={
-              <Button
-                ref={trigger}
-                variant="secondary"
-                aria-label={`Actions for ${agent.name}`}
-                disabled={organizationBusy}
-              >
-                Actions
-              </Button>
-            }
-          />
+          <ControlTooltip label="Agent actions">
+            <DropdownMenu.Trigger
+              render={
+                <Button
+                  ref={trigger}
+                  variant="ghost"
+                  className="agent-actions-trigger"
+                  aria-label={`Actions for ${agent.name}`}
+                  disabled={organizationBusy}
+                >
+                  <MoreIcon className="agent-actions-icon" />
+                  <span className="agent-actions-label">Actions</span>
+                </Button>
+              }
+            />
+          </ControlTooltip>
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
               {agent.archivedAt ? null : active ? (
