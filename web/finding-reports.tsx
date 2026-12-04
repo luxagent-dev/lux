@@ -12,6 +12,7 @@ import {
 import {
   DownIcon as Down,
   NextIcon as Right,
+  PlayIcon as Play,
   VideoIcon as Video,
 } from "./icons.tsx";
 import type { Evidence, Finding } from "../src/domain.ts";
@@ -20,7 +21,7 @@ import {
   findingVerificationLabel,
 } from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
-import { DialogFrame, StatusBadge } from "./ui.tsx";
+import { ControlTooltip, DialogFrame, StatusBadge } from "./ui.tsx";
 import { FindingEvidence } from "./finding-evidence.tsx";
 import { ReproductionSteps } from "./finding-links.tsx";
 export type BugFeedItem = Pick<
@@ -232,6 +233,74 @@ export function FindingReports({
               const workflowState = workflow?.find(
                 (state) => state.key === (item.queueState || "triage"),
               );
+              const watch = (event: { currentTarget: HTMLButtonElement }) => {
+                reproductionTrigger.current = event.currentTarget;
+                setViewer({ state: "loading", id: item.id });
+              };
+              const page = target.href ? (
+                <a
+                  className="fix-page-url"
+                  href={target.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {target.label}
+                </a>
+              ) : (
+                <span className="fix-page-url">{target.label}</span>
+              );
+              // Fix cards lead with the reproduction and keep every part in one
+              // reading column, so wide screens have no stranded actions.
+              if (variant === "feed")
+                return (
+                  <article
+                    className="bug-feed-item fix-card"
+                    key={item.id}
+                    data-finding-id={item.id}
+                    data-read={read}
+                  >
+                    {!read ? (
+                      <span
+                        className="unread-dot"
+                        role="img"
+                        aria-label="Unread"
+                      />
+                    ) : null}
+                    <ControlTooltip label="Watch reproduction">
+                      <Button
+                        variant="secondary"
+                        shape="square"
+                        className="reproduction-button"
+                        icon={<Play />}
+                        aria-label="Watch reproduction"
+                        onClick={watch}
+                      />
+                    </ControlTooltip>
+                    <div className="fix-card-body">
+                      <div className="finding-report-context">
+                        {item.severity ? (
+                          <StatusBadge value={item.severity} />
+                        ) : null}
+                        {page}
+                      </div>
+                      <h2>
+                        <a href={`#finding/${item.id}`}>{item.title}</a>
+                      </h2>
+                      <a
+                        className="fix-review-link"
+                        href={`#finding/${item.id}`}
+                      >
+                        Review report
+                        <Right />
+                      </a>
+                      {isFindingSnoozed(item) ? (
+                        <p className="finding-snooze-until">
+                          Snoozed until {date(item.snoozedUntil!)}.
+                        </p>
+                      ) : null}
+                    </div>
+                  </article>
+                );
               return (
                 <article
                   className="bug-feed-item"
@@ -252,18 +321,7 @@ export function FindingReports({
                       {item.severity ? (
                         <StatusBadge value={item.severity} />
                       ) : null}
-                      {target.href ? (
-                        <a
-                          className="fix-page-url"
-                          href={target.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {target.label}
-                        </a>
-                      ) : (
-                        <span className="fix-page-url">{target.label}</span>
-                      )}
+                      {page}
                       {item.status === "suspected" || item.verificationRunId ? (
                         <span className="finding-report-label">
                           {findingVerificationLabel(item) === "verified"
@@ -303,10 +361,7 @@ export function FindingReports({
                     <div className="bug-feed-actions">
                       <Button
                         variant="ghost"
-                        onClick={(event) => {
-                          reproductionTrigger.current = event.currentTarget;
-                          setViewer({ state: "loading", id: item.id });
-                        }}
+                        onClick={watch}
                         icon={item.hasRecording ? <Video /> : undefined}
                       >
                         {item.hasRecording
