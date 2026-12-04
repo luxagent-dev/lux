@@ -9127,11 +9127,19 @@
       "number": 805,
       "head": "14716a7242344b8e93d03de5f4cad451883bf730",
       "devSha": "14716a7242344b8e93d03de5f4cad451883bf730",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-04T01:57:51.261Z",
       "requestedAt": "2026-12-04T01:57:23.000Z",
       "separateRelease": true,
-      "checkId": 144755664917
+      "checkId": 144755664917,
+      "base": "f60741ab127e8028168a368738181822bdc9468e",
+      "candidate": {
+        "sha": "e07321ac62f59f61877236a22b17de00a3464364",
+        "tree": "92d22edb1fb3cb3ea35a65da901b87931bd8203e",
+        "base": "f60741ab127e8028168a368738181822bdc9468e",
+        "head": "14716a7242344b8e93d03de5f4cad451883bf730",
+        "branch": "lux-queue/candidate/805-14716a724234-f60741ab127e"
+      }
     }
   ],
   "release": null,
