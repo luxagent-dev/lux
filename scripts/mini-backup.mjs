@@ -6,6 +6,11 @@
 //     test-results/mini-ci/, and posts a "mini-ci" status on the PR head.
 //   node scripts/mini-backup.mjs check --head <ref> --base <ref> [--remote mini]
 //     The same without GitHub: refs come from the named remote; no status.
+//   node scripts/mini-backup.mjs merge <pr-number>
+//     Gavin's standing approval: when GitHub billing stops CI, merge without
+//     GitHub CI. Merges only if every failing GitHub check was stopped by the
+//     billing error, all others passed, and the Mac mini check passes on the
+//     same head. Then comments on the PR that GitHub CI did not run.
 //   node scripts/mini-backup.mjs sync [--repo <bare repo>] [--github <url>]
 //     Brings the Mac mini Git backup and GitHub level. Branches GitHub moved
 //     fast-forward here; branches pushed here while GitHub was down go to
@@ -18,6 +23,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const BACKUP = join(homedir(), "git/gholtzap/lux.git");
 const GITHUB = "https://github.com/gholtzap/lux.git";
@@ -249,8 +255,107 @@ export function check(args) {
   return { passed: receipt.passed, receipt: file };
 }
 
+const BILLING = /payments have failed|spending limit|billing/i;
+const PASSED = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
+
+// GitHub CI may be bypassed only when billing stopped it, not when a check
+// failed, is still running, or was cancelled.
+export function billingBlock(checks) {
+  const blocked = checks.filter(
+    (check) =>
+      check.status === "COMPLETED" &&
+      check.conclusion === "FAILURE" &&
+      check.annotations.some((message) => BILLING.test(message)),
+  );
+  const other = checks.filter(
+    (check) =>
+      !blocked.includes(check) &&
+      !(check.status === "COMPLETED" && PASSED.has(check.conclusion)),
+  );
+  return {
+    allowed: blocked.length > 0 && other.length === 0,
+    blocked: blocked.map((check) => check.name),
+    other: other.map(
+      (check) => `${check.name}: ${check.conclusion || check.status}`,
+    ),
+  };
+}
+
+function merge(pr) {
+  const view = JSON.parse(
+    execFileSync(
+      "gh",
+      ["pr", "view", String(pr), "--json", "headRefOid,url,statusCheckRollup"],
+      { cwd: root, encoding: "utf8" },
+    ),
+  );
+  const slug = new URL(view.url).pathname.split("/").slice(1, 3).join("/");
+  // Only GitHub Actions check runs; the Mac mini's own status is not one.
+  const checks = view.statusCheckRollup
+    .filter((check) => check.__typename === "CheckRun")
+    .map((check) => {
+      const id = check.detailsUrl?.match(/\/job\/(\d+)/)?.[1];
+      const annotations = id
+        ? JSON.parse(
+            execFileSync(
+              "gh",
+              ["api", `repos/${slug}/check-runs/${id}/annotations`],
+              { cwd: root, encoding: "utf8" },
+            ),
+          ).map((annotation) => annotation.message)
+        : [];
+      return { ...check, annotations };
+    });
+  const block = billingBlock(checks);
+  if (!block.allowed)
+    return {
+      merged: false,
+      reason: block.blocked.length
+        ? `Other checks did not pass: ${block.other.join(", ")}.`
+        : "GitHub CI is not blocked by billing; merge through GitHub.",
+    };
+  const result = check([String(pr)]);
+  if (!result.passed)
+    return {
+      merged: false,
+      reason: `The Mac mini check failed: ${result.receipt}`,
+    };
+  execFileSync(
+    "gh",
+    [
+      "pr",
+      "merge",
+      String(pr),
+      "--admin",
+      "--merge",
+      "--match-head-commit",
+      view.headRefOid,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  const receipt = JSON.parse(readFileSync(result.receipt, "utf8"));
+  execFileSync(
+    "gh",
+    [
+      "pr",
+      "comment",
+      String(pr),
+      "--body",
+      `Merged without GitHub CI: GitHub billing stopped ${block.blocked.join(", ")}. The Mac mini ran the same checks on the merge of ${view.headRefOid.slice(0, 12)} into ${receipt.base} (${receipt.baseSha.slice(0, 12)}), and they passed: ${receipt.steps.map((step) => step.command).join("; ")}.`,
+    ],
+    { cwd: root, stdio: "ignore" },
+  );
+  return { merged: true, head: view.headRefOid, receipt: result.receipt };
+}
+
 const [command, ...args] = process.argv.slice(2);
-if (command === "sync") {
+if (import.meta.url !== pathToFileURL(process.argv[1] ?? "").href) {
+  // Imported by a test.
+} else if (command === "merge" && /^\d+$/.test(args[0] ?? "")) {
+  const result = merge(Number(args[0]));
+  console.log(JSON.stringify(result));
+  process.exit(result.merged ? 0 : 1);
+} else if (command === "sync") {
   console.log(
     JSON.stringify(
       sync(option(args, "--repo", BACKUP), option(args, "--github", GITHUB)),
@@ -262,7 +367,7 @@ if (command === "sync") {
   process.exit(result.passed ? 0 : 1);
 } else {
   console.error(
-    "Usage: node scripts/mini-backup.mjs check <pr> | check --head <ref> --base <ref> [--remote mini] | sync",
+    "Usage: node scripts/mini-backup.mjs check <pr> | check --head <ref> --base <ref> [--remote mini] | merge <pr> | sync",
   );
   process.exit(2);
 }

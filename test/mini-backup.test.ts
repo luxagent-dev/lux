@@ -125,3 +125,42 @@ test("a branch deleted on GitHub is removed, not pushed back", (t) => {
   assert.equal(s.head(s.mini, "merged-pr"), undefined);
   assert.equal(s.head(s.github, "merged-pr"), undefined);
 });
+
+// Failure cases for the billing bypass, which merges without GitHub CI:
+// - a real test failure is bypassed because another check hit billing;
+// - a check that is still running, or a cancelled check, counts as billing;
+// - a PR whose GitHub checks all passed is merged through the bypass;
+// - the Mac mini's own status counts as a GitHub check.
+test("only a billing block allows the CI bypass", async () => {
+  const { billingBlock } = await import("../scripts/mini-backup.mjs");
+  const billing =
+    "The job was not started because recent account payments have failed or your spending limit needs to be increased.";
+  const run = (conclusion: string, annotations: string[] = []) => ({
+    name: "test",
+    status: "COMPLETED",
+    conclusion,
+    annotations,
+  });
+  assert.equal(billingBlock([run("FAILURE", [billing])]).allowed, true);
+  assert.equal(
+    billingBlock([run("FAILURE", [billing]), run("SUCCESS")]).allowed,
+    true,
+  );
+  assert.equal(
+    billingBlock([
+      run("FAILURE", [billing]),
+      run("FAILURE", ["2 tests failed"]),
+    ]).allowed,
+    false,
+  );
+  assert.equal(billingBlock([run("CANCELLED")]).allowed, false);
+  assert.equal(
+    billingBlock([
+      run("FAILURE", [billing]),
+      { name: "test", status: "IN_PROGRESS", conclusion: "", annotations: [] },
+    ]).allowed,
+    false,
+  );
+  assert.equal(billingBlock([run("SUCCESS")]).allowed, false);
+  assert.equal(billingBlock([]).allowed, false);
+});
