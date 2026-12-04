@@ -5803,6 +5803,16 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-list-row > button {
   min-height: 44px;
 }
+/* Desktop shows the row menu as a dots icon with a tooltip. Touch screens
+   have no hover tooltip, so they keep the Actions label. */
+.agent-actions-trigger {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.agent-actions-label {
+  display: none;
+}
 .agent-actions-menu {
   min-width: 160px;
   padding: var(--space-2);
@@ -5860,6 +5870,17 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .agent-list-row {
     padding: var(--space-3) 0;
+  }
+  .agent-actions-trigger {
+    width: auto;
+    min-height: 44px;
+    padding: 0 var(--space-3);
+  }
+  .agent-actions-icon {
+    display: none;
+  }
+  .agent-actions-label {
+    display: inline;
   }
 }
 
