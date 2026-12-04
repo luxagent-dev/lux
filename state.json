@@ -9127,7 +9127,7 @@
       "number": 805,
       "head": "14716a7242344b8e93d03de5f4cad451883bf730",
       "devSha": "14716a7242344b8e93d03de5f4cad451883bf730",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-04T01:57:51.261Z",
       "requestedAt": "2026-12-04T01:57:23.000Z",
       "separateRelease": true,
@@ -9139,7 +9139,169 @@
         "base": "f60741ab127e8028168a368738181822bdc9468e",
         "head": "14716a7242344b8e93d03de5f4cad451883bf730",
         "branch": "lux-queue/candidate/805-14716a724234-f60741ab127e"
-      }
+      },
+      "integrationRunId": 47247899269,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "e07321ac62f59f61877236a22b17de00a3464364",
+        "runId": "47247899269",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 4,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 3259013,
+              "files": [
+                "test/account-openai.test.ts",
+                "test/automation-admission-rotation.test.ts",
+                "test/billing.test.ts",
+                "test/bounded-workspace.test.ts",
+                "test/browser-observations.test.ts",
+                "test/browser-verification.test.ts",
+                "test/chat-run.test.ts",
+                "test/ci-image-retention.test.ts",
+                "test/ci-local-host.test.ts",
+                "test/ci-partitions.test.ts",
+                "test/ci-release-flow.test.ts",
+                "test/ci-worker-cache.test.ts",
+                "test/clerk-build-fixture.test.ts",
+                "test/cli-evaluation.test.ts",
+                "test/cli-install.test.ts",
+                "test/database-disconnect.test.ts",
+                "test/discord-watch-polling.test.ts",
+                "test/evidence-maintenance.test.ts",
+                "test/finding-queue-contracts.test.ts",
+                "test/finding-reading.test.ts",
+                "test/github-deployments.test.ts",
+                "test/hosted-session.test.ts",
+                "test/login-credentials.test.ts",
+                "test/native-artifact-reads.test.ts",
+                "test/native-repair.test.ts",
+                "test/operation-backlog.test.ts",
+                "test/operational-logs.test.ts",
+                "test/operator-logs.test.ts",
+                "test/postgres-active.test.ts",
+                "test/prepaid-fees.test.ts",
+                "test/provider.test.ts",
+                "test/regression-hosted.test.ts",
+                "test/regression-tests.test.ts",
+                "test/repair-hosted.test.ts",
+                "test/repair.test.ts",
+                "test/request-diagnostics.test.ts",
+                "test/run-list.test.ts",
+                "test/run-transitions.test.ts",
+                "test/scoped-run-history.test.ts",
+                "test/traces.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/regression-tests.test.ts",
+                  "name": "saved web regression: confirm, save, fail, fix, pass, recur, block and retain evidence"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 3259013,
+              "files": [
+                "test/browser-check.ts",
+                "test/design-system-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/token-dialog-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/review-description-browser.ts",
+                  "name": "/home/runner/work/lux/lux/.cache/ci-cases/08b6c70c84b37119/case.mjs"
+                },
+                {
+                  "file": "test/portrait-browser.ts",
+                  "name": "/home/runner/work/lux/lux/.cache/ci-cases/32e2515372ebdcb1/case.mjs"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 3259013,
+              "files": [
+                "test/bug-feed-filter-browser.ts",
+                "test/bug-feed-hydration-browser.ts",
+                "test/dashboard-requests-browser.ts",
+                "test/finding-verification-browser.ts",
+                "test/fix-review-context-browser.ts",
+                "test/integration-screens-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-browser.ts",
+                "test/review-description-browser.ts",
+                "test/session-expiry-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/portrait-browser.ts",
+                  "name": "/home/runner/work/lux/lux/.cache/ci-cases/01639858a56b3e14/case.mjs"
+                },
+                {
+                  "file": "test/review-description-browser.ts",
+                  "name": "/home/runner/work/lux/lux/.cache/ci-cases/099568cdb78d4c11/case.mjs"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 3259013,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/deletion-webhook-http.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/agent-organization-http.ts",
+                "test/finding-views-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/hosted-browser.ts",
+                  "name": "/home/runner/work/lux/lux/.cache/ci-cases/863f9e43ac5d3de7/case.mjs"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47247899269 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
