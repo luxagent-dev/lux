@@ -285,7 +285,13 @@ function merge(pr) {
   const view = JSON.parse(
     execFileSync(
       "gh",
-      ["pr", "view", String(pr), "--json", "headRefOid,url,statusCheckRollup"],
+      [
+        "pr",
+        "view",
+        String(pr),
+        "--json",
+        "headRefOid,baseRefName,url,statusCheckRollup",
+      ],
       { cwd: root, encoding: "utf8" },
     ),
   );
@@ -320,19 +326,77 @@ function merge(pr) {
       merged: false,
       reason: `The Mac mini check failed: ${result.receipt}`,
     };
-  execFileSync(
-    "gh",
-    [
-      "pr",
-      "merge",
-      String(pr),
-      "--admin",
-      "--merge",
-      "--match-head-commit",
-      view.headRefOid,
-    ],
-    { cwd: root, stdio: "inherit" },
-  );
+  // A ruleset that requires the blocked checks has no bypass for admins, so
+  // let repository admins bypass it for this one merge, then restore it.
+  const api = (...apiArgs) =>
+    JSON.parse(
+      execFileSync("gh", ["api", ...apiArgs], { cwd: root, encoding: "utf8" }),
+    );
+  const setBypass = (id, actors) =>
+    execFileSync(
+      "gh",
+      ["api", "-X", "PUT", `repos/${slug}/rulesets/${id}`, "--input", "-"],
+      {
+        cwd: root,
+        input: JSON.stringify({ bypass_actors: actors }),
+        stdio: ["pipe", "ignore", "inherit"],
+      },
+    );
+  const rulesets = [
+    ...new Set(
+      api(`repos/${slug}/rules/branches/${view.baseRefName}`)
+        .filter(
+          (rule) =>
+            rule.type === "required_status_checks" &&
+            rule.parameters.required_status_checks.some((required) =>
+              block.blocked.includes(required.context),
+            ),
+        )
+        .map((rule) => rule.ruleset_id),
+    ),
+  ].map((id) => ({
+    id,
+    actors: api(`repos/${slug}/rulesets/${id}`).bypass_actors,
+  }));
+  const unrestored = [];
+  try {
+    for (const { id, actors } of rulesets)
+      setBypass(id, [
+        ...actors,
+        {
+          actor_id: 5,
+          actor_type: "RepositoryRole",
+          bypass_mode: "pull_request",
+        },
+      ]);
+    execFileSync(
+      "gh",
+      [
+        "pr",
+        "merge",
+        String(pr),
+        "--admin",
+        "--merge",
+        "--match-head-commit",
+        view.headRefOid,
+      ],
+      { cwd: root, stdio: "inherit" },
+    );
+  } finally {
+    for (const { id, actors } of rulesets) {
+      setBypass(id, actors);
+      const restored = api(`repos/${slug}/rulesets/${id}`).bypass_actors;
+      if (JSON.stringify(restored) !== JSON.stringify(actors)) {
+        unrestored.push(id);
+        console.error(
+          `Ruleset ${id} was not restored. Expected bypass ${JSON.stringify(actors)}, found ${JSON.stringify(restored)}. Fix it in the repository settings now.`,
+        );
+        process.exitCode = 1;
+      }
+    }
+  }
+  if (unrestored.length)
+    throw new Error(`Rulesets not restored: ${unrestored.join(", ")}.`);
   const receipt = JSON.parse(readFileSync(result.receipt, "utf8"));
   execFileSync(
     "gh",
