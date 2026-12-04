@@ -545,7 +545,7 @@ export function FindingInbox({
     <section
       ref={inbox}
       className="finding-inbox"
-      aria-label="All findings"
+      aria-label="Findings"
       data-inbox-ready={queue ? true : undefined}
     >
       {locationError ? (
@@ -563,7 +563,7 @@ export function FindingInbox({
         </div>
       ) : null}
       <header className="page-top">
-        <h1>All findings</h1>
+        <h1>Findings</h1>
         <div className="finding-inbox-heading-actions">
           <Button
             variant="ghost"

@@ -186,9 +186,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(app.origin + "/#findings");
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-  await page
-    .getByRole("heading", { name: "All findings", exact: true })
-    .waitFor();
+  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
   assert.equal(
     await page
       .getByRole("button", { name: "Create agent", exact: true })

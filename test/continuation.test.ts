@@ -654,9 +654,7 @@ test(
               await page
                 .locator("#continue-run-dialog")
                 .waitFor({ state: "hidden" });
-              await page
-                .getByText("Projected cost limit: $2.00", { exact: true })
-                .waitFor();
+              await page.getByText(/ of \$2\.00 limit$/).waitFor();
               await audit(`${width}-continued`);
               await page.setViewportSize({ width: 390, height: 844 });
               await audit("390-continued");

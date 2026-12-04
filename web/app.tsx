@@ -97,6 +97,8 @@ import {
   StopIcon,
   ConnectionIcon,
   EditIcon,
+  MoreIcon,
+  TrashIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import { RunDiagnosticsView } from "./run-diagnostics.tsx";
@@ -121,6 +123,7 @@ import {
   describeEvidence,
   date,
   dollars,
+  exactDollars,
   navigate,
   routeFromLocation,
   terminalRun,
@@ -143,6 +146,7 @@ import {
   FilterTabs,
   Disclosure,
   ControlTooltip,
+  IconLabelButton,
   StatusBadge,
   SessionNotice,
   RunButton,
@@ -244,17 +248,13 @@ const LinearFindingAction = lazy(() =>
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
-  { path: "reviews", label: "Review queue", icon: PullRequestIcon },
+  { path: "reviews", label: "Reviews", icon: PullRequestIcon },
   { path: "runs", label: "Runs", icon: HistoryIcon },
-  { path: "findings", label: "All findings", icon: AllFindingsIcon },
+  { path: "findings", label: "Findings", icon: AllFindingsIcon },
 ] as const;
 // The mobile bar holds the working destinations beside Settings. Runs is
 // linked from the Agents page on phones.
 const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
-const mobileBarLabels: Partial<Record<string, string>> = {
-  reviews: "Reviews",
-  findings: "Findings",
-};
 
 type DialogName =
   | "command"
@@ -297,6 +297,7 @@ export function Dashboard({
   );
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentSort>("custom");
@@ -988,11 +989,7 @@ export function Dashboard({
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
             (route.name === "runs" && state.runs.length > 0) ? (
-              <div
-                className={
-                  route.name === "agents" ? "toolbar agent-toolbar" : "toolbar"
-                }
-              >
+              <div className="toolbar filter-toolbar">
                 <div className="search-field">
                   <SearchIcon />
                   <Input
@@ -1053,6 +1050,7 @@ export function Dashboard({
                     }}
                   />
                 ) : null}
+                <span className="toolbar-refresh" ref={setRefreshSlot} />
               </div>
             ) : null}
             <div id="content">
@@ -1104,6 +1102,7 @@ export function Dashboard({
                     request={request}
                     act={act}
                     refresh={refresh}
+                    refreshSlot={refreshSlot}
                     openEditor={openEditor}
                     editorOpen={Boolean(editor)}
                     start={start}
@@ -1338,11 +1337,11 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
         state.findings.find((finding) => finding.id === route.id)?.title ??
         "Finding",
     };
-  if (route.name === "reviews") return { title: "Review queue" };
+  if (route.name === "reviews") return { title: "Reviews" };
   if (route.name === "usage") return { title: "Usage and billing" };
   if (route.name === "findings")
     return {
-      title: "All findings",
+      title: "Findings",
     };
   if (route.name === "runs")
     return {
@@ -1545,7 +1544,7 @@ function MobileNavigation({
                 onClick={() => go(item.path)}
               >
                 <item.icon />
-                <span>{mobileBarLabels[item.path] || item.label}</span>
+                <span>{item.label}</span>
               </button>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>
@@ -1689,6 +1688,7 @@ function WorkspaceView(props: {
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
   refresh: (forceQueueFinding?: boolean) => Promise<void>;
+  refreshSlot?: HTMLElement | null;
   openEditor: (editor: EditorState) => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
@@ -1813,6 +1813,7 @@ function AgentsView({
   request,
   act,
   confirmChoice,
+  refreshSlot,
 }: Parameters<typeof WorkspaceView>[0]) {
   const [organizing, setOrganizing] = useState(false);
   if (!state.agents.length) return null;
@@ -1904,6 +1905,7 @@ function AgentsView({
         <PagedHistory<AgentListItem>
           kind="agent"
           compactControls
+          refreshTarget={refreshSlot}
           resetOnRevision
           revision={state.revision}
           request={request}
@@ -2032,18 +2034,24 @@ function AgentRow({
               requestAnimationFrame(() => trigger.current?.focus());
           }}
         >
-          <DropdownMenu.Trigger
-            render={
-              <Button
-                ref={trigger}
-                variant="secondary"
-                aria-label={`Actions for ${agent.name}`}
-                disabled={organizationBusy}
-              >
-                Actions
-              </Button>
-            }
-          />
+          <ControlTooltip label="Agent actions">
+            <DropdownMenu.Trigger
+              render={
+                <Button
+                  ref={trigger}
+                  variant="ghost"
+                  className="icon-label-button"
+                  aria-label={`Actions for ${agent.name}`}
+                  disabled={organizationBusy}
+                >
+                  <span className="icon-label-button-icon">
+                    <MoreIcon />
+                  </span>
+                  <span className="icon-label-button-label">Actions</span>
+                </Button>
+              }
+            />
+          </ControlTooltip>
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
               {agent.archivedAt ? null : active ? (
@@ -2120,6 +2128,7 @@ function AgentView({
   openProjectFixSettings,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
+  const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
   const agent = state.agents.find((item) => item.id === id);
   if (!agent) return <SkeletonView />;
   const runs = state.runs.filter((run) => run.agentId === id);
@@ -2155,6 +2164,13 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
+          <IconLabelButton
+            className="agent-delete-icon"
+            icon={<TrashIcon />}
+            label="Delete agent"
+            aria-label="Delete agent"
+            onClick={() => void remove()}
+          />
           {!(agent.regression || agent.nativeRegression) ? (
             <Button
               variant="secondary"
@@ -2252,25 +2268,31 @@ function AgentView({
                 ? undefined
                 : (runs.find(testsSite) ?? runs[0])?.id || null
             }
+            findings={state.findings}
+            runs={state.runs}
           />
           {state.bounded ? (
-            <PagedHistory<RunSummary>
-              kind="run"
-              revision={state.revision}
-              request={request}
-              query={{ agentId: id }}
-            >
-              {(items) => (
-                <section className="agent-run-history" aria-label="Run history">
-                  <h2>Run history</h2>
-                  <RunList runs={items} state={state} compact />
-                </section>
-              )}
-            </PagedHistory>
+            <section className="agent-run-history" aria-label="Runs">
+              <div className="agent-section-heading">
+                <h2>Runs</h2>
+                <span className="toolbar-refresh" ref={setRefreshRuns} />
+              </div>
+              <PagedHistory<RunSummary>
+                kind="run"
+                compactControls
+                refreshTarget={refreshRuns}
+                empty={<p className="hint">No runs yet.</p>}
+                revision={state.revision}
+                request={request}
+                query={{ agentId: id }}
+              >
+                {(items) => <AgentRunTable runs={items} state={state} />}
+              </PagedHistory>
+            </section>
           ) : runs.length ? (
-            <section className="agent-run-history" aria-label="Run history">
-              <h2>Run history</h2>
-              <RunList runs={runs} state={state} compact />
+            <section className="agent-run-history" aria-label="Runs">
+              <h2>Runs</h2>
+              <AgentRunTable runs={runs} state={state} />
             </section>
           ) : null}
         </div>
@@ -2279,13 +2301,13 @@ function AgentView({
             <div className="agent-section-heading">
               <h2>Agent settings</h2>
               {!(agent.regression || agent.nativeRegression) ? (
-                <Button
+                <IconLabelButton
+                  icon={<SettingsIcon />}
+                  label="Edit"
+                  tooltip="Edit agent settings"
                   aria-label="Edit agent settings"
-                  variant="ghost"
                   onClick={() => openEditor({ type: "agent", id })}
-                >
-                  Edit
-                </Button>
+                />
               ) : null}
             </div>
             <Facts
@@ -2326,7 +2348,7 @@ function AgentView({
             />
             {agent.regression || agent.nativeRegression ? (
               <Button
-                variant="ghost"
+                variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
               >
                 Edit test settings
@@ -2334,7 +2356,7 @@ function AgentView({
             ) : null}
             {state.hosted ? (
               <Button
-                variant="ghost"
+                variant="secondary"
                 onClick={() => openDeploymentConnection(id)}
               >
                 Run after deployment
@@ -2522,6 +2544,8 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
     return (
       <PagedHistory<RunSummary>
         kind="run"
+        compactControls
+        refreshTarget={props.refreshSlot}
         revision={props.state.revision}
         request={props.request}
         query={{
@@ -2572,13 +2596,11 @@ function RunList({
   state,
   page = 1,
   setPage,
-  compact = false,
 }: {
   runs: RunSummary[];
   state: State;
   page?: number;
   setPage?: (page: number) => void;
-  compact?: boolean;
 }) {
   const counts = useMemo(
     () => confirmedFindingCounts(state.findings),
@@ -2592,12 +2614,11 @@ function RunList({
         {runs.slice((current - 1) * 50, current * 50).map((run) => (
           <Link className="run-row" href={`#run/${run.id}`} key={run.id}>
             <div>
-              {!compact ? <span className="name">{run.agentName}</span> : null}
+              <span className="name">{run.agentName}</span>
               <span className="sub">
                 {runFacts(
                   run,
                   run.confirmedFindings ?? counts.get(run.id) ?? 0,
-                  compact,
                 ).join(" · ")}
               </span>
               <span className="sub">{runOutcome(run, titles)}</span>
@@ -2616,6 +2637,111 @@ function RunList({
         />
       ) : null}
     </>
+  );
+}
+
+// What one run of an agent did, in a few words, and which bug it was about.
+function runResult(
+  run: RunSummary,
+  titles: FindingTitles,
+  findings: FindingSummary[],
+) {
+  const done = terminalRun(run.state);
+  const title = (id: string) => titles.byId.get(id) ?? "";
+  if (run.repairFindingId) {
+    const pull = run.repairResult?.number;
+    return {
+      headline: pull
+        ? "Drafted a fix"
+        : done
+          ? "No fix drafted"
+          : "Drafting a fix",
+      detail: [pull ? `PR #${pull}` : "", title(run.repairFindingId)]
+        .filter(Boolean)
+        .join(" for "),
+    };
+  }
+  if (run.fixCheck)
+    return {
+      headline:
+        run.fixResult?.status === "fixed"
+          ? "Fix worked"
+          : run.fixResult?.status === "still_failing"
+            ? "Bug still happens"
+            : done
+              ? "Checked a fix"
+              : "Checking a fix",
+      detail: title(run.fixCheck.findingId),
+    };
+  if (run.regressionResult)
+    return { headline: `Regression ${run.regressionResult}`, detail: "" };
+  const found = titles.byRun.get(run.id) ?? [];
+  const confirmed = run.confirmedFindings ?? found.length;
+  if (confirmed)
+    return {
+      headline:
+        confirmed === 1 ? "Found a new bug" : `Found ${confirmed} new bugs`,
+      detail: found.length
+        ? `${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`
+        : "",
+    };
+  const repeat = findings.find(
+    (finding) => finding.runId === run.id && finding.status === "duplicate",
+  );
+  if (repeat)
+    return {
+      headline: "Bug happened again",
+      detail: title(repeat.duplicateOf ?? repeat.id) || repeat.title,
+    };
+  if (!done) return { headline: "Testing the site", detail: "" };
+  if (run.state === "completed")
+    return { headline: "No bugs found", detail: "" };
+  return { headline: "Run did not finish", detail: run.stopReason ?? "" };
+}
+
+// An agent's runs: what each did, when it started, how long it took and how
+// it ended. Phones fold the date, length and status under the result.
+function AgentRunTable({ runs, state }: { runs: RunSummary[]; state: State }) {
+  const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
+  return (
+    <table className="agent-run-table">
+      <thead>
+        <tr>
+          <th scope="col">Result</th>
+          <th scope="col">Started</th>
+          <th scope="col">Duration</th>
+          <th scope="col">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {runs.map((run) => {
+          const result = runResult(run, titles, state.findings);
+          const length = runLength(run);
+          const status = (
+            <StatusBadge value={run.regressionResult || run.state} />
+          );
+          return (
+            <tr key={run.id}>
+              <td>
+                <Link className="agent-run-result" href={`#run/${run.id}`}>
+                  {result.headline}
+                </Link>
+                {result.detail ? (
+                  <span className="agent-run-detail">{result.detail}</span>
+                ) : null}
+                <span className="agent-run-compact">
+                  {[date(run.createdAt), length].filter(Boolean).join(", ")}
+                </span>
+                <span className="agent-run-compact">{status}</span>
+              </td>
+              <td>{date(run.createdAt)}</td>
+              <td>{length ?? ""}</td>
+              <td>{status}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -2666,19 +2792,21 @@ function runOutcome(run: RunSummary, titles: FindingTitles) {
   return run.stopReason ?? "";
 }
 
+function runLength(run: RunSummary) {
+  if (!run.completedAt) return undefined;
+  const minutes = Math.round(
+    (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
+  );
+  return minutes < 1 ? "Under 1 minute" : runDuration(minutes);
+}
+
 // The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, confirmed: number, compact = false) {
-  const minutes = run.completedAt
-    ? Math.round(
-        (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
-      )
-    : undefined;
+function runFacts(run: RunSummary, confirmed: number) {
+  const length = runLength(run);
   return [
     date(run.createdAt),
-    ...(minutes === undefined
-      ? []
-      : [minutes < 1 ? "Under 1 minute" : runDuration(minutes)]),
-    ...(!compact && run.actions ? [plural(run.actions, "action")] : []),
+    ...(length === undefined ? [] : [length]),
+    ...(run.actions ? [plural(run.actions, "action")] : []),
     // Fix checks and drafted fixes don't look for new bugs.
     ...(testsSite(run) ? [confirmedFindingsLabel(confirmed)] : []),
   ];
@@ -4040,9 +4168,9 @@ function RunCostSummary({
           <p>
             {unknown
               ? "Cost unknown"
-              : `${settled ? "Charged" : "Estimated cost"} ${amount}`}
+              : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
           </p>
-          {cost.budgetMicros !== null ? (
+          {unknown && cost.budgetMicros !== null ? (
             <p className="hint">
               Projected cost limit: {dollars(cost.budgetMicros)}
             </p>
@@ -4076,10 +4204,10 @@ function RunCostCard({ cost }: { cost: CostReport }) {
         <h3>{cost.prepaid?.settledAt ? "Run charge" : "Run cost estimate"}</h3>
         <strong>
           {cost.prepaid?.settledAt
-            ? dollars(cost.prepaid.chargedMicros || 0)
+            ? exactDollars(cost.prepaid.chargedMicros || 0)
             : cost.meteringUnknown || cost.status === "incomplete"
               ? "Unknown"
-              : dollars(cost.totalEstimatedMicros)}
+              : exactDollars(cost.totalEstimatedMicros)}
         </strong>
         <p>
           {cost.prepaid?.settledAt
@@ -4098,17 +4226,17 @@ function RunCostCard({ cost }: { cost: CostReport }) {
             : cost.markupPercent
               ? `Model use, including ${cost.markupPercent}% markup`
               : "OpenAI, paid by you"}
-          : {dollars(cost.model.estimatedMicros)}
+          : {exactDollars(cost.model.estimatedMicros)}
         </p>
         <p>
           Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}:{" "}
-          {dollars(cost.worker.estimatedMicros)}
+          {exactDollars(cost.worker.estimatedMicros)}
         </p>
         {cost.sandbox?.estimatedMicros ? (
           <p>
             Hosted sandbox, paid by{" "}
             {cost.sandbox.payer === "lux" ? "Lux" : "you"}:{" "}
-            {dollars(cost.sandbox.estimatedMicros)}
+            {exactDollars(cost.sandbox.estimatedMicros)}
           </p>
         ) : null}
         <p>
@@ -4149,7 +4277,7 @@ function RunDetails({ detail }: { detail: Detail }) {
               Worker attempt <code>{item.attemptId}</code>:{" "}
               {item.estimatedMicros === null
                 ? "Cost unknown"
-                : dollars(item.estimatedMicros)}{" "}
+                : exactDollars(item.estimatedMicros)}{" "}
               · {item.chargedMinutes ?? "Pending"} charged minutes ·{" "}
               {item.size ?? "Size unknown"} ·{" "}
               {item.priceVersion ?? "Price unknown"}
@@ -4161,7 +4289,7 @@ function RunDetails({ detail }: { detail: Detail }) {
               <code>{item.turnId ?? item.sessionId}</code>:{" "}
               {item.estimatedMicros === null
                 ? "Cost unknown"
-                : dollars(item.estimatedMicros)}{" "}
+                : exactDollars(item.estimatedMicros)}{" "}
               · {item.tokens.input ?? "?"} input,{" "}
               {item.tokens.cachedInput ?? "?"} cached,{" "}
               {item.tokens.output ?? "?"} output tokens ·{" "}

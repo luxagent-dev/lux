@@ -58,7 +58,7 @@ try {
           calls.push(request.postDataJSON());
       });
       await page.goto(`${app.origin}/#agent/${agent.id}`);
-      const result = page.getByRole("region", { name: "Latest result" });
+      const result = page.getByRole("region", { name: "Open bugs" });
       await result.getByRole("link", { name: "View result" }).waitFor();
       await page.waitForLoadState("networkidle");
       receipts.push({
@@ -133,7 +133,7 @@ try {
       await page
         .getByRole("button", { name: "Retry history", exact: true })
         .click();
-      await page.getByRole("region", { name: "Run history" }).waitFor();
+      await page.getByRole("region", { name: "Runs", exact: true }).waitFor();
       await page.goto(`${app.origin}/#agents`);
       await page.getByText("Checkout", { exact: true }).first().waitFor();
       await page.waitForLoadState("networkidle");

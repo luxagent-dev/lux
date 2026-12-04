@@ -2415,12 +2415,14 @@ textarea,
   background: var(--color-kumo-recessed);
   border-radius: var(--radius-md);
 }
-.primary-action[data-kumo-component="Button"] {
+.primary-action[data-kumo-component="Button"],
+.primary-action[data-kumo-component="LinkButton"] {
   color: var(--text-color-kumo-inverse);
   --text-color-kumo-default: var(--text-color-kumo-inverse);
   background: var(--color-kumo-brand);
 }
-.primary-action[data-kumo-component="Button"]:hover {
+.primary-action[data-kumo-component="Button"]:hover,
+.primary-action[data-kumo-component="LinkButton"]:hover {
   background: var(--color-kumo-brand-hover);
 }
 .run-disclosure {
@@ -4379,9 +4381,7 @@ ol.reproduction-steps li {
 .finding-evidence-preview img {
   display: block;
   width: 100%;
-  max-height: 280px;
-  object-fit: contain;
-  object-position: left top;
+  height: auto;
 }
 .finding-evidence-preview a,
 .finding-summary-footer a {
@@ -4542,9 +4542,6 @@ ol.reproduction-steps li {
   }
 }
 
-.finding-evidence-preview img {
-  height: 240px;
-}
 @media (max-width: 900px) {
   .detail-head .actions {
     gap: var(--space-2);
@@ -4916,9 +4913,6 @@ ol.reproduction-steps li {
 }
 
 /* Fixes: dates group the reports; URLs identify the failing page. */
-.fix-feed-page .page-shell {
-  max-width: 1168px;
-}
 .fix-feed-page .page-top {
   align-items: center;
 }
@@ -4957,7 +4951,7 @@ ol.reproduction-steps li {
 .fix-feed-filters .search-field {
   width: 280px;
 }
-/* Fixes and All findings share one row. The unread bar sits in the day
+/* Fixes and Findings share one row. The unread bar sits in the day
    gutter so read and unread text share one edge, and it spans the whole
    item so it does not read as another severity dot. */
 .finding-report-top {
@@ -5287,9 +5281,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 /* Findings share evidence and read state with the fix feed. */
 .findings-inbox-page .page-shell {
   position: relative;
-  max-width: 1112px;
-  margin: 0 auto;
-  padding: var(--space-13) var(--space-14) calc(var(--space-1) * 26);
+  padding-bottom: calc(var(--space-1) * 26);
 }
 .findings-inbox-page .page-top {
   margin-bottom: var(--space-7);
@@ -5431,8 +5423,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 @media (max-width: 900px) {
   .findings-inbox-page .page-shell {
-    padding: var(--space-6) var(--space-5)
-      calc(var(--space-4) * 7 + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--space-4) * 7 + env(safe-area-inset-bottom));
   }
   .findings-inbox-page .page-top {
     min-height: 44px;
@@ -5457,26 +5448,24 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .finding-inbox-toolbar button {
     min-height: 44px;
   }
-  /* One scrolling row keeps every filter reachable without pushing the
-     findings below the fold. */
+  /* Two columns keep every filter on screen without sideways scrolling. */
   .finding-inbox-controls {
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin: 0 calc(var(--space-5) * -1);
-    padding: 0 var(--space-5);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .finding-inbox-controls > * {
-    flex-shrink: 0;
+    min-width: 0;
   }
   .finding-inbox-controls > div:has([role="combobox"]) {
     min-width: 0;
   }
-  .finding-inbox-controls {
-    mask-image: linear-gradient(
-      to right,
-      var(--color-strong) calc(100% - 32px),
-      transparent
-    );
+  .finding-inbox-controls > button,
+  .finding-inbox-controls .finding-view-controls > button:first-child {
+    width: 100%;
+  }
+  /* Save view and Clear join Views once a filter is set; give them a row. */
+  .finding-inbox-controls .finding-view-controls:has(> :nth-child(2)) {
+    grid-column: 1 / -1;
   }
   .finding-inbox-tabs {
     gap: var(--space-6);
@@ -5585,21 +5574,59 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-section-heading h2 {
   margin: 0;
 }
-.agent-latest-result {
-  padding: var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-kumo-base);
+.agent-section-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
-.agent-latest-result > p[role="status"],
-.agent-latest-result > p,
-.agent-latest-result > [role="alert"] {
-  margin-top: var(--space-6);
+/* IconLabelButton: an icon with a tooltip on desktop, a text button on
+   touch screens. */
+.icon-label-button {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
 }
-.agent-latest-result .agent-result-count {
-  margin: var(--space-6) 0 var(--space-2);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
+.icon-label-button-icon {
+  display: inline-flex;
+}
+.icon-label-button-label {
+  display: none;
+}
+@media (max-width: 900px) {
+  .icon-label-button {
+    width: auto;
+    min-height: 44px;
+    padding: 0 var(--space-3);
+  }
+  .icon-label-button-icon {
+    display: none;
+  }
+  .icon-label-button-label {
+    display: inline;
+  }
+}
+.agent-delete-icon {
+  color: var(--text-color-kumo-danger);
+}
+/* Desktop deletes from the header icon; phones keep the labeled button at
+   the end of the settings. */
+.agent-delete {
+  display: none;
+}
+@media (max-width: 900px) {
+  .agent-primary-controls .control-tooltip:has(.agent-delete-icon) {
+    display: none;
+  }
+  .agent-delete {
+    display: inline-flex;
+  }
+  /* Ghost buttons line their text up with the column edges. */
+  .agent-configuration > .agent-delete {
+    margin-left: calc(var(--space-3) * -1);
+  }
+  .agent-section-heading .icon-label-button {
+    margin-right: calc(var(--space-3) * -1);
+  }
 }
 .agent-result-title {
   margin: 0 0 var(--space-2);
@@ -5608,9 +5635,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-weight: var(--font-weight-medium);
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-.agent-latest-result .agent-result-title {
-  margin-top: 0;
 }
 .agent-result-title a {
   text-decoration: none;
@@ -5623,41 +5647,143 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   color: var(--color-default);
   overflow-wrap: anywhere;
 }
-.agent-latest-result .agent-result-impact {
-  margin-top: var(--space-2);
+.agent-run-history {
+  margin-top: var(--space-8);
 }
-.agent-result-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.agent-run-table {
+  width: 100%;
+  margin-top: var(--space-4);
+  border-collapse: collapse;
+}
+.agent-run-table th {
+  padding: 0 0 var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-normal);
+  text-align: left;
+}
+.agent-run-table td {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-default);
+  vertical-align: top;
+}
+.agent-run-table th:nth-child(2),
+.agent-run-table td:nth-child(2) {
+  width: 160px;
+}
+.agent-run-table th:nth-child(3),
+.agent-run-table td:nth-child(3) {
+  width: 120px;
+}
+.agent-run-table th:nth-child(4),
+.agent-run-table td:nth-child(4) {
+  width: 120px;
+  text-align: right;
+}
+.agent-run-table td:first-child {
+  padding-right: var(--space-4);
+}
+.agent-run-result {
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.agent-run-result:hover {
+  text-decoration: underline;
+}
+.agent-run-detail,
+.agent-run-compact {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.agent-run-compact {
+  display: none;
+}
+@media (max-width: 640px) {
+  .agent-run-table thead,
+  .agent-run-table td:not(:first-child) {
+    display: none;
+  }
+  .agent-run-table td:first-child {
+    padding-right: 0;
+  }
+  .agent-run-compact {
+    display: block;
+  }
+  .agent-run-compact:last-child {
+    margin-top: var(--space-2);
+  }
+}
+.agent-open-bugs {
+  display: grid;
   gap: var(--space-4);
-  flex-wrap: wrap;
-  margin-top: var(--space-6);
 }
-.agent-result-footer > span {
+.agent-open-bugs > p {
+  margin: 0;
+}
+.agent-open-bugs-checked {
   color: var(--color-subtle);
   font-size: var(--text-xs);
 }
-.agent-result-footer > a {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-  text-decoration: none;
+.agent-bug-card {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-kumo-base);
 }
-.agent-run-history {
-  margin-top: var(--space-6);
+.agent-bug-card .agent-result-title {
+  margin: 0;
+  font-size: var(--text-md);
 }
-.agent-run-history .run-list {
-  margin-top: var(--space-4);
+.agent-bug-card .agent-result-impact {
+  margin: var(--space-2) 0 0;
 }
-.agent-run-history .run-row {
-  padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--color-border);
-  border-radius: 0;
+.agent-bug-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
   flex-wrap: wrap;
+}
+.agent-bug-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+}
+.agent-bug-facts > div {
+  display: grid;
+  gap: var(--space-1);
+}
+.agent-bug-facts dt {
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+}
+.agent-bug-facts dd {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .agent-bug-card {
+    padding: var(--space-4);
+  }
+  .agent-bug-facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .agent-bug-facts > div:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  .agent-bug-footer > a {
+    width: 100%;
+    justify-content: center;
+  }
 }
 .agent-configuration .facts {
   margin-top: var(--space-2);
@@ -5683,9 +5809,12 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-fix-summary h2 {
   margin: 0;
 }
-.agent-delete {
+.agent-configuration > .agent-delete {
   margin-top: var(--space-6);
   color: var(--text-color-kumo-danger);
+}
+.agent-configuration > .verification-settings {
+  margin-top: var(--space-4);
 }
 .agent-scope-details {
   margin-top: var(--space-4);
@@ -5730,11 +5859,8 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
   .agent-primary-controls button,
   .agent-configuration button,
-  .agent-result-footer > a {
+  .agent-open-bugs a[data-kumo-component] {
     min-height: 44px;
-  }
-  .agent-latest-result {
-    padding: var(--space-5);
   }
   .agent-run-limits {
     gap: var(--space-4);
@@ -5764,14 +5890,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   flex-basis: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.agent-result-footer > a.primary-action {
-  color: var(--text-color-kumo-inverse);
-  --text-color-kumo-default: var(--text-color-kumo-inverse);
-  background: var(--color-kumo-brand);
-}
-.agent-result-footer > a.primary-action:hover {
-  background: var(--color-kumo-brand-hover);
 }
 
 .generated-files button {
@@ -5826,21 +5944,49 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-size: var(--text-base);
   font-weight: var(--font-weight-normal);
 }
-.toolbar.agent-toolbar {
-  grid-template-columns: minmax(0, 250px) 156px 148px 148px;
+/* Agents and Runs: search sits left; filters and Refresh line up with
+   Create agent on the right. */
+.toolbar.filter-toolbar {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
   margin: var(--space-4) 0;
+}
+.filter-toolbar > .search-field {
+  flex: 0 1 320px;
+  margin-right: auto;
+}
+.filter-toolbar > :not(.search-field, .toolbar-refresh) {
+  flex: 0 0 148px;
+  min-width: 0;
+}
+.toolbar-refresh {
+  display: flex;
+}
+.toolbar-refresh:empty {
+  display: none;
+}
+.filter-toolbar .history-select button {
+  width: 100%;
 }
 .compact-history-controls {
   justify-content: flex-end;
   margin-top: var(--space-2);
 }
 @media (max-width: 900px) {
-  .toolbar.agent-toolbar {
+  .toolbar.filter-toolbar {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) 132px;
   }
-  .toolbar.agent-toolbar button,
-  .toolbar.agent-toolbar .search-field input {
+  .filter-toolbar > .search-field {
+    margin-right: 0;
+  }
+  /* Phones have no hover tooltip to name the icon. */
+  .toolbar-refresh {
+    display: none;
+  }
+  .toolbar.filter-toolbar button,
+  .toolbar.filter-toolbar .search-field input {
     min-height: 44px;
   }
   .agent-list-row {
@@ -5852,7 +5998,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   container-type: inline-size;
 }
 @container (max-width: 300px) {
-  .toolbar.agent-toolbar {
+  .toolbar.filter-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
   .mobile-menu-bar {
@@ -6416,16 +6562,10 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .finding-inbox-toolbar {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .finding-view-controls {
-    grid-column: 1 / -1;
-  }
 }
 @media (max-width: 640px) {
   .finding-inbox-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .finding-view-controls {
-    grid-column: 1 / -1;
   }
   .finding-saved-view button {
     min-height: 44px;
@@ -6676,7 +6816,21 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 .verification-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  list-style: none;
   cursor: pointer;
+}
+.verification-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.verification-advanced > summary > svg {
+  transform: rotate(-90deg);
+}
+.verification-advanced[open] > summary > svg {
+  transform: none;
 }
 .verification-advanced[open] {
   display: grid;
@@ -6749,11 +6903,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 
 @media (max-width: 640px) {
-  .finding-inbox-toolbar .finding-view-controls {
-    grid-column: 1 / -1;
-    flex-wrap: wrap;
-  }
-
   .finding-inbox-toolbar > [aria-label="Sort findings"],
   .finding-inbox-toolbar > :has([aria-label="Sort findings"]) {
     grid-column: 1 / -1;

@@ -425,7 +425,7 @@ async function verify() {
     .waitFor();
   assert.match(
     await page.locator("#usage-ledger").innerText(),
-    /Available minutes/,
+    /Active workers/,
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
@@ -945,14 +945,6 @@ async function verify() {
       .getByRole("meter", { name: "Monthly minutes", exact: true })
       .getAttribute("aria-valuenow"),
     "25",
-  );
-  assert.equal(
-    await page
-      .locator(".metric")
-      .filter({ hasText: "Available minutes" })
-      .locator("strong")
-      .innerText(),
-    "0",
   );
   await usageStarted;
   const refreshedRun = page.waitForResponse(

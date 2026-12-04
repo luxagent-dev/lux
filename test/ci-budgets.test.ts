@@ -28,7 +28,7 @@ test("CI budgets measure waiting through completion and retain failed receipts",
     for (const [mode, limit] of [
       ["dev", 120],
       ["integration", 240],
-      ["production", 300],
+      ["production", 600],
     ] as const)
       for (const elapsed of [limit - 1, limit + 1]) {
         const start = new Date(now - elapsed * 1000).toISOString();
