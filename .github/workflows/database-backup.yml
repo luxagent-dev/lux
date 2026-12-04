@@ -9,6 +9,12 @@ name: Database backup
 # Variables: LUX_BACKUP_S3_BUCKET, LUX_BACKUP_AWS_REGION, and optionally
 #            LUX_BACKUP_POSTGRES_VERSION (default 17; must be at least
 #            the server's major version).
+#
+# Optional secret LUX_BACKUP_HEARTBEAT_URL: a Healthchecks-style check with a
+# 1-week period and about a 1-day grace. A successful backup pings it with the
+# receipt; a failed one pings its /fail URL. A backup that never runs (turned
+# off, Actions blocked by billing, the schedule disabled) sends nothing, so the
+# check alerts when the week passes.
 on:
   schedule:
     - cron: "43 9 * * 0"
@@ -50,6 +56,24 @@ jobs:
           AWS_REGION: ${{ vars.LUX_BACKUP_AWS_REGION }}
           AWS_ACCESS_KEY_ID: ${{ secrets.LUX_BACKUP_AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.LUX_BACKUP_AWS_SECRET_ACCESS_KEY }}
+      # A missed ping only delays the alert, so it does not fail the backup.
+      - name: Report the backup to the heartbeat check
+        if: success()
+        run: |
+          [ -n "$HEARTBEAT_URL" ] || exit 0
+          curl -fsS -m 10 --retry 3 -o /dev/null \
+            --data-binary @test-results/database-backup.json "$HEARTBEAT_URL" \
+            || echo "::warning::The backup heartbeat ping failed."
+        env:
+          HEARTBEAT_URL: ${{ secrets.LUX_BACKUP_HEARTBEAT_URL }}
+      - name: Report the failure to the heartbeat check
+        if: failure()
+        run: |
+          [ -n "$HEARTBEAT_URL" ] || exit 0
+          curl -fsS -m 10 --retry 3 -o /dev/null "${HEARTBEAT_URL%/}/fail" \
+            || echo "::warning::The backup failure ping failed."
+        env:
+          HEARTBEAT_URL: ${{ secrets.LUX_BACKUP_HEARTBEAT_URL }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
