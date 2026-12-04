@@ -986,11 +986,7 @@ export function Dashboard({
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
             (route.name === "runs" && state.runs.length > 0) ? (
-              <div
-                className={
-                  route.name === "agents" ? "toolbar agent-toolbar" : "toolbar"
-                }
-              >
+              <div className="toolbar filter-toolbar">
                 <div className="search-field">
                   <SearchIcon />
                   <Input
@@ -1051,9 +1047,7 @@ export function Dashboard({
                     }}
                   />
                 ) : null}
-                {route.name === "agents" ? (
-                  <span className="toolbar-refresh" ref={setRefreshSlot} />
-                ) : null}
+                <span className="toolbar-refresh" ref={setRefreshSlot} />
               </div>
             ) : null}
             <div id="content">
@@ -2527,6 +2521,8 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
     return (
       <PagedHistory<RunSummary>
         kind="run"
+        compactControls
+        refreshTarget={props.refreshSlot}
         revision={props.state.revision}
         request={props.request}
         query={{
