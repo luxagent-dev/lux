@@ -5813,11 +5813,21 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-size: var(--text-base);
   font-weight: var(--font-weight-normal);
 }
-/* Search sits left; the filters line up with Create agent on the right. */
-.toolbar.agent-toolbar {
-  grid-template-columns: minmax(0, 1fr) repeat(3, 148px) auto;
+/* Agents and Runs: search sits left; filters and Refresh line up with
+   Create agent on the right. */
+.toolbar.filter-toolbar {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
   margin: var(--space-4) 0;
+}
+.filter-toolbar > .search-field {
+  flex: 0 1 320px;
+  margin-right: auto;
+}
+.filter-toolbar > :not(.search-field, .toolbar-refresh) {
+  flex: 0 0 148px;
+  min-width: 0;
 }
 .toolbar-refresh {
   display: flex;
@@ -5825,10 +5835,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .toolbar-refresh:empty {
   display: none;
 }
-.toolbar.agent-toolbar > .search-field {
-  max-width: 320px;
-}
-.toolbar.agent-toolbar .history-select button {
+.filter-toolbar .history-select button {
   width: 100%;
 }
 .compact-history-controls {
@@ -5836,18 +5843,19 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   margin-top: var(--space-2);
 }
 @media (max-width: 900px) {
-  .toolbar.agent-toolbar {
+  .toolbar.filter-toolbar {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) 132px;
   }
-  .toolbar.agent-toolbar > .search-field {
-    max-width: none;
+  .filter-toolbar > .search-field {
+    margin-right: 0;
   }
   /* Phones have no hover tooltip to name the icon. */
   .toolbar-refresh {
     display: none;
   }
-  .toolbar.agent-toolbar button,
-  .toolbar.agent-toolbar .search-field input {
+  .toolbar.filter-toolbar button,
+  .toolbar.filter-toolbar .search-field input {
     min-height: 44px;
   }
   .agent-list-row {
@@ -5859,7 +5867,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   container-type: inline-size;
 }
 @container (max-width: 300px) {
-  .toolbar.agent-toolbar {
+  .toolbar.filter-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
   .mobile-menu-bar {
