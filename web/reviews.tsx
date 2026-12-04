@@ -210,7 +210,7 @@ export function Reviews({
     <section className="review-workspace" aria-label="Pull request reviews">
       <header className="review-source">
         <div className="review-source-heading">
-          <h1>Review queue</h1>
+          <h1>Reviews</h1>
           {connectionState.phase === "loading" && (
             <p role="status">Loading GitHub connections…</p>
           )}
@@ -424,7 +424,10 @@ function ReviewSession({
     ),
     [dialog, setDialog] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [descriptionOpen, setDescriptionOpen] = useState(true);
+  // Phones open on the comparison; the description is one tap away.
+  const [descriptionOpen, setDescriptionOpen] = useState(
+    () => matchMedia("(min-width: 761px)").matches,
+  );
   const [comparisonPreferences, setComparisonPreferences] = useState(
     defaultComparisonPreferences,
   );

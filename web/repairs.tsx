@@ -10,11 +10,12 @@ import type {
   RepairPlan,
   RepairResult,
 } from "../src/repair-plan.ts";
-import { NativeSelect, StatusBadge } from "./ui.tsx";
+import { IconLabelButton, NativeSelect, StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
   LoadingIcon as LoadingCircle,
+  SettingsIcon,
 } from "./icons.tsx";
 type Status = {
   settings: RepairSettings;
@@ -290,11 +291,19 @@ export function Repairs({
       <section className="agent-fix-summary">
         <div className="agent-section-heading">
           <h2>Automatic fixes</h2>
-          {status ? (
-            <span className="sub">
-              {status.settings.enabled ? "On" : "Off"}
-            </span>
-          ) : null}
+          <div className="agent-section-tools">
+            {status ? (
+              <span className="sub">
+                {status.settings.enabled ? "On" : "Off"}
+              </span>
+            ) : null}
+            <IconLabelButton
+              icon={<SettingsIcon />}
+              label="Configure fixes"
+              aria-label="Configure fixes"
+              onClick={configure}
+            />
+          </div>
         </div>
         {status ? <p>{status.settings.repository}</p> : null}
         {error ? (
@@ -302,9 +311,6 @@ export function Repairs({
             {error}
           </p>
         ) : null}
-        <Button variant="ghost" onClick={configure}>
-          Configure fixes
-        </Button>
       </section>
     );
   return (

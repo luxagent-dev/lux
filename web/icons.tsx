@@ -34,6 +34,7 @@ import { FunnelSimpleIcon as FunnelSimple } from "@phosphor-icons/react/dist/csr
 import { ArrowClockwiseIcon as ArrowClockwise } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { SortDescendingIcon as SortDescending } from "@phosphor-icons/react/dist/csr/SortDescending";
 import { ListIcon as List } from "@phosphor-icons/react/dist/csr/List";
+import { DotsThreeIcon as DotsThree } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { VideoCameraIcon as VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
 import { HandPalmIcon as HandPalm } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { GitPullRequestClosedIcon } from "@primer/octicons-react/GitPullRequestClosedIcon";
@@ -97,6 +98,7 @@ export const FilterIcon = icon(FunnelSimple);
 export const RefreshIcon = icon(ArrowClockwise);
 export const MoveBackIcon = icon(SortDescending);
 export const ListIcon = icon(List);
+export const MoreIcon = icon(DotsThree);
 export const VideoIcon = icon(VideoCamera);
 export const StopIcon = icon(HandPalm);
 

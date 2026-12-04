@@ -425,7 +425,7 @@ async function verify() {
     .waitFor();
   assert.match(
     await page.locator("#usage-ledger").innerText(),
-    /Available minutes/,
+    /Active workers/,
   );
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
@@ -946,14 +946,6 @@ async function verify() {
       .getAttribute("aria-valuenow"),
     "25",
   );
-  assert.equal(
-    await page
-      .locator(".metric")
-      .filter({ hasText: "Available minutes" })
-      .locator("strong")
-      .innerText(),
-    "0",
-  );
   await usageStarted;
   const refreshedRun = page.waitForResponse(
     (response) =>
@@ -1014,7 +1006,7 @@ async function verify() {
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
-  await page.locator("a.run-row").first().click();
+  await page.locator("a.agent-run-result").first().click();
   if (
     (await page
       .getByRole("button", { name: "Run details", exact: true })

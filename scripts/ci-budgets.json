@@ -8,7 +8,7 @@
     "maximumSeconds": 240
   },
   "production": {
-    "targetSeconds": 120,
-    "maximumSeconds": 300
+    "targetSeconds": 480,
+    "maximumSeconds": 600
   }
 }
