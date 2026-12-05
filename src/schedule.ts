@@ -205,8 +205,8 @@ export function scheduleDue(agent: Agent, now = Date.now()): boolean {
     return false;
   if (agent.cronExpression) return true;
   if (
-    agent.lastRunAt !== undefined &&
-    now < agent.lastRunAt + agent.intervalMinutes * 60000
+    agent.lastScheduledRunAt !== undefined &&
+    now < agent.lastScheduledRunAt + agent.intervalMinutes * 60000
   )
     return false;
   return inWindow(agent, now);
