@@ -66,7 +66,7 @@ export async function createHostedHTTPFixture(
     const { publicKey, privateKey } = generateKeyPairSync("rsa", {
       modulusLength: 2048,
     });
-    const token = (sub: string) => {
+    const token = (sub: string, claims: Record<string, unknown> = {}) => {
       const now = Math.floor(Date.now() / 1000),
         header = Buffer.from(
           JSON.stringify({ alg: "RS256", typ: "JWT", kid: "local-http" }),
@@ -83,13 +83,17 @@ export async function createHostedHTTPFixture(
           exp: now + 300,
           sts: "active",
           fva: [0, -1],
+          ...claims,
         }),
       ).toString("base64url");
       const data = `${header}.${payload}`;
       return `${data}.${sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url")}`;
     };
-    const headers = (sub = operatorUserId) => ({
-      cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${token(sub)}`,
+    const headers = (
+      sub = operatorUserId,
+      claims: Record<string, unknown> = {},
+    ) => ({
+      cookie: `__client_uat=${Math.floor(Date.now() / 1000)}; __session=${token(sub, claims)}`,
       origin,
     });
     child = spawn(

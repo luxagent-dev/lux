@@ -16,13 +16,13 @@ import { createPortal } from "react-dom";
 import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { authUrl } from "../app/auth-redirect";
+import { sessionEndedUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/collapsible";
-import { DownIcon, CloseIcon as XIcon, PlayIcon } from "./icons.tsx";
+import { DownIcon, CloseIcon as XIcon, NextIcon, PlayIcon } from "./icons.tsx";
 
 const DisclosureTrigger = forwardRef<
   HTMLButtonElement,
@@ -65,19 +65,41 @@ export function useClientReady() {
   );
 }
 
+const SESSION_ENDED_AT = "lux.sessionEndedAt";
+const SIGN_IN_LOOP_MS = 60_000;
+
+// Expired -> sign-in, which returns to this page afterwards. If sign-in sent
+// the user back less than a minute ago and the session is still rejected,
+// stay here and show the link instead of opening sign-in again.
+function openSignIn(url: string) {
+  try {
+    const last = Number(sessionStorage.getItem(SESSION_ENDED_AT));
+    if (Date.now() - last < SIGN_IN_LOOP_MS) return false;
+    sessionStorage.setItem(SESSION_ENDED_AT, String(Date.now()));
+  } catch {
+    return false;
+  }
+  window.location.replace(url);
+  return true;
+}
+
 export function SessionNotice() {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const [href, setHref] = useState("/sign-in");
+  const [href, setHref] = useState<string>();
   useInertBackground(frame);
   useEffect(() => {
     const { pathname, search, hash } = window.location;
-    setHref(authUrl("/sign-in", pathname + search + hash));
+    const url = sessionEndedUrl(pathname + search + hash);
+    if (!openSignIn(url)) setHref(url);
+  }, []);
+  useEffect(() => {
     const focus = requestAnimationFrame(() => {
       frame?.scrollIntoView({ block: "nearest" });
       frame?.querySelector("a")?.focus();
     });
     return () => cancelAnimationFrame(focus);
   }, [frame]);
+  if (!href) return null;
   return (
     <Banner
       ref={setFrame}
@@ -347,11 +369,13 @@ export function ControlTooltip({
       ref={anchor}
       className="control-tooltip"
       data-dismissed={dismissed || undefined}
-      onMouseEnter={() => {
+      onPointerEnter={(event) => {
+        // A tap is not a hover: it would leave the help open over the menu.
+        if (event.pointerType !== "mouse") return;
         setHovered(true);
         setDismissed(false);
       }}
-      onMouseLeave={() => setHovered(false)}
+      onPointerLeave={() => setHovered(false)}
       onFocus={(event) => {
         // Dialogs focus their first control on open; only keyboard focus shows help.
         setFocused(event.target.matches(":focus-visible"));
@@ -647,6 +671,76 @@ export function RunButton({
     >
       <span aria-live="polite">{label}</span>
     </Button>
+  );
+}
+
+// A grouped list of settings rows. A row shows a fact, or opens the place that
+// changes it when it has an action.
+export function SettingsList({
+  label,
+  children,
+}: {
+  label?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="settings-list" role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
+export function SettingsRow({
+  label,
+  value,
+  onClick,
+  icon,
+  tone,
+  disabled,
+  className,
+}: {
+  label: string;
+  value?: ReactNode;
+  onClick?: () => void;
+  icon?: ReactNode;
+  tone?: "danger";
+  disabled?: boolean;
+  className?: string;
+}) {
+  const classes = [
+    "settings-row",
+    onClick ? "settings-row-action" : "",
+    icon ? "settings-row-command" : "",
+    tone ? `settings-row-${tone}` : "",
+    className ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const content = (
+    <>
+      {icon ? <span className="settings-row-icon">{icon}</span> : null}
+      <span className="settings-row-label">{label}</span>
+      {value !== undefined ? (
+        <span className="settings-row-value">{value}</span>
+      ) : null}
+      {onClick && !icon ? (
+        <span className="settings-row-chevron">
+          <NextIcon />
+        </span>
+      ) : null}
+    </>
+  );
+  return onClick ? (
+    <button
+      type="button"
+      className={classes}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={classes}>{content}</div>
   );
 }
 

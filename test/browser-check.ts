@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { chromium, devices } from "playwright";
 import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -263,6 +263,30 @@ try {
   assert.deepEqual(report.findings, []);
   await page.screenshot({ path: `${output}/phone.png`, fullPage: true });
   receipts.push({ state: "phone-navigation-settings-save", report });
+
+  // A tap on the icon-only row menu opens the menu without leaving its
+  // desktop tooltip over the list.
+  const phone = await browser.newPage({
+    ...devices["iPhone 13"],
+    reducedMotion: "reduce",
+  });
+  phone.on("pageerror", (error) => errors.push(error.message));
+  await phone.goto(`${app.origin}/#agents`);
+  const actions = phone.getByRole("button", {
+    name: "Actions for Checkout journey",
+    exact: true,
+  });
+  await actions.tap();
+  await phone.getByRole("menuitem", { name: "Edit", exact: true }).waitFor();
+  assert.equal(
+    await phone.getByRole("tooltip", { name: "Agent actions" }).isVisible(),
+    false,
+  );
+  const target = await actions.boundingBox();
+  assert.ok(target && target.width >= 44 && target.height >= 44);
+  await phone.screenshot({ path: `${output}/phone-agent-actions.png` });
+  await phone.close();
+  receipts.push({ state: "phone-agent-actions-tap", target });
   assert.deepEqual(errors, []);
   await writeFile(
     `${output}/receipt.json`,

@@ -7,8 +7,11 @@ import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { checkPage } from "./ui-audit.ts";
 
-// Failures: JSON/plain 401 has no recovery; path/query/hash is lost; a second
-// request escapes after expiry; a modal hides the link; 403/500 expires a valid
+// Failures: an expired session stays on a dead page instead of opening
+// sign-in; sign-in does not say why it opened; path/query/hash is lost; a
+// sign-in that returns to a still-rejected session loops back to sign-in
+// instead of showing the link; JSON/plain 401 has no recovery; a second request
+// escapes after expiry; a modal hides the link; 403/500 expires a valid
 // session; the compact link clips, loses focus or misses its touch target.
 const directory = await mkdtemp(join(tmpdir(), "lux-session-expiry-"));
 const app = await createLux({ directory, port: 0, worker: false });
@@ -96,11 +99,13 @@ try {
         });
         results.push({ viewport, colorScheme, name, bounds, text, report });
         await link.click();
+        await signIn(destination);
+      };
+      const signIn = async (destination: string) => {
         await page.waitForURL((url) => url.pathname === "/sign-in");
-        assert.equal(
-          new URL(page.url()).searchParams.get("redirect_url"),
-          destination,
-        );
+        const url = new URL(page.url());
+        assert.equal(url.searchParams.get("redirect_url"), destination);
+        assert.equal(url.searchParams.get("reason"), "session-ended");
       };
       const destination = "/reviews/gholtzap/lux?tab=activity";
       for (const json of [true, false]) {
@@ -113,8 +118,34 @@ try {
               : "Unauthorized",
           }),
         );
+        // A fresh expiry opens sign-in without a click.
+        await page.goto(app.origin + destination);
+        await signIn(destination);
+        results.push({ name: json ? "redirect-json" : "redirect-plain" });
+        // Back from sign-in within a minute and still rejected: show the link.
         await page.goto(app.origin + destination);
         await verify(destination, json ? "initial-json" : "initial-plain");
+        await page.unroute("**/api/state*");
+        await page.evaluate(() => sessionStorage.clear());
+      }
+      {
+        // An expiry while working opens sign-in for the current page.
+        const target = "/?from=notification#agents";
+        await page.goto(app.origin + target);
+        await page
+          .getByRole("link", { name: "Checkout recovery", exact: true })
+          .waitFor();
+        await page.route("**/api/state*", (route) =>
+          route.fulfill({
+            status: 401,
+            json: { error: "Sign in to continue." },
+          }),
+        );
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await signIn(target);
+        results.push({ name: "redirect-while-working" });
         await page.unroute("**/api/state*");
       }
       for (const modal of [true]) {

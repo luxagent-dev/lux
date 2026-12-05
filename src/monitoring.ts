@@ -89,14 +89,6 @@ export function heartbeatProblem(
   return undefined;
 }
 
-// This legacy signal proves authenticated cron completion. Backlog-aware callers
-// use reportOperationalHeartbeat so HTTP success cannot hide stalled work.
-export function reportCronHeartbeat(
-  endpoint = process.env.LUX_CRON_HEARTBEAT_URL,
-) {
-  return pingMonitor(endpoint);
-}
-
 export function reportOperationalHeartbeat(
   report: OperationalHeartbeat,
   endpoints: { success?: string; failure?: string } = {

@@ -63,6 +63,7 @@ import {
   suggestionRequestSchema,
 } from "./discord-suggestions.ts";
 import type { SuggestionRequest } from "./discord-suggestions.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const discordConfigSchema = z.object({
@@ -156,7 +157,7 @@ export function connectedMention(
 }
 export function finalReport(report: RunReport) {
   return (
-    (["completed", "stopped", "failed"].includes(report.run.state) &&
+    (terminalRun(report.run.state) &&
       (!report.worker ||
         ["retired", "blocked"].includes(report.worker.state))) ||
     (report.run.state === "blocked" &&

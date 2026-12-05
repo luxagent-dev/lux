@@ -1,0 +1,735 @@
+import { randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import { z } from "zod";
+import {
+  allowanceChangeSchema,
+  costReconciliationSchema,
+  isOperator,
+} from "./account-allowances.ts";
+import {
+  approvalActions,
+  approvalDurations,
+  approvalState,
+  durationLabels,
+  durationMilliseconds,
+  grantSummary,
+  isApprovalAction,
+  type ApprovalAction,
+  type ApprovalFact,
+} from "./action-approval-policy.ts";
+import { appOrigin } from "./agent-oauth.ts";
+import type { CustomerAccess } from "./customer-access.ts";
+import { requiredScope, tokenSchema } from "./customer-access.ts";
+import { permissionLabels } from "./customer-permissions.ts";
+import { ensure } from "./domain.ts";
+import {
+  findingTeamInviteAcceptSchema,
+  findingTeamInviteSchema,
+} from "./finding-team-inputs.ts";
+import { deploymentRuleSchema } from "./deployment-inputs.ts";
+import type { PostgresStore } from "./postgres.ts";
+import { digest } from "./secrets.ts";
+
+// Agents ask for sensitive actions here. A route listed below runs for an
+// agent only after the account owner approves that exact request in the
+// browser, or a standing approval with the same scope covers it.
+
+type Prepared = { facts: ApprovalFact[]; scope: Record<string, string> };
+type Request = {
+  store: PostgresStore;
+  access: CustomerAccess;
+  match: RegExpMatchArray;
+  body: unknown;
+  query: URLSearchParams;
+};
+type Route = {
+  method: string;
+  pattern: RegExp;
+  action: ApprovalAction;
+  applies?: (body: unknown) => boolean;
+  prepare: (request: Request) => Promise<Prepared>;
+};
+
+const kindLabels: Record<string, string> = {
+  automation: "Automation webhook",
+  github: "GitHub",
+  slack: "Slack",
+  discord: "Discord",
+  email: "Email",
+};
+
+const routes: Route[] = [
+  {
+    method: "POST",
+    pattern: /^\/findings\/team\/invites$/,
+    action: "team.invite",
+    async prepare({ access, body, query }) {
+      const input = findingTeamInviteSchema.parse(body);
+      const email = input.email.toLowerCase();
+      const workspace = query.get("workspaceOwner") || access.owner;
+      return {
+        facts: [
+          { label: "Email", value: email },
+          { label: "Role", value: input.role === "admin" ? "Admin" : "Member" },
+          {
+            label: "Queue",
+            value:
+              workspace === access.owner
+                ? "Your queue"
+                : `Shared queue of ${workspace.replace(/^clerk:/, "")}`,
+          },
+        ],
+        scope: { workspace, domain: email.split("@")[1]!, role: input.role },
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/findings\/team\/invites\/accept$/,
+    action: "team.accept",
+    async prepare({ store, body }) {
+      const { token } = findingTeamInviteAcceptSchema.parse(body);
+      const invite = (
+        await store.query(
+          `SELECT email,role FROM lux_finding_team_invites WHERE token_hash=$1
+           AND cancelled_at IS NULL AND accepted_at IS NULL AND expires_at>now()`,
+          [digest(token)],
+        )
+      ).rows[0];
+      ensure(invite, "This invitation expired or was already used.", 404);
+      return {
+        facts: [
+          { label: "Invited email", value: invite.email },
+          {
+            label: "Role",
+            value: invite.role === "admin" ? "Admin" : "Member",
+          },
+        ],
+        scope: { email: invite.email },
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/tokens$/,
+    action: "token.create",
+    async prepare({ access, body }) {
+      const input = tokenSchema.parse(body);
+      ensure(
+        input.scopes.every((scope) => access.scopes.includes(scope)),
+        "An agent can create a token only with permissions it already has.",
+        403,
+      );
+      return {
+        facts: [
+          { label: "Name", value: input.name },
+          {
+            label: "Permissions",
+            value: input.scopes
+              .map((scope) => permissionLabels[scope])
+              .join(", "),
+          },
+          {
+            label: "Expires",
+            value: `In ${input.expiresInDays} ${input.expiresInDays === 1 ? "day" : "days"}`,
+          },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/tokens\/([a-f0-9-]{36})$/,
+    action: "token.revoke",
+    async prepare({ store, access, match }) {
+      const token = (
+        await store.query(
+          "SELECT name FROM lux_customer_tokens WHERE owner=$1 AND id=$2 AND revoked_at IS NULL",
+          [access.owner, z.string().uuid().parse(match[1])],
+        )
+      ).rows[0];
+      ensure(token, "API token not found.", 404);
+      return { facts: [{ label: "Token", value: token.name }], scope: {} };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/connections\/([a-f0-9-]{36})$/,
+    action: "connection.revoke",
+    async prepare({ store, access, match }) {
+      const connection = (
+        await store.query(
+          "SELECT name,redirect_uri FROM lux_agent_connections WHERE owner=$1 AND id=$2 AND revoked_at IS NULL",
+          [access.owner, z.string().uuid().parse(match[1])],
+        )
+      ).rows[0];
+      ensure(connection, "Connection not found.", 404);
+      return {
+        facts: [
+          { label: "Application", value: connection.name },
+          {
+            label: "Returns to",
+            value: new URL(connection.redirect_uri).origin,
+          },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/account\/webhook\/test$/,
+    action: "webhook.test",
+    async prepare({ query }) {
+      const kind = query.get("kind") || "";
+      ensure(!kind || kind in kindLabels, "Choose a notification destination.");
+      return {
+        facts: kind ? [{ label: "Destination", value: kindLabels[kind]! }] : [],
+        scope: { kind },
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/deployments\/github\/rules$/,
+    action: "deployment.rule",
+    async prepare({ store, body }) {
+      const input = deploymentRuleSchema.parse(body);
+      const agent = await store.get("agent", input.agentId);
+      return {
+        facts: [
+          { label: "Repository", value: input.repositoryName },
+          { label: "Agent", value: agent.name },
+          { label: "Runs per day", value: String(input.maxRunsPerDay) },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/deployments\/github\/rules\/([a-f0-9-]{36})$/,
+    action: "deployment.rule",
+    // Pausing only lowers spend, so it needs no approval.
+    applies: (body) =>
+      (body as { enabled?: unknown } | undefined)?.enabled === true,
+    async prepare({ store, access, match }) {
+      const rule = (
+        await store.query(
+          "SELECT repository_name,agent_id,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
+          [access.owner, match[1]],
+        )
+      ).rows[0];
+      ensure(rule, "Deployment rule not found.", 404);
+      const agent = await store.get("agent", rule.agent_id);
+      return {
+        facts: [
+          { label: "Repository", value: rule.repository_name },
+          { label: "Agent", value: agent.name },
+          { label: "Runs per day", value: String(rule.max_runs_per_day) },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/deployments\/github\/installations\/(\d{1,15})$/,
+    action: "github.disconnect",
+    async prepare({ store, access, match }) {
+      const installation = (
+        await store.query(
+          "SELECT account_login FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
+          [access.owner, Number(match[1])],
+        )
+      ).rows[0];
+      ensure(installation, "GitHub installation not found.", 404);
+      return {
+        facts: [{ label: "GitHub account", value: installation.account_login }],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: /^\/integrations\/linear$/,
+    action: "linear.disconnect",
+    async prepare() {
+      return { facts: [], scope: {} };
+    },
+  },
+  {
+    method: "PUT",
+    pattern: /^\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
+    action: "operator.allowance",
+    async prepare({ access, match, body }) {
+      ensure(isOperator(access.owner), "Operator access is required.", 403);
+      const input = allowanceChangeSchema.parse(body);
+      return {
+        facts: [
+          { label: "Account", value: match[1]! },
+          { label: "Runs at once", value: String(input.concurrentRuns) },
+          {
+            label: "Minutes a month",
+            value: input.monthlyMinutes.toLocaleString("en-US"),
+          },
+          { label: "Reason", value: input.reason },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "PUT",
+    pattern:
+      /^\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
+    action: "operator.cost",
+    async prepare({ access, match, body }) {
+      ensure(isOperator(access.owner), "Operator access is required.", 403);
+      const input = costReconciliationSchema.parse(body);
+      return {
+        facts: [
+          { label: "Account", value: match[1]! },
+          {
+            label: "Provider",
+            value: input.provider === "fly" ? "Fly.io" : "OpenAI",
+          },
+          {
+            label: "Period",
+            value: `${input.periodStart} to ${input.periodEnd}`,
+          },
+          {
+            label: "Amount",
+            value: `$${(input.actualUsdMicros / 1e6).toFixed(2)}`,
+          },
+          { label: "Source", value: input.source },
+        ],
+        scope: {},
+      };
+    },
+  },
+];
+
+function stable(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, stable((value as Record<string, unknown>)[key])]),
+    );
+  return value;
+}
+
+async function accessName(store: PostgresStore, access: CustomerAccess) {
+  if (access.id.startsWith("chat:slack:")) return "Slack";
+  if (access.id.startsWith("chat:discord:")) return "Discord";
+  const row = (
+    await store.query(
+      `SELECT name FROM lux_agent_connections WHERE owner=$1 AND id::text=$2
+       UNION ALL
+       SELECT name FROM lux_customer_tokens WHERE owner=$1 AND id::text=$2
+       LIMIT 1`,
+      [access.owner, access.id],
+    )
+  ).rows[0];
+  return row?.name || "An agent";
+}
+
+export function approvalUrl(id: string) {
+  return `${appOrigin()}/approve/${id}`;
+}
+
+function approvalRequired(row: {
+  id: string;
+  action: ApprovalAction;
+  expires_at: Date;
+}) {
+  const url = approvalUrl(row.id);
+  return Response.json(
+    {
+      error: `Ask the account owner to approve this at ${url}, then repeat the same request.`,
+      approval: {
+        id: row.id,
+        action: row.action,
+        title: approvalActions[row.action].title,
+        url,
+        expiresAt: new Date(row.expires_at).toISOString(),
+      },
+    },
+    { status: 403, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+const pendingMinutes = 15;
+const approvedMinutes = 60;
+const pendingLimit = 20;
+
+export type AgentActionGate =
+  | { kind: "open" }
+  | { kind: "approval"; response: Response }
+  | {
+      kind: "approved";
+      approverEmail?: string;
+      // Gives the approval back when the action fails, so a retry can use it.
+      release: () => Promise<void>;
+    };
+
+// Decides whether an agent may take the action in this request now.
+export async function gateAgentAction(
+  store: PostgresStore,
+  access: CustomerAccess,
+  request: globalThis.Request,
+): Promise<AgentActionGate> {
+  const url = new URL(request.url);
+  const path = url.pathname
+    .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
+    .replace(/\/$/, "");
+  const method = request.method;
+  const candidates = routes.filter(
+    (route) => route.method === method && route.pattern.test(path),
+  );
+  if (!candidates.length) return { kind: "open" };
+  ensure(
+    access.scopes.includes(requiredScope(method, path)),
+    "API token does not permit this operation.",
+    403,
+  );
+  let body: unknown;
+  if (method !== "GET" && method !== "DELETE") {
+    const text = await request.clone().text();
+    ensure(text.length <= 65536, "Request body is too large.", 413);
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      ensure(false, "Send a JSON body.");
+    }
+  }
+  const route = candidates.find(
+    (candidate) => !candidate.applies || candidate.applies(body),
+  );
+  if (!route) return { kind: "open" };
+  const match = path.match(route.pattern)!;
+  const prepared = await route.prepare({
+    store,
+    access,
+    match,
+    body,
+    query: url.searchParams,
+  });
+  const query = [...url.searchParams].sort(([a], [b]) => a.localeCompare(b));
+  const requestHash = digest(
+    JSON.stringify(stable([route.action, method, path, query, body ?? null])),
+  );
+  const policy = approvalActions[route.action];
+  const name = await accessName(store, access);
+  return store.transaction(async () => {
+    await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      `approval:${access.owner}:${access.id}:${requestHash}`,
+    ]);
+    if ("perHour" in policy) {
+      const recent = await store.query(
+        "SELECT count(*)::int AS n FROM lux_action_uses WHERE owner=$1 AND action=$2 AND used_at>now()-interval '1 hour'",
+        [access.owner, route.action],
+      );
+      ensure(
+        recent.rows[0].n < policy.perHour,
+        `An agent can do this ${policy.perHour} times an hour. Try again later.`,
+        429,
+      );
+    }
+    const useId = randomUUID();
+    const recordUse = () =>
+      store.query(
+        "INSERT INTO lux_action_uses(id,owner,action) VALUES($1,$2,$3)",
+        [useId, access.owner, route.action],
+      );
+    const removeUse = () =>
+      store.query("DELETE FROM lux_action_uses WHERE id=$1", [useId]);
+    const grant = (
+      await store.query(
+        `UPDATE lux_action_grants SET last_used_at=now() WHERE id=(
+           SELECT id FROM lux_action_grants WHERE owner=$1 AND access_id=$2
+           AND action=$3 AND scope=$4::jsonb AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at>now())
+           ORDER BY created_at LIMIT 1 FOR UPDATE)
+         RETURNING id`,
+        [access.owner, access.id, route.action, JSON.stringify(prepared.scope)],
+      )
+    ).rows[0];
+    if (grant) {
+      await recordUse();
+      return {
+        kind: "approved" as const,
+        release: async () => void (await removeUse()),
+      };
+    }
+    const approved = (
+      await store.query(
+        `UPDATE lux_action_approvals SET used_at=now() WHERE id=(
+           SELECT id FROM lux_action_approvals WHERE owner=$1 AND access_id=$2
+           AND request_hash=$3 AND decision='approved' AND used_at IS NULL
+           AND expires_at>now() ORDER BY created_at DESC LIMIT 1 FOR UPDATE)
+         RETURNING id,approver_email`,
+        [access.owner, access.id, requestHash],
+      )
+    ).rows[0];
+    if (approved) {
+      await recordUse();
+      return {
+        kind: "approved" as const,
+        approverEmail: approved.approver_email || undefined,
+        release: async () => {
+          await store.query(
+            "UPDATE lux_action_approvals SET used_at=NULL WHERE id=$1",
+            [approved.id],
+          );
+          await removeUse();
+        },
+      };
+    }
+    const pending = (
+      await store.query(
+        `SELECT id,action,expires_at FROM lux_action_approvals WHERE owner=$1
+         AND access_id=$2 AND request_hash=$3 AND decision IS NULL
+         AND expires_at>now() ORDER BY created_at DESC LIMIT 1`,
+        [access.owner, access.id, requestHash],
+      )
+    ).rows[0];
+    if (pending)
+      return { kind: "approval" as const, response: approvalRequired(pending) };
+    const waiting = await store.query(
+      "SELECT count(*)::int AS n FROM lux_action_approvals WHERE owner=$1 AND decision IS NULL AND expires_at>now()",
+      [access.owner],
+    );
+    ensure(
+      waiting.rows[0].n < pendingLimit,
+      "Too many approval requests are waiting. Approve or deny them in Lux first.",
+      429,
+    );
+    const created = (
+      await store.query(
+        `INSERT INTO lux_action_approvals
+         (id,owner,access_id,access_name,action,request_hash,facts,scope,expires_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+make_interval(mins => $9))
+         RETURNING id,action,expires_at`,
+        [
+          randomUUID(),
+          access.owner,
+          access.id,
+          name,
+          route.action,
+          requestHash,
+          JSON.stringify(prepared.facts),
+          JSON.stringify(prepared.scope),
+          pendingMinutes,
+        ],
+      )
+    ).rows[0];
+    return { kind: "approval" as const, response: approvalRequired(created) };
+  });
+}
+
+type ApprovalRow = {
+  id: string;
+  action: string;
+  access_name: string;
+  facts: ApprovalFact[];
+  scope: Record<string, string>;
+  created_at: Date;
+  expires_at: Date;
+  decision: "approved" | "denied" | null;
+  used_at: Date | null;
+  grant_id: string | null;
+};
+
+function presentApproval(row: ApprovalRow) {
+  const action = isApprovalAction(row.action) ? row.action : undefined;
+  ensure(action, "Approval request not found.", 404);
+  return {
+    id: row.id,
+    action,
+    title: approvalActions[action].title,
+    accessName: row.access_name,
+    facts: row.facts,
+    state: approvalState(row),
+    standing: !!row.grant_id,
+    // What a longer approval would cover, shown before the owner chooses.
+    covers:
+      approvalActions[action].durations.length > 1
+        ? grantSummary(action, row.scope)
+        : null,
+    durations: approvalActions[action].durations.map((value) => ({
+      value,
+      label: durationLabels[value],
+    })),
+    createdAt: new Date(row.created_at).toISOString(),
+    expiresAt: new Date(row.expires_at).toISOString(),
+  };
+}
+export type ActionApprovalView = ReturnType<typeof presentApproval>;
+
+export async function readActionApproval(store: PostgresStore, id: string) {
+  const row = (
+    await store.query(
+      "SELECT * FROM lux_action_approvals WHERE owner=$1 AND id=$2",
+      [store.owner, z.string().uuid().parse(id)],
+    )
+  ).rows[0] as ApprovalRow | undefined;
+  ensure(row, "Approval request not found.", 404);
+  return presentApproval(row);
+}
+
+export const approvalDecisionSchema = z
+  .object({
+    decision: z.enum(["approve", "deny"]),
+    duration: z.enum(approvalDurations).default("once"),
+  })
+  .strict();
+
+// The owner's browser decision. approverEmail is the verified sign-in email.
+export async function decideActionApproval(
+  store: PostgresStore,
+  id: string,
+  raw: unknown,
+  approverEmail: string | undefined,
+) {
+  const input = approvalDecisionSchema.parse(raw);
+  const uuid = z.string().uuid().parse(id);
+  return store.transaction(async () => {
+    const row = (
+      await store.query(
+        "SELECT * FROM lux_action_approvals WHERE owner=$1 AND id=$2 FOR UPDATE",
+        [store.owner, uuid],
+      )
+    ).rows[0] as (ApprovalRow & { access_id: string }) | undefined;
+    ensure(row, "Approval request not found.", 404);
+    const state = approvalState(row);
+    ensure(
+      state !== "expired",
+      "This request expired. Ask the agent to try again.",
+      409,
+    );
+    ensure(state === "pending", "This request was already decided.", 409);
+    ensure(isApprovalAction(row.action), "Approval request not found.", 404);
+    if (input.decision === "deny") {
+      await store.query(
+        "UPDATE lux_action_approvals SET decision='denied',decided_at=now() WHERE id=$1",
+        [uuid],
+      );
+      return readActionApproval(store, uuid);
+    }
+    const durations: readonly string[] = approvalActions[row.action].durations;
+    ensure(
+      durations.includes(input.duration),
+      "Choose how long this approval lasts.",
+    );
+    if (row.action === "team.accept")
+      ensure(
+        approverEmail?.toLowerCase() === row.scope.email,
+        `Sign in with ${row.scope.email} to accept this invitation.`,
+        403,
+      );
+    let grantId: string | null = null;
+    if (input.duration !== "once") {
+      grantId = randomUUID();
+      const milliseconds = durationMilliseconds[input.duration];
+      await store.query(
+        `INSERT INTO lux_action_grants(id,owner,access_id,access_name,action,scope,expires_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7)`,
+        [
+          grantId,
+          store.owner,
+          row.access_id,
+          row.access_name,
+          row.action,
+          JSON.stringify(row.scope),
+          milliseconds === null ? null : new Date(Date.now() + milliseconds),
+        ],
+      );
+    }
+    await store.query(
+      `UPDATE lux_action_approvals SET decision='approved',decided_at=now(),
+       approver_email=$2,grant_id=$3,
+       expires_at=now()+make_interval(mins => $4) WHERE id=$1`,
+      [uuid, approverEmail?.toLowerCase() || null, grantId, approvedMinutes],
+    );
+    return readActionApproval(store, uuid);
+  });
+}
+
+export async function listActionApprovals(store: PostgresStore) {
+  const [grants, requests] = await Promise.all([
+    store.query(
+      // A disconnected agent can no longer use its approvals, so hide them.
+      `SELECT g.id,g.action,g.access_name,g.scope,g.created_at,g.expires_at,
+       g.last_used_at FROM lux_action_grants g WHERE g.owner=$1
+       AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at>now())
+       AND (g.access_id LIKE 'chat:%'
+         OR EXISTS (SELECT 1 FROM lux_agent_connections c WHERE c.owner=g.owner
+           AND c.id::text=g.access_id AND c.revoked_at IS NULL AND c.expires_at>now())
+         OR EXISTS (SELECT 1 FROM lux_customer_tokens t WHERE t.owner=g.owner
+           AND t.id::text=g.access_id AND t.revoked_at IS NULL AND t.expires_at>now()))
+       ORDER BY g.created_at DESC`,
+      [store.owner],
+    ),
+    store.query(
+      `SELECT * FROM lux_action_approvals WHERE owner=$1 AND decision IS NULL
+       AND expires_at>now() ORDER BY created_at DESC LIMIT 50`,
+      [store.owner],
+    ),
+  ]);
+  return {
+    grants: grants.rows
+      .filter((row) => isApprovalAction(row.action))
+      .map((row) => ({
+        id: row.id,
+        action: row.action as ApprovalAction,
+        summary: grantSummary(row.action, row.scope),
+        accessName: row.access_name,
+        createdAt: new Date(row.created_at).toISOString(),
+        expiresAt: row.expires_at
+          ? new Date(row.expires_at).toISOString()
+          : null,
+        lastUsedAt: row.last_used_at
+          ? new Date(row.last_used_at).toISOString()
+          : null,
+      })),
+    requests: (requests.rows as ApprovalRow[])
+      .filter((row) => isApprovalAction(row.action))
+      .map((row) => ({ ...presentApproval(row), url: approvalUrl(row.id) })),
+  };
+}
+
+export async function endActionGrant(store: PostgresStore, id: string) {
+  const result = await store.query(
+    "UPDATE lux_action_grants SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2 RETURNING id",
+    [store.owner, z.string().uuid().parse(id)],
+  );
+  ensure(result.rowCount, "Approval not found.", 404);
+  return { ended: true };
+}
+
+// Old requests, ended approvals and hourly counts are only history.
+export async function removeOldActionApprovals(pool: Pool, limit = 500) {
+  await pool.query(
+    `DELETE FROM lux_action_approvals WHERE id = ANY(ARRAY(
+       SELECT id FROM lux_action_approvals
+       WHERE expires_at < now() - interval '30 days' LIMIT $1))`,
+    [limit],
+  );
+  await pool.query(
+    `DELETE FROM lux_action_grants WHERE id = ANY(ARRAY(
+       SELECT id FROM lux_action_grants
+       WHERE revoked_at < now() - interval '30 days'
+          OR expires_at < now() - interval '30 days' LIMIT $1))`,
+    [limit],
+  );
+  await pool.query(
+    `DELETE FROM lux_action_uses WHERE id = ANY(ARRAY(
+       SELECT id FROM lux_action_uses
+       WHERE used_at < now() - interval '1 day' LIMIT $1))`,
+    [limit],
+  );
+}

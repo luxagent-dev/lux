@@ -121,10 +121,9 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
-.note {
-  margin-top: var(--space-2);
+.markup {
+  margin-left: var(--space-1);
   color: var(--info-muted);
-  font-size: var(--text-base);
 }
 .faq {
   margin: var(--space-3) 0 0;
@@ -144,6 +143,30 @@
 }
 .faq dd {
   margin: 0;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-xl);
+}
+.field {
+  display: grid;
+  gap: var(--space-2);
+  font-weight: var(--font-weight-medium);
+}
+.value {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-lg);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-normal);
 }
 .cta {
   display: flex;
@@ -166,5 +189,8 @@
   }
   .faq > div {
     padding: var(--space-4);
+  }
+  .fields {
+    grid-template-columns: 1fr;
   }
 }

@@ -25,11 +25,14 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import {
   FilterIcon,
-  DownIcon as Down,
+  NotificationsIcon,
   SearchIcon,
+  SettingsIcon,
+  UpDownIcon,
   CloseIcon as RemoveIcon,
 } from "./icons.tsx";
 import { FindingReports } from "./finding-reports.tsx";
@@ -66,7 +69,7 @@ type Changes = {
 };
 type Panel =
   | { kind: "filters"; draft: Filters }
-  | { kind: "options" | "notifications" }
+  | { kind: "notifications" }
   | {
       kind: "manage" | "assign" | "priority";
       ids: string[];
@@ -118,6 +121,24 @@ function listQuery(
     includeClosed: status === "all",
     workspaceOwner,
   };
+}
+
+const roleLabel: Record<FindingWorkspace["role"], string> = {
+  owner: "Owner",
+  admin: "Admin",
+  member: "Member",
+};
+
+function workspaceLabel(workspace: FindingWorkspace) {
+  return workspace.current ? "Personal workspace" : workspace.name;
+}
+
+function WorkspaceMark({ workspace }: { workspace: FindingWorkspace }) {
+  return (
+    <span className="finding-workspace-mark" aria-hidden="true">
+      {workspaceLabel(workspace).trim().charAt(0).toUpperCase()}
+    </span>
+  );
 }
 
 export function FindingInbox({
@@ -397,6 +418,18 @@ export function FindingInbox({
     changeFilters({ ...noFilters, timeZone: filters.timeZone });
   };
   const selectedWorkspace = workspaces.find((w) => w.owner === workspaceOwner);
+  const unread = notifications.filter((n) => !n.readAt).length;
+  const changeWorkspace = (owner: string) => {
+    if (!owner || owner === workspaceOwner) return;
+    setQueue(undefined);
+    setSelected([]);
+    setSelecting(false);
+    setMembers([]);
+    clear();
+    linkWorkspace.current = "";
+    setWorkspaceOwner(owner);
+    setPage(1);
+  };
   const assignees: Record<string, string> = {
     unassigned: "Unassigned",
     ...Object.fromEntries(
@@ -563,7 +596,68 @@ export function FindingInbox({
         </div>
       ) : null}
       <header className="page-top">
-        <h1>Findings</h1>
+        <div className="finding-inbox-title">
+          <h1>Findings</h1>
+          {selectedWorkspace ? (
+            <>
+              <span className="finding-inbox-title-divider" aria-hidden="true">
+                /
+              </span>
+              <DropdownMenu>
+                <DropdownMenu.Trigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      className="finding-workspace-trigger"
+                      disabled={busy}
+                      aria-label={`Workspace: ${workspaceLabel(selectedWorkspace)}`}
+                    >
+                      <WorkspaceMark workspace={selectedWorkspace} />
+                      <span className="finding-workspace-name">
+                        {workspaceLabel(selectedWorkspace)}
+                      </span>
+                      <UpDownIcon size={14} />
+                    </Button>
+                  }
+                />
+                <DropdownMenu.Content
+                  align="start"
+                  className="finding-workspace-menu"
+                >
+                  <DropdownMenu.RadioGroup
+                    value={workspaceOwner}
+                    onValueChange={(value) =>
+                      changeWorkspace(String(value || ""))
+                    }
+                  >
+                    {workspaces.map((w) => (
+                      <DropdownMenu.RadioItem
+                        key={w.owner}
+                        value={w.owner}
+                        icon={<WorkspaceMark workspace={w} />}
+                      >
+                        <span className="finding-workspace-name">
+                          {workspaceLabel(w)}
+                        </span>
+                        <span className="finding-workspace-role">
+                          {roleLabel[w.role]}
+                        </span>
+                        <DropdownMenu.RadioItemIndicator />
+                      </DropdownMenu.RadioItem>
+                    ))}
+                  </DropdownMenu.RadioGroup>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item
+                    icon={<SettingsIcon />}
+                    onClick={() => setSettings(true)}
+                  >
+                    Queue settings
+                  </DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu>
+            </>
+          ) : null}
+        </div>
         <div className="finding-inbox-heading-actions">
           <Button
             variant="ghost"
@@ -586,10 +680,18 @@ export function FindingInbox({
           <Button
             disabled={busy}
             variant="ghost"
-            onClick={(e) => open({ kind: "options" }, e)}
+            icon={<NotificationsIcon />}
+            aria-label={
+              unread ? `Notifications, ${unread} unread` : "Notifications"
+            }
+            onClick={(e) => open({ kind: "notifications" }, e)}
           >
-            Options
-            <Down />
+            Notifications
+            {unread ? (
+              <span className="finding-inbox-count" aria-hidden="true">
+                {unread}
+              </span>
+            ) : null}
           </Button>
         </div>
       </header>
@@ -896,15 +998,13 @@ export function FindingInbox({
             title={
               panel.kind === "filters"
                 ? "Filters"
-                : panel.kind === "options"
-                  ? "Finding options"
-                  : panel.kind === "notifications"
-                    ? "Notifications"
-                    : panel.kind === "manage"
-                      ? "Manage finding"
-                      : panel.kind === "assign"
-                        ? "Assign findings"
-                        : "Set priority"
+                : panel.kind === "notifications"
+                  ? "Notifications"
+                  : panel.kind === "manage"
+                    ? "Manage finding"
+                    : panel.kind === "assign"
+                      ? "Assign findings"
+                      : "Set priority"
             }
             onClose={close}
             closeDisabled={busy}
@@ -1057,59 +1157,6 @@ export function FindingInbox({
                     })
                   }
                 />
-              </div>
-            ) : null}
-            {panel.kind === "options" ? (
-              <div className="finding-inbox-options">
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    setSelecting(true);
-                    setSelected([]);
-                  }}
-                >
-                  Select findings
-                </Button>
-                <Select
-                  label="Workspace"
-                  aria-label="Workspace"
-                  value={workspaceOwner || null}
-                  items={Object.fromEntries(
-                    workspaces.map((w) => [
-                      w.owner,
-                      w.current ? "Personal workspace" : w.name,
-                    ]),
-                  )}
-                  onValueChange={(v) => {
-                    setQueue(undefined);
-                    setSelected([]);
-                    setSelecting(false);
-                    setMembers([]);
-                    clear();
-                    linkWorkspace.current = "";
-                    setWorkspaceOwner(String(v || ""));
-                    setPage(1);
-                  }}
-                />
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    setSettings(true);
-                  }}
-                >
-                  Queue settings
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => setPanel({ kind: "notifications" })}
-                >
-                  Notifications
-                  {notifications.some((n) => !n.readAt)
-                    ? ` (${notifications.filter((n) => !n.readAt).length})`
-                    : ""}
-                </Button>
               </div>
             ) : null}
             {panel.kind === "notifications" ? (

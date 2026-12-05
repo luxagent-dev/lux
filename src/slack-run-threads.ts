@@ -6,6 +6,7 @@ import { runCost } from "./costs.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 type ThreadRow = {
   run_id: string;
@@ -23,7 +24,6 @@ type ThreadRow = {
   created_at: Date;
 };
 type SlackMessage = { ts: string; text: string };
-const terminal = new Set(["completed", "stopped", "failed"]);
 const escapeText = (value: string) =>
   value
     .replaceAll("&", "&amp;")
@@ -359,7 +359,7 @@ async function processThread(
       [run.id, !!run.completedAt],
     );
   }
-  if (terminal.has(run.state) && !row.final_sent) {
+  if (terminalRun(run.state) && !row.final_sent) {
     const findings = (
       await store.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL}) OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 50`,

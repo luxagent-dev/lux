@@ -15,6 +15,17 @@ export const allowanceSchema = z
   })
   .strict();
 
+export const costReconciliationSchema = z
+  .object({
+    provider: z.enum(["fly", "openai"]),
+    periodStart: z.iso.date(),
+    periodEnd: z.iso.date(),
+    scope: z.string().trim().min(1).max(200),
+    actualUsdMicros: z.number().int().min(0).max(1000000000000),
+    source: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
 export const allowanceChangeSchema = allowanceSchema.extend({
   reason: z.string().trim().min(1).max(1000),
   applyToUserLimits: z.boolean().default(false),

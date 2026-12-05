@@ -12,18 +12,9 @@ import { ensure, UserError } from "./domain.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
+import { deploymentRuleSchema } from "./deployment-inputs.ts";
 
 const id = z.coerce.number().int().positive().safe();
-const ruleInput = z
-  .object({
-    installationId: id,
-    repositoryId: id,
-    repositoryName: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
-    agentId: z.string().uuid(),
-    enabled: z.boolean().default(true),
-    maxRunsPerDay: z.number().int().min(1).max(20).default(1),
-  })
-  .strict();
 const eventInput = z.object({
   installation: z.object({ id }),
   repository: z.object({
@@ -413,7 +404,7 @@ export async function installationRepositoryPage(
 }
 
 export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
-  const data = ruleInput.parse(input);
+  const data = deploymentRuleSchema.parse(input);
   const agent = await store.get("agent", data.agentId);
   ensure(
     agent.maxCostCents && agent.maxCostCents > 0,
