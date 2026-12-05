@@ -187,6 +187,7 @@ jobs:
           compression-level: 0
         if: always()
   unit:
+    needs: [prepare]
     strategy:
       fail-fast: false
       matrix:
@@ -252,6 +253,7 @@ jobs:
           compression-level: 0
         if: always()
   browser:
+    needs: [prepare]
     strategy:
       fail-fast: false
       matrix:
@@ -572,6 +574,7 @@ jobs:
           compression-level: 0
         if: always()
   contracts:
+    needs: [prepare]
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env: *a4
@@ -610,6 +613,7 @@ jobs:
           compression-level: 0
         if: always()
   security:
+    needs: [prepare]
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
     env: *a4

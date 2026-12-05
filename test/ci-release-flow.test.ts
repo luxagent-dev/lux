@@ -49,14 +49,14 @@ test("release selection proceeds immediately and completion wakes the controller
   });
 });
 
-// Independent validation starts during builds. Jobs that consume builds must
-// not occupy the limited runner pool while those builds are still queued.
+// The production build must not compete with the test fanout for the shared
+// VM's memory. Consumers must not starve their queued artifact producers.
 test("validation waits for its artifacts without starving builds or omitting receipts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
   for (const name of ["unit", "browser", "contracts", "security"])
-    assert.equal(jobs[name].needs, undefined);
+    assert.deepEqual(jobs[name].needs, ["prepare"]);
   assert.deepEqual(jobs.images.needs, ["prepare"]);
   assert.deepEqual(jobs.test.needs, ["prepare", "images"]);
   assert.deepEqual(jobs.hosted.needs, ["prepare"]);
