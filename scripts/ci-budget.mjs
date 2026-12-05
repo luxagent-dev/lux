@@ -31,7 +31,7 @@ function timingPolicy(budget) {
 // The job runs on GitHub Actions or on the Mac mini's Forgejo; read the run from its own host.
 const server = process.env.GITHUB_SERVER_URL || "https://github.com";
 const forgejo = server !== "https://github.com";
-function api(path) {
+async function api(path) {
   if (!forgejo)
     return JSON.parse(
       execFileSync("gh", ["api", `repos/gholtzap/lux${path}`], {
@@ -39,27 +39,16 @@ function api(path) {
         timeout: 15000,
       }),
     );
-  return JSON.parse(
-    execFileSync(
-      "curl",
-      [
-        "-fsS",
-        "--max-time",
-        "15",
-        "-K",
-        "-",
-        `${server}/api/v1/repos/gholtzap/lux${path}`,
-      ],
-      {
-        encoding: "utf8",
-        timeout: 20000,
-        input: `header = "Authorization: token ${process.env.GH_TOKEN}"\n`,
-      },
-    ),
-  );
+  // fetch, not curl: curl always sends *.localhost hosts to the job's own container.
+  const response = await fetch(`${server}/api/v1/repos/gholtzap/lux${path}`, {
+    headers: { authorization: `token ${process.env.GH_TOKEN}` },
+    signal: AbortSignal.timeout(15000),
+  });
+  assert(response.ok, `Forgejo ${path} failed (${response.status}).`);
+  return response.json();
 }
-function workflowRun(id) {
-  const run = api(`/actions/runs/${id}`);
+async function workflowRun(id) {
+  const run = await api(`/actions/runs/${id}`);
   return forgejo ? { head_sha: run.commit_sha, created_at: run.created } : run;
 }
 const receipt = {
@@ -72,9 +61,9 @@ const receipt = {
 try {
   assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
   assert(Number.isSafeInteger(receipt.runId) && receipt.runId > 0);
-  const run = workflowRun(receipt.runId);
+  const run = await workflowRun(receipt.runId);
   assert.match(run.head_sha, /^[a-f0-9]{40}$/);
-  const policyFile = api(
+  const policyFile = await api(
     `/contents/scripts/ci-budgets.json?ref=${run.head_sha}`,
   );
   assert.equal(policyFile.encoding, "base64");
@@ -131,11 +120,11 @@ try {
   // GitHub enforces its other required checks on the pull request itself; a Forgejo job cannot read them.
   if (mode === "dev" && process.env.CI_HEAD_SHA && !forgejo) {
     assert.match(process.env.CI_HEAD_SHA, /^[a-f0-9]{40}$/);
-    const rules = api("/rules/branches/dev");
+    const rules = await api("/rules/branches/dev");
     for (let poll = 0; poll < 120; poll++) {
-      const checks = api(
+      const { check_runs: checks } = await api(
         `/commits/${process.env.CI_HEAD_SHA}/check-runs?per_page=100`,
-      ).check_runs;
+      );
       receipt.externalChecks = externalCheckResults(rules, checks);
       if (
         correctnessPassed === false ||
