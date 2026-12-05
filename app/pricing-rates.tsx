@@ -46,7 +46,12 @@ export default function PricingRates({
           variant="pills"
           value={plan}
           options={[
-            ["hosted", "Hosted"],
+            [
+              "hosted",
+              <>
+                Hosted <span className={styles.markup}>+{markupPercent}%</span>
+              </>,
+            ],
             ["self", "Self-hosted"],
           ]}
           onChange={setPlan}
@@ -56,8 +61,8 @@ export default function PricingRates({
         <thead>
           <tr>
             <th>Model</th>
-            <th>Input</th>
-            <th>Output</th>
+            <th>Input per 1M tokens</th>
+            <th>Output per 1M tokens</th>
           </tr>
         </thead>
         <tbody>
@@ -75,11 +80,6 @@ export default function PricingRates({
           ))}
         </tbody>
       </table>
-      <p className={styles.note}>
-        {plan === "hosted"
-          ? `US dollars per million tokens, including the ${markupPercent}% markup.`
-          : "US dollars per million tokens, billed by your provider."}
-      </p>
     </section>
   );
 }

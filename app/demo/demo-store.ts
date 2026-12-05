@@ -9,6 +9,7 @@ import type {
   Run,
 } from "../../src/domain.ts";
 import { defaultScope } from "../../src/scope.ts";
+import { initialScheduleTime } from "../../src/schedule.ts";
 import { DEFAULT_MODEL, type ModelId } from "../../src/models.ts";
 import { defaultWorkflow } from "../../src/finding-workflow.ts";
 import { pageFor, type DemoPage } from "./demo-pages.ts";
@@ -291,7 +292,8 @@ export function createDb(): Db {
       projectId: docs.id,
       name: "Docs site",
       task: "Read the guides like a new developer. Follow every link, run each search, and copy each code sample.",
-      intervalMinutes: 1440,
+      cronExpression: "0 9 * * *",
+      scheduleTimeZone: "America/New_York",
       listOrder: 1,
     },
     ago(60 * 24 * 20),
@@ -301,13 +303,16 @@ export function createDb(): Db {
       projectId: account.id,
       name: "Account settings",
       task: "Change the display name, email preferences, and password. Check that each change survives a reload.",
-      intervalMinutes: 10080,
+      cronExpression: "0 9 * * 1",
+      scheduleTimeZone: "America/New_York",
       listOrder: 2,
     },
     ago(60 * 24 * 19),
   );
+  docsAgent.scheduleWindow.maxRunsPerMonth = 31;
+  settings.scheduleWindow.maxRunsPerMonth = 5;
   for (const agent of [docsAgent, settings])
-    agent.nextRunAt = Date.now() + agent.intervalMinutes * 30_000;
+    agent.nextRunAt = initialScheduleTime(agent);
   const db: Db = {
     revision: 1,
     sequence: 0,

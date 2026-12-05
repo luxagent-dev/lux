@@ -10,7 +10,7 @@ permissions:
 jobs:
   select:
     if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:
@@ -41,7 +41,7 @@ jobs:
           QUEUE_COMBINE_PENDING_RELEASES: ${{ vars.QUEUE_COMBINE_PENDING_RELEASES }}
           QUEUE_LIVE_ACCEPTANCE_ENABLED: ${{ vars.QUEUE_LIVE_ACCEPTANCE_ENABLED }}
           QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-selection-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-selection.json
@@ -53,7 +53,7 @@ jobs:
       id-token: write
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 30
     environment: Production
     env:
@@ -90,7 +90,9 @@ jobs:
           bun-version: 1.4.5
       - name: Install the release tools
         run: |
-          bun add --global vercel@66.6.0
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
       - name: Recover the same release attempt
         id: recover
         working-directory: source
@@ -178,7 +180,7 @@ jobs:
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
           FLY_APP: ${{ secrets.FLY_APP }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: queue-production-${{ github.run_id }}-${{ github.run_attempt }}
@@ -197,7 +199,7 @@ jobs:
       - select
       - deploy
     if: always() && needs.select.outputs.selected == 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:
@@ -222,7 +224,7 @@ jobs:
         run: node scripts/ci-budget.mjs production
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: queue-finished-${{ github.run_id }}-${{ github.run_attempt }}

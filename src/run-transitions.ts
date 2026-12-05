@@ -1,12 +1,13 @@
 import type { Run, RunState } from "./domain.ts";
 
+export const terminalRun = (state: string) =>
+  ["completed", "stopped", "failed"].includes(state);
+
 // A blocked run may await intervention, or have ended after sandbox cleanup.
 export const runFinished = (run: {
   state: string;
   completedAt?: string | null;
-}) =>
-  ["completed", "stopped", "failed"].includes(run.state) ||
-  (run.state === "blocked" && !!run.completedAt);
+}) => terminalRun(run.state) || (run.state === "blocked" && !!run.completedAt);
 
 const protectedTransitions: Partial<Record<RunState, readonly RunState[]>> = {
   pausing: ["pausing", "paused", "stopping", "cleaning", "blocked"],

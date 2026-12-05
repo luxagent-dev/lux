@@ -10,7 +10,11 @@ const budgets = JSON.parse(
 );
 assert(Object.hasOwn(budgets, mode), "Choose dev, integration, or production.");
 function timingPolicy(budget) {
-  assert(Number.isFinite(budget.maximumSeconds) && budget.maximumSeconds > 0);
+  const maximumSeconds =
+    process.env.RUNNER_ENVIRONMENT === "self-hosted"
+      ? (budget.selfHostedMaximumSeconds ?? budget.maximumSeconds)
+      : budget.maximumSeconds;
+  assert(Number.isFinite(maximumSeconds) && maximumSeconds > 0);
   const timingWarningUntil =
     process.env.LUX_CI_TIMING_WARNING_UNTIL ?? budget.timingWarningUntil;
   assert(
@@ -19,7 +23,8 @@ function timingPolicy(budget) {
     "A timing exception needs a valid expiry.",
   );
   return {
-    budgetSeconds: budget.maximumSeconds,
+    budgetSeconds: maximumSeconds,
+    runnerEnvironment: process.env.RUNNER_ENVIRONMENT || "local",
     targetSeconds: budget.targetSeconds,
     timingWarningUntil: timingWarningUntil ?? null,
     timingEnforced:
@@ -27,6 +32,40 @@ function timingPolicy(budget) {
       timingWarningUntil === undefined ||
       Date.now() >= Date.parse(timingWarningUntil),
   };
+}
+// The job runs on GitHub Actions or on the Mac mini's Forgejo; read the run from its own host.
+const server = process.env.GITHUB_SERVER_URL || "https://github.com";
+const forgejo = server !== "https://github.com";
+function api(path) {
+  if (!forgejo)
+    return JSON.parse(
+      execFileSync("gh", ["api", `repos/gholtzap/lux${path}`], {
+        encoding: "utf8",
+        timeout: 15000,
+      }),
+    );
+  return JSON.parse(
+    execFileSync(
+      "curl",
+      [
+        "-fsS",
+        "--max-time",
+        "15",
+        "-K",
+        "-",
+        `${server}/api/v1/repos/gholtzap/lux${path}`,
+      ],
+      {
+        encoding: "utf8",
+        timeout: 20000,
+        input: `header = "Authorization: token ${process.env.GH_TOKEN}"\n`,
+      },
+    ),
+  );
+}
+function workflowRun(id) {
+  const run = api(`/actions/runs/${id}`);
+  return forgejo ? { head_sha: run.commit_sha, created_at: run.created } : run;
 }
 const receipt = {
   mode,
@@ -38,23 +77,10 @@ const receipt = {
 try {
   assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
   assert(Number.isSafeInteger(receipt.runId) && receipt.runId > 0);
-  const run = JSON.parse(
-    execFileSync(
-      "gh",
-      ["api", `repos/gholtzap/lux/actions/runs/${receipt.runId}`],
-      { encoding: "utf8", timeout: 15000 },
-    ),
-  );
+  const run = workflowRun(receipt.runId);
   assert.match(run.head_sha, /^[a-f0-9]{40}$/);
-  const policyFile = JSON.parse(
-    execFileSync(
-      "gh",
-      [
-        "api",
-        `repos/gholtzap/lux/contents/scripts/ci-budgets.json?ref=${run.head_sha}`,
-      ],
-      { encoding: "utf8", timeout: 15000 },
-    ),
+  const policyFile = api(
+    `/contents/scripts/ci-budgets.json?ref=${run.head_sha}`,
   );
   assert.equal(policyFile.encoding, "base64");
   assert(
@@ -107,21 +133,19 @@ try {
     Number.isFinite(start) && start <= Date.now(),
     "A valid original request time is required.",
   );
-  if (mode === "dev" && process.env.CI_HEAD_SHA) {
+  // GitHub enforces its other required checks on the pull request itself; a Forgejo job cannot read them.
+  if (mode === "dev" && process.env.CI_HEAD_SHA && !forgejo) {
     assert.match(process.env.CI_HEAD_SHA, /^[a-f0-9]{40}$/);
-    const api = (path) =>
-      JSON.parse(
-        execFileSync("gh", ["api", `repos/gholtzap/lux${path}`], {
-          encoding: "utf8",
-          timeout: 15000,
-        }),
-      );
     const rules = api("/rules/branches/dev");
     for (let poll = 0; poll < 120; poll++) {
       const checks = api(
         `/commits/${process.env.CI_HEAD_SHA}/check-runs?per_page=100`,
       ).check_runs;
-      receipt.externalChecks = externalCheckResults(rules, checks);
+      receipt.externalChecks = externalCheckResults(
+        rules,
+        checks,
+        api(`/commits/${process.env.CI_HEAD_SHA}/status`).statuses,
+      );
       if (
         correctnessPassed === false ||
         receipt.externalChecks.some((check) => check.state === "failed")
@@ -151,6 +175,7 @@ try {
     startedAt,
     startSource,
     elapsedSeconds,
+    targetMet: elapsedSeconds < receipt.targetSeconds,
     correctnessPassed,
     passed:
       correctnessPassed !== false && elapsedSeconds < receipt.budgetSeconds,

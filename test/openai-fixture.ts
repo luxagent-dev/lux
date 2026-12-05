@@ -5,19 +5,35 @@ globalThis.fetch = async (input, init) => {
   const url = new URL(request.url);
   if (
     url.hostname === "api.clerk.com" &&
-    /^\/v1\/users\/user_token_(journey|other)_[a-f0-9-]+$/.test(url.pathname)
+    /^\/v1\/users\/user_token_(journey|other|email)_[a-f0-9-]+$/.test(
+      url.pathname,
+    )
   ) {
     if (
       request.method !== "GET" ||
       request.headers.get("authorization") !== "Bearer sk_live_local_only"
     )
       throw Error("Unexpected Clerk request in token journey.");
+    const id = url.pathname.split("/").at(-1)!;
+    // user_token_email_<uuid> has the verified address <uuid>@example.test.
+    const verified = id.startsWith("user_token_email_");
     return Response.json({
-      id: url.pathname.split("/").at(-1),
+      id,
       object: "user",
       banned: false,
       locked: false,
-      email_addresses: [],
+      primary_email_address_id: verified ? "idn_fixture" : null,
+      email_addresses: verified
+        ? [
+            {
+              id: "idn_fixture",
+              object: "email_address",
+              email_address: `${id.slice("user_token_email_".length)}@example.test`,
+              verification: { status: "verified", strategy: "email_code" },
+              linked_to: [],
+            },
+          ]
+        : [],
       phone_numbers: [],
       web3_wallets: [],
       external_accounts: [],

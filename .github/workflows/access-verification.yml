@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
-    runs-on: ${{ inputs.runner || vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner || vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 12
     steps:
       - name: Check the selected commit
@@ -101,7 +101,7 @@ jobs:
               node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --cleanup
             fi
           fi
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: access-verification-${{ github.run_id }}

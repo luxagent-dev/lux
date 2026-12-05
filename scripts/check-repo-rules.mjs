@@ -66,29 +66,13 @@ for (const file of listed)
 // Agent parity: every API path the dashboard calls is an MCP operation, or is
 // listed here with the reason agents should not have it.
 const DASHBOARD_ONLY = {
-  "/connections": "Existing gap before this check.",
-  "/connections/{id}": "Existing gap before this check.",
   "/runs/{id}/revision": "Existing gap before this check.",
-  "/findings/team/invites/accept":
-    "Accepting an invite is a signed-in person's action.",
-  "/deployments/github": "Existing gap before this check.",
-  "/deployments/github/repositories": "Existing gap before this check.",
-  "/deployments/github/rules": "Existing gap before this check.",
-  "/deployments/github/rules/{id}": "Existing gap before this check.",
   "/deployments/github/installations/{id}": "Existing gap before this check.",
   "/integrations/github/start": "Browser OAuth redirect.",
   "/integrations/linear/start": "Browser OAuth redirect.",
   "/integrations/notifications/{id}/start": "Browser OAuth redirect.",
-  "/account/webhook/test": "Existing gap before this check.",
-  "/findings/team/invites": "Existing gap before this check.",
-  "/findings/team/invites/{id}": "Existing gap before this check.",
   "/findings/team/members/{id}": "Existing gap before this check.",
-  "/findings/team/leave": "Existing gap before this check.",
-  "/quickstart/plan": "Existing gap before this check.",
-  "/quickstart/approve": "Existing gap before this check.",
   "/operator/logs/open": "Operator console, not a customer operation.",
-  "/tokens": "Agents must not mint or list their own API tokens.",
-  "/tokens/{id}": "Agents must not mint or list their own API tokens.",
 };
 const operations = new Set(customerGuide.operations.map(([, path]) => path));
 const used = new Set();

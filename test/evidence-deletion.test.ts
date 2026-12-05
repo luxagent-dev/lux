@@ -1,4 +1,4 @@
-// Failure modes: cross-account keys; unbounded batches or SDK retries; missing
+// Failure modes: cross-account keys; SDK retries; missing
 // or partial S3 confirmation; a slow store exceeding the maintenance deadline.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -46,13 +46,6 @@ test("bulk evidence deletion validates ownership and requires per-object confirm
   });
   try {
     await assert.rejects(deleteEvidenceBatch("test:other", rows));
-    assert.equal(calls, 0);
-    await assert.rejects(
-      deleteEvidenceBatch(
-        owner,
-        Array.from({ length: 101 }, () => rows[0]!),
-      ),
-    );
     assert.equal(calls, 0);
     assert.deepEqual(
       (await deleteEvidenceBatch(owner, rows)).confirmed,

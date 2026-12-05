@@ -169,7 +169,7 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
     });
     assert.equal(denied.isError, true);
     assert.equal(
-      (await callCustomerTool("lux_get_tokens", {}, access)).isError,
+      (await callCustomerTool("lux_get_admin", {}, access)).isError,
       true,
     );
     assert.equal(
@@ -529,14 +529,26 @@ test(
         (await authenticateCustomer(request(rawToken.token))).owner,
         alice.owner,
       );
-      await assert.rejects(
-        hostedAPI(
-          new Request("https://lux.example.test/api/v1/connections"),
-          alice.owner,
-          writer,
-        ),
-        /signed-in browser/,
+      // Agents list connections; disconnecting one needs the owner's approval.
+      const listed = await hostedAPI(
+        new Request("https://lux.example.test/api/v1/connections"),
+        alice.owner,
+        writer,
       );
+      assert.equal(listed.status, 200);
+      const disconnect = await hostedAPI(
+        new Request(
+          `https://lux.example.test/api/v1/connections/${writer.id}`,
+          {
+            method: "DELETE",
+          },
+        ),
+        alice.owner,
+        writer,
+      );
+      assert.equal(disconnect.status, 403);
+      assert.match((await disconnect.json()).approval.url, /\/approve\//);
+      assert(await authenticateOAuth(request(fifth.access_token)));
       await pool.query(
         "UPDATE lux_agent_connections SET access_expires_at=now()-interval '1 second' WHERE id=$1",
         [writer.id],
