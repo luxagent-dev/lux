@@ -1,3 +1,4 @@
+import { workspacePermission } from "./workspace-permissions.ts";
 import {
   withWorkspaceRequest,
   currentWorkspaceRequest,
@@ -85,7 +86,15 @@ async function scopedCustomerRequest(
     request.method,
   );
   ensure(
-    access.scopes.includes(requiredScope(request.method, path)),
+    access.scopes.includes(
+      currentWorkspaceRequest()?.company
+        ? workspacePermission(
+            request.method,
+            path,
+            currentWorkspaceRequest()?.role,
+          )
+        : requiredScope(request.method, path),
+    ),
     "API token does not permit this operation.",
     403,
   );
@@ -234,7 +243,8 @@ async function scopedSessionRequest(
     403,
   );
   ensure(
-    digest(request.headers.get("x-lux-csrf") || "") === digest(csrf(owner)),
+    digest(request.headers.get("x-lux-csrf") || "") ===
+      digest(csrf(currentWorkspaceRequest()?.selectedOwner || owner)),
     "Reload before making changes.",
     403,
   );
@@ -246,6 +256,8 @@ async function scopedSessionRequest(
       id: "session",
       owner,
       scopes: [
+        "admin",
+        "billing",
         "read",
         "write",
         "run",

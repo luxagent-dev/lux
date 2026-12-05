@@ -1,3 +1,4 @@
+import { workspaceRoles, workspaceRoleLabels } from "../src/workspace-roles.ts";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -9,11 +10,7 @@ import type {
 } from "../src/workspace-inputs.ts";
 import type { RequestFn } from "./model.ts";
 
-export function selectWorkspace(owner: string, personal = false) {
-  document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
-  history.replaceState(null, "", "/#agents");
-  location.reload();
-}
+import { selectWorkspace } from "./workspace-selection.ts";
 
 // Membership and execution settings share the existing workspace dialog.
 export function WorkspaceManagement({ request }: { request: RequestFn }) {
@@ -26,6 +23,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
   const [name, setName] = useState("");
   const [newName, setNewName] = useState("");
   const [email, setEmail] = useState("");
+  const [role, setRole] = useState<string>("viewer");
   const [inviteUrl, setInviteUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -33,7 +31,11 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
   const load = useCallback(async () => {
     const next = await request<NonNullable<typeof list>>("/api/workspaces");
     setList(next);
-    if (next.current !== next.actor) {
+    if (
+      next.current !== next.actor &&
+      next.workspaces.find((item) => item.owner === next.current)?.role !==
+        "billing"
+    ) {
       const workspace = await request<WorkspaceDetails>("/api/workspace");
       setDetails(workspace);
       setName(workspace.name);
@@ -127,7 +129,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
           Create workspace
         </Button>
       </form>
-      {details ? (
+      {details?.role === "admin" ? (
         <>
           <form
             onSubmit={(event) => {
@@ -157,7 +159,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
                 const result = await request<{ inviteUrl: string }>(
                   "/api/workspace/invitations",
                   "POST",
-                  { email },
+                  { email, role },
                 );
                 setInviteUrl(result.inviteUrl);
                 setEmail("");
@@ -166,11 +168,23 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
             }}
           >
             <Input
-              label="Invite administrator"
+              label="Invite member"
               type="email"
               value={email}
               onValueChange={setEmail}
               required
+              disabled={busy}
+            />
+            <Select
+              label="Member role"
+              value={role}
+              onValueChange={(value) => setRole(String(value))}
+              items={Object.fromEntries(
+                workspaceRoles.map((value) => [
+                  value,
+                  workspaceRoleLabels[value],
+                ]),
+              )}
               disabled={busy}
             />
             <Button type="submit" disabled={busy}>
@@ -190,6 +204,27 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
                 </span>
                 {member.actor !== details.ownerActor ? (
                   <div className="button-row">
+                    <Select
+                      label={`Role for ${member.email || member.actor}`}
+                      value={member.role}
+                      disabled={busy}
+                      items={Object.fromEntries(
+                        workspaceRoles.map((value) => [
+                          value,
+                          workspaceRoleLabels[value],
+                        ]),
+                      )}
+                      onValueChange={(value) =>
+                        void act(async () => {
+                          await request(
+                            `/api/workspace/members/${member.id}`,
+                            "PATCH",
+                            { role: value },
+                          );
+                          await load();
+                        })
+                      }
+                    />
                     {list?.actor === details.ownerActor ||
                     !details.ownerActive ? (
                       <Button
@@ -255,6 +290,10 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
             </div>
           ))}
         </>
+      ) : details ? (
+        <p>
+          {details.name} · {details.role}
+        </p>
       ) : null}
     </section>
   );

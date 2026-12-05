@@ -1,3 +1,4 @@
+import { withIntegrationWorkspace } from "../../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
@@ -11,7 +12,7 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
+async function execute(
   request: NextRequest,
   { params }: { params: Promise<{ kind: string }> },
 ) {
@@ -42,4 +43,11 @@ export async function GET(
   } catch {
     return NextResponse.redirect(`${appOrigin()}/?notification=failed#agents`);
   }
+}
+
+export async function GET(
+  request: NextRequest,
+  options: { params: Promise<{ kind: string }> },
+) {
+  return withIntegrationWorkspace(request, () => execute(request, options));
 }

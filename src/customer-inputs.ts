@@ -3,6 +3,7 @@ import {
   workspaceInvitationInput,
   workspaceAcceptInput,
   workspaceTransferInput,
+  workspaceRoleInput,
 } from "./workspace-inputs.ts";
 import { jiraConnectionSchema, jiraIssueInputSchema } from "./jira.ts";
 import { findingExportQuerySchema } from "./finding-export.ts";
@@ -171,6 +172,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /workspace/invitations": workspaceInvitationInput,
   "POST /workspace/invitations/accept": workspaceAcceptInput,
   "POST /workspace/transfer": workspaceTransferInput,
+  "PATCH /workspace/members/{id}": workspaceRoleInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,

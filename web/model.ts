@@ -75,6 +75,8 @@ export type FindingSummary = Pick<
   >;
 
 export interface State {
+  permissions?: string[];
+  role?: string;
   bounded?: boolean;
   history?: Record<string, { nextCursor: string | null }>;
   revision?: string;

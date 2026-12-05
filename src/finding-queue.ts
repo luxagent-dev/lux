@@ -695,6 +695,11 @@ export async function requireFindingTeamAdmin(
 ) {
   if (currentWorkspaceRequest()?.company) {
     await requireWorkspaceGrant(store);
+    ensure(
+      currentWorkspaceRequest()?.role === "admin",
+      "Workspace administrator access is required.",
+      403,
+    );
     return;
   }
   if (findingUserId(store.owner) === userId) return;

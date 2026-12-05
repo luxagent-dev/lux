@@ -111,7 +111,7 @@ try {
         `Acme ${width} ${colorScheme}`,
       );
       await page
-        .getByLabel("Invite administrator", { exact: true })
+        .getByLabel("Invite member", { exact: true })
         .fill("engineer@example.test");
       await page
         .getByRole("button", { name: "Create invitation", exact: true })

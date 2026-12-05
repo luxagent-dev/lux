@@ -86,7 +86,7 @@ try {
     alice,
     "/workspace/invitations",
     "POST",
-    { email: `${bob}@example.test` },
+    { email: `${bob}@example.test`, role: "admin" },
     workspace,
   );
   assert.equal(invited.status, 201);

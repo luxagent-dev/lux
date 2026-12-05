@@ -1,4 +1,5 @@
 "use client";
+import { selectWorkspace } from "./workspace-selection.ts";
 import { FindingNoteDialog } from "./finding-note.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
@@ -393,6 +394,9 @@ export function Dashboard({
   );
   const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
+  useEffect(() => {
+    if (state?.role === "billing" && route.name !== "usage") navigate("usage");
+  }, [state?.role, route.name]);
   useEffect(() => {
     if (new URL(location.href).searchParams.has("workspaceInvite"))
       setDialog("workspace");
@@ -824,6 +828,13 @@ export function Dashboard({
       }
     }
     if (!state) return setNotice("Wait for workspace settings to load.");
+    if (
+      state.permissions &&
+      !state.permissions.includes(
+        next.type === "credential" ? "credentials" : "write",
+      )
+    )
+      return setNotice("Your workspace role does not permit this action.");
     if (next.type === "credential" && !state.projects.length)
       return setNotice("Add a project first.");
     if (next.type === "agent" && !state.projects.length)
@@ -884,6 +895,11 @@ export function Dashboard({
             >
               Try again
             </Button>
+            {document.cookie.includes("lux_workspace=") ? (
+              <Button onClick={() => selectWorkspace("", true)}>
+                Open personal workspace
+              </Button>
+            ) : null}
           </>
         ) : (
           <>
@@ -1516,7 +1532,24 @@ function workspaceSettingsActions(
       separator: true,
       select: () => openEditor({ type: "project" }),
     },
-  ];
+  ].filter((action) => {
+    const permission = (
+      {
+        "Usage and billing": "billing",
+        "Agent access": "admin",
+        "Lux API tokens": "admin",
+        "AI provider keys": "credentials",
+        Credentials: "credentials",
+        Connections: "credentials",
+        "Add project": "write",
+      } as Record<string, string>
+    )[action.label];
+    return (
+      !state.permissions ||
+      !permission ||
+      state.permissions.includes(permission)
+    );
+  });
 }
 
 function MobileNavigation({

@@ -24,7 +24,7 @@ test("customer token validation and every published operation's permission", () 
   for (const [method, path, scope] of customerGuide.operations)
     assert.equal(requiredScope(method!, path!), scope);
   for (const input of [
-    { name: "a", scopes: ["admin"], expiresInDays: 1 },
+    { name: "a", scopes: ["platform_admin"], expiresInDays: 1 },
     { name: "a", scopes: [], expiresInDays: 1 },
     { name: "a", scopes: ["read"], expiresInDays: 91 },
   ])

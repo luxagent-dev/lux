@@ -65,6 +65,12 @@ export const customerGuide = {
     "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
+      "PATCH",
+      "/workspace/members/{id}",
+      "admin",
+      "Change a workspace member role. The owner must remain an administrator.",
+    ],
+    [
       "GET",
       "/workspaces",
       "read",
@@ -82,12 +88,12 @@ export const customerGuide = {
       "read",
       "Read the selected company workspace and its members.",
     ],
-    ["PUT", "/workspace", "write", "Rename the selected workspace."],
+    ["PUT", "/workspace", "admin", "Rename the selected workspace."],
     [
       "POST",
       "/workspace/invitations",
-      "write",
-      "Invite an administrator by verified email. Returns an invitation link for you to share.",
+      "admin",
+      "Invite a member by verified email with an explicit role. Returns an invitation link for you to share.",
     ],
     [
       "POST",
@@ -98,19 +104,19 @@ export const customerGuide = {
     [
       "DELETE",
       "/workspace/invitations/{id}",
-      "write",
+      "admin",
       "Cancel a pending invitation.",
     ],
     [
       "DELETE",
       "/workspace/members/{id}",
-      "write",
+      "admin",
       "Revoke a member. Transfer ownership before removing the owner.",
     ],
     [
       "POST",
       "/workspace/transfer",
-      "write",
+      "admin",
       "Transfer ownership to an active administrator.",
     ],
     [

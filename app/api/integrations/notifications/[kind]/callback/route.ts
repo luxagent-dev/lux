@@ -1,3 +1,4 @@
+import { withIntegrationWorkspace } from "../../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { log } from "../../../../../../src/operational-logs.ts";
 import { auth } from "@clerk/nextjs/server";
@@ -15,7 +16,7 @@ import { sendTestWebhook } from "../../../../../../src/outgoing-webhook";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
+async function execute(
   request: NextRequest,
   { params }: { params: Promise<{ kind: string }> },
 ) {
@@ -73,4 +74,11 @@ export async function GET(
     maxAge: 0,
   });
   return response;
+}
+
+export async function GET(
+  request: NextRequest,
+  options: { params: Promise<{ kind: string }> },
+) {
+  return withIntegrationWorkspace(request, () => execute(request, options));
 }

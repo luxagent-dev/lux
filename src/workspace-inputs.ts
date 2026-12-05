@@ -1,3 +1,4 @@
+import { workspaceRoles } from "./workspace-roles.ts";
 import { z } from "zod";
 
 export const workspaceInput = z
@@ -5,11 +6,15 @@ export const workspaceInput = z
   .strict();
 export const workspaceInvitationInput = z
   .object({
+    role: z.enum(workspaceRoles).default("viewer"),
     email: z
       .email()
       .max(320)
       .transform((value) => value.toLowerCase()),
   })
+  .strict();
+export const workspaceRoleInput = z
+  .object({ role: z.enum(workspaceRoles) })
   .strict();
 export const workspaceAcceptInput = z
   .object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })
@@ -27,6 +32,8 @@ export type WorkspaceDetails = {
   name: string;
   ownerActor: string;
   ownerActive: boolean;
+  role: string;
+  permissions: string[];
   members: { id: string; actor: string; email: string | null; role: string }[];
   invitations: { id: string; email: string; expiresAt: string }[];
 };

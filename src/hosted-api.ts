@@ -1,3 +1,4 @@
+import { workspacePermission } from "./workspace-permissions.ts";
 import {
   withWorkspaceRequest,
   currentWorkspaceRequest,
@@ -502,7 +503,11 @@ async function handleHostedAPI(
     );
     ensure(
       access.owner === owner &&
-        access.scopes.includes(requiredScope(method, path)),
+        access.scopes.includes(
+          currentWorkspaceRequest()?.company
+            ? workspacePermission(method, path, currentWorkspaceRequest()?.role)
+            : requiredScope(method, path),
+        ),
       "API token does not permit this operation.",
       403,
     );
@@ -515,7 +520,9 @@ async function handleHostedAPI(
       403,
     );
     const token = Buffer.from(request.headers.get("x-lux-csrf") || ""),
-      expected = Buffer.from(csrf(owner));
+      expected = Buffer.from(
+        csrf(currentWorkspaceRequest()?.selectedOwner || owner),
+      );
     ensure(
       token.length === expected.length && timingSafeEqual(token, expected),
       "Reload before making changes.",
@@ -1546,6 +1553,21 @@ async function handleHostedAPI(
     return send(await workspaceHistory(workspace, input));
   }
   if (path === "/api/state" && method === "GET") {
+    if (currentWorkspaceRequest()?.role === "billing")
+      return send({
+        csrf: access ? undefined : csrf(owner),
+        model: MODEL,
+        hosted: true,
+        ready: true,
+        permissions: [...currentWorkspaceRequest()!.scopes],
+        role: "billing",
+        keyPresent: false,
+        projects: [],
+        agents: [],
+        runs: [],
+        findings: [],
+        usage: await usageLedger(store),
+      });
     const version = (
       await store.query(
         `SELECT COALESCE((SELECT revision::text FROM lux_state_revisions WHERE owner=$1),'0') AS value,
@@ -1616,6 +1638,10 @@ async function handleHostedAPI(
       (savedCredentials[row.project_id] ||= []).push(row.name);
     const payload = {
       revision,
+      permissions: currentWorkspaceRequest()?.company
+        ? [...currentWorkspaceRequest()!.scopes]
+        : undefined,
+      role: currentWorkspaceRequest()?.role,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
       defaultModel: launch.model || MODEL,

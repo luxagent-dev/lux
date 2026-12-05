@@ -1,0 +1,27 @@
+import { requiredScope } from "./customer-access.ts";
+export function workspacePermission(
+  method: string,
+  rawPath: string,
+  role?: string,
+): string {
+  const path = rawPath
+    .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
+    .replace(/\/$/, "");
+  if (path === "/state" && role === "billing") return "billing";
+  if (path === "/account" && method === "GET")
+    return role === "billing" ? "billing" : "read";
+  if (/^\/account\/(?:billing|costs?(?:\/|$)|cost-alert)/.test(path))
+    return "billing";
+  if (/^\/(?:tokens|connections|approvals)(?:\/|$)/.test(path)) return "admin";
+  if (/^\/workspace(?:\/|$)/.test(path) && method !== "GET") return "admin";
+  if (
+    /^\/account(?:$|\/launch-defaults|\/evidence-retention)/.test(path) &&
+    method !== "GET"
+  )
+    return "admin";
+  if (/^\/account\/(?:provider-key|openai-key|webhook)/.test(path))
+    return "credentials";
+  if (/^\/integrations\/.*\/(?:start|callback|setup)$/.test(path))
+    return "credentials";
+  return requiredScope(method, path);
+}

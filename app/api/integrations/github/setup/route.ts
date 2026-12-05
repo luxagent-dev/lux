@@ -1,3 +1,4 @@
+import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
@@ -9,7 +10,7 @@ import { failure } from "../../../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+async function execute(request: NextRequest) {
   try {
     const { userId } = await auth();
     ensure(userId, "Sign in to connect GitHub.", 401);
@@ -37,4 +38,8 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return failure(error);
   }
+}
+
+export async function GET(request: NextRequest) {
+  return withIntegrationWorkspace(request, () => execute(request));
 }

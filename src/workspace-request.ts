@@ -1,3 +1,6 @@
+import { workspacePermission } from "./workspace-permissions.ts";
+import { rolePermissions } from "./workspace-roles.ts";
+import type { WorkspaceRole } from "./workspace-roles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { database } from "./postgres.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -10,6 +13,11 @@ export type WorkspaceRequest = {
   owner: string;
   company: boolean;
   scopes: readonly string[];
+  delegatedScopes: readonly string[];
+  method: string;
+  path: string;
+  role?: WorkspaceRole;
+  selectedOwner?: string;
 };
 const requests = new AsyncLocalStorage<WorkspaceRequest>();
 export const currentWorkspaceRequest = () => requests.getStore();
@@ -28,11 +36,16 @@ export async function withWorkspaceRequest<T>(
         .get("cookie")
         ?.match(/(?:^|;\s*)lux_workspace=([^;]*)/)?.[1]
     : undefined;
-  const owner =
+  const selectedOwner =
     request.headers.get("x-lux-workspace") ||
     url.searchParams.get("workspace") ||
     cookie ||
     actor;
+  const identityOperation =
+    /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/accept$)/.test(
+      url.pathname,
+    );
+  const owner = identityOperation ? actor : selectedOwner;
   ensure(owner.length < 200, "Invalid workspace.", 400);
   // Personal storage keys and encryption contexts remain unchanged.
   const context: WorkspaceRequest = {
@@ -40,6 +53,10 @@ export async function withWorkspaceRequest<T>(
     owner,
     company: owner !== actor,
     scopes: access?.scopes || scopes,
+    delegatedScopes: access?.scopes || scopes,
+    method: request.method,
+    path: url.pathname,
+    selectedOwner,
   };
   if (context.company) {
     ensure(
@@ -73,4 +90,18 @@ export async function requireWorkspaceGrant(
     [context.owner, context.actor],
   );
   ensure(member.rowCount, "You do not have access to this workspace.", 403);
+  const role = member.rows[0].role as WorkspaceRole;
+  const allowed = rolePermissions[role];
+  ensure(allowed, "Workspace role is invalid.", 403);
+  context.role = role;
+  context.scopes = allowed.filter((scope) =>
+    context.delegatedScopes.includes(scope),
+  );
+  ensure(
+    context.scopes.includes(
+      workspacePermission(context.method, context.path, role),
+    ),
+    "Your workspace role does not permit this operation.",
+    403,
+  );
 }

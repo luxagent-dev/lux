@@ -1,0 +1,24 @@
+import { auth } from "@clerk/nextjs/server";
+import { withWorkspaceRequest } from "../../../src/workspace-request";
+import { withCustomerOperation } from "../../../src/account-status";
+import { failure } from "../../../src/hosted-api";
+
+// Keep the grant active for the complete OAuth operation. Credential writes
+// recheck membership under the workspace lock after external responses arrive.
+export async function withIntegrationWorkspace(
+  request: Request,
+  work: () => Promise<Response>,
+) {
+  try {
+    const { userId } = await auth();
+    if (!userId) return work();
+    return await withWorkspaceRequest(
+      request,
+      `clerk:${userId}`,
+      undefined,
+      () => withCustomerOperation(work),
+    );
+  } catch (error) {
+    return failure(error);
+  }
+}

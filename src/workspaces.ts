@@ -13,6 +13,7 @@ import {
   workspaceInvitationInput,
   workspaceAcceptInput,
   workspaceTransferInput,
+  workspaceRoleInput,
 } from "./workspace-inputs.ts";
 
 const respond = (data: unknown, status = 200) =>
@@ -50,7 +51,9 @@ export async function workspaceAPI(
         },
         ...rows.rows,
       ],
-      current: store.owner,
+      current: rows.rows.some((row) => row.owner === context.selectedOwner)
+        ? context.selectedOwner
+        : actor,
       actor,
     });
   }
@@ -130,8 +133,14 @@ export async function workspaceAPI(
         409,
       );
       await target.query(
-        `INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,'admin') ON CONFLICT(owner,actor) DO UPDATE SET revoked_at=NULL,email=EXCLUDED.email`,
-        [randomUUID(), invitation.owner, actor, email.toLowerCase()],
+        `INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,actor) DO UPDATE SET revoked_at=NULL,email=EXCLUDED.email,role=EXCLUDED.role`,
+        [
+          randomUUID(),
+          invitation.owner,
+          actor,
+          email.toLowerCase(),
+          current.role,
+        ],
       );
       await target.query(
         "UPDATE lux_workspace_invitations SET accepted_by=$2,accepted_at=now() WHERE id=$1",
@@ -159,6 +168,8 @@ export async function workspaceAPI(
     );
     return respond({
       ...workspace,
+      role: context.role,
+      permissions: context.scopes,
       ownerActive: members.rows.some(
         (member) => member.actor === workspace.ownerActor,
       ),
@@ -193,8 +204,8 @@ export async function workspaceAPI(
       const token = randomBytes(32).toString("base64url"),
         id = randomUUID();
       await store.query(
-        "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '7 days')",
-        [id, store.owner, input.email, digest(token), actor],
+        "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,$5,now()+interval '7 days',$6)",
+        [id, store.owner, input.email, digest(token), actor, input.role],
       );
       return respond(
         {
@@ -219,6 +230,28 @@ export async function workspaceAPI(
   const member = path.match(
     /^\/api\/workspace\/members\/([a-f0-9-]{36})$/,
   )?.[1];
+  if (member && method === "PATCH") {
+    const { role } = workspaceRoleInput.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const current = (
+        await store.query(
+          "SELECT m.actor,w.owner_actor FROM lux_workspace_members m JOIN lux_workspaces w USING(owner) WHERE m.owner=$1 AND m.id=$2 AND m.revoked_at IS NULL",
+          [store.owner, z.uuid().parse(member)],
+        )
+      ).rows[0];
+      ensure(current, "Member not found.", 404);
+      ensure(
+        current.actor !== current.owner_actor || role === "admin",
+        "The workspace owner must remain an administrator.",
+        409,
+      );
+      await store.query(
+        "UPDATE lux_workspace_members SET role=$3 WHERE owner=$1 AND id=$2",
+        [store.owner, member, role],
+      );
+      return respond({ id: member, role });
+    });
+  }
   if (member && method === "DELETE") {
     return store.transaction(async () => {
       const target = (
