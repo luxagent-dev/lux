@@ -9995,7 +9995,7 @@
       "number": 849,
       "head": "98151eba383c8ae328d882fb21ce244be7c9d74b",
       "devSha": "98151eba383c8ae328d882fb21ce244be7c9d74b",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-05T22:55:19.903Z",
       "requestedAt": "2026-12-05T22:54:54.000Z",
       "separateRelease": true,
@@ -10007,7 +10007,156 @@
         "base": "e209797ad4084bce6fdf65294fece899a2ed089e",
         "head": "98151eba383c8ae328d882fb21ce244be7c9d74b",
         "branch": "lux-queue/candidate/849-98151eba383c-e209797ad408"
-      }
+      },
+      "integrationRunId": 47579592690,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "2ad414fe2c24bbdd25152bf3901cbd0ffaf67f73",
+        "runId": "47579592690",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 4,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 334952434,
+              "files": [
+                "test/access-verification-workflow.test.ts",
+                "test/account-openai.test.ts",
+                "test/agent-instructions.test.ts",
+                "test/automation-admission-rotation.test.ts",
+                "test/batch-budget.test.ts",
+                "test/bounded-workspace.test.ts",
+                "test/browser-observations.test.ts",
+                "test/browser-verification.test.ts",
+                "test/chat-run.test.ts",
+                "test/ci-budgets.test.ts",
+                "test/ci-build-ref.test.ts",
+                "test/ci-partitions.test.ts",
+                "test/ci-worker-cache.test.ts",
+                "test/database-disconnect.test.ts",
+                "test/default-start.test.ts",
+                "test/discord-watch-polling.test.ts",
+                "test/evidence-maintenance.test.ts",
+                "test/finding-steps.test.ts",
+                "test/finding-text.test.ts",
+                "test/github-deployments.test.ts",
+                "test/hosted-session.test.ts",
+                "test/login-credentials.test.ts",
+                "test/mini-backup.test.ts",
+                "test/native-repair.test.ts",
+                "test/observability.test.ts",
+                "test/postgres-active.test.ts",
+                "test/prepaid-fees.test.ts",
+                "test/prepaid.test.ts",
+                "test/queue-recover.test.ts",
+                "test/queue-register.test.ts",
+                "test/queue-submit.test.ts",
+                "test/regression-hosted.test.ts",
+                "test/regression-tests.test.ts",
+                "test/release-migrations.test.ts",
+                "test/release-preparation.test.ts",
+                "test/repair-feedback-budget.test.ts",
+                "test/repair-hosted.test.ts",
+                "test/repair.test.ts",
+                "test/run-budget.test.ts",
+                "test/worker-job-rotation.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/ci-budgets.test.ts",
+                  "name": "CI budgets measure waiting through completion and retain failed receipts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 334952434,
+              "files": [
+                "test/agent-page-browser.ts",
+                "test/bug-feed-filter-browser.ts",
+                "test/design-system-browser.ts",
+                "test/fix-review-context-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-description-browser.ts",
+                "test/schedule-browser.ts",
+                "test/session-expiry-browser.ts",
+                "test/token-dialog-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/design-system-browser.ts",
+                  "name": "test/design-system-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 334952434,
+              "files": [
+                "test/run-link-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/deletion-webhook-http.ts",
+                "test/operational-health-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-snooze-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/finding-snooze-browser.ts",
+                  "name": "test/finding-snooze-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 334952434,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/finding-inbox-browser.ts",
+                "test/agent-organization-http.ts",
+                "test/mcp-query-values-http.ts",
+                "test/session-origin-http.ts",
+                "test/finding-views-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/finding-linear-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/finding-views-browser.ts",
+                  "name": "test/finding-views-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47579592690 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
