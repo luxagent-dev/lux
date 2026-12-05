@@ -5121,6 +5121,41 @@ ol.reproduction-steps li {
 .dialog-footer .fix-review-link:hover {
   background: var(--color-kumo-brand-hover);
 }
+.fix-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.fix-card > span:not(.unread-dot) {
+  flex-shrink: 0;
+}
+.fix-card .reproduction-button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.fix-card-body {
+  flex: 1;
+  min-width: 0;
+}
+.fix-card > .unread-dot {
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  left: -14px;
+  width: 3px;
+  height: auto;
+  border-radius: var(--radius-xs);
+}
+.fix-card .fix-review-link {
+  min-height: 32px;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-default);
+}
+.fix-card .fix-review-link:hover {
+  color: var(--color-strong);
+}
 .unread-dot {
   width: 6px;
   height: 6px;
@@ -5210,7 +5245,8 @@ ol.reproduction-steps li {
   .finding-report-top {
     align-items: flex-start;
   }
-  .finding-report-top .unread-dot {
+  .finding-report-top .unread-dot,
+  .fix-card > .unread-dot {
     left: -10px;
   }
   .finding-report-body {
@@ -5557,7 +5593,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 .agent-detail-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 288px;
+  grid-template-columns: minmax(0, 1fr) 320px;
   gap: var(--space-8);
 }
 .agent-results-column,
@@ -5605,25 +5641,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     display: inline;
   }
 }
-.agent-delete-icon {
-  color: var(--text-color-kumo-danger);
-}
-/* Desktop deletes from the header icon; phones keep the labeled button at
-   the end of the settings. */
-.agent-delete {
-  display: none;
-}
 @media (max-width: 900px) {
-  .agent-primary-controls .control-tooltip:has(.agent-delete-icon) {
-    display: none;
-  }
-  .agent-delete {
-    display: inline-flex;
-  }
-  /* Ghost buttons line their text up with the column edges. */
-  .agent-configuration > .agent-delete {
-    margin-left: calc(var(--space-3) * -1);
-  }
   .agent-section-heading .icon-label-button {
     margin-right: calc(var(--space-3) * -1);
   }
@@ -5785,39 +5803,107 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     justify-content: center;
   }
 }
-.agent-configuration .facts {
-  margin-top: var(--space-2);
+/* The agent's settings: grouped lists with a heading above each group. */
+.agent-configuration {
+  display: grid;
+  gap: var(--space-6);
+  align-content: start;
 }
-.agent-configuration .facts > div {
-  grid-template-columns: 88px minmax(0, 1fr);
+.agent-configuration > section {
+  display: grid;
+  gap: var(--space-2);
 }
-.agent-configuration .facts dd {
-  overflow-wrap: anywhere;
-}
-.agent-configuration > section > button {
-  margin-top: var(--space-2);
-}
-.agent-fix-summary {
-  margin-top: var(--space-6);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--color-border);
-}
-.agent-fix-summary > p {
-  margin: var(--space-3) 0 0;
-  color: var(--color-subtle);
-}
-.agent-fix-summary h2 {
+.agent-configuration > section > h2 {
   margin: 0;
 }
-.agent-configuration > .agent-delete {
-  margin-top: var(--space-6);
+.agent-configuration > section > button {
+  justify-self: start;
+}
+.settings-list {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-kumo-base);
+}
+/* Rows keep a real gap between tap targets; the divider sits inside it. */
+.settings-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  margin: 0;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-strong);
+  font: inherit;
+  text-align: left;
+}
+.settings-row + .settings-row::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--space-1) * -1);
+  left: var(--space-2);
+  right: var(--space-2);
+  height: 1px;
+  background: var(--color-border);
+  transform: translateY(-50%);
+}
+.settings-row-label {
+  color: var(--color-subtle);
+}
+.settings-row-value {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* A row with no value lets its label take the value's space. */
+.settings-row-label:has(+ .settings-row-chevron) {
+  grid-column: 1 / 3;
+}
+.settings-row-command .settings-row-label {
+  color: inherit;
+}
+.settings-row-chevron {
+  display: inline-flex;
+  grid-column: 3;
+  color: var(--color-subtle);
+}
+.settings-row-command {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.settings-row-icon {
+  display: inline-flex;
+}
+.settings-row-action {
+  cursor: pointer;
+}
+.settings-row-action:hover:not(:disabled) {
+  background: var(--color-kumo-tint);
+}
+.settings-row-action:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+}
+.settings-row-action:disabled {
+  cursor: default;
+}
+.settings-row-danger,
+.settings-row-danger .settings-row-label {
   color: var(--text-color-kumo-danger);
 }
-.agent-configuration > .verification-settings {
-  margin-top: var(--space-4);
+.settings-list-note {
+  margin: 0;
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
 }
 .agent-scope-details {
-  margin-top: var(--space-4);
+  margin-top: var(--space-2);
 }
 .disclosure > [data-kumo-part="default-trigger"] {
   min-height: 36px;
@@ -5856,6 +5942,9 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   .agent-primary-controls {
     justify-content: space-between;
     width: 100%;
+  }
+  .agent-primary-controls > * {
+    flex: 1;
   }
   .agent-primary-controls button,
   .agent-configuration button,
@@ -6775,17 +6864,6 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   }
 }
 
-.verification-settings {
-  display: grid;
-  gap: var(--space-2);
-}
-.verification-settings h3,
-.verification-settings p {
-  margin: 0;
-}
-.verification-settings > button {
-  justify-self: start;
-}
 #verification-settings form {
   display: grid;
   gap: var(--space-4);

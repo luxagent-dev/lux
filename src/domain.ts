@@ -482,6 +482,8 @@ export type Agent = AgentInput &
     nextRunAt?: number;
     scheduleDisabledReason?: string;
     lastRunAt?: number;
+    // Manual runs do not change when scheduled runs happen.
+    lastScheduledRunAt?: number;
     scheduledMonth?: string;
     scheduledRuns?: number;
     scheduledRunsTotal?: number;

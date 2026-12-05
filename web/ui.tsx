@@ -22,7 +22,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/collapsible";
-import { DownIcon, CloseIcon as XIcon, PlayIcon } from "./icons.tsx";
+import { DownIcon, CloseIcon as XIcon, NextIcon, PlayIcon } from "./icons.tsx";
 
 const DisclosureTrigger = forwardRef<
   HTMLButtonElement,
@@ -647,6 +647,76 @@ export function RunButton({
     >
       <span aria-live="polite">{label}</span>
     </Button>
+  );
+}
+
+// A grouped list of settings rows. A row shows a fact, or opens the place that
+// changes it when it has an action.
+export function SettingsList({
+  label,
+  children,
+}: {
+  label?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="settings-list" role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
+export function SettingsRow({
+  label,
+  value,
+  onClick,
+  icon,
+  tone,
+  disabled,
+  className,
+}: {
+  label: string;
+  value?: ReactNode;
+  onClick?: () => void;
+  icon?: ReactNode;
+  tone?: "danger";
+  disabled?: boolean;
+  className?: string;
+}) {
+  const classes = [
+    "settings-row",
+    onClick ? "settings-row-action" : "",
+    icon ? "settings-row-command" : "",
+    tone ? `settings-row-${tone}` : "",
+    className ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const content = (
+    <>
+      {icon ? <span className="settings-row-icon">{icon}</span> : null}
+      <span className="settings-row-label">{label}</span>
+      {value !== undefined ? (
+        <span className="settings-row-value">{value}</span>
+      ) : null}
+      {onClick && !icon ? (
+        <span className="settings-row-chevron">
+          <NextIcon />
+        </span>
+      ) : null}
+    </>
+  );
+  return onClick ? (
+    <button
+      type="button"
+      className={classes}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className={classes}>{content}</div>
   );
 }
 

@@ -34,6 +34,7 @@ import { dispatchVanilla } from "./vanilla.ts";
 import { localRuntime } from "./runtime.ts";
 import { unseal } from "./secrets.ts";
 import { runLimits } from "./run-limits.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -307,7 +308,7 @@ async function dispatchCurrent(
           );
           if (!changed.rowCount) return;
           await removeSettledRpc(store, run.id);
-          if (!["completed", "stopped", "failed"].includes(run.state)) {
+          if (!terminalRun(run.state)) {
             if (!["stopping", "cleaning"].includes(run.state))
               await store.update("run", run.id, { state: "stopping" });
             await store.update("run", run.id, {
@@ -464,7 +465,7 @@ async function dispatchCurrent(
             run.state = "stopping";
           }
         }
-        const ended = ["completed", "stopped", "failed"].includes(run.state);
+        const ended = terminalRun(run.state);
         const failed =
           machine?.state === "stopped" || machine?.state === "destroyed";
         if (expired || ended || failed || job.state === "retiring") {

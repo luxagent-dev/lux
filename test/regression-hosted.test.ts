@@ -551,7 +551,7 @@ test(
       assert.equal(update.status, 200);
       await store.update("agent", saved.id, {
         nextRunAt: Date.now() - 1,
-        lastRunAt: Date.now() - 6 * 60000,
+        lastScheduledRunAt: Date.now() - 6 * 60000,
       });
       fixed = false;
       await execute("failed", true);
