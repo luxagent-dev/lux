@@ -9912,7 +9912,7 @@
       "number": 842,
       "head": "c4b101c3d785eeb1f60636fa7e2dc106417cdd04",
       "devSha": "c4b101c3d785eeb1f60636fa7e2dc106417cdd04",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-05T22:33:15.082Z",
       "requestedAt": "2026-12-05T22:32:51.000Z",
       "separateRelease": true,
@@ -9924,7 +9924,72 @@
         "base": "38c210fed90a71e149de29fdf8bbcbc158c3da08",
         "head": "c4b101c3d785eeb1f60636fa7e2dc106417cdd04",
         "branch": "lux-queue/candidate/842-c4b101c3d785-38c210fed90a"
-      }
+      },
+      "integrationRunId": 47577572678,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "5a413fd0cfec0dff03a2b910f06de73bed8d3512",
+        "runId": "47577572678",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 332932422,
+              "files": [
+                "test/run-link-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/deletion-webhook-http.ts",
+                "test/operational-health-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-snooze-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/action-approvals-browser.ts",
+                  "name": "test/action-approvals-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "images",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "missing"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47577572678 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
