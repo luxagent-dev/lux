@@ -136,9 +136,13 @@ try {
   await page.getByText("Merged pull request #41 to main.").waitFor();
   await page.getByText("Nothing waiting for review").waitFor();
 
-  // Connecting Slack returns to Connections without leaving the demo.
+  // Slack starts connected. Stopping and reconnecting it returns to
+  // Connections without leaving the demo.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("menuitem", { name: "Connections" }).click();
+  await page.getByText("Acme · qa-alerts").waitFor();
+  await page.getByRole("button", { name: "Manage Slack alerts" }).click();
+  await page.getByRole("button", { name: "Stop Lux alerts" }).click();
   await page.getByRole("button", { name: "Connect Slack" }).click();
   await page.getByText("Acme · qa-alerts").waitFor();
   await page.screenshot({ path: `${artifacts}/connections.png` });
