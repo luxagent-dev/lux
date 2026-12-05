@@ -25,6 +25,10 @@ const browser = await chromium.launch();
 const clients: Client[] = [];
 const checks: string[] = [];
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+let releaseSDK!: () => void;
+const externalSDK = new Promise<void>((resolve) => {
+  releaseSDK = resolve;
+});
 try {
   app = await createHostedHTTPFixture();
   const { origin, pool } = app;
@@ -80,7 +84,10 @@ try {
   const clerk = clerkBuildFixture();
   const signedIn = async (sub: string) => {
     const context = await browser.newContext({ deviceScaleFactor: 2 });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, async (route) => {
+      await externalSDK;
+      await route.abort();
+    });
     await context.addCookies([
       {
         name: "__session",
@@ -418,6 +425,7 @@ try {
   );
   console.log(checks.join("\n"));
 } finally {
+  releaseSDK();
   for (const client of clients) await client.close();
   await browser.close();
   await app?.close();
