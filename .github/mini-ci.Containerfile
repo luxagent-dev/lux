@@ -7,6 +7,6 @@ RUN mkdir -p /opt/actions-runner && cd /opt/actions-runner \
     && curl -fsSL https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz -o runner.tgz \
     && echo 'baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40  runner.tgz' | sha256sum -c - \
     && tar -xzf runner.tgz && rm runner.tgz
-ENV RUNNER_ALLOW_RUNAS_ROOT=1 CONTAINER_HOST=unix:///run/podman/podman.sock
+ENV RUNNER_ALLOW_RUNASROOT=1 CONTAINER_HOST=unix:///run/podman/podman.sock
 WORKDIR /opt/actions-runner
 CMD ["bash", "-c", "while [ ! -f .runner ]; do sleep 1; done; exec ./run.sh"]
