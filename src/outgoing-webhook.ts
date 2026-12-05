@@ -1,4 +1,5 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
+import { plannedScheduleStop } from "./agent-status.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
@@ -573,9 +574,7 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
     run.scheduled &&
     terminalRun(run.state) &&
     agent.scheduleDisabledReason &&
-    /^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a confirmed bug|Stopped after an issue report)/.test(
-      agent.scheduleDisabledReason,
-    )
+    plannedScheduleStop(agent.scheduleDisabledReason)
   )
     await queueScheduleCompletion(store, agent);
 }
