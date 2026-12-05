@@ -172,7 +172,10 @@ try {
                     exact: true,
                   });
             await control.waitFor();
-            await page.locator("#content [role=status]").first().waitFor();
+            await page
+              .locator('#content [role=status][aria-label="Loading"]')
+              .first()
+              .waitFor();
             await audit("pending");
             release();
             await page

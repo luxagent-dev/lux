@@ -5859,7 +5859,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 }
 .settings-row-value {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* A row with no value lets its label take the value's space. */
 .settings-row-label:has(+ .settings-row-chevron) {
