@@ -4,7 +4,12 @@ import { CliSelection } from "./cli-selection.tsx";
 import { ProjectFiles } from "./project-files.tsx";
 import { HistorySelect } from "./history.tsx";
 import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
-import { COST_LIMIT_OVERAGE, COST_LIMIT_STOP } from "../src/run-cost-copy.ts";
+import {
+  COST_LIMIT_FIELD,
+  COST_LIMIT_OVERAGE,
+  COST_LIMIT_STOP,
+  TIME_LIMIT_FIELD,
+} from "../src/run-cost-copy.ts";
 import {
   useEffect,
   useMemo,
@@ -1036,28 +1041,39 @@ export function EditorDialog({
                   limits.
                 </p>
               ) : null}
-              <Input
-                id="f-maxCostDollars"
-                label="Projected cost limit (USD)"
-                type="number"
-                min={0.01}
-                max={1000}
-                step={0.01}
-                value={draft.maxCostDollars}
-                disabled={saving || runActive}
-                onValueChange={(value) => update("maxCostDollars", value)}
-                description={
-                  <>
-                    {/* One sentence per line keeps each line's contrast measurable. */}
-                    <span className="budget-consequence">
-                      {COST_LIMIT_STOP}
-                    </span>
-                    <span className="budget-consequence">
-                      {COST_LIMIT_OVERAGE}
-                    </span>
-                  </>
-                }
-              />
+              <div className="field-row align-start">
+                <Input
+                  label={marker(TIME_LIMIT_FIELD, false)}
+                  type="number"
+                  min={1}
+                  max={MAX_RUN_MINUTES}
+                  placeholder={defaults.maxMinutes}
+                  value={draft.maxMinutes}
+                  onValueChange={(value) => update("maxMinutes", value)}
+                />
+                <Input
+                  id="f-maxCostDollars"
+                  label={COST_LIMIT_FIELD}
+                  type="number"
+                  min={0.01}
+                  max={1000}
+                  step={0.01}
+                  value={draft.maxCostDollars}
+                  disabled={saving || runActive}
+                  onValueChange={(value) => update("maxCostDollars", value)}
+                  description={
+                    <>
+                      {/* One sentence per line keeps each line's contrast measurable. */}
+                      <span className="budget-consequence">
+                        {COST_LIMIT_STOP}
+                      </span>
+                      <span className="budget-consequence">
+                        {COST_LIMIT_OVERAGE}
+                      </span>
+                    </>
+                  }
+                />
+              </div>
               <Collapsible.Root
                 open={optionsOpen}
                 onOpenChange={setOptionsOpen}
@@ -2273,15 +2289,6 @@ function AgentOptions({
             placeholder={defaults.maxFindings}
             value={draft.maxFindings}
             onValueChange={(value) => update("maxFindings", value)}
-          />
-          <Input
-            label={marker("Time limit (minutes)", false)}
-            type="number"
-            min={1}
-            max={MAX_RUN_MINUTES}
-            placeholder={defaults.maxMinutes}
-            value={draft.maxMinutes}
-            onValueChange={(value) => update("maxMinutes", value)}
           />
           {
             <Input

@@ -386,6 +386,12 @@ async function verify() {
     .filter({ hasText: MODELS[DEFAULT_MODEL].name });
   const ratesTable = page.getByRole("region", { name: "Model rates" });
   await ratesTable
+    .getByRole("button", {
+      name: `Hosted +${HOSTED_MARKUP_PERCENT}%`,
+      exact: true,
+    })
+    .waitFor();
+  await ratesTable
     .getByRole("button", { name: "Self-hosted", exact: true })
     .click();
   await defaultRow

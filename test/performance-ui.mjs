@@ -67,7 +67,7 @@ try {
       });
       await check("editor-options");
       await page.getByLabel("Application URL").fill("https://example.test");
-      await page.getByLabel("Time limit (minutes)").fill("0");
+      await page.getByLabel("Action limit").fill("0");
       await page.getByRole("button", { name: /^Agent options/ }).click();
       await page.waitForFunction(
         () =>
@@ -76,9 +76,7 @@ try {
           ),
       );
       await page.locator("#save-editor").click();
-      await page
-        .getByLabel("Time limit (minutes)")
-        .waitFor({ state: "visible" });
+      await page.getByLabel("Action limit").waitFor({ state: "visible" });
       await page.waitForFunction(
         () =>
           document
@@ -86,7 +84,7 @@ try {
             ?.style.getPropertyValue("--collapsible-panel-height") === "auto",
       );
       const invalidField = await page
-        .getByLabel("Time limit (minutes)")
+        .getByLabel("Action limit")
         .evaluate((input) => {
           const box = input.getBoundingClientRect();
           const body = input.closest(".dialog-body").getBoundingClientRect();

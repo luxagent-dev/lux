@@ -1,12 +1,11 @@
 import { VerifyFixIcon } from "./icons.tsx";
-import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame, SettingsRow } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import type { FixReview } from "../src/fix-check.ts";
 import type { Run } from "../src/domain.ts";
@@ -182,13 +181,12 @@ export function VerifyFinding({
 }
 
 type Settings = Awaited<ReturnType<typeof verificationStatus>>;
+// The project's verification setting as one row of the agent's settings.
 export function VerificationSettings({
   projectId,
-  agentId,
   request,
 }: {
   projectId: string;
-  agentId: string;
   request: RequestFn;
 }) {
   const [value, setValue] = useState<Settings>();
@@ -216,144 +214,143 @@ export function VerificationSettings({
     };
   }, [projectId, request]);
   return (
-    <section className="verification-settings">
-      <h3>Verification</h3>
-      {error ? <p role="alert">{error}</p> : null}
+    <>
+      <SettingsRow
+        className="verification-settings"
+        label="Verification"
+        disabled={!value}
+        value={
+          value ? (
+            value.settings.enabled ? (
+              `Automatic · ${money(value.remainingCents)} remaining`
+            ) : (
+              "On demand"
+            )
+          ) : error && !editing ? (
+            <span role="alert">{error}</span>
+          ) : (
+            <span role="status">Loading…</span>
+          )
+        }
+        onClick={() => {
+          if (!value) return;
+          setAutoEnabled(value.settings.enabled);
+          setError("");
+          setEditing(true);
+        }}
+      />
       {value ? (
-        <>
-          <p>
-            {value.settings.enabled
-              ? `Automatic · ${money(value.remainingCents)} remaining`
-              : "On demand"}
-          </p>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setAutoEnabled(value.settings.enabled);
-              setEditing(true);
-            }}
-          >
-            Edit verification
-          </Button>
-          <Dialog.Root
-            open={editing}
-            onOpenChange={(next) => {
-              if (!busy) setEditing(next);
-            }}
-          >
-            {editing ? (
-              <DialogFrame
-                id="verification-settings"
-                title="Verification settings"
-                closeDisabled={busy}
-                onClose={() => {
-                  if (!busy) setEditing(false);
+        <Dialog.Root
+          open={editing}
+          onOpenChange={(next) => {
+            if (!busy) setEditing(next);
+          }}
+        >
+          {editing ? (
+            <DialogFrame
+              id="verification-settings"
+              title="Verification settings"
+              closeDisabled={busy}
+              onClose={() => {
+                if (!busy) setEditing(false);
+              }}
+            >
+              <p>Applies to new findings from every agent in this project.</p>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  setBusy(true);
+                  setError("");
+                  void request<Settings>(
+                    `/api/projects/${projectId}/verification`,
+                    "PUT",
+                    {
+                      enabled: autoEnabled,
+                      maxCostCents: Math.round(
+                        Number(form.get("checkLimit")) * 100,
+                      ),
+                      totalBudgetCents: Math.round(
+                        Number(form.get("totalLimit")) * 100,
+                      ),
+                    },
+                  )
+                    .then((status) => {
+                      setValue(status);
+                      setEditing(false);
+                    })
+                    .catch((cause) =>
+                      setError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Could not save verification settings.",
+                      ),
+                    )
+                    .finally(() => setBusy(false));
                 }}
               >
-                <p>Applies to new findings from every agent in this project.</p>
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const form = new FormData(event.currentTarget);
-                    setBusy(true);
-                    setError("");
-                    void request<Settings>(
-                      `/api/projects/${projectId}/verification`,
-                      "PUT",
-                      {
-                        enabled: autoEnabled,
-                        maxCostCents: Math.round(
-                          Number(form.get("checkLimit")) * 100,
-                        ),
-                        totalBudgetCents: Math.round(
-                          Number(form.get("totalLimit")) * 100,
-                        ),
-                      },
-                    )
-                      .then((status) => {
-                        setValue(status);
-                        setEditing(false);
-                      })
-                      .catch((cause) =>
-                        setError(
-                          cause instanceof Error
-                            ? cause.message
-                            : "Could not save verification settings.",
-                        ),
-                      )
-                      .finally(() => setBusy(false));
-                  }}
-                >
-                  <Checkbox
-                    name="enabled"
-                    label="Verify new findings automatically"
-                    checked={autoEnabled}
-                    onCheckedChange={(checked) =>
-                      setAutoEnabled(checked === true)
-                    }
+                <Checkbox
+                  name="enabled"
+                  label="Verify new findings automatically"
+                  checked={autoEnabled}
+                  onCheckedChange={(checked) =>
+                    setAutoEnabled(checked === true)
+                  }
+                  disabled={busy}
+                />
+                <label>
+                  Projected limit per check ($)
+                  <Input
+                    name="checkLimit"
+                    type="number"
+                    min="0.01"
+                    max="5"
+                    step="0.01"
+                    required
+                    defaultValue={(value.settings.maxCostCents / 100).toFixed(
+                      2,
+                    )}
                     disabled={busy}
                   />
-                  <label>
-                    Projected limit per check ($)
-                    <Input
-                      name="checkLimit"
-                      type="number"
-                      min="0.01"
-                      max="5"
-                      step="0.01"
-                      required
-                      defaultValue={(value.settings.maxCostCents / 100).toFixed(
-                        2,
-                      )}
-                      disabled={busy}
-                    />
-                  </label>
-                  <label>
-                    Total automatic verification budget ($)
-                    <Input
-                      name="totalLimit"
-                      type="number"
-                      min="0.01"
-                      max="1000"
-                      step="0.01"
-                      required
-                      defaultValue={(
-                        value.settings.totalBudgetCents / 100
-                      ).toFixed(2)}
-                      disabled={busy}
-                    />
-                  </label>
-                  <p className="hint">
-                    {money(value.reservedCents)} already reserved. Turning
-                    verification off and on does not reset this total. Delayed
-                    provider usage can exceed projected limits.
-                  </p>
-                  {error ? <p role="alert">{error}</p> : null}
-                  <div className="verification-actions">
-                    <Button
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => setEditing(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button type="submit" disabled={busy}>
-                      {busy ? "Saving…" : "Save verification"}
-                    </Button>
-                  </div>
-                </form>
-              </DialogFrame>
-            ) : null}
-          </Dialog.Root>
-          <VerificationTimeDefault
-            key={agentId}
-            agentId={agentId}
-            request={request}
-          />
-        </>
-      ) : !error ? (
-        <p role="status">Loading verification…</p>
+                </label>
+                <label>
+                  Total automatic verification budget ($)
+                  <Input
+                    name="totalLimit"
+                    type="number"
+                    min="0.01"
+                    max="1000"
+                    step="0.01"
+                    required
+                    defaultValue={(
+                      value.settings.totalBudgetCents / 100
+                    ).toFixed(2)}
+                    disabled={busy}
+                  />
+                </label>
+                <p className="hint">
+                  {money(value.reservedCents)} already reserved. Turning
+                  verification off and on does not reset this total. Delayed
+                  provider usage can exceed projected limits.
+                </p>
+                {error ? <p role="alert">{error}</p> : null}
+                <div className="verification-actions">
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => setEditing(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={busy}>
+                    {busy ? "Saving…" : "Save verification"}
+                  </Button>
+                </div>
+              </form>
+            </DialogFrame>
+          ) : null}
+        </Dialog.Root>
       ) : null}
-    </section>
+    </>
   );
 }
