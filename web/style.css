@@ -5121,6 +5121,41 @@ ol.reproduction-steps li {
 .dialog-footer .fix-review-link:hover {
   background: var(--color-kumo-brand-hover);
 }
+.fix-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.fix-card > span:not(.unread-dot) {
+  flex-shrink: 0;
+}
+.fix-card .reproduction-button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.fix-card-body {
+  flex: 1;
+  min-width: 0;
+}
+.fix-card > .unread-dot {
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  left: -14px;
+  width: 3px;
+  height: auto;
+  border-radius: var(--radius-xs);
+}
+.fix-card .fix-review-link {
+  min-height: 32px;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-default);
+}
+.fix-card .fix-review-link:hover {
+  color: var(--color-strong);
+}
 .unread-dot {
   width: 6px;
   height: 6px;
@@ -5210,7 +5245,8 @@ ol.reproduction-steps li {
   .finding-report-top {
     align-items: flex-start;
   }
-  .finding-report-top .unread-dot {
+  .finding-report-top .unread-dot,
+  .fix-card > .unread-dot {
     left: -10px;
   }
   .finding-report-body {
