@@ -9912,11 +9912,19 @@
       "number": 842,
       "head": "c4b101c3d785eeb1f60636fa7e2dc106417cdd04",
       "devSha": "c4b101c3d785eeb1f60636fa7e2dc106417cdd04",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-05T22:33:15.082Z",
       "requestedAt": "2026-12-05T22:32:51.000Z",
       "separateRelease": true,
-      "checkId": 145854242692
+      "checkId": 145854242692,
+      "base": "38c210fed90a71e149de29fdf8bbcbc158c3da08",
+      "candidate": {
+        "sha": "5a413fd0cfec0dff03a2b910f06de73bed8d3512",
+        "tree": "2960c612f342ad1bc3ae94331aaa3ef0f5c5c366",
+        "base": "38c210fed90a71e149de29fdf8bbcbc158c3da08",
+        "head": "c4b101c3d785eeb1f60636fa7e2dc106417cdd04",
+        "branch": "lux-queue/candidate/842-c4b101c3d785-38c210fed90a"
+      }
     }
   ],
   "release": null,
