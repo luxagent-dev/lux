@@ -60,6 +60,11 @@
   --color-recording-surface: #0e0f0f;
   --color-change-outline: #ffce62;
   --color-change-outline-edge: #171719;
+  /* The wipe divider sits on screenshots, so it stays white in both themes. */
+  --color-wipe: #ffffff;
+  --color-wipe-ink: #171719;
+  --shadow-wipe-line: 0 0 0 0.5px rgb(0 0 0 / 0.35), 0 0 12px rgb(0 0 0 / 0.4);
+  --shadow-wipe-handle: 0 4px 16px rgb(0 0 0 / 0.4);
   --shadow-tooltip: 0 4px 12px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.13));
   --shadow-popover: 0 8px 32px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.4));
   --shadow-dialog: 0 16px 56px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.16));
@@ -3506,6 +3511,77 @@ ol.reproduction-steps li {
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: contain;
+}
+/* Wipe stacks both screenshots in one frame. The after screenshot is cut at
+   the divider so the before screenshot shows on the left. */
+.review-workspace .recordings[data-view="wipe"] > .recording-panel {
+  grid-area: 1 / 1;
+}
+.review-workspace
+  .recordings[data-view="wipe"]
+  > .recording-panel:nth-child(2)
+  figcaption {
+  align-self: flex-end;
+}
+.review-workspace
+  .recordings[data-view="wipe"]
+  > .recording-panel:nth-child(2)
+  .recording-surface {
+  border-color: transparent;
+  background: transparent;
+}
+.review-workspace
+  .recordings[data-view="wipe"]
+  > .recording-panel:nth-child(2)
+  .image-evidence {
+  clip-path: inset(0 0 0 calc(var(--wipe) * 1%));
+}
+.review-workspace .wipe-control {
+  position: relative;
+  grid-area: 1 / 1;
+  width: min(100cqw, calc(100cqh * var(--image-ratio)));
+  aspect-ratio: var(--image-ratio);
+  align-self: center;
+  justify-self: center;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  outline-offset: -2px;
+}
+.review-workspace .wipe-divider,
+.review-workspace .wipe-handle {
+  position: absolute;
+  left: calc(var(--wipe) * 1%);
+  pointer-events: none;
+}
+.review-workspace .wipe-divider {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  translate: -50% 0;
+  background: var(--color-wipe);
+  box-shadow: var(--shadow-wipe-line);
+}
+.review-workspace .wipe-handle {
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-wipe);
+  color: var(--color-wipe-ink);
+  box-shadow: var(--shadow-wipe-handle);
+  transition: scale 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.review-workspace .wipe-control[data-dragging] .wipe-handle {
+  scale: 1.1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-workspace .wipe-handle {
+    transition: none;
+  }
 }
 .review-workspace .change-outline {
   position: absolute;
