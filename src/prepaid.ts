@@ -46,34 +46,16 @@ export const runMarkupPercent = (run: Run) =>
   run.billing?.markupPercent ??
   (run.prepaidBudgetCents ? PREPAID_MARKUP_PERCENT : 0);
 
-export function prepaidBudgetCents(requested: number | undefined) {
-  const cents = requested || 100;
-  ensure(Number.isSafeInteger(cents) && cents > 0, "Invalid run cost limit.");
-  return cents;
-}
-
-export function prepaidReserveMicros(
-  requestedCents: number | undefined,
-  markupPercent = PREPAID_MARKUP_PERCENT,
-) {
-  const reserved = Math.ceil(
-    (prepaidBudgetCents(requestedCents) * 10000 * (100 + markupPercent)) / 100,
-  );
-  ensure(Number.isSafeInteger(reserved), "Run cost limit is too large.");
-  return reserved;
-}
-
 export async function reservePrepaid(store: PostgresStore, run: Run) {
   if (
     runBillingMode(run) !== "prepaid" ||
     (run.fixCheck && !run.billing?.usageVersion)
   )
     return run;
-  const budget = prepaidBudgetCents(run.snapshot.agent.maxCostCents);
-  const reserved = prepaidReserveMicros(
-    budget,
-    run.billing?.budgetIncludesMarkup ? 0 : runMarkupPercent(run),
-  );
+  // agentSchema limits maxCostCents to 1-100000; older snapshots may omit it.
+  const budget = run.snapshot.agent.maxCostCents || 100;
+  const markup = run.billing?.budgetIncludesMarkup ? 0 : runMarkupPercent(run);
+  const reserved = Math.ceil((budget * 10000 * (100 + markup)) / 100);
   if (run.billing?.usageVersion) {
     const price = workerPrice();
     ensure(price, "Worker price is unavailable.", 503);
