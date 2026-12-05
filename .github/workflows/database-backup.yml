@@ -21,7 +21,7 @@ concurrency:
 jobs:
   backup:
     if: vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 30
     env:
       POSTGRES_VERSION: ${{ vars.LUX_BACKUP_POSTGRES_VERSION || '17' }}
@@ -50,7 +50,7 @@ jobs:
           AWS_REGION: ${{ vars.LUX_BACKUP_AWS_REGION }}
           AWS_ACCESS_KEY_ID: ${{ secrets.LUX_BACKUP_AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.LUX_BACKUP_AWS_SECRET_ACCESS_KEY }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: database-backup-${{ github.run_id }}

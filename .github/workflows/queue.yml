@@ -27,7 +27,7 @@ jobs:
       vars.QUEUE_ENABLED == 'true' &&
       (github.event_name != 'pull_request_target' || (github.event.pull_request.base.ref == 'main' && !(github.event.action == 'closed' && github.event.pull_request.merged) && (github.event.action != 'labeled' || contains(fromJSON('["queue:ready","queue:retry"]'), github.event.label.name)))) &&
       (github.event_name != 'workflow_run' || ((contains(fromJSON('[".github/workflows/queue-integration.yml",".github/workflows/queue-release.yml"]'), github.event.workflow_run.path) && github.event.workflow_run.head_branch == 'main') || (github.event.workflow_run.path == '.github/workflows/check.yml' && ((github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') || (github.event.workflow_run.pull_requests[0].base.ref == 'main' && !startsWith(github.event.workflow_run.pull_requests[0].head.ref, 'lux-queue/batch/'))))))
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     steps:
@@ -51,7 +51,7 @@ jobs:
           QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
           QUEUE_LIVE_ACCEPTANCE_ENABLED: ${{ vars.QUEUE_LIVE_ACCEPTANCE_ENABLED }}
           QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: queue-state-${{ github.run_id }}-${{ github.run_attempt }}
