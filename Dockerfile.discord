@@ -4,8 +4,11 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json bun.lock ./
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-RUN bun install --frozen-lockfile --production --ignore-scripts \
-    && rm -rf /root/.bun/install/cache
+RUN --mount=type=cache,id=lux-discord-bun-1.4.5-linux-amd64,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production --ignore-scripts \
+    && if [ "$(du -sk /root/.bun/install/cache | cut -f1)" -gt 3145728 ]; then \
+      find /root/.bun/install/cache -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+    fi
 COPY src ./src
 RUN mkdir -p /data && chown node:node /data
 COPY scripts/discord-entry.ts ./scripts/discord-entry.ts
