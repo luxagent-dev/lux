@@ -25,12 +25,13 @@ jobs:
           mkdir -p runner-proof
           printf '%s\n' "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH" > runner-proof/identity.txt
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: runner-proof-${{ matrix.runner }}
           path: runner-proof/identity.txt
           retention-days: 3
       - uses: actions/download-artifact@v4
         with:
-          name: runner-proof-${{ matrix.runner }}
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
           path: restored-proof
       - run: cmp runner-proof/identity.txt restored-proof/identity.txt

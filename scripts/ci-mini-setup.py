@@ -25,7 +25,7 @@ def guest(script):
         input="cd /\n" + script, text=True, capture_output=True, timeout=600,
     )
     if result.returncode:
-        raise RuntimeError(result.stderr[-2000:])
+        raise RuntimeError(result.stderr[-2000:] or result.stdout[-2000:])
     return result.stdout
 
 

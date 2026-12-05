@@ -1,6 +1,6 @@
 FROM docker.io/library/node:24.19.0-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git gh podman sudo libicu72 libssl3 zlib1g \
+    ca-certificates curl git gh podman sudo unzip libicu72 libssl3 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g bun@1.4.5 vercel@66.6.0
 RUN mkdir -p /opt/actions-runner && cd /opt/actions-runner \
