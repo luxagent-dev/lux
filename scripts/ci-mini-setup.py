@@ -12,6 +12,7 @@ RUNNERS = {
     "lux-mini-control": ["lux-mini-control"],
     "lux-mini-ci-1": ["lux-mini-arm64"],
     "lux-mini-ci-2": ["lux-mini-arm64"],
+    "lux-mini-ci-3": ["lux-mini-arm64"],
 }
 
 
@@ -40,6 +41,7 @@ def main():
     archive = next(item for item in downloads if item["os"] == "linux" and item["architecture"] == "arm64")
     guest(f"""
 test "$(uname -m)" = aarch64
+test "$(awk '/MemTotal:/ {{print $2}}' /proc/meminfo)" -ge 5242880
 test "$(df -Pk / | awk 'NR == 2 {{print $4}}')" -gt 3145728
 install -d -m 700 /var/cache/lux-actions
 cd /var/cache/lux-actions
@@ -72,7 +74,7 @@ cd {directory}
 sudo -u {account} ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
 ./svc.sh install {account}
 """)
-        identity = json.loads(guest(f"cat {directory}/.runner"))
+        identity = json.loads(guest(f"cat {directory}/.runner").lstrip("\ufeff"))
         assert identity["agentName"] == name and identity["gitHubUrl"] == f"https://github.com/{REPOSITORY}", "The runner directory belongs to another registration."
         guest(f"""
 cd {directory}
@@ -102,19 +104,21 @@ def install_build_runner():
     guest(f"""
 id lux-build >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash lux-build
 loginctl enable-linger lux-build
-install -d -o lux-build -g lux-build -m 700 /home/lux-build/work
-printf '%s' {shlex.quote(containerfile.read_text())} > /home/lux-build/Containerfile
-chown lux-build:lux-build /home/lux-build/Containerfile
+install -d -o lux-build -g lux-build -m 700 /home/lux-build/work /home/lux-build/bun /home/lux-build/cache /home/lux-build/image
+printf '%s' {shlex.quote(containerfile.read_text())} > /home/lux-build/image/Containerfile
+chown lux-build:lux-build /home/lux-build/image/Containerfile
 uid=$(id -u lux-build)
 systemctl start user@$uid.service
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus systemctl --user enable --now podman.socket
-runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman build --platform linux/amd64 -f /home/lux-build/Containerfile -t localhost/lux-actions-amd64:2.338.2 /home/lux-build
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman build --platform linux/amd64 -f /home/lux-build/image/Containerfile -t localhost/lux-actions-amd64:2.338.2 /home/lux-build/image
 if runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container exists lux-build-runner && ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner; then
   runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman rm --force lux-build-runner
 fi
 if ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container exists lux-build-runner; then
   runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman create --name lux-build-runner --platform linux/amd64 --memory=3g --cpus=4 --pids-limit=4096 \\
     -v /home/lux-build/work:/home/lux-build/work \\
+    -v /home/lux-build/bun:/root/.bun \\
+    -v /home/lux-build/cache:/root/.cache \\
     -v /run/user/$uid/podman/podman.sock:/run/podman/podman.sock \\
     localhost/lux-actions-amd64:2.338.2
 fi
