@@ -1,61 +1,30 @@
-name: CI validation benchmark
+name: Check self-hosted runners
 on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [core, browser]
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 10
-    env:
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_WORKER_PLATFORM: linux/amd64
-      OPENAI_API_KEY: offline-test-not-real
+    runs-on: ${{ vars.LUX_CONTROL_RUNNER || 'lux-mini-control' }}
+    timeout-minutes: 3
     steps:
-      - name: Verify the native Linux runner
-        run: |
-          test "$RUNNER_OS" = Linux
-          test "$RUNNER_ARCH" = X64
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          uname -a
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-      - uses: ./.github/actions/dependencies
-      - uses: ./.github/actions/browser-tools
-      - name: Record the toolchain
-        run: |
-          node --version
-          podman --version
-          node node_modules/playwright/cli.js --version
-          ffmpeg -version
-      - name: Exercise the complete offline integration gate
-        run: node scripts/local.ts test-${{ matrix.suite }}
-      - name: Stop local test services
-        if: always()
-        run: bun run local:stop
-      - name: Remove owned test resources
-        if: always()
-        run: bash scripts/ci-clean-local.sh
-      - name: Enforce the total CI time budget
-        if: always()
-        run: node scripts/ci-budget.mjs
+      - name: Check the runner and GitHub connection
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always()
+        run: |
+          test "$RUNNER_ENVIRONMENT" = self-hosted
+          test "$RUNNER_OS" = Linux
+          node --version
+          gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
+          mkdir -p runner-proof
+          printf '%s\n' "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH" > runner-proof/identity.txt
+      - uses: actions/upload-artifact@v4
         with:
-          name: native-validation-${{ matrix.suite }}-${{ github.run_id }}
-          path: |
-            test-results/
-            artifacts/reviews/
-            artifacts/repair/
-            artifacts/usage/
-          retention-days: 7
+          name: runner-proof
+          path: runner-proof/identity.txt
+          retention-days: 3
+      - uses: actions/download-artifact@v4
+        with:
+          name: runner-proof
+          path: restored-proof
+      - run: cmp runner-proof/identity.txt restored-proof/identity.txt
