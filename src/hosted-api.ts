@@ -1,3 +1,4 @@
+import { serviceAccountAPI } from "./service-accounts.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import {
   withWorkspaceRequest,
@@ -543,6 +544,8 @@ async function handleHostedAPI(
       "Manage company membership through workspace settings or /workspace operations.",
       409,
     );
+  const serviceResponse = await serviceAccountAPI(request, store, path);
+  if (serviceResponse) return serviceResponse;
   const workspaceResponse = await workspaceAPI(
     request,
     store,

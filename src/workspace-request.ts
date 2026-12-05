@@ -18,6 +18,8 @@ export type WorkspaceRequest = {
   path: string;
   role?: WorkspaceRole;
   selectedOwner?: string;
+  serviceAccountId?: string;
+  serviceTokenId?: string;
 };
 const requests = new AsyncLocalStorage<WorkspaceRequest>();
 export const currentWorkspaceRequest = () => requests.getStore();
@@ -40,12 +42,14 @@ export async function withWorkspaceRequest<T>(
     request.headers.get("x-lux-workspace") ||
     url.searchParams.get("workspace") ||
     cookie ||
+    access?.owner ||
     actor;
   const identityOperation =
     /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/accept$)/.test(
       url.pathname,
     );
-  const owner = identityOperation ? actor : selectedOwner;
+  const owner =
+    identityOperation && !access?.serviceAccountId ? actor : selectedOwner;
   ensure(owner.length < 200, "Invalid workspace.", 400);
   // Personal storage keys and encryption contexts remain unchanged.
   const context: WorkspaceRequest = {
@@ -57,6 +61,11 @@ export async function withWorkspaceRequest<T>(
     method: request.method,
     path: url.pathname,
     selectedOwner,
+    serviceAccountId: access?.serviceAccountId,
+    serviceTokenId:
+      access?.serviceAccountId && /^[a-f0-9-]{36}$/.test(access.id)
+        ? access.id
+        : undefined,
   };
   if (context.company) {
     ensure(
@@ -84,11 +93,23 @@ export async function requireWorkspaceGrant(
     "Cross-workspace operations are not permitted.",
     403,
   );
-  const member = await store.query(
-    `SELECT m.role FROM lux_workspace_members m JOIN lux_workspaces w ON w.owner=m.owner
+  const member = context.serviceAccountId
+    ? await store.query(
+        `SELECT s.role FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)
+     WHERE s.owner=$1 AND s.id=$2 AND s.revoked_at IS NULL AND w.deleted_at IS NULL
+       AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM lux_customer_tokens t WHERE t.owner=s.owner AND t.id=$3
+         AND t.service_account_id=s.id AND t.revoked_at IS NULL AND t.expires_at>now()))`,
+        [
+          context.owner,
+          context.serviceAccountId,
+          context.serviceTokenId || null,
+        ],
+      )
+    : await store.query(
+        `SELECT m.role FROM lux_workspace_members m JOIN lux_workspaces w ON w.owner=m.owner
      WHERE m.owner=$1 AND m.actor=$2 AND m.revoked_at IS NULL AND w.deleted_at IS NULL`,
-    [context.owner, context.actor],
-  );
+        [context.owner, context.actor],
+      );
   ensure(member.rowCount, "You do not have access to this workspace.", 403);
   const role = member.rows[0].role as WorkspaceRole;
   const allowed = rolePermissions[role];

@@ -65,6 +65,42 @@ export const customerGuide = {
     "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
+      "GET",
+      "/workspace/service-accounts/{id}/tokens",
+      "admin",
+      "List token metadata for one service account. Secret token values are never returned.",
+    ],
+    [
+      "GET",
+      "/workspace/service-accounts",
+      "read",
+      "List workspace service identities. Administrators also see token metadata; token values are returned only when created.",
+    ],
+    [
+      "POST",
+      "/workspace/service-accounts",
+      "admin",
+      "Create a workspace-owned service identity with a role.",
+    ],
+    [
+      "PATCH",
+      "/workspace/service-accounts/{id}",
+      "admin",
+      "Change a service identity name and role.",
+    ],
+    [
+      "DELETE",
+      "/workspace/service-accounts/{id}",
+      "admin",
+      "Revoke a service identity and all its tokens. Existing run cleanup remains authorized.",
+    ],
+    [
+      "POST",
+      "/workspace/service-accounts/{id}/tokens",
+      "admin",
+      "Issue a scoped expiring service token. Supply replaceTokenId to rotate an existing token atomically.",
+    ],
+    [
       "PATCH",
       "/workspace/members/{id}",
       "admin",

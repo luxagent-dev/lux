@@ -1,3 +1,4 @@
+import { workspacePermission } from "./workspace-permissions.ts";
 import { canAcknowledgeDeletedAccountCleanup } from "./deleted-account-recovery-access.ts";
 import {
   customerInputSchemas,
@@ -177,7 +178,11 @@ export async function callCustomerTool(
         `Supply ${required}.`,
       );
     ensure(
-      access.scopes.includes(operation.permission),
+      access.scopes.includes(
+        access.serviceAccountId
+          ? workspacePermission(operation.method, operation.path, access.role)
+          : operation.permission,
+      ),
       "This connection does not permit this operation.",
       403,
     );
@@ -280,7 +285,11 @@ export async function customerMCP(
     tools: mcpOperations
       .filter(
         (entry) =>
-          access.scopes.includes(entry.permission) &&
+          access.scopes.includes(
+            access.serviceAccountId
+              ? workspacePermission(entry.method, entry.path, access.role)
+              : entry.permission,
+          ) &&
           (entry.path !== "/operator/cleanup/acknowledge" ||
             canAcknowledgeDeletedAccountCleanup(access.owner, access)),
       )

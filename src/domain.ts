@@ -198,6 +198,12 @@ export const runStartSchema = z
   );
 
 const agentFields = {
+  automationId: z
+    .uuid()
+    .optional()
+    .describe(
+      "Optional workspace service identity for schedules and deployment starts. Defaults to the workspace scheduled automation identity.",
+    ),
   verificationMaxMinutes: z
     .number()
     .int()
@@ -615,6 +621,7 @@ export interface Run extends RecordBase {
   prepaidBudgetCents?: number;
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
+  startedBy?: string;
   state: RunState;
   completedAt?: string;
   phase: "explore" | "verify";

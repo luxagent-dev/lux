@@ -1,3 +1,4 @@
+import { createWorkspaceAutomation } from "./service-accounts.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { PostgresStore } from "./postgres.ts";
@@ -35,6 +36,23 @@ export async function workspaceAPI(
   ensure(context, "Workspace identity is required.", 401);
   const actor = context.actor;
   const method = request.method;
+  if (
+    path === "/api/workspaces" &&
+    method === "GET" &&
+    context.serviceAccountId
+  ) {
+    const workspace = (
+      await store.query(
+        "SELECT owner,name FROM lux_workspaces WHERE owner=$1",
+        [store.owner],
+      )
+    ).rows[0];
+    return respond({
+      workspaces: [{ ...workspace, role: context.role, personal: false }],
+      current: store.owner,
+      actor,
+    });
+  }
   if (path === "/api/workspaces" && method === "GET") {
     const rows = await store.query(
       `SELECT w.owner,w.name,m.role,false AS personal FROM lux_workspace_members m
@@ -58,6 +76,11 @@ export async function workspaceAPI(
     });
   }
   if (path === "/api/workspaces" && method === "POST") {
+    ensure(
+      !context.serviceAccountId,
+      "Service accounts cannot own workspaces.",
+      403,
+    );
     const { name } = workspaceInput.parse(await jsonBody(request));
     return store.transaction(async () => {
       const count = await store.query(
@@ -74,10 +97,16 @@ export async function workspaceAPI(
         "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,'admin')",
         [randomUUID(), owner, actor, email || null],
       );
+      await createWorkspaceAutomation(store, owner, actor);
       return respond({ owner, name }, 201);
     });
   }
   if (path === "/api/workspace/invitations/accept" && method === "POST") {
+    ensure(
+      !context.serviceAccountId,
+      "Only a person can accept an invitation.",
+      403,
+    );
     const { token } = workspaceAcceptInput.parse(await jsonBody(request));
     ensure(
       email,

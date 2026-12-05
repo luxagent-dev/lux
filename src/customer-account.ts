@@ -28,6 +28,7 @@ export async function verifiedAccountEmail(owner: string) {
 }
 export async function customerAccount(request: Request) {
   const access = await authenticateCustomer(request);
-  await requireActiveAccount(access.owner);
+  if (!access.serviceAccountId)
+    await requireActiveAccount(access.actor || access.owner);
   return access;
 }

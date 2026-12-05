@@ -203,7 +203,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
                   {member.actor === details.ownerActor ? " · Owner" : ""}
                 </span>
                 {member.actor !== details.ownerActor ? (
-                  <div className="button-row">
+                  <div className="actions">
                     <Select
                       label={`Role for ${member.email || member.actor}`}
                       value={member.role}

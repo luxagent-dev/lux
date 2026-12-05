@@ -7462,3 +7462,17 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+#service-accounts-dialog .dialog-body {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.service-account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.service-account-list .record-row {
+  flex-wrap: wrap;
+}

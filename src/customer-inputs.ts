@@ -1,4 +1,8 @@
 import {
+  serviceAccountInput,
+  serviceTokenInput,
+} from "./service-account-inputs.ts";
+import {
   workspaceInput,
   workspaceInvitationInput,
   workspaceAcceptInput,
@@ -167,6 +171,9 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /workspace/service-accounts": serviceAccountInput,
+  "PATCH /workspace/service-accounts/{id}": serviceAccountInput,
+  "POST /workspace/service-accounts/{id}/tokens": serviceTokenInput,
   "POST /workspaces": workspaceInput,
   "PUT /workspace": workspaceInput,
   "POST /workspace/invitations": workspaceInvitationInput,

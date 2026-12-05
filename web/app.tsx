@@ -175,6 +175,12 @@ import { QuickStart } from "./quickstart.tsx";
 import { DeferredContent } from "./deferred.tsx";
 import { leaveFor } from "./leave.ts";
 
+const ServiceAccountsDialog = lazy(() =>
+  import("./service-accounts.tsx").then((module) => ({
+    default: module.ServiceAccountsDialog,
+  })),
+);
+
 const FindingInbox = lazy(() =>
   import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
 );
@@ -273,6 +279,7 @@ type DialogName =
   | "command"
   | "workspace"
   | "tokens"
+  | "service-accounts"
   | "openai"
   | "billing"
   | "integrations"
@@ -1269,6 +1276,14 @@ export function Dashboard({
             />
           </DeferredContent>
         ) : null}
+        {dialog === "service-accounts" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <ServiceAccountsDialog
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
         {dialog === "tokens" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <TokenDialog
@@ -1505,9 +1520,10 @@ function workspaceSettingsActions(
             select: () => setDialog("connections"),
           },
           {
-            label: "Lux API tokens",
+            label: state.permissions ? "Service accounts" : "Lux API tokens",
             icon: <TokenIcon />,
-            select: () => setDialog("tokens"),
+            select: () =>
+              setDialog(state.permissions ? "service-accounts" : "tokens"),
           },
           {
             label: "AI provider keys",
@@ -1538,6 +1554,7 @@ function workspaceSettingsActions(
         "Usage and billing": "billing",
         "Agent access": "admin",
         "Lux API tokens": "admin",
+        "Service accounts": "admin",
         "AI provider keys": "credentials",
         Credentials: "credentials",
         Connections: "credentials",

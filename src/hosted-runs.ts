@@ -1,3 +1,5 @@
+import { workspaceAutomationAccess } from "./service-accounts.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
 import { launchDefaults } from "./launch-defaults.ts";
 import { selectedProviderKey } from "./provider-key-storage.ts";
@@ -104,6 +106,21 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       agent.nextRunAt > Date.now()
     )
       return;
+    try {
+      await workspaceAutomationAccess(store, agent);
+    } catch (error) {
+      const updated = await store.update("agent", agent.id, {
+        intervalMinutes: 0,
+        cronExpression: undefined,
+        nextRunAt: undefined,
+        scheduleDisabledReason:
+          error instanceof Error
+            ? error.message
+            : "Workspace automation is unavailable.",
+      });
+      await queueScheduleCompletion(store, updated);
+      return;
+    }
     const advance = async (from: number, reason?: string) => {
       const nextRunAt = nextEligibleScheduleTime(agent, from);
       const updated = await store.update(
@@ -371,6 +388,9 @@ export async function enqueue(
     }
 
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    const automation = !currentWorkspaceRequest()
+      ? await workspaceAutomationAccess(store, agent)
+      : undefined;
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const local = agent.execution === "local_worker";
     const readiness = executionCheck(agent.execution);
@@ -454,6 +474,10 @@ export async function enqueue(
       source,
       method,
     );
+    run = await store.update("run", run.id, {
+      startedBy:
+        currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
+    });
     if (selectedKey)
       run = await store.update("run", run.id, {
         providerKeyId: selectedKey.id,

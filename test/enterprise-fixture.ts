@@ -49,6 +49,9 @@ export async function enterpriseFixture(name: string) {
           origin: process.env.APP_ORIGIN!,
           "content-type": "application/json",
           "x-lux-csrf": csrf(workspace || actor),
+          ...(["POST", "PATCH"].includes(method)
+            ? { "idempotency-key": randomUUID() }
+            : {}),
           ...(workspace ? { "x-lux-workspace": workspace } : {}),
           ...headers,
         },
