@@ -188,7 +188,7 @@ try {
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
   await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
   const switcher = page.getByRole("button", {
-    name: "Workspace: Personal workspace",
+    name: "Personal workspace",
     exact: true,
   });
   await switcher.click();
@@ -447,7 +447,7 @@ try {
   await phone.goto(app.origin + "/#findings");
   await phone.getByText(titles[0]!, { exact: true }).first().waitFor();
   for (const name of [
-    "Workspace: Personal workspace",
+    "Personal workspace",
     "Select",
     "Export CSV",
     "Notifications",
