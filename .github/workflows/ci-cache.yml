@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   seed:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

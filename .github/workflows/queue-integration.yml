@@ -34,7 +34,7 @@ env:
 jobs:
   prepare:
     environment: Production
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
     timeout-minutes: 5
     env: &a4
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -168,7 +168,7 @@ jobs:
           - 4
           - 5
           - 6
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -229,7 +229,7 @@ jobs:
         shard:
           - 1
           - 2
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -286,7 +286,7 @@ jobs:
         shard:
           - 1
           - 2
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -358,7 +358,7 @@ jobs:
             shard: 1
           - kind: discord
             shard: 2
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
     timeout-minutes: 5
     env: *a4
     steps:
@@ -428,7 +428,7 @@ jobs:
           - shard: 4
             scenario: report
             case: '{"scenario":"report"}'
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -485,7 +485,7 @@ jobs:
       contents: read
       actions: read
       packages: read
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -539,7 +539,7 @@ jobs:
           compression-level: 0
         if: always()
   contracts:
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 5
     env: *a4
     steps:
@@ -577,7 +577,7 @@ jobs:
           compression-level: 0
         if: always()
   security:
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
     env: *a4
     steps:
@@ -622,7 +622,7 @@ jobs:
       - images
       - security
     if: always()
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
     env: *a4
     steps:

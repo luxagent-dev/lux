@@ -10,7 +10,7 @@ permissions:
 jobs:
   select:
     if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:
@@ -53,7 +53,7 @@ jobs:
       id-token: write
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 30
     environment: Production
     env:
@@ -197,7 +197,7 @@ jobs:
       - select
       - deploy
     if: always() && needs.select.outputs.selected == 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:

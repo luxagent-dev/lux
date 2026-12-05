@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: ${{ github.event_name == 'push' && vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || (vars.LUX_CI_RUNNER || 'lux-mini-arm64') }}
     timeout-minutes: ${{ vars.LUX_CI_RELEASE_TIMEOUT_OVERRIDE == 'true' && 5 || 3 }}
     steps:
       - uses: actions/checkout@v4

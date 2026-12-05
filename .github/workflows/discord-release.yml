@@ -9,7 +9,7 @@ concurrency:
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 45
     environment: Production
     steps:
