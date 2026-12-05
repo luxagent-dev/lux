@@ -17,6 +17,14 @@ import {
 
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
+  agentListGroup,
+  agentListGroups,
+  plannedScheduleStop,
+  runOutcome as listRunOutcome,
+  type AgentListGroup,
+  type RunOutcome,
+} from "../src/agent-status.ts";
+import {
   sortAgents,
   type AgentSort,
   type AgentStatus,
@@ -100,6 +108,7 @@ import {
   ConnectionIcon,
   EditIcon,
   MoreIcon,
+  DownIcon,
   MoveDownIcon,
   MoveUpIcon,
   ArchiveIcon,
@@ -132,6 +141,7 @@ import {
   confirmedFindingCounts,
   describeEvidence,
   date,
+  relativeDate,
   dollars,
   exactDollars,
   navigate,
@@ -312,7 +322,7 @@ export function Dashboard({
   const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
-  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
+  const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const [feedView, setFeedView] = useState(initialFixFeedView);
@@ -1701,7 +1711,7 @@ function WorkspaceView(props: {
   projectFilter: string;
   setProjectFilter: (value: string) => void;
   agentView: AgentStatus;
-  agentSort: AgentSort;
+  agentSort: AgentListOrder;
   runPage: number;
   setRunPage: (page: number) => void;
   runTab: string;
@@ -1774,12 +1784,23 @@ function SkeletonView() {
 }
 
 type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
+// "status" groups agents by agentListGroup, in custom order within each group.
+type AgentListOrder = AgentSort | "status";
 type AgentListItem = Agent & {
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   latestRun?: RunSummary;
   projectName?: string;
   projectOrigin?: string;
+  listGroup?: AgentListGroup;
+  recentRuns?: RunOutcome[];
+};
+const agentGroupTitles: Record<AgentListGroup, string> = {
+  findings: "Findings to review",
+  unfinished: "Couldn't finish",
+  active: "In progress",
+  passing: "Passing",
+  none: "No result yet",
 };
 function AgentOrganizationControls({
   view,
@@ -1788,9 +1809,9 @@ function AgentOrganizationControls({
   setSort,
 }: {
   view: AgentStatus;
-  sort: AgentSort;
+  sort: AgentListOrder;
   setView: (value: AgentStatus) => void;
-  setSort: (value: AgentSort) => void;
+  setSort: (value: AgentListOrder) => void;
 }) {
   return (
     <>
@@ -1807,15 +1828,124 @@ function AgentOrganizationControls({
       <Select
         aria-label="Sort agents"
         items={{
+          status: "By status",
           custom: "Custom order",
           newest: "Newest first",
           oldest: "Oldest first",
           name: "Name",
         }}
         value={sort}
-        onValueChange={(value) => setSort((value || "custom") as AgentSort)}
+        onValueChange={(value) =>
+          setSort((value || "status") as AgentListOrder)
+        }
       />
     </>
+  );
+}
+
+// The latest run, its confirmed finding count and the last ten outcomes, from
+// the paged item or, in a local workspace, from the full run list.
+function agentRunFacts(agent: AgentListItem, state: State) {
+  const runs = agent.recentRuns
+    ? undefined
+    : state.runs.filter((run) => run.agentId === agent.id);
+  const run = agent.latestRun || runs?.[0];
+  const confirmed = run
+    ? (run.confirmedFindings ??
+      state.findings.filter(
+        (finding) => finding.runId === run.id && finding.status === "confirmed",
+      ).length)
+    : 0;
+  const recent =
+    agent.recentRuns ??
+    runs!
+      .slice(0, 10)
+      .reverse()
+      .map((item) =>
+        listRunOutcome({
+          ...item,
+          confirmedFindings:
+            item.confirmedFindings ??
+            state.findings.filter(
+              (finding) =>
+                finding.runId === item.id && finding.status === "confirmed",
+            ).length,
+        }),
+      );
+  const facts = run ? { ...run, confirmedFindings: confirmed } : undefined;
+  return {
+    run,
+    confirmed,
+    recent,
+    outcome: facts && listRunOutcome(facts),
+    group: agent.listGroup ?? agentListGroup(agent, facts),
+  };
+}
+
+function AgentGroupHeader({
+  group,
+  count,
+  collapsed,
+  names,
+  toggle,
+}: {
+  group: AgentListGroup;
+  count: number;
+  collapsed: boolean;
+  names: string[];
+  toggle: () => void;
+}) {
+  return (
+    <div className="agent-group-header">
+      <h3 className="agent-group-heading">
+        <Button
+          variant="ghost"
+          className="agent-group-toggle"
+          aria-expanded={!collapsed}
+          aria-controls={`agent-group-${group}`}
+          onClick={toggle}
+        >
+          {collapsed ? <NextIcon /> : <DownIcon />}
+          <span>{agentGroupTitles[group]}</span>
+          <span className="agent-group-count">{count}</span>
+        </Button>
+      </h3>
+      {collapsed ? (
+        <span className="agent-group-names">{names.join(", ")}</span>
+      ) : null}
+    </div>
+  );
+}
+
+const outcomeNames: Record<RunOutcome, string> = {
+  passed: "no findings",
+  findings: "findings",
+  failed: "couldn't finish",
+  stopped: "stopped",
+  active: "in progress",
+};
+function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
+  if (!outcomes.length) return <span className="agent-run-marks" />;
+  const counts = new Map<RunOutcome, number>();
+  for (const outcome of outcomes)
+    counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+  return (
+    <span
+      className="agent-run-marks"
+      role="img"
+      aria-label={`Last ${plural(outcomes.length, "run")}, oldest first: ${[
+        ...counts,
+      ]
+        .map(([outcome, count]) => `${count} ${outcomeNames[outcome]}`)
+        .join(", ")}`}
+    >
+      {Array.from({ length: 10 - outcomes.length }, (_, index) => (
+        <i key={`empty-${index}`} />
+      ))}
+      {outcomes.map((outcome, index) => (
+        <i key={index} data-outcome={outcome} />
+      ))}
+    </span>
   );
 }
 
@@ -1837,7 +1967,17 @@ function AgentsView({
   refreshSlot,
 }: Parameters<typeof WorkspaceView>[0]) {
   const [organizing, setOrganizing] = useState(false);
+  // Groups the user opened or closed. On phones, groups that need nothing
+  // start closed when another group needs attention.
+  const [toggled, setToggled] = useState<Map<AgentListGroup, boolean>>(
+    () => new Map(),
+  );
+  const [phone] = useState(
+    () => window.matchMedia("(max-width: 640px)").matches,
+  );
   if (!state.agents.length) return null;
+  const grouped = agentSort === "status";
+  const sort = grouped ? "custom" : agentSort;
   const organize = async (agent: Agent, action: AgentOrganizationAction) => {
     if (organizing) return;
     if (
@@ -1877,7 +2017,6 @@ function AgentsView({
       openEditor={openEditor}
       start={start}
       startProgress={startProgress}
-      latestRun={agent.latestRun}
       projectName={agent.projectName}
       projectOrigin={agent.projectOrigin}
       organize={(action) => void organize(agent, action)}
@@ -1895,6 +2034,63 @@ function AgentsView({
       }
     />
   );
+  // Items arrive in group order. Counts cover every matching agent.
+  const list = (items: AgentListItem[], counts?: Record<string, number>) => {
+    if (!grouped)
+      return (
+        <ul className="agent-list" aria-label="Agents">
+          {items.map(row)}
+        </ul>
+      );
+    const groups = agentListGroups
+      .map((group) => ({
+        group,
+        items: items.filter(
+          (agent) => agentRunFacts(agent, state).group === group,
+        ),
+      }))
+      .filter((section) => section.items.length);
+    const needsAttention = agentListGroups.some(
+      (group) =>
+        group !== "passing" &&
+        group !== "none" &&
+        (counts?.[group] ??
+          groups.find((section) => section.group === group)?.items.length ??
+          0) > 0,
+    );
+    return (
+      <div className="agent-groups">
+        {groups.map(({ group, items: members }) => {
+          const closed =
+            toggled.get(group) ??
+            (phone &&
+              needsAttention &&
+              (group === "passing" || group === "none"));
+          return (
+            <section key={group} className="agent-group">
+              <AgentGroupHeader
+                group={group}
+                count={counts?.[group] ?? members.length}
+                collapsed={closed}
+                names={members.map((agent) => agent.name)}
+                toggle={() =>
+                  setToggled((current) => new Map(current).set(group, !closed))
+                }
+              />
+              <ul
+                id={`agent-group-${group}`}
+                className="agent-list"
+                aria-label={agentGroupTitles[group]}
+                hidden={closed}
+              >
+                {members.map(row)}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    );
+  };
   const noMatches = (
     <EmptyState
       title={
@@ -1911,13 +2107,27 @@ function AgentsView({
       }
     />
   );
-  const agents = sortAgents(state.agents, agentSort, agentView).filter(
+  const sorted = sortAgents(state.agents, sort, agentView);
+  const rank = (agent: AgentListItem) =>
+    agentListGroups.indexOf(agentRunFacts(agent, state).group);
+  const agents = (
+    grouped ? sorted.sort((a, b) => rank(a) - rank(b)) : sorted
+  ).filter(
     (agent) =>
       (!projectFilter || agent.projectId === projectFilter) &&
       `${agent.name} ${agent.task}`
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
+  const counts = grouped
+    ? Object.fromEntries(
+        agentListGroups.map((group) => [
+          group,
+          agents.filter((agent) => agentRunFacts(agent, state).group === group)
+            .length,
+        ]),
+      )
+    : undefined;
   const pages = Math.max(1, Math.ceil(agents.length / 50));
   const current = Math.min(runPage, pages);
   return (
@@ -1934,21 +2144,16 @@ function AgentsView({
             search,
             projectId: projectFilter || undefined,
             agentStatus: agentView,
-            agentSort,
+            agentSort: sort,
+            agentGroup: grouped ? "status" : undefined,
           }}
           empty={noMatches}
         >
-          {(items) => (
-            <ul className="agent-list" aria-label="Agents">
-              {items.map(row)}
-            </ul>
-          )}
+          {(items, page) => list(items, page.groupCounts)}
         </PagedHistory>
       ) : agents.length ? (
         <>
-          <ul className="agent-list" aria-label="Agents">
-            {agents.slice((current - 1) * 50, current * 50).map(row)}
-          </ul>
+          {list(agents.slice((current - 1) * 50, current * 50), counts)}
           {pages > 1 ? (
             <Pagination
               page={current}
@@ -1966,10 +2171,88 @@ function AgentsView({
   );
 }
 
+const activeLabels: Record<string, string> = {
+  queued: "Queued",
+  running: "Running",
+  verifying: "Checking results",
+  pausing: "Pausing",
+  paused: "Paused",
+  stopping: "Stopping",
+  cleaning: "Cleaning up",
+};
+// What the row says about the latest result, and the one next step it offers.
+function agentRowSummary(agent: AgentListItem, state: State) {
+  const { run, confirmed, recent, outcome, group } = agentRunFacts(
+    agent,
+    state,
+  );
+  const when = run ? relativeDate(run.createdAt) : undefined;
+  const regression = Boolean(run?.regressionResult);
+  const scheduleError =
+    group === "unfinished" && outcome !== "failed"
+      ? agent.scheduleDisabledReason
+      : undefined;
+  const plannedStop =
+    agent.scheduleDisabledReason &&
+    plannedScheduleStop(agent.scheduleDisabledReason)
+      ? agent.scheduleDisabledReason.replace(/\.$/, "")
+      : undefined;
+  type Action = "review" | "open" | "retry" | "edit" | "run" | undefined;
+  let label: string;
+  let tone: "findings" | "failed" | "active" | undefined;
+  let action: Action;
+  let detail = when;
+  if (scheduleError) {
+    label = "Schedule turned off";
+    tone = "failed";
+    detail = scheduleError.replace(/\.$/, "");
+    action = "edit";
+  } else if (agent.queuedStart) {
+    label = `Waiting for ${agent.queuedStart.waitingForAgentName}`;
+    tone = "active";
+    detail = undefined;
+  } else if (!run || !outcome) {
+    label = "Not run yet";
+    action = "run";
+  } else if (outcome === "findings") {
+    label = regression ? "Regression failed" : plural(confirmed, "finding");
+    tone = "findings";
+    action = "review";
+  } else if (outcome === "failed") {
+    label = regression
+      ? "Check couldn't finish"
+      : run.state === "blocked"
+        ? "Blocked"
+        : "Run failed";
+    tone = "failed";
+    action = run.state === "failed" && !regression ? "retry" : "open";
+  } else if (outcome === "active") {
+    label = activeLabels[run.state] ?? "In progress";
+    tone = "active";
+    detail = `Started ${when}`;
+    action = "open";
+  } else if (outcome === "passed") {
+    label = regression
+      ? "Regression passed"
+      : testsSite(run)
+        ? "No findings"
+        : "Completed";
+  } else {
+    label = "Stopped";
+    action = "run";
+  }
+  if (plannedStop && !scheduleError)
+    detail = [detail, plannedStop].filter(Boolean).join(" · ");
+  if (agent.archivedAt) {
+    detail = ["Archived", detail].filter(Boolean).join(" · ");
+    action = action === "review" || action === "open" ? action : undefined;
+  }
+  return { run, recent, label, tone, detail, action };
+}
+
 function AgentRow({
   projectName,
   projectOrigin,
-  latestRun,
   agent,
   state,
   openEditor,
@@ -1988,8 +2271,7 @@ function AgentRow({
   reorder: boolean;
   projectName?: string;
   projectOrigin?: string;
-  latestRun?: RunSummary;
-  agent: Agent;
+  agent: AgentListItem;
   state: State;
   openEditor: (editor: EditorState) => void;
   start: (id: string, review?: boolean) => void;
@@ -1998,155 +2280,158 @@ function AgentRow({
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   useInertBackground(menu);
   const trigger = useRef<HTMLButtonElement>(null);
-  const run = latestRun || state.runs.find((item) => item.agentId === agent.id);
+  const { run, recent, label, tone, detail, action } = agentRowSummary(
+    agent,
+    state,
+  );
   const active = run && !terminalRun(run.state);
   const project = state.projects.find((item) => item.id === agent.projectId);
   const origin = projectOrigin || project?.origin;
   const site = origin ? new URL(origin).hostname : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
+  const startLabel = action === "retry" ? "Retry" : "Run now";
   return (
     <li className="agent-list-row">
       <div className="agent-list-copy">
         <Link className="row-link" href={`#agent/${agent.id}`}>
           <span className="name">{agent.name}</span>
         </Link>
-        <div className="agent-list-meta">
-          <span>{site}</span>
-          {agent.archivedAt ? (
-            <span>Archived</span>
-          ) : agent.queuedStart ? (
-            <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
-          ) : run ? (
-            <>
-              <StatusBadge value={run.regressionResult || run.state} />
-              <span>
-                {[
-                  `${active ? "Started" : "Last run"} ${date(run.createdAt)}`,
-                  confirmedFindingsLabel(
-                    run.confirmedFindings ??
-                      state.findings.filter(
-                        (finding) =>
-                          finding.runId === run.id &&
-                          finding.status === "confirmed",
-                      ).length,
-                  ),
-                ].join(" · ")}
-              </span>
-            </>
-          ) : (
-            <span>Not started</span>
-          )}
-          {agent.scheduleDisabledReason ? (
-            <span>Schedule disabled: {agent.scheduleDisabledReason}</span>
-          ) : null}
+        {site && site !== agent.name ? (
+          <span className="agent-list-site">{site}</span>
+        ) : null}
+      </div>
+      <div className="agent-list-history">
+        <RunHistoryMarks outcomes={recent} />
+        <div className="agent-list-result">
+          <span className="agent-list-outcome" data-tone={tone}>
+            {label}
+          </span>
+          {detail ? <span className="agent-list-detail">{detail}</span> : null}
         </div>
       </div>
-      {progressing ? (
-        <RunButton
-          agentId={agent.id}
-          progress={startProgress}
-          onClick={() => start(agent.id)}
-          compact
-        />
-      ) : (
-        <DropdownMenu
-          onOpenChange={(open, details) => {
-            if (!open && details.reason === "escape-key")
-              requestAnimationFrame(() => trigger.current?.focus());
-          }}
-        >
-          <ControlTooltip label="Agent actions">
-            <DropdownMenu.Trigger
-              render={
-                <Button
-                  ref={trigger}
-                  variant="ghost"
-                  shape="square"
-                  className="agent-actions-trigger"
-                  aria-label={`Actions for ${agent.name}`}
-                  disabled={organizationBusy}
-                >
-                  <MoreIcon />
-                </Button>
-              }
-            />
-          </ControlTooltip>
-          <DropdownMenu.Content align="end" className="agent-actions-menu">
-            <DropdownMenu.Group ref={setMenu}>
-              {agent.archivedAt ? null : active ? (
+      <div className="agent-list-action">
+        {progressing || action === "run" || action === "retry" ? (
+          <RunButton
+            agentId={agent.id}
+            progress={startProgress}
+            disabled={Boolean(startProgress) && !progressing}
+            onClick={() => start(agent.id)}
+          >
+            {startLabel}
+          </RunButton>
+        ) : action === "review" || action === "open" ? (
+          <Button
+            variant="secondary"
+            aria-label={`${action === "review" ? "Review" : "Open run"} for ${agent.name}`}
+            onClick={() => navigate(`run/${run!.id}`)}
+          >
+            {action === "review" ? "Review" : "Open run"}
+          </Button>
+        ) : action === "edit" ? (
+          <Button
+            variant="secondary"
+            aria-label={`Edit ${agent.name}`}
+            onClick={() => openEditor({ type: "agent", id: agent.id })}
+          >
+            Edit
+          </Button>
+        ) : null}
+      </div>
+      <DropdownMenu
+        onOpenChange={(open, details) => {
+          if (!open && details.reason === "escape-key")
+            requestAnimationFrame(() => trigger.current?.focus());
+        }}
+      >
+        <ControlTooltip label="Agent actions">
+          <DropdownMenu.Trigger
+            render={
+              <Button
+                ref={trigger}
+                variant="ghost"
+                shape="square"
+                className="agent-actions-trigger"
+                aria-label={`Actions for ${agent.name}`}
+                disabled={organizationBusy}
+              >
+                <MoreIcon />
+              </Button>
+            }
+          />
+        </ControlTooltip>
+        <DropdownMenu.Content align="end" className="agent-actions-menu">
+          <DropdownMenu.Group ref={setMenu}>
+            {agent.archivedAt ? null : active ? (
+              <DropdownMenu.Item
+                aria-label="Open run"
+                onClick={() => navigate(`run/${run.id}`)}
+              >
+                <OpenIcon />
+                <span>Open run</span>
+              </DropdownMenu.Item>
+            ) : (
+              <DropdownMenu.Item
+                aria-label="Run now"
+                disabled={Boolean(startProgress)}
+                onClick={() => start(agent.id)}
+              >
+                <PlayIcon />
+                <span>Run now</span>
+              </DropdownMenu.Item>
+            )}
+            <DropdownMenu.Item
+              aria-label="Edit"
+              onClick={() => openEditor({ type: "agent", id: agent.id })}
+            >
+              <EditIcon />
+              <span>Edit</span>
+            </DropdownMenu.Item>
+            {reorder && !agent.archivedAt ? (
+              <>
                 <DropdownMenu.Item
-                  aria-label="Open run"
-                  onClick={() => navigate(`run/${run.id}`)}
+                  aria-label="Move up"
+                  disabled={!canMoveUp}
+                  onClick={() => organize("up")}
                 >
-                  <OpenIcon />
-                  <span>Open run</span>
+                  <MoveUpIcon />
+                  <span>Move up</span>
                 </DropdownMenu.Item>
-              ) : (
                 <DropdownMenu.Item
-                  aria-label="Run now"
-                  disabled={Boolean(startProgress)}
-                  onClick={() => start(agent.id)}
+                  aria-label="Move down"
+                  disabled={!canMoveDown}
+                  onClick={() => organize("down")}
                 >
-                  <PlayIcon />
-                  <span>Run now</span>
+                  <MoveDownIcon />
+                  <span>Move down</span>
                 </DropdownMenu.Item>
-              )}
-              <DropdownMenu.Item
-                aria-label="Edit"
-                onClick={() => openEditor({ type: "agent", id: agent.id })}
-              >
-                <EditIcon />
-                <span>Edit</span>
-              </DropdownMenu.Item>
-              {reorder && !agent.archivedAt ? (
-                <>
-                  <DropdownMenu.Item
-                    aria-label="Move up"
-                    disabled={!canMoveUp}
-                    onClick={() => organize("up")}
-                  >
-                    <MoveUpIcon />
-                    <span>Move up</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    aria-label="Move down"
-                    disabled={!canMoveDown}
-                    onClick={() => organize("down")}
-                  >
-                    <MoveDownIcon />
-                    <span>Move down</span>
-                  </DropdownMenu.Item>
-                </>
-              ) : null}
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item
-                aria-label={agent.archivedAt ? "Restore" : "Archive"}
-                disabled={Boolean(active)}
-                onClick={() =>
-                  organize(agent.archivedAt ? "restore" : "archive")
-                }
-              >
-                {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
-                <span>
-                  {agent.archivedAt
-                    ? scheduleEnabled({ ...agent, archivedAt: undefined })
-                      ? "Restore and resume schedule"
-                      : "Restore"
-                    : "Archive"}
-                </span>
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                aria-label="Delete"
-                disabled={Boolean(active)}
-                onClick={() => organize("delete")}
-              >
-                <TrashIcon />
-                <span>Delete</span>
-              </DropdownMenu.Item>
-            </DropdownMenu.Group>
-          </DropdownMenu.Content>
-        </DropdownMenu>
-      )}
+              </>
+            ) : null}
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item
+              aria-label={agent.archivedAt ? "Restore" : "Archive"}
+              disabled={Boolean(active)}
+              onClick={() => organize(agent.archivedAt ? "restore" : "archive")}
+            >
+              {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
+              <span>
+                {agent.archivedAt
+                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                    ? "Restore and resume schedule"
+                    : "Restore"
+                  : "Archive"}
+              </span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              aria-label="Delete"
+              disabled={Boolean(active)}
+              onClick={() => organize("delete")}
+            >
+              <TrashIcon />
+              <span>Delete</span>
+            </DropdownMenu.Item>
+          </DropdownMenu.Group>
+        </DropdownMenu.Content>
+      </DropdownMenu>
     </li>
   );
 }

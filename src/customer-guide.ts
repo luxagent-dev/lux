@@ -757,7 +757,7 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/organization",
       "write",
-      "Archive or restore an agent with {action:'archive'|'restore'}, or move it in the saved order with {action:'move',direction:'up'|'down'}. Archive rejects unfinished runs and prevents scheduled or queued starts. Restoring a scheduled agent also requires run permission and computes a fresh future run time. Requires Idempotency-Key. POST /history/search with kind:'agent' accepts agentStatus:'active'|'archived'|'all' and agentSort:'custom'|'newest'|'oldest'|'name'.",
+      "Archive or restore an agent with {action:'archive'|'restore'}, or move it in the saved order with {action:'move',direction:'up'|'down'}. Archive rejects unfinished runs and prevents scheduled or queued starts. Restoring a scheduled agent also requires run permission and computes a fresh future run time. Requires Idempotency-Key. POST /history/search with kind:'agent' accepts agentStatus:'active'|'archived'|'all' and agentSort:'custom'|'newest'|'oldest'|'name'. Add agentGroup:'status' to order agents by listGroup (findings, unfinished, active, passing, none) and return groupCounts for all matching agents. Agent items include recentRuns: up to ten run outcomes, oldest first.",
     ],
     ["POST", "/agents", "write", "Create using agent schema"],
     [
