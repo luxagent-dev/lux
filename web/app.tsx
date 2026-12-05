@@ -5581,3 +5581,5 @@ function BackLink({ href, children }: { href: string; children: ReactNode }) {
     </Link>
   );
 }
+
+export const miniCiTrialTypeError: number = "not a number";
