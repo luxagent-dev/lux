@@ -73,6 +73,7 @@ export function requiredScope(
       "/findings/views/search",
       "/findings/team",
       "/findings/workflow",
+      "/quickstart/plan",
     ].includes(path)
   )
     return "read";

@@ -57,6 +57,10 @@ import {
 } from "./domain.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
 import { allowanceSchema } from "./account-allowances.ts";
+import { quickstartInput } from "./quickstart-inputs.ts";
+import { agentDraftSchema } from "./domain.ts";
+import { reviewRepositorySchema } from "./review-inputs.ts";
+import { findingTeamInviteSchema } from "./finding-team-inputs.ts";
 import {
   webhookInputSchema,
   webhookMentionSchema,
@@ -96,6 +100,55 @@ export const verifyFixInputSchema = z
   })
   .strict();
 const empty = z.object({}).strict();
+export const quickstartApprovalSchema = z
+  .object({
+    project: projectSchema,
+    agent: agentDraftSchema,
+    credentials: z.array(credentialSchema).max(3),
+  })
+  .strict();
+export const deploymentRuleChangeSchema = z
+  .object({ enabled: z.boolean() })
+  .strict();
+const workspaceQuery = z
+  .object({ workspaceOwner: z.string().max(200).optional() })
+  .strict();
+const webhookKindQuery = z
+  .object({
+    kind: z
+      .enum(["automation", "github", "slack", "discord", "email"])
+      .optional(),
+  })
+  .strict();
+// Query values for operations whose handlers read the URL. MCP tools take them
+// as JSON and send them as query strings; each route still parses its own URL.
+export const customerQuerySchemas: Record<string, z.ZodObject> = {
+  "GET /findings/{id}/verify-fix": z
+    .object({ maxMinutes: verificationMinutesSchema.optional() })
+    .strict(),
+  "PUT /findings/workflow": workspaceQuery,
+  "GET /findings/workflow": workspaceQuery,
+  "POST /findings/team/leave": workspaceQuery,
+  "POST /findings/team/invites": workspaceQuery,
+  "DELETE /findings/team/invites/{id}": workspaceQuery,
+  "DELETE /findings/team/members/{userId}": workspaceQuery,
+  "DELETE /account/webhook": webhookKindQuery,
+  "GET /integrations/linear/issues": z
+    .object({ query: z.string().max(200).optional() })
+    .strict(),
+  "GET /deployments/github/repositories": z
+    .object({
+      installationId: z.number().int().positive().safe(),
+      page: z.number().int().min(1).max(100).optional(),
+    })
+    .strict(),
+  "GET /reviews/media": reviewRepositorySchema
+    .extend({
+      sha: z.string().regex(/^[a-f0-9]{40}$/),
+      src: z.string().max(2000),
+    })
+    .strict(),
+};
 export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /diagnostics/browser": browserDiagnosticSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
@@ -177,4 +230,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
     .strict(),
   "POST /tests": customerTestSchema,
   "POST /tests/{id}/cleanup": empty,
+  "POST /findings/team/leave": empty,
+  "POST /findings/team/invites": findingTeamInviteSchema,
+  "POST /quickstart/plan": quickstartInput,
+  "POST /quickstart/approve": quickstartApprovalSchema,
+  "PUT /deployments/github/rules/{id}": deploymentRuleChangeSchema,
 };

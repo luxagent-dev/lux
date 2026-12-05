@@ -1,10 +1,7 @@
-import { z } from "zod";
 import { ensure, projectSchema, agentDraftSchema } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { requireBillingCard } from "./billing.ts";
-export const quickstartInput = z
-  .object({ prompt: z.string().trim().min(8).max(11500) })
-  .strict();
+import { quickstartInput } from "./quickstart-inputs.ts";
 
 export function referenceUrls(prompt: string) {
   return [
