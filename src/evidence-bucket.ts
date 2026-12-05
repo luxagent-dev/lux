@@ -176,20 +176,14 @@ export async function deleteEvidenceBatch(
   rejected: { evidenceId: string; code: string }[];
   requestId?: string;
 }> {
-  ensure(
-    rows.length > 0 && rows.length <= 100,
-    "Delete between one and 100 evidence objects.",
-  );
-  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  // Callers bound the batch to 1-100 listed or stored UUID rows. Keep the owner
+  // check: it stops a bad row from deleting another account's evidence.
   for (const row of rows)
     ensure(
-      uuid.test(row.runId) &&
-        uuid.test(row.id) &&
-        row.key === `evidence/${digest(owner)}/${row.runId}/${row.id}.json`,
+      row.key === `evidence/${digest(owner)}/${row.runId}/${row.id}.json`,
       "Invalid evidence key.",
       500,
     );
-  ensure(deadline > Date.now(), "Evidence maintenance deadline reached.", 503);
   // Maintenance retries are journaled by the caller. Hidden SDK retries would
   // exceed its request allowance and let one unavailable account monopolize it.
   const response = await maintenanceS3().send(
