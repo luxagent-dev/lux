@@ -15,6 +15,7 @@ import {
   discordRequest as request,
   findDiscordMessage,
 } from "./discord-messages.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 type ThreadRow = {
   run_id: string;
@@ -31,7 +32,6 @@ type ThreadRow = {
   created_at: Date;
 };
 const api = "https://discord.com/api/v10";
-const terminal = new Set(["completed", "stopped", "failed"]);
 
 export async function queueDiscordRunThread(
   store: PostgresStore,
@@ -503,7 +503,7 @@ async function processThread(
       [run.id, !!run.completedAt],
     );
   }
-  if (terminal.has(run.state) && !row.final_sent) {
+  if (terminalRun(run.state) && !row.final_sent) {
     const findings = (
       await store.query(
         `SELECT data,count(*) OVER() AS total FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL}) OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 1`,

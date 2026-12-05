@@ -386,6 +386,12 @@ async function verify() {
     .filter({ hasText: MODELS[DEFAULT_MODEL].name });
   const ratesTable = page.getByRole("region", { name: "Model rates" });
   await ratesTable
+    .getByRole("button", {
+      name: `Hosted +${HOSTED_MARKUP_PERCENT}%`,
+      exact: true,
+    })
+    .waitFor();
+  await ratesTable
     .getByRole("button", { name: "Self-hosted", exact: true })
     .click();
   await defaultRow
@@ -771,7 +777,10 @@ async function verify() {
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
-  await choose(page.getByLabel("Run frequency"), "Hourly");
+  await page
+    .getByRole("group", { name: "How often" })
+    .getByRole("button", { name: "Hourly" })
+    .click();
   assert.equal(
     await page
       .locator("#editor")

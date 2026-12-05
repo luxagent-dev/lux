@@ -138,9 +138,7 @@ try {
       });
       const page = await context.newPage();
       await page.goto(app.origin + `/#agent/${agent.id}`);
-      await page
-        .getByRole("button", { name: "Configure fixes", exact: true })
-        .click();
+      await page.getByRole("button", { name: /^Automatic fixes/ }).click();
       await page
         .getByRole("heading", { name: "Project fix settings", exact: true })
         .first()
@@ -535,9 +533,7 @@ try {
     await slow.evaluate((id) => {
       location.hash = `#agent/${id}`;
     }, agent.id);
-    await slow
-      .getByRole("button", { name: "Configure fixes", exact: true })
-      .waitFor();
+    await slow.getByRole("button", { name: /^Automatic fixes/ }).waitFor();
     release();
     await slow.waitForLoadState("networkidle");
     const stoppedReads = statusReads;

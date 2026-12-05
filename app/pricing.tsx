@@ -2,6 +2,7 @@ import {
   DEFAULT_MODEL,
   MODEL_IDS,
   MODELS,
+  PROVIDERS,
   modelProvider,
   modelRates,
 } from "../src/models.ts";
@@ -11,6 +12,11 @@ import {
   HOSTED_MARKUP_PERCENT,
   OPENAI_CONTAINER_BLOCK,
 } from "../src/pricing.ts";
+import {
+  COST_LIMIT_FIELD,
+  COST_LIMIT_OVERAGE,
+  TIME_LIMIT_FIELD,
+} from "../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import PricingRates, { type Rate } from "./pricing-rates";
 import styles from "./pricing.module.css";
@@ -43,6 +49,10 @@ export default function Pricing() {
     1e12;
   const browser = OPENAI_CONTAINER_BLOCK.micros / 1e6;
   const browserMinutes = OPENAI_CONTAINER_BLOCK.ms / 60000;
+  const costLimit = (DEFAULT_TEST.maxCostCents / 100).toFixed(2);
+  const providerList = new Intl.ListFormat("en-US", {
+    type: "disjunction",
+  }).format(Object.values(PROVIDERS));
   return (
     <>
       <div className={styles.plans}>
@@ -141,25 +151,38 @@ export default function Pricing() {
           <div>
             <dt>How do I control what a test costs?</dt>
             <dd>
-              Every test has a time limit and a cost limit. New tests start at{" "}
-              {DEFAULT_TEST.maxMinutes} minutes and{" "}
-              {usd(DEFAULT_TEST.maxCostCents / 100)}. Lux stops the test when it
-              reaches either one.
+              Each test has a time limit and a cost limit. You can change both.
+              Lux stops the test when it reaches either one.{" "}
+              {COST_LIMIT_OVERAGE} Set them when you create or edit an agent.
+              <div
+                className={styles.fields}
+                role="img"
+                aria-label={`${TIME_LIMIT_FIELD}: ${DEFAULT_TEST.maxMinutes}. ${COST_LIMIT_FIELD}: ${costLimit}.`}
+              >
+                <div className={styles.field} aria-hidden="true">
+                  <span>{TIME_LIMIT_FIELD}</span>
+                  <span className={styles.value}>
+                    {DEFAULT_TEST.maxMinutes}
+                  </span>
+                </div>
+                <div className={styles.field} aria-hidden="true">
+                  <span>{COST_LIMIT_FIELD}</span>
+                  <span className={styles.value}>{costLimit}</span>
+                </div>
+              </div>
             </dd>
           </div>
           <div>
             <dt>What counts as usage?</dt>
             <dd>
-              Model tokens and test browser time, including draft fixes and fix
-              checks.
+              Everything {providerList} bills us to run your test, plus{" "}
+              {HOSTED_MARKUP_PERCENT}%. That&apos;s model tokens and browser
+              time, for tests, draft fixes, and fix checks.
             </dd>
           </div>
           <div>
             <dt>Does stopping a test refund it?</dt>
-            <dd>
-              No. Work already done is charged, so a test can finish slightly
-              over its limit.
-            </dd>
+            <dd>No. Work already done is charged.</dd>
           </div>
         </dl>
       </section>

@@ -16,6 +16,7 @@ export const config = {
     "/reviews(.*)",
     "/oauth/authorize",
     "/oauth/consent",
+    "/approve/(.*)",
     "/sign-in(.*)",
     "/sign-up(.*)",
     "/finding-invite(.*)",

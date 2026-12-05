@@ -13,6 +13,7 @@ import { Store } from "./sqlite-store.ts";
 import { runCodexLocal } from "./codex-local.ts";
 import { agentSchema, projectSchema, ensure, redact } from "./domain.ts";
 import { ruleSchema } from "./scope.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 const help = `Usage: lux run <url> [--instructions text] [--output directory]
        lux status <directory>
@@ -91,11 +92,7 @@ export async function localCli(args: string[]) {
     try {
       const run = store.list("run").at(-1);
       ensure(run, "No local run found.");
-      if (
-        command === "stop" &&
-        !["completed", "stopped", "failed"].includes(run.state) &&
-        !run.completedAt
-      )
+      if (command === "stop" && !terminalRun(run.state) && !run.completedAt)
         store.update("run", run.id, {
           state: "stopping",
           stopReason: "User stopped the run",
