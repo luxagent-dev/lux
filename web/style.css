@@ -2551,6 +2551,9 @@ textarea,
   font-size: var(--text-2xl);
   font-weight: var(--font-weight-medium);
 }
+.connection-page strong {
+  font-weight: var(--font-weight-medium);
+}
 .connection-page p,
 .connection-page ul {
   margin: var(--space-4) 0;
@@ -2679,6 +2682,36 @@ textarea,
   font-size: var(--text-xs);
   line-height: 18px;
   margin-top: var(--space-2);
+}
+.device-connection form {
+  display: grid;
+  gap: var(--space-4);
+}
+.device-connection form > button {
+  justify-self: start;
+}
+.device-connection p {
+  margin: var(--space-2) 0;
+}
+.device-connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.device-connection-result {
+  font-weight: var(--font-weight-medium);
+}
+.device-connection-prompt {
+  margin-top: var(--space-4);
+}
+.device-connection-prompt textarea {
+  margin-top: var(--space-2);
+  width: 100%;
+  min-height: 160px;
+  padding: var(--space-2);
+  resize: vertical;
+  font: inherit;
 }
 
 .settings-menu [role="menuitem"] {

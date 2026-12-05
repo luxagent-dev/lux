@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { chromium } from "playwright";
+import { createLux } from "./local-server.ts";
+import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+
+const directory = await mkdtemp(join(tmpdir(), "lux-device-ui-"));
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const output = "test-results/device-connection";
+await mkdir(output, { recursive: true });
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const reports: unknown[] = [];
+try {
+  for (const width of [390, 1440])
+    for (const theme of ["light", "dark"] as const) {
+      const page = await browser.newPage({
+        viewport: { width, height: 960 },
+        colorScheme: theme,
+        reducedMotion: "reduce",
+        hasTouch: width === 390,
+        isMobile: width === 390,
+      });
+      const capture = async (state: string) => {
+        const audit = await checkPage(page, policy);
+        const contrastProof = await reviewUnmeasuredContrast(
+          page,
+          audit.findings,
+        );
+        await writeFile(
+          `${output}/${state}-${width}-${theme}.json`,
+          JSON.stringify({ ...audit, contrastProof }, null, 2),
+        );
+        await page.screenshot({
+          path: `${output}/${state}-${width}-${theme}.png`,
+        });
+        assert.deepEqual(
+          audit.findings.filter(
+            (finding) =>
+              !contrastProof.some(
+                (proof) => proof.selector === finding.selector,
+              ),
+          ),
+          [],
+          JSON.stringify(audit.findings),
+        );
+      };
+      const failures: string[] = [];
+      page.on("pageerror", (error) => failures.push(error.message));
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          json: { ...(await response.json()), hosted: true },
+        });
+      });
+      let releaseCreate!: () => void;
+      const creating = new Promise<void>((resolve) => {
+        releaseCreate = resolve;
+      });
+      let disconnected = false,
+        createFails = true;
+      const laptopId = randomUUID();
+      await page.route("**/api/connections", (route) =>
+        route.fulfill({
+          json: [
+            {
+              id: laptopId,
+              name: "Codex",
+              device_name: "Laptop",
+              redirect_uri: "http://127.0.0.1:65036/callback",
+              scopes: ["read", "write", "run"],
+              expires_at: "2099-12-15T13:51:00Z",
+              revoked_at: disconnected ? new Date().toISOString() : null,
+              last_used_at: "2026-12-01T12:00:00Z",
+              mcp_verified_at: "2026-12-01T12:00:00Z",
+            },
+          ],
+        }),
+      );
+      await page.route(`**/api/connections/${laptopId}`, async (route) => {
+        assert.equal(route.request().method(), "DELETE");
+        disconnected = true;
+        await route.fulfill({ json: { revoked: true } });
+      });
+      let attempt: any,
+        proofStatus = "waiting";
+      await page.route("**/api/connection-requests", async (route) => {
+        if (createFails) {
+          createFails = false;
+          await creating;
+          await route.fulfill({
+            status: 503,
+            json: { error: "Setup is temporarily unavailable." },
+          });
+          return;
+        }
+        const body = route.request().postDataJSON();
+        assert.equal(body.deviceName, "Mac mini");
+        attempt = {
+          ...body,
+          status: "waiting",
+          expiresAt: new Date(Date.now() + 600000).toISOString(),
+        };
+        await route.fulfill({ status: 201, json: attempt });
+      });
+      await page.route("**/api/connection-requests/*", (route) =>
+        route.fulfill({
+          json: {
+            ...attempt,
+            status: proofStatus,
+            ...(proofStatus === "ready"
+              ? {
+                  verifiedAt: new Date().toISOString(),
+                  connection: {
+                    id: randomUUID(),
+                    name: "Codex",
+                    expiresAt: "2099-12-15T13:51:00Z",
+                  },
+                }
+              : {}),
+          },
+        }),
+      );
+      await page.goto(app.origin);
+      await page.evaluate((value) => {
+        document.documentElement.dataset.mode = value;
+      }, theme);
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByText("Agent access", { exact: true }).click();
+      await page
+        .getByRole("heading", { name: "Codex · Laptop", exact: true })
+        .waitFor();
+      assert.equal(
+        await page.getByText("Ready on this device", { exact: true }).count(),
+        0,
+      );
+      assert(await page.getByText(/Last used/).isVisible());
+      await capture("initial");
+      await page.getByLabel("Device name", { exact: true }).fill("Mac mini");
+      const connectButton = page.getByRole("button", {
+        name: "Connect this device",
+        exact: true,
+      });
+      if (width === 390) await connectButton.tap();
+      else await connectButton.click();
+      await page
+        .getByRole("button", { name: "Preparing connection…", exact: true })
+        .waitFor();
+      await capture("creating");
+      releaseCreate();
+      await page
+        .getByRole("alert")
+        .getByText("Setup is temporarily unavailable.")
+        .waitFor();
+      await capture("error");
+      await page
+        .getByRole("button", { name: "Connect this device", exact: true })
+        .focus();
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("button", { name: "Check connection", exact: true })
+        .waitFor();
+      await capture("waiting");
+      assert.equal(
+        await page.getByText("Ready on this device", { exact: true }).count(),
+        0,
+      );
+      await page
+        .getByRole("button", { name: "Check connection", exact: true })
+        .click();
+      assert.equal(
+        await page.getByText("Ready on this device", { exact: true }).count(),
+        0,
+      );
+      proofStatus = "ready";
+      await page
+        .getByRole("button", { name: "Check connection", exact: true })
+        .click();
+      await page.getByText("Ready on this device", { exact: true }).waitFor();
+      await capture("ready");
+      await page
+        .getByRole("button", { name: "Disconnect", exact: true })
+        .click();
+      await page.getByText("Disconnected", { exact: true }).waitFor();
+      assert(disconnected);
+      await capture("disconnected");
+      await page
+        .getByRole("button", { name: "Close Agent access", exact: true })
+        .click();
+      proofStatus = "disconnected";
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByText("Agent access", { exact: true }).click();
+      await page
+        .getByRole("button", { name: "Connect this device", exact: true })
+        .waitFor();
+      assert.equal(
+        await page.getByText("Ready on this device", { exact: true }).count(),
+        0,
+      );
+      await page
+        .getByLabel("Agent application", { exact: true })
+        .selectOption("other");
+      await page.getByLabel("Device name", { exact: true }).fill("Mac mini");
+      proofStatus = "waiting";
+      await page
+        .getByRole("button", { name: "Connect this device", exact: true })
+        .click();
+      await page.getByText("Setup request", { exact: true }).click();
+      const prompt = await page
+        .getByLabel("Setup request", { exact: true })
+        .inputValue();
+      assert(prompt.includes("remote HTTP MCP setup with OAuth"));
+      assert(!prompt.includes("codex mcp add"));
+      await capture("manual");
+      proofStatus = "expired";
+      await page
+        .getByRole("button", { name: "Check connection", exact: true })
+        .click();
+      await page.getByText("Setup request expired.", { exact: true }).waitFor();
+      await capture("expired");
+      assert.deepEqual(failures, []);
+      reports.push({
+        width,
+        theme,
+        oldDeviceDidNotVerify: true,
+        retry: true,
+        verified: true,
+        disconnected,
+        states: [
+          "initial",
+          "creating",
+          "error",
+          "waiting",
+          "ready",
+          "disconnected",
+          "manual",
+          "expired",
+        ],
+        touch: width === 390,
+        keyboard: true,
+        fixtureResponses: true,
+      });
+      await page.close();
+    }
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      { command: "node test/device-connection-browser.ts", reports },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}

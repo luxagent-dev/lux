@@ -211,6 +211,9 @@ async function dispatchCurrent(
   }
   const workers = host || (await workerHost());
   await pool.query(
+    "DELETE FROM lux_connection_requests WHERE id IN (SELECT id FROM lux_connection_requests WHERE expires_at<=now() LIMIT 100)",
+  );
+  await pool.query(
     "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
   );
   await removeOldRequestReceipts(pool);

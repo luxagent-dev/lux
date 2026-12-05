@@ -193,7 +193,7 @@ export async function callCustomerTool(
       signal,
     });
     const response = await customerRequest(request, access, (buffered, store) =>
-      execute(buffered, access.owner, access, store),
+      execute(buffered, access.owner, { ...access, transport: "mcp" }, store),
     );
     const contentType = response.headers.get("content-type") || "";
     if (response.ok && contentType.startsWith("video/"))
