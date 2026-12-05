@@ -33,7 +33,11 @@ import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
 import { seal, digest } from "./secrets.ts";
-import { canTransitionRun, runFinished } from "./run-transitions.ts";
+import {
+  canTransitionRun,
+  runFinished,
+  terminalRun,
+} from "./run-transitions.ts";
 
 let pool: Pool | undefined;
 let migrationPool: Pool | undefined;
@@ -383,7 +387,6 @@ export class PostgresStore implements Storage {
     }
     const clean = { ...changes } as Record<string, unknown>;
     if (kind === "run" && "state" in changes) {
-      const terminal = ["completed", "stopped", "failed"];
       if (["stopping", "cleaning"].includes(String(changes.state)))
         clean.stoppingAt = current?.stoppingAt || new Date().toISOString();
       if (changes.state === "queued" && "continuation" in changes) {
@@ -392,7 +395,7 @@ export class PostgresStore implements Storage {
         clean.nativeReconciliationFailures = 0;
       }
       clean.completedAt =
-        terminal.includes(String(changes.state)) ||
+        terminalRun(String(changes.state)) ||
         (changes.state === "blocked" &&
           !!(clean.completedAt || current?.completedAt))
           ? current?.completedAt || new Date().toISOString()

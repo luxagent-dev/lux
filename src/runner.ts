@@ -66,6 +66,7 @@ import {
   activeTrace,
   traceContext,
 } from "./traces.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 export class Runner {
   store: Storage;
@@ -365,11 +366,7 @@ export class Runner {
       });
       await this.store.event(runId, "Run resumed.");
     } else if (command === "stop") {
-      ensure(
-        !["completed", "stopped", "failed"].includes(run.state),
-        "Run has already ended.",
-        409,
-      );
+      ensure(!terminalRun(run.state), "Run has already ended.", 409);
       await this.store.update("run", runId, {
         state: "stopping",
         stopReason: "Stopped by user",
