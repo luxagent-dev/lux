@@ -347,11 +347,13 @@ export function ControlTooltip({
       ref={anchor}
       className="control-tooltip"
       data-dismissed={dismissed || undefined}
-      onMouseEnter={() => {
+      onPointerEnter={(event) => {
+        // A tap is not a hover: it would leave the help open over the menu.
+        if (event.pointerType !== "mouse") return;
         setHovered(true);
         setDismissed(false);
       }}
-      onMouseLeave={() => setHovered(false)}
+      onPointerLeave={() => setHovered(false)}
       onFocus={(event) => {
         // Dialogs focus their first control on open; only keyboard focus shows help.
         setFocused(event.target.matches(":focus-visible"));

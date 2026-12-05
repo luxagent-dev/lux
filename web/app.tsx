@@ -99,6 +99,12 @@ import {
   ConnectionIcon,
   EditIcon,
   MoreIcon,
+  MoveDownIcon,
+  MoveUpIcon,
+  ArchiveIcon,
+  RestoreIcon,
+  OpenIcon,
+  PlayIcon,
   TrashIcon,
   CopyIcon,
 } from "./icons.tsx";
@@ -2045,14 +2051,12 @@ function AgentRow({
                 <Button
                   ref={trigger}
                   variant="ghost"
-                  className="icon-label-button"
+                  shape="square"
+                  className="agent-actions-trigger"
                   aria-label={`Actions for ${agent.name}`}
                   disabled={organizationBusy}
                 >
-                  <span className="icon-label-button-icon">
-                    <MoreIcon />
-                  </span>
-                  <span className="icon-label-button-label">Actions</span>
+                  <MoreIcon />
                 </Button>
               }
             />
@@ -2060,56 +2064,74 @@ function AgentRow({
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
               {agent.archivedAt ? null : active ? (
-                <DropdownMenu.Item onClick={() => navigate(`run/${run.id}`)}>
-                  Open run
+                <DropdownMenu.Item
+                  aria-label="Open run"
+                  onClick={() => navigate(`run/${run.id}`)}
+                >
+                  <OpenIcon />
+                  <span>Open run</span>
                 </DropdownMenu.Item>
               ) : (
                 <DropdownMenu.Item
+                  aria-label="Run now"
                   disabled={Boolean(startProgress)}
                   onClick={() => start(agent.id)}
                 >
-                  Run now
+                  <PlayIcon />
+                  <span>Run now</span>
                 </DropdownMenu.Item>
               )}
               <DropdownMenu.Item
+                aria-label="Edit"
                 onClick={() => openEditor({ type: "agent", id: agent.id })}
               >
-                Edit
+                <EditIcon />
+                <span>Edit</span>
               </DropdownMenu.Item>
               {reorder && !agent.archivedAt ? (
                 <>
                   <DropdownMenu.Item
+                    aria-label="Move up"
                     disabled={!canMoveUp}
                     onClick={() => organize("up")}
                   >
-                    Move up
+                    <MoveUpIcon />
+                    <span>Move up</span>
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
+                    aria-label="Move down"
                     disabled={!canMoveDown}
                     onClick={() => organize("down")}
                   >
-                    Move down
+                    <MoveDownIcon />
+                    <span>Move down</span>
                   </DropdownMenu.Item>
                 </>
               ) : null}
               <DropdownMenu.Separator />
               <DropdownMenu.Item
+                aria-label={agent.archivedAt ? "Restore" : "Archive"}
                 disabled={Boolean(active)}
                 onClick={() =>
                   organize(agent.archivedAt ? "restore" : "archive")
                 }
               >
-                {agent.archivedAt
-                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
-                    ? "Restore and resume schedule"
-                    : "Restore"
-                  : "Archive"}
+                {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
+                <span>
+                  {agent.archivedAt
+                    ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                      ? "Restore and resume schedule"
+                      : "Restore"
+                    : "Archive"}
+                </span>
               </DropdownMenu.Item>
               <DropdownMenu.Item
+                aria-label="Delete"
                 disabled={Boolean(active)}
                 onClick={() => organize("delete")}
               >
-                Delete
+                <TrashIcon />
+                <span>Delete</span>
               </DropdownMenu.Item>
             </DropdownMenu.Group>
           </DropdownMenu.Content>

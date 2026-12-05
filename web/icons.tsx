@@ -34,7 +34,12 @@ import { FunnelSimpleIcon as FunnelSimple } from "@phosphor-icons/react/dist/csr
 import { ArrowClockwiseIcon as ArrowClockwise } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { SortDescendingIcon as SortDescending } from "@phosphor-icons/react/dist/csr/SortDescending";
 import { ListIcon as List } from "@phosphor-icons/react/dist/csr/List";
-import { DotsThreeIcon as DotsThree } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { DotsThreeVerticalIcon as DotsThreeVertical } from "@phosphor-icons/react/dist/csr/DotsThreeVertical";
+import { ArrowUpIcon as ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
+import { ArrowDownIcon as ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { ArchiveIcon as Archive } from "@phosphor-icons/react/dist/csr/Archive";
+import { ArrowCounterClockwiseIcon as ArrowCounterClockwise } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
+import { ArrowSquareOutIcon as ArrowSquareOut } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { VideoCameraIcon as VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
 import { HandPalmIcon as HandPalm } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { GitPullRequestClosedIcon } from "@primer/octicons-react/GitPullRequestClosedIcon";
@@ -98,7 +103,12 @@ export const FilterIcon = icon(FunnelSimple);
 export const RefreshIcon = icon(ArrowClockwise);
 export const MoveBackIcon = icon(SortDescending);
 export const ListIcon = icon(List);
-export const MoreIcon = icon(DotsThree);
+export const MoreIcon = icon(DotsThreeVertical);
+export const MoveUpIcon = icon(ArrowUp);
+export const MoveDownIcon = icon(ArrowDown);
+export const ArchiveIcon = icon(Archive);
+export const RestoreIcon = icon(ArrowCounterClockwise);
+export const OpenIcon = icon(ArrowSquareOut);
 export const VideoIcon = icon(VideoCamera);
 export const StopIcon = icon(HandPalm);
 
