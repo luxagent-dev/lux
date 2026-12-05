@@ -69,6 +69,7 @@ import {
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "./ui.tsx";
+import { describeCron, zoneLabel } from "./schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
@@ -2500,8 +2501,14 @@ const every = (count: number, unit: string) =>
 
 // How often an agent runs, in words: "every day on weekdays, 09:00–17:00 UTC".
 function scheduleFrequency(agent: Agent) {
-  if (agent.cronExpression)
+  if (agent.cronExpression) {
+    const simple = describeCron(agent.cronExpression);
+    if (simple)
+      return simple === "Every hour"
+        ? "every hour"
+        : `${simple.replace(/^E/, "e")} ${zoneLabel(agent.scheduleTimeZone)}`;
     return `on cron ${agent.cronExpression} (${agent.scheduleTimeZone})`;
+  }
   const minutes = agent.intervalMinutes;
   const interval =
     minutes % 10080 === 0
