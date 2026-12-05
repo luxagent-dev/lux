@@ -17,6 +17,7 @@ import {
   CloseIcon,
   FocusChangeIcon,
   UnlinkIcon,
+  WipeIcon,
 } from "./icons.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -35,7 +36,7 @@ import {
 import type { Review } from "../src/reviews.ts";
 import { timeLabel } from "./review-model.ts";
 export const defaultComparisonPreferences = {
-  view: "both" as "before" | "after" | "both",
+  view: "both" as "before" | "after" | "both" | "wipe",
   synced: true,
   rate: 1,
   muted: false,
@@ -127,7 +128,7 @@ export function ComparisonViewer({
   useInertBackground(
     momentMenu?.querySelector<HTMLElement>('[role="menu"]') ?? null,
   );
-  const { view, synced, rate, muted, loop, outlined } = preferences;
+  const { view: chosenView, synced, rate, muted, loop, outlined } = preferences;
   const [playing, setPlaying] = React.useState(false);
   const playbackAttempt = React.useRef(0);
   React.useEffect(
@@ -145,6 +146,14 @@ export function ComparisonViewer({
   const wasDescriptionOpen = React.useRef(descriptionOpen);
   const descriptionTrigger = React.useRef<HTMLButtonElement>(null);
   const image = review.evidence?.kind === "image";
+  // Wipe overlays two screenshots in one frame; recordings keep Both.
+  const view = chosenView === "wipe" && !image ? "both" : chosenView;
+  const recordings = React.useRef<HTMLDivElement>(null);
+  const wipePosition = React.useRef(50);
+  const previousLayout = React.useRef<{
+    view: string;
+    rects: (DOMRect | null)[];
+  } | null>(null);
   const [videoSizes, setVideoSizes] = React.useState([1.6, 1.6]);
   const [focused, setFocused] = React.useState(Boolean(review.evidence?.focus));
   const [zoom, setZoom] = React.useState(1);
@@ -189,7 +198,8 @@ export function ComparisonViewer({
     };
   }
 
-  const both = view === "both";
+  const wipe = view === "wipe";
+  const both = view === "both" || wipe;
   const linked = both && synced;
   const indices = both ? [0, 1] : [view === "before" ? 0 : 1];
   const duration = Math.min(...indices.map((index) => durations[index] || 0));
@@ -232,6 +242,106 @@ export function ComparisonViewer({
     items.forEach((item) => item.pause());
     setPlaying(false);
   }
+  function layoutParts() {
+    return [
+      ...(recordings.current?.querySelectorAll<HTMLElement>(
+        ":scope > .recording-panel > .recording-surface, :scope > .recording-panel > figcaption",
+      ) ?? []),
+    ];
+  }
+  function layoutRects() {
+    return layoutParts().map((part) =>
+      part.getClientRects().length ? part.getBoundingClientRect() : null,
+    );
+  }
+  // Move each frame from where it was to where the new view puts it, so
+  // switching views reads as one motion instead of a jump.
+  React.useLayoutEffect(() => {
+    const previous = previousLayout.current;
+    previousLayout.current = null;
+    if (!previous || previous.view === view) return;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const easing = "cubic-bezier(0.32, 0.72, 0, 1)";
+    const duration = 480;
+    const fadeIn = (part: Element, delay: number) =>
+      part.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: still ? 160 : 240,
+        delay: still ? 0 : delay,
+        easing: "ease",
+        fill: "backwards",
+      });
+    layoutParts().forEach((part, index) => {
+      part.getAnimations().forEach((animation) => animation.cancel());
+      if (!part.getClientRects().length) return;
+      const from = previous.rects[index];
+      const to = part.getBoundingClientRect();
+      const moved =
+        !from ||
+        Math.abs(from.left - to.left) > 0.5 ||
+        Math.abs(from.top - to.top) > 0.5 ||
+        Math.abs(from.width - to.width) > 0.5 ||
+        Math.abs(from.height - to.height) > 0.5;
+      if (!moved) return;
+      // Captions fade in at their new place rather than cross the screenshots.
+      if (!from || part.tagName === "FIGCAPTION" || still) {
+        fadeIn(part, part.tagName === "FIGCAPTION" ? 220 : 120);
+        return;
+      }
+      part.animate(
+        [
+          {
+            transformOrigin: "0 0",
+            transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`,
+          },
+          { transformOrigin: "0 0", transform: "none" },
+        ],
+        { duration, easing },
+      );
+    });
+    const entering = view === "wipe";
+    if (still || entering === (previous.view === "wipe")) return;
+    const afterImage = recordings.current?.querySelector(
+      ":scope > .recording-panel:nth-child(2) .image-evidence",
+    );
+    const cut = `inset(0 0 0 ${wipePosition.current}%)`;
+    afterImage?.animate(
+      [
+        { clipPath: entering ? "inset(0 0 0 0%)" : cut },
+        { clipPath: entering ? cut : "inset(0 0 0 0%)" },
+      ],
+      { duration, easing },
+    );
+    // The divider appears once the screenshots have landed.
+    recordings.current?.querySelector(".wipe-divider")?.animate(
+      [
+        { opacity: 0, transform: "scaleY(0.3)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 360, delay: 260, easing, fill: "backwards" },
+    );
+    recordings.current?.querySelector(".wipe-handle")?.animate(
+      [
+        { opacity: 0, transform: "scale(0.5)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 360, delay: 260, easing, fill: "backwards" },
+    );
+  }, [view]);
+  // Dragging takes over at once: finish any view animation still running.
+  function settleLayout() {
+    recordings.current
+      ?.getAnimations({ subtree: true })
+      .forEach((animation) => animation.finish());
+  }
+  function moveWipe(position: number) {
+    settleLayout();
+    const value = Math.round(Math.max(0, Math.min(100, position)) * 10) / 10;
+    wipePosition.current = value;
+    recordings.current?.style.setProperty("--wipe", String(value));
+    recordings.current
+      ?.querySelector(".wipe-control")
+      ?.setAttribute("aria-valuenow", String(Math.round(value)));
+  }
   function selectView(next: string) {
     if (!next || next === view) return;
     const position = current()?.readyState ? current()!.currentTime : time;
@@ -241,7 +351,9 @@ export function ComparisonViewer({
       if (Number.isFinite(item.duration))
         item.currentTime = Math.min(position, item.duration);
     });
-    const nextIndices = next === "both" ? [0, 1] : [next === "before" ? 0 : 1];
+    const nextIndices =
+      next === "both" || next === "wipe" ? [0, 1] : [next === "before" ? 0 : 1];
+    previousLayout.current = { view, rects: layoutRects() };
     setTime(
       Math.min(
         position,
@@ -331,6 +443,7 @@ export function ComparisonViewer({
           { value: "before", label: "Before" },
           { value: "after", label: "After" },
           { value: "both", label: "Both" },
+          ...(image ? [{ value: "wipe", label: "Wipe" }] : []),
         ]}
       />
       {!image && (
@@ -507,7 +620,12 @@ export function ComparisonViewer({
             </div>
           </aside>
         )}
-        <div className="recordings" data-view={view}>
+        <div
+          className="recordings"
+          data-view={view}
+          ref={recordings}
+          style={{ "--wipe": wipePosition.current } as React.CSSProperties}
+        >
           {(["before", "after"] as const).map((phase, index) => (
             <figure
               className="recording-panel"
@@ -522,7 +640,8 @@ export function ComparisonViewer({
                 style={
                   image
                     ? ({
-                        "--image-ratio": imageSizes[index] || 0 || 1.6,
+                        "--image-ratio":
+                          imageSizes[wipe ? 0 : index] || 0 || 1.6,
                       } as React.CSSProperties)
                     : undefined
                 }
@@ -734,6 +853,67 @@ export function ComparisonViewer({
                         }}
                       />
                     </div>
+                  </div>
+                )}
+                {wipe && phase === "after" && (
+                  <div
+                    className="wipe-control"
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Wipe position"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(wipePosition.current)}
+                    aria-valuetext={`${Math.round(wipePosition.current)}% before fix`}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      const control = event.currentTarget;
+                      control.setPointerCapture(event.pointerId);
+                      control.dataset.dragging = "";
+                      const bounds = control.getBoundingClientRect();
+                      moveWipe(
+                        ((event.clientX - bounds.left) / bounds.width) * 100,
+                      );
+                    }}
+                    onPointerMove={(event) => {
+                      const control = event.currentTarget;
+                      if (!("dragging" in control.dataset)) return;
+                      const bounds = control.getBoundingClientRect();
+                      moveWipe(
+                        ((event.clientX - bounds.left) / bounds.width) * 100,
+                      );
+                    }}
+                    onLostPointerCapture={(event) => {
+                      delete event.currentTarget.dataset.dragging;
+                      event.currentTarget.setAttribute(
+                        "aria-valuetext",
+                        `${Math.round(wipePosition.current)}% before fix`,
+                      );
+                    }}
+                    onKeyDown={(event) => {
+                      const step = {
+                        ArrowLeft: -5,
+                        ArrowDown: -5,
+                        ArrowRight: 5,
+                        ArrowUp: 5,
+                        PageDown: -20,
+                        PageUp: 20,
+                        Home: -100,
+                        End: 100,
+                      }[event.key];
+                      if (step === undefined) return;
+                      event.preventDefault();
+                      moveWipe(wipePosition.current + step);
+                      event.currentTarget.setAttribute(
+                        "aria-valuetext",
+                        `${Math.round(wipePosition.current)}% before fix`,
+                      );
+                    }}
+                  >
+                    <span className="wipe-divider" aria-hidden="true" />
+                    <span className="wipe-handle" aria-hidden="true">
+                      <WipeIcon />
+                    </span>
                   </div>
                 )}
                 {errors[index] && (
