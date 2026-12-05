@@ -186,6 +186,129 @@ type Connection = {
   expires_at: string;
   revoked_at: string | null;
 };
+type Approvals = {
+  grants: {
+    id: string;
+    summary: string;
+    accessName: string;
+    expiresAt: string | null;
+  }[];
+  requests: {
+    id: string;
+    title: string;
+    accessName: string;
+    url: string;
+    facts: { label: string; value: string }[];
+  }[];
+};
+function AgentApprovals({ request }: { request: RequestFn }) {
+  const [approvals, setApprovals] = useState<Approvals>();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<{ id: string; message: string }>();
+  useEffect(() => {
+    let active = true;
+    request<Approvals>("/api/approvals")
+      .then((value) => {
+        if (active) setApprovals(value);
+      })
+      // The connection list reports load failures for this dialog.
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  const end = async (id: string) => {
+    setBusy(id);
+    setError(undefined);
+    try {
+      await request(`/api/approvals/grants/${id}`, "DELETE");
+      setApprovals((value) =>
+        value
+          ? { ...value, grants: value.grants.filter((row) => row.id !== id) }
+          : value,
+      );
+    } catch {
+      setError({ id, message: "Could not turn off this approval. Try again." });
+    } finally {
+      setBusy("");
+    }
+  };
+  if (!approvals?.requests.length && !approvals?.grants.length) return null;
+  return (
+    <>
+      {approvals.requests.length ? (
+        <section
+          className="connection-applications"
+          aria-labelledby="approval-requests-title"
+        >
+          <h2 id="approval-requests-title">Waiting for approval</h2>
+          {approvals.requests.map((row) => (
+            <section
+              className="connection-record"
+              key={row.id}
+              aria-labelledby={`approval-request-${row.id}`}
+            >
+              <div className="connection-record-heading">
+                <div className="connection-identity">
+                  <h3 id={`approval-request-${row.id}`}>{row.title}</h3>
+                  {row.facts[0] ? (
+                    <p className="connection-meta">{row.facts[0].value}</p>
+                  ) : null}
+                  <p className="connection-meta">{row.accessName}</p>
+                </div>
+                <Button
+                  variant="secondary"
+                  onClick={() => window.location.assign(row.url)}
+                >
+                  Review
+                </Button>
+              </div>
+            </section>
+          ))}
+        </section>
+      ) : null}
+      {approvals.grants.length ? (
+        <section
+          className="connection-applications"
+          aria-labelledby="approval-grants-title"
+        >
+          <h2 id="approval-grants-title">Standing approvals</h2>
+          {approvals.grants.map((row) => (
+            <section
+              className="connection-record"
+              key={row.id}
+              aria-labelledby={`approval-grant-${row.id}`}
+            >
+              <div className="connection-record-heading">
+                <div className="connection-identity">
+                  <h3 id={`approval-grant-${row.id}`}>{row.summary}</h3>
+                  <p className="connection-meta">{row.accessName}</p>
+                  <p className="connection-meta">
+                    {row.expiresAt
+                      ? `Ends ${date(row.expiresAt)}`
+                      : "No end date"}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary-destructive"
+                  disabled={!!busy}
+                  onClick={() => void end(row.id)}
+                >
+                  Turn off
+                </Button>
+              </div>
+              {error?.id === row.id ? (
+                <p role="alert" className="form-error">
+                  {error.message}
+                </p>
+              ) : null}
+            </section>
+          ))}
+        </section>
+      ) : null}
+    </>
+  );
+}
 export function AgentConnectionDialog({
   request,
   close,
@@ -374,6 +497,7 @@ export function AgentConnectionDialog({
             them from Runs.
           </p>
         </section>
+        <AgentApprovals request={request} />
       </DialogFrame>
     </Dialog.Root>
   );

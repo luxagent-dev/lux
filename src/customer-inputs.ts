@@ -56,11 +56,20 @@ import {
   evidenceRetentionSchema,
 } from "./domain.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
-import { allowanceSchema } from "./account-allowances.ts";
+import {
+  allowanceSchema,
+  allowanceChangeSchema,
+  costReconciliationSchema,
+} from "./account-allowances.ts";
+import { tokenSchema } from "./customer-access.ts";
+import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
 import { agentDraftSchema } from "./domain.ts";
 import { reviewRepositorySchema } from "./review-inputs.ts";
-import { findingTeamInviteSchema } from "./finding-team-inputs.ts";
+import {
+  findingTeamInviteSchema,
+  findingTeamInviteAcceptSchema,
+} from "./finding-team-inputs.ts";
 import {
   webhookInputSchema,
   webhookMentionSchema,
@@ -133,6 +142,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "DELETE /findings/team/invites/{id}": workspaceQuery,
   "DELETE /findings/team/members/{userId}": workspaceQuery,
   "DELETE /account/webhook": webhookKindQuery,
+  "POST /account/webhook/test": webhookKindQuery,
   "GET /integrations/linear/issues": z
     .object({ query: z.string().max(200).optional() })
     .strict(),
@@ -235,4 +245,11 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /quickstart/plan": quickstartInput,
   "POST /quickstart/approve": quickstartApprovalSchema,
   "PUT /deployments/github/rules/{id}": deploymentRuleChangeSchema,
+  "POST /deployments/github/rules": deploymentRuleSchema,
+  "POST /findings/team/invites/accept": findingTeamInviteAcceptSchema,
+  "POST /tokens": tokenSchema,
+  "POST /account/webhook/test": empty,
+  "PUT /operator/accounts/{userId}/allowance": allowanceChangeSchema,
+  "PUT /operator/accounts/{userId}/cost-reconciliation":
+    costReconciliationSchema,
 };

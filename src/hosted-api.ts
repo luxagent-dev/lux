@@ -124,6 +124,7 @@ import {
 import {
   accountLimits,
   changeAllowance,
+  costReconciliationSchema,
   isOperator,
 } from "./account-allowances.ts";
 import { localRuntime } from "./runtime.ts";
@@ -151,6 +152,12 @@ import {
   saveDeploymentRule,
 } from "./github-deployments.ts";
 import { selectedPaymentMethod } from "./prepaid.ts";
+import {
+  endActionGrant,
+  gateAgentAction,
+  listActionApprovals,
+  readActionApproval,
+} from "./action-approvals.ts";
 import {
   ensure,
   UserError,
@@ -388,7 +395,32 @@ export async function hostedAPI(
         const store = sharedStore || new PostgresStore(owner);
         await requireCurrentSchema(store);
         await requireAccountNotDeleted(store);
-        return handleHostedAPI(request, owner, access, store, identity);
+        const gate = access
+          ? await gateAgentAction(store, access, request)
+          : ({ kind: "open" } as const);
+        if (gate.kind === "approval") return gate.response;
+        if (gate.kind === "open")
+          return handleHostedAPI(request, owner, access, store, identity);
+        // The approval is spent only when the action succeeds.
+        try {
+          const response = await handleHostedAPI(
+            request,
+            owner,
+            access,
+            store,
+            gate.approverEmail
+              ? {
+                  userId: owner.replace(/^clerk:/, ""),
+                  email: gate.approverEmail,
+                }
+              : identity,
+          );
+          if (!response.ok) await gate.release();
+          return response;
+        } catch (error) {
+          await gate.release();
+          throw error;
+        }
       }),
   );
 }
@@ -435,11 +467,6 @@ async function handleHostedAPI(
       access.owner === owner &&
         access.scopes.includes(requiredScope(method, path)),
       "API token does not permit this operation.",
-      403,
-    );
-    ensure(
-      !path.startsWith("/api/tokens") && !path.startsWith("/api/connections"),
-      "Manage API tokens through a signed-in browser session.",
       403,
     );
   }
@@ -506,7 +533,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
   if (operatorAccount) {
-    ensure(!access && isOperator(owner), "Operator access is required.", 403);
+    ensure(isOperator(owner), "Operator access is required.", 403);
     const target = new PostgresStore(`clerk:${operatorAccount[1]}`, store.pool);
     if (method === "GET") return send(await accountLimits(target));
     if (method === "PUT")
@@ -519,19 +546,9 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
   );
   if (costReconciliation) {
-    ensure(!access && isOperator(owner), "Operator access is required.", 403);
+    ensure(isOperator(owner), "Operator access is required.", 403);
     ensure(method === "PUT", "Method not allowed.", 405);
-    const input = z
-      .object({
-        provider: z.enum(["fly", "openai"]),
-        periodStart: z.iso.date(),
-        periodEnd: z.iso.date(),
-        scope: z.string().trim().min(1).max(200),
-        actualUsdMicros: z.number().int().min(0).max(1000000000000),
-        source: z.string().trim().min(1).max(500),
-      })
-      .strict()
-      .parse(await jsonBody(request));
+    const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
     const target = new PostgresStore(
       `clerk:${costReconciliation[1]}`,
@@ -600,6 +617,18 @@ async function handleHostedAPI(
     });
     return send(result);
   }
+  if (path === "/api/approvals" && method === "GET")
+    return send(await listActionApprovals(store));
+  const approvalRequest = path.match(
+    /^\/api\/approvals\/requests\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (approvalRequest && method === "GET")
+    return send(await readActionApproval(store, approvalRequest));
+  const approvalGrant = path.match(
+    /^\/api\/approvals\/grants\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (approvalGrant && method === "DELETE")
+    return send(await endActionGrant(store, approvalGrant));
   if (path === "/api/connections" && method === "GET") {
     return send(
       (
@@ -762,25 +791,17 @@ async function handleHostedAPI(
         .parse(url.searchParams.get("page") || "1");
       return send(await installationRepositories(store, installationId, page));
     }
-    if (path === "/api/deployments/github/rules" && method === "POST") {
-      ensure(!access, "Add deployment rules in Lux settings.", 403);
+    if (path === "/api/deployments/github/rules" && method === "POST")
       return send(
         await saveDeploymentRule(store, await jsonBody(request, 1024)),
         201,
       );
-    }
     const ruleId = path.match(
       /^\/api\/deployments\/github\/rules\/([a-f0-9-]{36})$/,
     )?.[1];
     if (ruleId && method === "PUT") {
       const value = deploymentRuleChangeSchema.parse(
         await jsonBody(request, 128),
-      );
-      // Pausing only lowers spend. Resuming starts runs on future deployments.
-      ensure(
-        !access || !value.enabled,
-        "Resume deployment rules in Lux settings.",
-        403,
       );
       return send(await changeDeploymentRule(store, ruleId, value.enabled));
     }
@@ -789,10 +810,8 @@ async function handleHostedAPI(
     const installationId = path.match(
       /^\/api\/deployments\/github\/installations\/(\d+)$/,
     )?.[1];
-    if (installationId && method === "DELETE") {
-      ensure(!access, "Disconnect GitHub in Lux settings.", 403);
+    if (installationId && method === "DELETE")
       return send(await disconnectInstallation(store, Number(installationId)));
-    }
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/webhooks" && method === "GET")
@@ -816,7 +835,6 @@ async function handleHostedAPI(
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/webhook/test" && method === "POST") {
-    ensure(!access, "Send test messages from Lux settings.", 403);
     return send(await sendTestWebhook(store, undefined, webhookKind(request)));
   }
   if (path === "/api/account/webhook/mention" && method === "PUT")
@@ -1013,11 +1031,6 @@ async function handleHostedAPI(
   }
   const inviteAccept = path === "/api/findings/team/invites/accept";
   if (inviteAccept && method === "POST") {
-    ensure(
-      !access,
-      "Accept team invitations in a signed-in browser session.",
-      403,
-    );
     ensure(
       inviteEmail,
       "A verified sign-in email is required to accept this invitation.",
@@ -1295,11 +1308,6 @@ async function handleHostedAPI(
           new URL(request.url).searchParams.get("query") || "",
         ),
       );
-    ensure(
-      !access,
-      "Manage the Linear connection through a signed-in browser session.",
-      403,
-    );
     if (path === "/api/integrations/linear" && method === "DELETE")
       return send(await disconnectLinear(store));
     ensure(false, "Method not allowed.", 405);

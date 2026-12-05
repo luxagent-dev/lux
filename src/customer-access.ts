@@ -63,7 +63,8 @@ export function requiredScope(
   path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
-  if (/\/operator\/(?:logs(?:\/|$)|health$)/.test(path)) return "observe";
+  if (/\/operator\/(?:logs(?:\/|$)|health$|accounts\/)/.test(path))
+    return "observe";
   if (
     method === "POST" &&
     [
@@ -86,6 +87,9 @@ export function requiredScope(
     return "credentials";
   if (path.endsWith("/reviews/decision")) return "review";
   if (method === "GET") return "read";
+  if (/^\/(?:tokens|connections)(?:\/|$)/.test(path)) return "credentials";
+  if (path === "/deployments/github/rules" && method === "POST") return "run";
+  if (path.startsWith("/approvals/")) return "write";
   if (/^\/findings\/views\/[^/]+$/.test(path)) return "write";
   if (path.endsWith("/account/evidence-retention") && method === "PUT")
     return "cleanup";
