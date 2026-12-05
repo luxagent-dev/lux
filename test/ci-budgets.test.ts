@@ -25,10 +25,13 @@ test("CI budgets measure waiting through completion and retain failed receipts",
     JSON.stringify({ sourceSha: "b".repeat(40) }),
   );
   try {
-    for (const [mode, limit] of [
-      ["dev", 120],
-      ["integration", 240],
-      ["production", 600],
+    for (const [mode, limit, runnerEnvironment] of [
+      ["dev", 120, "github-hosted"],
+      ["integration", 240, "github-hosted"],
+      ["production", 600, "github-hosted"],
+      ["dev", 120, "self-hosted"],
+      ["integration", 600, "self-hosted"],
+      ["production", 900, "self-hosted"],
     ] as const)
       for (const elapsed of [limit - 1, limit + 1]) {
         const start = new Date(now - elapsed * 1000).toISOString();
@@ -57,6 +60,7 @@ test("CI budgets measure waiting through completion and retain failed receipts",
                 ...process.env,
                 GITHUB_REPOSITORY: "gholtzap/lux",
                 GITHUB_RUN_ID: "123",
+                RUNNER_ENVIRONMENT: runnerEnvironment,
                 CI_HEAD_SHA: "a".repeat(40),
                 LUX_CI_TIMING_WARNING_UNTIL: new Date(now - 1).toISOString(),
                 START: start,

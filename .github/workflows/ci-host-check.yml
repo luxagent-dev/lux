@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: [core, browser]
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -20,8 +20,8 @@ jobs:
       - name: Verify the native Linux runner
         run: |
           test "$RUNNER_OS" = Linux
-          test "$RUNNER_ARCH" = X64
-          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$RUNNER_ENVIRONMENT" = self-hosted
           uname -a
       - uses: actions/checkout@v4
         with:
