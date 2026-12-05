@@ -435,7 +435,7 @@ test(
         );
       await assert.rejects(
         () => approve(quickstart, true),
-        /signed-in Lux workspace/,
+        /requires the credentials permission/,
       );
       await assert.rejects(
         () => approve({ ...quickstart, credentials: [] }),
