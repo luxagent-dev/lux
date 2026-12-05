@@ -90,7 +90,11 @@ jobs:
         uses: ./.github/actions/dependencies
       - run: node scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
-      - run: bun add --global vercel@66.6.0
+      - name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
       - run: node scripts/ci-vercel-build.mjs configure
         env:
           CANDIDATE: ${{ inputs.candidate }}
@@ -637,6 +641,7 @@ jobs:
       - run: mkdir -p test-results
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
           pattern: queue-validation-*-${{ inputs.candidate }}
           path: .cache/ci-results
           merge-multiple: false

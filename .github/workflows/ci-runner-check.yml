@@ -3,9 +3,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   check:
     strategy:
+      fail-fast: false
       matrix:
         runner:
           - ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
@@ -33,5 +35,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          github-token: ${{ github.token }}
           path: restored-proof
       - run: cmp runner-proof/identity.txt restored-proof/identity.txt
