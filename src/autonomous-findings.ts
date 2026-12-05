@@ -1,3 +1,4 @@
+import { agentReportJSON } from "./agent-report.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
 import { z } from "zod";
@@ -56,9 +57,7 @@ function worthwhileAssessment(
 }
 
 export function parseAutonomousReport(answer: string, version?: 2) {
-  const trimmed = answer.trim();
-  const fenced = /^```(?:json)?\r?\n([\s\S]*)\r?\n```$/.exec(trimmed);
-  const json: unknown = JSON.parse(fenced?.[1] ?? trimmed);
+  const json: unknown = JSON.parse(agentReportJSON(answer));
   if (version === 2) return evidenceReportSchema.parse(json);
   return z.union([evidenceReportSchema, autonomousReportSchema]).parse(json);
 }

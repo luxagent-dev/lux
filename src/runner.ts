@@ -261,8 +261,7 @@ export class Runner {
         ? scheduleStopReason(nextAgent, now)
         : undefined;
       const nextRunAt =
-        (scheduled || (!agent.cronExpression && scheduleEnabled(agent))) &&
-        !stopReason
+        scheduled && !stopReason
           ? nextEligibleScheduleTime(agent, now)
           : agent.nextRunAt;
       await this.store.update("agent", agentId, {
@@ -272,6 +271,7 @@ export class Runner {
           : {}),
         ...(scheduled
           ? {
+              lastScheduledRunAt: now,
               scheduledRunsTotal,
               scheduledReservedMinutes,
               scheduledCostCapacityCents,
@@ -560,7 +560,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         if (!scheduleDue(agent)) {
           await advance(
             Math.max(
-              agent.lastRunAt ?? 0,
+              agent.lastScheduledRunAt ?? 0,
               Date.now() - agent.intervalMinutes * 60000,
             ),
           );

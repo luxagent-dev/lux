@@ -31,8 +31,9 @@ const bug = {
     "Both saved addresses omitted apartment 4B after reload; the save response omitted the apartment field.",
 };
 
-// Formatting must not bypass JSON syntax or strict report validation. Reject
-// surrounding prose, multiple blocks, unsupported languages and extra fields.
+// Formatting must not bypass JSON syntax or strict report validation. Agents
+// often explain a report after its JSON block; that prose is not the report.
+// Reject unfenced prose, multiple blocks, unsupported languages and extra fields.
 test("report parsing accepts one JSON fence and preserves strict validation", () => {
   const json = JSON.stringify({ findings: [bug], blockers: [] });
   const expected = autonomousReportSchema.parse(JSON.parse(json));
@@ -41,12 +42,16 @@ test("report parsing accepts one JSON fence and preserves strict validation", ()
     `  ${json}\n`,
     `\`\`\`json\n${json}\n\`\`\``,
     `\`\`\`\n${json}\n\`\`\``,
+    `Report:\n\`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`json\n${json}\n\`\`\`\nDone`,
+    `\`\`\`json\n${json}\n\`\`\`\n\nI found one bug.\n\n- **Checked:** \`/addresses\` and \`{{ID}}\` samples.`,
   ])
     assert.deepEqual(parseAutonomousReport(answer), expected);
   for (const answer of [
+    `Done. ${json}`,
     `Report: \`\`\`json\n${json}\n\`\`\``,
-    `\`\`\`json\n${json}\n\`\`\`\nDone`,
     `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`json\n${json}\n\`\`\`\nThen run:\n\`\`\`bash\nnpm test\n\`\`\``,
     `\`\`\`javascript\n${json}\n\`\`\``,
     `\`\`\`json\n{"findings":[],"blockers":[],"extra":true}\n\`\`\``,
     `\`\`\`json\n{broken}\n\`\`\``,
