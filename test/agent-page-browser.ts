@@ -1,0 +1,208 @@
+// E2E for the agent page with a real app and storage. Workers are disabled, so
+// nothing contacts a provider. The page must group its settings in decision
+// order, keep Run near the top on phones, and make every row do what it says.
+// Evidence: test-results/agent-page/*.png and ui.json, at phone and desktop
+// widths in both themes. The agent, run, and bug are synthetic.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright";
+import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { repairSettingsSchema } from "../src/repair-plan.ts";
+import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+
+const output = "test-results/agent-page";
+await mkdir(output, { recursive: true });
+const directory = await mkdtemp(join(tmpdir(), "lux-agent-page-"));
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const receipts: unknown[] = [];
+
+const project = app.store.insert(
+  "project",
+  projectSchema.parse({
+    name: "Shop",
+    origin: "https://shop.example.test",
+  }),
+);
+const makeAgent = () =>
+  app.store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Checkout as a new customer",
+      task: "Buy a product as a new customer and check that the order total and confirmation are correct.",
+      maxMinutes: 15,
+      maxCostCents: 200,
+    }),
+  );
+
+async function openAgent(page: Page, id: string) {
+  await page.goto(`${app.origin}/#agent/${id}`);
+  await page
+    .getByRole("heading", { name: "This agent", exact: true })
+    .waitFor();
+  await page.locator(".verification-settings:not(:disabled)").waitFor();
+  await page.getByRole("button", { name: /^Automatic fixes/ }).waitFor();
+}
+
+// Each row opens the place that changes it, and closing returns to the page.
+async function opensDialog(page: Page, row: RegExp | string, title: string) {
+  await page.getByRole("button", { name: row }).click();
+  const dialog = page.getByRole("dialog", { name: title });
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+}
+
+try {
+  const agent = makeAgent();
+  const run = await app.runner.startRun(agent.id);
+  app.store.update("run", run.id, { state: "completed" });
+  app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Promo code applies twice at checkout",
+    severity: "high",
+    status: "confirmed",
+    surface: project.origin,
+    expected: "The discount applies once.",
+    actual: "Each click on Apply takes another 20% off.",
+    steps: "Add a product, enter SAVE20, click Apply twice.",
+    basis: "A promo code is single use.",
+    impact: "Customers can pay far less than the price.",
+    suggestedFix: "Ignore repeated codes.",
+    evidenceIds: [],
+    fingerprint: "promo",
+  });
+
+  for (const width of [390, 1440])
+    for (const colorScheme of ["light", "dark"] as const) {
+      const page = await browser.newPage({
+        viewport: { width, height: width === 390 ? 844 : 1000 },
+        colorScheme,
+        reducedMotion: "reduce",
+        ...(width === 390 ? { hasTouch: true } : {}),
+      });
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
+      await page.route("**/api/projects/*/repairs", (route) =>
+        route.fulfill({
+          json: {
+            settings: repairSettingsSchema.parse({ enabled: false }),
+            attempts: [],
+            reviewUrl: null,
+          },
+        }),
+      );
+      await openAgent(page, agent.id);
+
+      // Settings read in decision order.
+      const settings = page.locator(".agent-configuration");
+      assert.deepEqual(await settings.locator("h2").allTextContents(), [
+        "This agent",
+        "When it runs",
+        "After it finds a bug",
+      ]);
+      assert.deepEqual(
+        await settings
+          .getByRole("group", { name: "This agent" })
+          .locator(".settings-row-label")
+          .allTextContents(),
+        ["Role", "Stops at", "Limits", "Model", "Billing", "Runs in"],
+      );
+      await settings
+        .getByRole("button", { name: /^Verification\s*On demand$/ })
+        .waitFor();
+      await settings
+        .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
+        .waitFor();
+      await settings
+        .getByText("Applies to every agent on https://shop.example.test.", {
+          exact: true,
+        })
+        .waitFor();
+
+      // Run is the header's action; copy and delete close the settings.
+      const header = page.locator(".agent-detail-top");
+      assert.equal(
+        await header.getByRole("button", { name: /Delete|Copy/ }).count(),
+        0,
+      );
+      const runBox = await header
+        .getByRole("button", { name: "Run now" })
+        .boundingBox();
+      assert(runBox && runBox.y + runBox.height < (width === 390 ? 844 : 1000));
+      if (width === 390)
+        assert(runBox.width > 300, "Run spans the phone width.");
+      assert.deepEqual(
+        await settings
+          .getByRole("group", { name: "Agent actions" })
+          .getByRole("button")
+          .allTextContents(),
+        ["Copy agent", "Delete agent"],
+      );
+
+      await page.mouse.move(0, 0);
+      const report = await checkPage(page, policy);
+      const contrastProof = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+      );
+      const measured = new Set(contrastProof.map((proof) => proof.selector));
+      receipts.push({ width, colorScheme, ...report, contrastProof });
+      await writeFile(`${output}/ui.json`, JSON.stringify(receipts, null, 2));
+      assert.deepEqual(
+        report.findings.filter((finding) => !measured.has(finding.selector)),
+        [],
+      );
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}.png`,
+        fullPage: true,
+      });
+
+      if (width === 390 && colorScheme === "dark") {
+        await opensDialog(page, /^Verification/, "Verification settings");
+        await opensDialog(page, /^Automatic fixes/, "Project fix settings");
+        await page.getByRole("button", { name: /^Schedule/ }).click();
+        await page.getByRole("dialog").waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "Copy agent" }).click();
+        await page.getByRole("dialog").waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+
+        // Cancel keeps the agent; confirming deletes it.
+        const spare = makeAgent();
+        await openAgent(page, spare.id);
+        await page.getByRole("button", { name: "Delete agent" }).click();
+        const confirm = page.getByRole("alertdialog", {
+          name: "Delete agent?",
+        });
+        await confirm.getByRole("button", { name: "Cancel" }).click();
+        await confirm.waitFor({ state: "hidden" });
+        assert(app.store.get("agent", spare.id));
+        await page.getByRole("button", { name: "Delete agent" }).click();
+        await confirm
+          .getByRole("button", { name: "Delete agent", exact: true })
+          .click();
+        await page.waitForURL(/#agents$/);
+        assert.throws(() => app.store.get("agent", spare.id), /not found/);
+      }
+      assert.deepEqual(pageErrors, []);
+      await page.close();
+    }
+  console.log(
+    `Agent page passed on phone/desktop in light/dark; evidence in ${output}.`,
+  );
+} finally {
+  await browser.close();
+  await app.close();
+}

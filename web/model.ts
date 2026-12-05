@@ -403,8 +403,7 @@ export const date = (value: string) =>
     minute: "2-digit",
   });
 
-export const terminalRun = (state: string) =>
-  ["completed", "stopped", "failed"].includes(state);
+export { terminalRun } from "../src/run-transitions.ts";
 
 export const suggestedAgentName = (task: string) =>
   task.trim().replace(/\s+/g, " ").slice(0, 80).trim() || "New agent";
