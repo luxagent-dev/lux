@@ -2874,7 +2874,13 @@ textarea,
   bottom: auto;
 }
 
-.control-tooltip:not([data-dismissed]):hover > [role="tooltip"],
+/* Touch screens report a tap as a lasting hover, so only real hover shows
+   help there; keyboard focus shows it everywhere. */
+@media (hover: hover) {
+  .control-tooltip:not([data-dismissed]):hover > [role="tooltip"] {
+    display: block;
+  }
+}
 .control-tooltip:not([data-dismissed]):has(:focus-visible) > [role="tooltip"] {
   display: block;
 }
@@ -6063,11 +6069,20 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-list-row > button {
   min-height: 44px;
 }
+@media (max-width: 900px) {
+  .agent-actions-trigger {
+    width: 44px;
+    height: 44px;
+  }
+}
 .agent-actions-menu {
   min-width: 160px;
   padding: var(--space-2);
 }
 .agent-actions-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
   font-size: var(--text-base);
