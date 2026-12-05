@@ -4,6 +4,7 @@ import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
+import { renewSession } from "./session-renewal.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
 import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
@@ -401,16 +402,18 @@ export function Dashboard({
       data?: unknown,
       headers?: Record<string, string>,
     ) => {
-      // Ready + 401 -> expired. Expired requests stay local until sign-in
-      // reloads the workspace. Permission and service errors keep ready state.
+      // Ready + 401 -> renew Clerk's token once and retry once. A failed
+      // renewal or a second 401 -> expired. Expired requests stay local until
+      // sign-in reloads the workspace. Every 401 comes from an access check
+      // that runs before the request's work, so the retry cannot repeat a
+      // write. Permission and service errors keep ready state.
       const requireSession = () => {
         if (sessionRef.current === "expired")
           throw new Error("Sign in to continue.");
       };
       requireSession();
-      let response: Response;
-      try {
-        response = await fetch(path, {
+      const send = () =>
+        fetch(path, {
           method,
           headers: {
             "Content-Type": "application/json",
@@ -419,6 +422,13 @@ export function Dashboard({
           },
           body: data === undefined ? undefined : JSON.stringify(data),
         });
+      let response: Response;
+      try {
+        response = await send();
+        if (response.status === 401 && (await renewSession())) {
+          requireSession();
+          response = await send();
+        }
       } catch (error) {
         reportBrowserError(error, "request");
         throw error;
