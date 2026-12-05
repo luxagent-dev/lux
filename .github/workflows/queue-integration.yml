@@ -118,7 +118,7 @@ jobs:
           key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
         if: (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
       - run: node scripts/ci-release-contract.mjs
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-app-${{ inputs.candidate }}
           path: |
@@ -126,7 +126,7 @@ jobs:
             next-build.json
           retention-days: 1
           compression-level: 0
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-deployable-${{ inputs.candidate }}
           path: |
@@ -138,14 +138,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-prepare-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-prepare-1-${{ inputs.candidate }}
           path: |-
@@ -203,14 +203,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-unit-${{ matrix.shard }}-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-unit-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
@@ -260,14 +260,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-browser-${{ matrix.shard }}-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-browser-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
@@ -280,6 +280,7 @@ jobs:
           compression-level: 0
         if: always()
   hosted:
+    needs: [prepare]
     strategy:
       fail-fast: false
       matrix:
@@ -322,14 +323,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-hosted-${{ matrix.shard }}-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-hosted-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
@@ -342,6 +343,7 @@ jobs:
           compression-level: 0
         if: always()
   images:
+    needs: [prepare]
     permissions:
       contents: read
       actions: read
@@ -373,7 +375,7 @@ jobs:
         env:
           FLY_APP: ${{ matrix.kind == 'discord' && secrets.FLY_APP || '' }}
           FLY_API_TOKEN: ${{ matrix.kind == 'discord' && secrets.FLY_API_TOKEN || '' }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-image-${{ matrix.kind }}-${{ inputs.candidate }}
           path: ${{ matrix.kind }}-image.json
@@ -383,14 +385,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-images-${{ matrix.shard }}-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-images-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
@@ -403,6 +405,7 @@ jobs:
           compression-level: 0
         if: always()
   test:
+    needs: [prepare, images]
     permissions:
       contents: read
       actions: read
@@ -461,14 +464,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-worker-${{ matrix.shard }}-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-worker-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
@@ -481,6 +484,7 @@ jobs:
           compression-level: 0
         if: always()
   local:
+    needs: [prepare, images]
     permissions:
       contents: read
       actions: read
@@ -519,14 +523,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-local-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-local-1-${{ inputs.candidate }}
           path: |-
@@ -557,14 +561,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-contracts-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-contracts-1-${{ inputs.candidate }}
           path: |-
@@ -591,14 +595,14 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-validation-security-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-acceptance-security-1-${{ inputs.candidate }}
           path: |-
@@ -640,13 +644,13 @@ jobs:
         if: always()
         env:
           CI_VALIDATION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-receipt-${{ inputs.candidate }}
           path: receipt.json
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-gate-${{ inputs.candidate }}
           path: |-

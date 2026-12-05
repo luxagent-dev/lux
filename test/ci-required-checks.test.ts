@@ -53,3 +53,48 @@ test("development timing requires the configured external checks and their ownin
     "pending",
   );
 });
+
+// The bridge publishes commit statuses. Check runs alone cannot establish its
+// result, and an unrestricted commit status cannot impersonate GitGuardian.
+test("commit statuses satisfy bridge checks but cannot impersonate a required app", () => {
+  const rules = [
+    {
+      type: "required_status_checks",
+      parameters: {
+        required_status_checks: [
+          { context: "Mac mini CI" },
+          { context: "GitGuardian Security Checks", integration_id: 46505 },
+        ],
+      },
+    },
+  ];
+  const scanner = {
+    name: "GitGuardian Security Checks",
+    app: { id: 46505 },
+    status: "completed",
+    conclusion: "success",
+  };
+  for (const [state, expected] of [
+    ["success", "passed"],
+    ["pending", "pending"],
+    ["failure", "failed"],
+    ["error", "failed"],
+  ]) {
+    const results = externalCheckResults(
+      rules,
+      [scanner],
+      [{ context: "Mac mini CI", state }],
+    );
+    assert.equal(results[0].state, expected);
+    assert.equal(results[1].state, "passed");
+  }
+  assert.equal(externalCheckResults(rules, [scanner], [])[0].state, "pending");
+  assert.equal(
+    externalCheckResults(
+      rules,
+      [],
+      [{ context: "GitGuardian Security Checks", state: "success" }],
+    )[1].state,
+    "pending",
+  );
+});

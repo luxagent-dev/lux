@@ -49,18 +49,19 @@ test("release selection proceeds immediately and completion wakes the controller
   });
 });
 
-// A dashboard check must start even while the production build is running or
-// fails. Runtime checks still require that exact build, and every suite keeps
-// the candidate guard, failure propagation, budget and evidence upload.
-test("independent validation starts before production artifacts and cannot omit receipts", async () => {
+// Independent validation starts during builds. Jobs that consume builds must
+// not occupy the limited runner pool while those builds are still queued.
+test("validation waits for its artifacts without starving builds or omitting receipts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  for (const name of ["unit", "browser", "contracts", "images", "security"])
+  for (const name of ["unit", "browser", "contracts", "security"])
     assert.equal(jobs[name].needs, undefined);
-  assert.equal(jobs.hosted.needs, undefined);
+  assert.deepEqual(jobs.images.needs, ["prepare"]);
+  assert.deepEqual(jobs.test.needs, ["prepare", "images"]);
+  assert.deepEqual(jobs.hosted.needs, ["prepare"]);
   assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
-  assert.equal(jobs.local.needs, undefined);
+  assert.deepEqual(jobs.local.needs, ["prepare", "images"]);
   assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_BUILD, "true");
   assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.equal(jobs.local.env.LUX_CI_PRODUCTION_BUILD, "true");

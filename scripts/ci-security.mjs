@@ -23,7 +23,17 @@ export function mergedSecurityHead(pulls, mergeSha) {
   return merged[0].head.sha;
 }
 
-export function reviewedSecurity(rules, checks, sourceSha) {
+export function reviewedSecurity(
+  rules,
+  checks,
+  sourceSha,
+  status = { sha: sourceSha, statuses: [] },
+) {
+  assert.equal(
+    status.sha,
+    sourceSha,
+    "Commit statuses belong to another source.",
+  );
   assert(
     rules.some(
       (rule) =>
@@ -39,6 +49,7 @@ export function reviewedSecurity(rules, checks, sourceSha) {
     checks
       .filter((check) => check.head_sha === sourceSha)
       .sort((a, b) => b.id - a.id),
+    status.statuses,
   );
   assert(
     results.length && results.every((check) => check.state === "passed"),
@@ -102,6 +113,7 @@ if (
     api("rules/branches/dev"),
     checks.check_runs,
     reviewedSha,
+    api(`commits/${reviewedSha}/status`),
   );
   await mkdir("test-results", { recursive: true });
   await writeFile(

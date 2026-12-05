@@ -59,4 +59,32 @@ test("release security is bound to the required scanner and pinned source", () =
     );
   assert.throws(() => reviewedSecurity([], [check], sha));
   assert.throws(() => reviewedSecurity(rules, [], sha));
+  const bridgeRules = [
+    {
+      ...rules[0],
+      parameters: {
+        required_status_checks: [
+          ...rules[0].parameters.required_status_checks,
+          { context: "Mac mini CI" },
+        ],
+      },
+    },
+  ];
+  const bridge = {
+    sha,
+    statuses: [{ context: "Mac mini CI", state: "success" }],
+  };
+  assert.equal(
+    reviewedSecurity(bridgeRules, [check], sha, bridge)[1].state,
+    "passed",
+  );
+  assert.throws(() =>
+    reviewedSecurity(bridgeRules, [check], sha, {
+      ...bridge,
+      sha: "b".repeat(40),
+    }),
+  );
+  assert.throws(() =>
+    reviewedSecurity(bridgeRules, [check], sha, { sha, statuses: [] }),
+  );
 });
