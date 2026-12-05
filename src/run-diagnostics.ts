@@ -2,6 +2,7 @@ import { evaluateRunCleanup } from "./run-cleanup.ts";
 import type { Run, Evidence, Resource, Finding } from "./domain.ts";
 import { runCost } from "./costs.ts";
 import type { PostgresStore } from "./postgres.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 type Timestamp = string | Date | null;
 export interface DiagnosticWorker {
@@ -50,8 +51,6 @@ export interface DiagnosticEntry {
 }
 const iso = (value: Timestamp | undefined) =>
   value ? new Date(value).toISOString() : null;
-const terminal = (state: string) =>
-  ["completed", "stopped", "failed"].includes(state);
 
 // Cleanup is derived from authoritative records, never from a successful UI label.
 // queued + no allocation/session/resource -> not_started
@@ -137,7 +136,7 @@ export function buildRunDiagnostics(input: Inputs) {
       code: "worker_expired",
       message: "Worker allocation expired. Removal is awaiting confirmation.",
     });
-  if ((terminal(run.state) || run.state === "blocked") && cleanupPending)
+  if ((terminalRun(run.state) || run.state === "blocked") && cleanupPending)
     issues.push({
       code: "cleanup_pending",
       message: "Cleanup remains unconfirmed.",

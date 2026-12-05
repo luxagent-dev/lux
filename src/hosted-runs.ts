@@ -161,7 +161,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     if (!scheduleDue(agent)) {
       await advance(
         Math.max(
-          agent.lastRunAt ?? 0,
+          agent.lastScheduledRunAt ?? 0,
           Date.now() - agent.intervalMinutes * 60000,
         ),
       );

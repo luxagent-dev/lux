@@ -4,6 +4,7 @@ import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
+import { renewSession } from "./session-renewal.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
 import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
@@ -15,6 +16,14 @@ import {
 } from "./finding-verification.tsx";
 
 import { scheduleEnabled } from "../src/schedule.ts";
+import {
+  agentListGroup,
+  agentListGroups,
+  plannedScheduleStop,
+  runOutcome as listRunOutcome,
+  type AgentListGroup,
+  type RunOutcome,
+} from "../src/agent-status.ts";
 import {
   sortAgents,
   type AgentSort,
@@ -69,6 +78,7 @@ import {
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "./ui.tsx";
+import { describeCron, zoneLabel } from "./schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
@@ -98,9 +108,18 @@ import {
   ConnectionIcon,
   EditIcon,
   MoreIcon,
+  DownIcon,
+  MoveDownIcon,
+  MoveUpIcon,
+  ArchiveIcon,
+  RestoreIcon,
+  OpenIcon,
+  PlayIcon,
   TrashIcon,
+  CopyIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
+import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
   runLimits,
@@ -122,6 +141,7 @@ import {
   confirmedFindingCounts,
   describeEvidence,
   date,
+  relativeDate,
   dollars,
   exactDollars,
   navigate,
@@ -150,6 +170,8 @@ import {
   StatusBadge,
   SessionNotice,
   RunButton,
+  SettingsList,
+  SettingsRow,
   containTabFocus,
   useInertBackground,
   useClientReady,
@@ -300,7 +322,7 @@ export function Dashboard({
   const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
-  const [agentSort, setAgentSort] = useState<AgentSort>("custom");
+  const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const [feedView, setFeedView] = useState(initialFixFeedView);
@@ -390,16 +412,18 @@ export function Dashboard({
       data?: unknown,
       headers?: Record<string, string>,
     ) => {
-      // Ready + 401 -> expired. Expired requests stay local until sign-in
-      // reloads the workspace. Permission and service errors keep ready state.
+      // Ready + 401 -> renew Clerk's token once and retry once. A failed
+      // renewal or a second 401 -> expired. Expired requests stay local until
+      // sign-in reloads the workspace. Every 401 comes from an access check
+      // that runs before the request's work, so the retry cannot repeat a
+      // write. Permission and service errors keep ready state.
       const requireSession = () => {
         if (sessionRef.current === "expired")
           throw new Error("Sign in to continue.");
       };
       requireSession();
-      let response: Response;
-      try {
-        response = await fetch(path, {
+      const send = () =>
+        fetch(path, {
           method,
           headers: {
             "Content-Type": "application/json",
@@ -408,6 +432,13 @@ export function Dashboard({
           },
           body: data === undefined ? undefined : JSON.stringify(data),
         });
+      let response: Response;
+      try {
+        response = await send();
+        if (response.status === 401 && (await renewSession())) {
+          requireSession();
+          response = await send();
+        }
       } catch (error) {
         reportBrowserError(error, "request");
         throw error;
@@ -1680,7 +1711,7 @@ function WorkspaceView(props: {
   projectFilter: string;
   setProjectFilter: (value: string) => void;
   agentView: AgentStatus;
-  agentSort: AgentSort;
+  agentSort: AgentListOrder;
   runPage: number;
   setRunPage: (page: number) => void;
   runTab: string;
@@ -1753,12 +1784,23 @@ function SkeletonView() {
 }
 
 type AgentOrganizationAction = "archive" | "restore" | "up" | "down" | "delete";
+// "status" groups agents by agentListGroup, in custom order within each group.
+type AgentListOrder = AgentSort | "status";
 type AgentListItem = Agent & {
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   latestRun?: RunSummary;
   projectName?: string;
   projectOrigin?: string;
+  listGroup?: AgentListGroup;
+  recentRuns?: RunOutcome[];
+};
+const agentGroupTitles: Record<AgentListGroup, string> = {
+  findings: "Findings to review",
+  unfinished: "Couldn't finish",
+  active: "In progress",
+  passing: "Passing",
+  none: "No result yet",
 };
 function AgentOrganizationControls({
   view,
@@ -1767,9 +1809,9 @@ function AgentOrganizationControls({
   setSort,
 }: {
   view: AgentStatus;
-  sort: AgentSort;
+  sort: AgentListOrder;
   setView: (value: AgentStatus) => void;
-  setSort: (value: AgentSort) => void;
+  setSort: (value: AgentListOrder) => void;
 }) {
   return (
     <>
@@ -1786,15 +1828,124 @@ function AgentOrganizationControls({
       <Select
         aria-label="Sort agents"
         items={{
+          status: "By status",
           custom: "Custom order",
           newest: "Newest first",
           oldest: "Oldest first",
           name: "Name",
         }}
         value={sort}
-        onValueChange={(value) => setSort((value || "custom") as AgentSort)}
+        onValueChange={(value) =>
+          setSort((value || "status") as AgentListOrder)
+        }
       />
     </>
+  );
+}
+
+// The latest run, its confirmed finding count and the last ten outcomes, from
+// the paged item or, in a local workspace, from the full run list.
+function agentRunFacts(agent: AgentListItem, state: State) {
+  const runs = agent.recentRuns
+    ? undefined
+    : state.runs.filter((run) => run.agentId === agent.id);
+  const run = agent.latestRun || runs?.[0];
+  const confirmed = run
+    ? (run.confirmedFindings ??
+      state.findings.filter(
+        (finding) => finding.runId === run.id && finding.status === "confirmed",
+      ).length)
+    : 0;
+  const recent =
+    agent.recentRuns ??
+    runs!
+      .slice(0, 10)
+      .reverse()
+      .map((item) =>
+        listRunOutcome({
+          ...item,
+          confirmedFindings:
+            item.confirmedFindings ??
+            state.findings.filter(
+              (finding) =>
+                finding.runId === item.id && finding.status === "confirmed",
+            ).length,
+        }),
+      );
+  const facts = run ? { ...run, confirmedFindings: confirmed } : undefined;
+  return {
+    run,
+    confirmed,
+    recent,
+    outcome: facts && listRunOutcome(facts),
+    group: agent.listGroup ?? agentListGroup(agent, facts),
+  };
+}
+
+function AgentGroupHeader({
+  group,
+  count,
+  collapsed,
+  names,
+  toggle,
+}: {
+  group: AgentListGroup;
+  count: number;
+  collapsed: boolean;
+  names: string[];
+  toggle: () => void;
+}) {
+  return (
+    <div className="agent-group-header">
+      <h3 className="agent-group-heading">
+        <Button
+          variant="ghost"
+          className="agent-group-toggle"
+          aria-expanded={!collapsed}
+          aria-controls={`agent-group-${group}`}
+          onClick={toggle}
+        >
+          {collapsed ? <NextIcon /> : <DownIcon />}
+          <span>{agentGroupTitles[group]}</span>
+          <span className="agent-group-count">{count}</span>
+        </Button>
+      </h3>
+      {collapsed ? (
+        <span className="agent-group-names">{names.join(", ")}</span>
+      ) : null}
+    </div>
+  );
+}
+
+const outcomeNames: Record<RunOutcome, string> = {
+  passed: "no findings",
+  findings: "findings",
+  failed: "couldn't finish",
+  stopped: "stopped",
+  active: "in progress",
+};
+function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
+  if (!outcomes.length) return <span className="agent-run-marks" />;
+  const counts = new Map<RunOutcome, number>();
+  for (const outcome of outcomes)
+    counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+  return (
+    <span
+      className="agent-run-marks"
+      role="img"
+      aria-label={`Last ${plural(outcomes.length, "run")}, oldest first: ${[
+        ...counts,
+      ]
+        .map(([outcome, count]) => `${count} ${outcomeNames[outcome]}`)
+        .join(", ")}`}
+    >
+      {Array.from({ length: 10 - outcomes.length }, (_, index) => (
+        <i key={`empty-${index}`} />
+      ))}
+      {outcomes.map((outcome, index) => (
+        <i key={index} data-outcome={outcome} />
+      ))}
+    </span>
   );
 }
 
@@ -1816,7 +1967,17 @@ function AgentsView({
   refreshSlot,
 }: Parameters<typeof WorkspaceView>[0]) {
   const [organizing, setOrganizing] = useState(false);
+  // Groups the user opened or closed. On phones, groups that need nothing
+  // start closed when another group needs attention.
+  const [toggled, setToggled] = useState<Map<AgentListGroup, boolean>>(
+    () => new Map(),
+  );
+  const [phone] = useState(
+    () => window.matchMedia("(max-width: 640px)").matches,
+  );
   if (!state.agents.length) return null;
+  const grouped = agentSort === "status";
+  const sort = grouped ? "custom" : agentSort;
   const organize = async (agent: Agent, action: AgentOrganizationAction) => {
     if (organizing) return;
     if (
@@ -1856,7 +2017,6 @@ function AgentsView({
       openEditor={openEditor}
       start={start}
       startProgress={startProgress}
-      latestRun={agent.latestRun}
       projectName={agent.projectName}
       projectOrigin={agent.projectOrigin}
       organize={(action) => void organize(agent, action)}
@@ -1874,6 +2034,63 @@ function AgentsView({
       }
     />
   );
+  // Items arrive in group order. Counts cover every matching agent.
+  const list = (items: AgentListItem[], counts?: Record<string, number>) => {
+    if (!grouped)
+      return (
+        <ul className="agent-list" aria-label="Agents">
+          {items.map(row)}
+        </ul>
+      );
+    const groups = agentListGroups
+      .map((group) => ({
+        group,
+        items: items.filter(
+          (agent) => agentRunFacts(agent, state).group === group,
+        ),
+      }))
+      .filter((section) => section.items.length);
+    const needsAttention = agentListGroups.some(
+      (group) =>
+        group !== "passing" &&
+        group !== "none" &&
+        (counts?.[group] ??
+          groups.find((section) => section.group === group)?.items.length ??
+          0) > 0,
+    );
+    return (
+      <div className="agent-groups">
+        {groups.map(({ group, items: members }) => {
+          const closed =
+            toggled.get(group) ??
+            (phone &&
+              needsAttention &&
+              (group === "passing" || group === "none"));
+          return (
+            <section key={group} className="agent-group">
+              <AgentGroupHeader
+                group={group}
+                count={counts?.[group] ?? members.length}
+                collapsed={closed}
+                names={members.map((agent) => agent.name)}
+                toggle={() =>
+                  setToggled((current) => new Map(current).set(group, !closed))
+                }
+              />
+              <ul
+                id={`agent-group-${group}`}
+                className="agent-list"
+                aria-label={agentGroupTitles[group]}
+                hidden={closed}
+              >
+                {members.map(row)}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    );
+  };
   const noMatches = (
     <EmptyState
       title={
@@ -1890,13 +2107,27 @@ function AgentsView({
       }
     />
   );
-  const agents = sortAgents(state.agents, agentSort, agentView).filter(
+  const sorted = sortAgents(state.agents, sort, agentView);
+  const rank = (agent: AgentListItem) =>
+    agentListGroups.indexOf(agentRunFacts(agent, state).group);
+  const agents = (
+    grouped ? sorted.sort((a, b) => rank(a) - rank(b)) : sorted
+  ).filter(
     (agent) =>
       (!projectFilter || agent.projectId === projectFilter) &&
       `${agent.name} ${agent.task}`
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
+  const counts = grouped
+    ? Object.fromEntries(
+        agentListGroups.map((group) => [
+          group,
+          agents.filter((agent) => agentRunFacts(agent, state).group === group)
+            .length,
+        ]),
+      )
+    : undefined;
   const pages = Math.max(1, Math.ceil(agents.length / 50));
   const current = Math.min(runPage, pages);
   return (
@@ -1913,21 +2144,16 @@ function AgentsView({
             search,
             projectId: projectFilter || undefined,
             agentStatus: agentView,
-            agentSort,
+            agentSort: sort,
+            agentGroup: grouped ? "status" : undefined,
           }}
           empty={noMatches}
         >
-          {(items) => (
-            <ul className="agent-list" aria-label="Agents">
-              {items.map(row)}
-            </ul>
-          )}
+          {(items, page) => list(items, page.groupCounts)}
         </PagedHistory>
       ) : agents.length ? (
         <>
-          <ul className="agent-list" aria-label="Agents">
-            {agents.slice((current - 1) * 50, current * 50).map(row)}
-          </ul>
+          {list(agents.slice((current - 1) * 50, current * 50), counts)}
           {pages > 1 ? (
             <Pagination
               page={current}
@@ -1945,10 +2171,88 @@ function AgentsView({
   );
 }
 
+const activeLabels: Record<string, string> = {
+  queued: "Queued",
+  running: "Running",
+  verifying: "Checking results",
+  pausing: "Pausing",
+  paused: "Paused",
+  stopping: "Stopping",
+  cleaning: "Cleaning up",
+};
+// What the row says about the latest result, and the one next step it offers.
+function agentRowSummary(agent: AgentListItem, state: State) {
+  const { run, confirmed, recent, outcome, group } = agentRunFacts(
+    agent,
+    state,
+  );
+  const when = run ? relativeDate(run.createdAt) : undefined;
+  const regression = Boolean(run?.regressionResult);
+  const scheduleError =
+    group === "unfinished" && outcome !== "failed"
+      ? agent.scheduleDisabledReason
+      : undefined;
+  const plannedStop =
+    agent.scheduleDisabledReason &&
+    plannedScheduleStop(agent.scheduleDisabledReason)
+      ? agent.scheduleDisabledReason.replace(/\.$/, "")
+      : undefined;
+  type Action = "review" | "open" | "retry" | "edit" | "run" | undefined;
+  let label: string;
+  let tone: "findings" | "failed" | "active" | undefined;
+  let action: Action;
+  let detail = when;
+  if (scheduleError) {
+    label = "Schedule turned off";
+    tone = "failed";
+    detail = scheduleError.replace(/\.$/, "");
+    action = "edit";
+  } else if (agent.queuedStart) {
+    label = `Waiting for ${agent.queuedStart.waitingForAgentName}`;
+    tone = "active";
+    detail = undefined;
+  } else if (!run || !outcome) {
+    label = "Not run yet";
+    action = "run";
+  } else if (outcome === "findings") {
+    label = regression ? "Regression failed" : plural(confirmed, "finding");
+    tone = "findings";
+    action = "review";
+  } else if (outcome === "failed") {
+    label = regression
+      ? "Check couldn't finish"
+      : run.state === "blocked"
+        ? "Blocked"
+        : "Run failed";
+    tone = "failed";
+    action = run.state === "failed" && !regression ? "retry" : "open";
+  } else if (outcome === "active") {
+    label = activeLabels[run.state] ?? "In progress";
+    tone = "active";
+    detail = `Started ${when}`;
+    action = "open";
+  } else if (outcome === "passed") {
+    label = regression
+      ? "Regression passed"
+      : testsSite(run)
+        ? "No findings"
+        : "Completed";
+  } else {
+    label = "Stopped";
+    action = "run";
+  }
+  if (plannedStop && !scheduleError)
+    detail = [detail, plannedStop].filter(Boolean).join(" · ");
+  if (agent.archivedAt) {
+    detail = ["Archived", detail].filter(Boolean).join(" · ");
+    action = action === "review" || action === "open" ? action : undefined;
+  }
+  return { run, recent, label, tone, detail, action };
+}
+
 function AgentRow({
   projectName,
   projectOrigin,
-  latestRun,
   agent,
   state,
   openEditor,
@@ -1967,8 +2271,7 @@ function AgentRow({
   reorder: boolean;
   projectName?: string;
   projectOrigin?: string;
-  latestRun?: RunSummary;
-  agent: Agent;
+  agent: AgentListItem;
   state: State;
   openEditor: (editor: EditorState) => void;
   start: (id: string, review?: boolean) => void;
@@ -1977,139 +2280,158 @@ function AgentRow({
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   useInertBackground(menu);
   const trigger = useRef<HTMLButtonElement>(null);
-  const run = latestRun || state.runs.find((item) => item.agentId === agent.id);
+  const { run, recent, label, tone, detail, action } = agentRowSummary(
+    agent,
+    state,
+  );
   const active = run && !terminalRun(run.state);
   const project = state.projects.find((item) => item.id === agent.projectId);
   const origin = projectOrigin || project?.origin;
   const site = origin ? new URL(origin).hostname : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
+  const startLabel = action === "retry" ? "Retry" : "Run now";
   return (
     <li className="agent-list-row">
       <div className="agent-list-copy">
         <Link className="row-link" href={`#agent/${agent.id}`}>
           <span className="name">{agent.name}</span>
         </Link>
-        <div className="agent-list-meta">
-          <span>{site}</span>
-          {agent.archivedAt ? (
-            <span>Archived</span>
-          ) : agent.queuedStart ? (
-            <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
-          ) : run ? (
-            <>
-              <StatusBadge value={run.regressionResult || run.state} />
-              <span>
-                {[
-                  `${active ? "Started" : "Last run"} ${date(run.createdAt)}`,
-                  confirmedFindingsLabel(
-                    run.confirmedFindings ??
-                      state.findings.filter(
-                        (finding) =>
-                          finding.runId === run.id &&
-                          finding.status === "confirmed",
-                      ).length,
-                  ),
-                ].join(" · ")}
-              </span>
-            </>
-          ) : (
-            <span>Not started</span>
-          )}
-          {agent.scheduleDisabledReason ? (
-            <span>Schedule disabled: {agent.scheduleDisabledReason}</span>
-          ) : null}
+        {site && site !== agent.name ? (
+          <span className="agent-list-site">{site}</span>
+        ) : null}
+      </div>
+      <div className="agent-list-history">
+        <RunHistoryMarks outcomes={recent} />
+        <div className="agent-list-result">
+          <span className="agent-list-outcome" data-tone={tone}>
+            {label}
+          </span>
+          {detail ? <span className="agent-list-detail">{detail}</span> : null}
         </div>
       </div>
-      {progressing ? (
-        <RunButton
-          agentId={agent.id}
-          progress={startProgress}
-          onClick={() => start(agent.id)}
-          compact
-        />
-      ) : (
-        <DropdownMenu
-          onOpenChange={(open, details) => {
-            if (!open && details.reason === "escape-key")
-              requestAnimationFrame(() => trigger.current?.focus());
-          }}
-        >
-          <ControlTooltip label="Agent actions">
-            <DropdownMenu.Trigger
-              render={
-                <Button
-                  ref={trigger}
-                  variant="ghost"
-                  className="icon-label-button"
-                  aria-label={`Actions for ${agent.name}`}
-                  disabled={organizationBusy}
-                >
-                  <span className="icon-label-button-icon">
-                    <MoreIcon />
-                  </span>
-                  <span className="icon-label-button-label">Actions</span>
-                </Button>
-              }
-            />
-          </ControlTooltip>
-          <DropdownMenu.Content align="end" className="agent-actions-menu">
-            <DropdownMenu.Group ref={setMenu}>
-              {agent.archivedAt ? null : active ? (
-                <DropdownMenu.Item onClick={() => navigate(`run/${run.id}`)}>
-                  Open run
-                </DropdownMenu.Item>
-              ) : (
-                <DropdownMenu.Item
-                  disabled={Boolean(startProgress)}
-                  onClick={() => start(agent.id)}
-                >
-                  Run now
-                </DropdownMenu.Item>
-              )}
-              <DropdownMenu.Item
-                onClick={() => openEditor({ type: "agent", id: agent.id })}
+      <div className="agent-list-action">
+        {progressing || action === "run" || action === "retry" ? (
+          <RunButton
+            agentId={agent.id}
+            progress={startProgress}
+            disabled={Boolean(startProgress) && !progressing}
+            onClick={() => start(agent.id)}
+          >
+            {startLabel}
+          </RunButton>
+        ) : action === "review" || action === "open" ? (
+          <Button
+            variant="secondary"
+            aria-label={`${action === "review" ? "Review" : "Open run"} for ${agent.name}`}
+            onClick={() => navigate(`run/${run!.id}`)}
+          >
+            {action === "review" ? "Review" : "Open run"}
+          </Button>
+        ) : action === "edit" ? (
+          <Button
+            variant="secondary"
+            aria-label={`Edit ${agent.name}`}
+            onClick={() => openEditor({ type: "agent", id: agent.id })}
+          >
+            Edit
+          </Button>
+        ) : null}
+      </div>
+      <DropdownMenu
+        onOpenChange={(open, details) => {
+          if (!open && details.reason === "escape-key")
+            requestAnimationFrame(() => trigger.current?.focus());
+        }}
+      >
+        <ControlTooltip label="Agent actions">
+          <DropdownMenu.Trigger
+            render={
+              <Button
+                ref={trigger}
+                variant="ghost"
+                shape="square"
+                className="agent-actions-trigger"
+                aria-label={`Actions for ${agent.name}`}
+                disabled={organizationBusy}
               >
-                Edit
+                <MoreIcon />
+              </Button>
+            }
+          />
+        </ControlTooltip>
+        <DropdownMenu.Content align="end" className="agent-actions-menu">
+          <DropdownMenu.Group ref={setMenu}>
+            {agent.archivedAt ? null : active ? (
+              <DropdownMenu.Item
+                aria-label="Open run"
+                onClick={() => navigate(`run/${run.id}`)}
+              >
+                <OpenIcon />
+                <span>Open run</span>
               </DropdownMenu.Item>
-              {reorder && !agent.archivedAt ? (
-                <>
-                  <DropdownMenu.Item
-                    disabled={!canMoveUp}
-                    onClick={() => organize("up")}
-                  >
-                    Move up
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    disabled={!canMoveDown}
-                    onClick={() => organize("down")}
-                  >
-                    Move down
-                  </DropdownMenu.Item>
-                </>
-              ) : null}
-              <DropdownMenu.Separator />
+            ) : (
               <DropdownMenu.Item
-                disabled={Boolean(active)}
-                onClick={() =>
-                  organize(agent.archivedAt ? "restore" : "archive")
-                }
+                aria-label="Run now"
+                disabled={Boolean(startProgress)}
+                onClick={() => start(agent.id)}
               >
+                <PlayIcon />
+                <span>Run now</span>
+              </DropdownMenu.Item>
+            )}
+            <DropdownMenu.Item
+              aria-label="Edit"
+              onClick={() => openEditor({ type: "agent", id: agent.id })}
+            >
+              <EditIcon />
+              <span>Edit</span>
+            </DropdownMenu.Item>
+            {reorder && !agent.archivedAt ? (
+              <>
+                <DropdownMenu.Item
+                  aria-label="Move up"
+                  disabled={!canMoveUp}
+                  onClick={() => organize("up")}
+                >
+                  <MoveUpIcon />
+                  <span>Move up</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  aria-label="Move down"
+                  disabled={!canMoveDown}
+                  onClick={() => organize("down")}
+                >
+                  <MoveDownIcon />
+                  <span>Move down</span>
+                </DropdownMenu.Item>
+              </>
+            ) : null}
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item
+              aria-label={agent.archivedAt ? "Restore" : "Archive"}
+              disabled={Boolean(active)}
+              onClick={() => organize(agent.archivedAt ? "restore" : "archive")}
+            >
+              {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
+              <span>
                 {agent.archivedAt
                   ? scheduleEnabled({ ...agent, archivedAt: undefined })
                     ? "Restore and resume schedule"
                     : "Restore"
                   : "Archive"}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                disabled={Boolean(active)}
-                onClick={() => organize("delete")}
-              >
-                Delete
-              </DropdownMenu.Item>
-            </DropdownMenu.Group>
-          </DropdownMenu.Content>
-        </DropdownMenu>
-      )}
+              </span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              aria-label="Delete"
+              disabled={Boolean(active)}
+              onClick={() => organize("delete")}
+            >
+              <TrashIcon />
+              <span>Delete</span>
+            </DropdownMenu.Item>
+          </DropdownMenu.Group>
+        </DropdownMenu.Content>
+      </DropdownMenu>
     </li>
   );
 }
@@ -2164,21 +2486,6 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
-          <IconLabelButton
-            className="agent-delete-icon"
-            icon={<TrashIcon />}
-            label="Delete agent"
-            aria-label="Delete agent"
-            onClick={() => void remove()}
-          />
-          {!(agent.regression || agent.nativeRegression) ? (
-            <Button
-              variant="secondary"
-              onClick={() => openEditor({ type: "agent", id, copy: true })}
-            >
-              Copy agent
-            </Button>
-          ) : null}
           {state.hosted &&
           (state.billingKeys?.filter(
             (key) => key.provider === modelProvider(agent.model),
@@ -2297,12 +2604,12 @@ function AgentView({
           ) : null}
         </div>
         <aside className="agent-configuration">
-          <section>
+          <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
-              <h2>Agent settings</h2>
+              <h2 id="agent-settings-heading">This agent</h2>
               {!(agent.regression || agent.nativeRegression) ? (
                 <IconLabelButton
-                  icon={<SettingsIcon />}
+                  icon={<EditIcon />}
                   label="Edit"
                   tooltip="Edit agent settings"
                   aria-label="Edit agent settings"
@@ -2310,11 +2617,31 @@ function AgentView({
                 />
               ) : null}
             </div>
-            <Facts
-              items={[
-                ["Model", MODELS[agent.model || DEFAULT_MODEL].name],
-                [
-                  "Billing account",
+            <SettingsList label="This agent">
+              <SettingsRow label="Role" value={agent.role} />
+              <SettingsRow
+                label="Stops at"
+                value={
+                  agent.regression || agent.nativeRegression
+                    ? "Saved expectation"
+                    : agent.maxFindings === 1
+                      ? "First reproduced bug"
+                      : `Up to ${agent.maxFindings} findings`
+                }
+              />
+              {agent.mode !== "vanilla" ? (
+                <SettingsRow
+                  label="Limits"
+                  value={`${agent.maxMinutes} minutes · ${agent.maxActions.toLocaleString("en-US")} actions`}
+                />
+              ) : null}
+              <SettingsRow
+                label="Model"
+                value={MODELS[agent.model || DEFAULT_MODEL].name}
+              />
+              <SettingsRow
+                label="Billing"
+                value={
                   state.billingKeys?.find(
                     (key) =>
                       key.provider === modelProvider(agent.model) &&
@@ -2322,44 +2649,21 @@ function AgentView({
                         ? key.id === agent.providerKeyId
                         : key.isDefault),
                   )?.name ||
-                    agent.providerKeyId ||
-                    "Provider default",
-                ],
-                ["Execution", EXECUTIONS[agent.execution || "openai_hosted"]],
-                ["Role", agent.role],
-                [
-                  "Stop rule",
-                  agent.regression || agent.nativeRegression
-                    ? "Saved expectation"
-                    : agent.maxFindings === 1
-                      ? "First reproduced bug"
-                      : `Up to ${agent.maxFindings} findings`,
-                ],
-                ...(agent.mode !== "vanilla"
-                  ? [
-                      [
-                        "Limits",
-                        `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
-                      ] as [string, string],
-                    ]
-                  : []),
-                ["Schedule", scheduleText(agent)],
-              ]}
-            />
+                  agent.providerKeyId ||
+                  "Provider default"
+                }
+              />
+              <SettingsRow
+                label="Runs in"
+                value={EXECUTIONS[agent.execution || "openai_hosted"]}
+              />
+            </SettingsList>
             {agent.regression || agent.nativeRegression ? (
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
               >
                 Edit test settings
-              </Button>
-            ) : null}
-            {state.hosted ? (
-              <Button
-                variant="secondary"
-                onClick={() => openDeploymentConnection(id)}
-              >
-                Run after deployment
               </Button>
             ) : null}
             {agent.mode !== "vanilla" ||
@@ -2406,27 +2710,65 @@ function AgentView({
                 <ContractGoals expectations={agent.expectations} />
               </Disclosure>
             ) : null}
-          </section>
-          <VerificationSettings
-            projectId={agent.projectId}
-            agentId={agent.id}
-            request={request}
-          />
-          <DeferredContent>
-            <Repairs
-              key={fixesRevision}
-              projectId={agent.projectId}
+            <VerificationTimeDefault
+              key={agent.id}
+              agentId={agent.id}
               request={request}
-              configure={() => openProjectFixSettings(agent.projectId)}
             />
-          </DeferredContent>
-          <Button
-            variant="ghost"
-            className="agent-delete"
-            onClick={() => void remove()}
-          >
-            Delete agent
-          </Button>
+          </section>
+          <section aria-labelledby="agent-schedule-heading">
+            <h2 id="agent-schedule-heading">When it runs</h2>
+            <SettingsList label="When it runs">
+              <SettingsRow
+                label="Schedule"
+                value={scheduleText(agent)}
+                onClick={() => openEditor({ type: "agent", id })}
+              />
+              {state.hosted ? (
+                <SettingsRow
+                  label="After deployment"
+                  onClick={() => openDeploymentConnection(id)}
+                />
+              ) : null}
+            </SettingsList>
+          </section>
+          <section aria-labelledby="agent-bug-heading">
+            <h2 id="agent-bug-heading">After it finds a bug</h2>
+            <SettingsList label="After it finds a bug">
+              <VerificationSettings
+                projectId={agent.projectId}
+                request={request}
+              />
+              <DeferredContent>
+                <Repairs
+                  key={fixesRevision}
+                  projectId={agent.projectId}
+                  request={request}
+                  configure={() => openProjectFixSettings(agent.projectId)}
+                />
+              </DeferredContent>
+            </SettingsList>
+            <p className="settings-list-note">
+              {project
+                ? `Applies to every agent on ${project.origin}.`
+                : "Applies to every agent in this project."}
+            </p>
+          </section>
+          <SettingsList label="Agent actions">
+            {!(agent.regression || agent.nativeRegression) ? (
+              <SettingsRow
+                icon={<CopyIcon />}
+                label="Copy agent"
+                onClick={() => openEditor({ type: "agent", id, copy: true })}
+              />
+            ) : null}
+            <SettingsRow
+              icon={<TrashIcon />}
+              tone="danger"
+              label="Delete agent"
+              onClick={() => void remove()}
+            />
+          </SettingsList>
         </aside>
       </div>
     </div>
@@ -2476,8 +2818,14 @@ const every = (count: number, unit: string) =>
 
 // How often an agent runs, in words: "every day on weekdays, 09:00–17:00 UTC".
 function scheduleFrequency(agent: Agent) {
-  if (agent.cronExpression)
+  if (agent.cronExpression) {
+    const simple = describeCron(agent.cronExpression);
+    if (simple)
+      return simple === "Every hour"
+        ? "every hour"
+        : `${simple.replace(/^E/, "e")} ${zoneLabel(agent.scheduleTimeZone)}`;
     return `on cron ${agent.cronExpression} (${agent.scheduleTimeZone})`;
+  }
   const minutes = agent.intervalMinutes;
   const interval =
     minutes % 10080 === 0

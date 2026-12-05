@@ -351,7 +351,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
     });
     app.store.update("agent", saved.id, {
       nextRunAt: Date.now() - 1,
-      lastRunAt: Date.now() - 6 * 60000,
+      lastScheduledRunAt: Date.now() - 6 * 60000,
     });
     await runTest("failed", true);
     assert.equal(app.store.get("agent", saved.id).intervalMinutes, 0);

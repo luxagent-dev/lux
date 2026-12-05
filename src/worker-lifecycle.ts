@@ -8,14 +8,13 @@ import type { Runner } from "./runner.ts";
 import type { RPC } from "./remote.ts";
 import { executionTask } from "./execution-scope.ts";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 type Stage = "bootstrap" | "heartbeat" | "load-run" | "run-step" | "wait";
 class WorkerFailure extends Data.TaggedError("WorkerFailure")<{
   stage: Stage;
   cause: unknown;
 }> {}
-const terminal = (run: Run) =>
-  ["completed", "stopped", "failed"].includes(run.state);
 
 function processShutdown() {
   return Effect.acquireRelease(
@@ -151,7 +150,7 @@ export function workerLifecycle(options: {
         );
       }
       if (
-        !terminal(boot.run) &&
+        !terminalRun(boot.run.state) &&
         !["queued", "stopping", "cleaning", "pausing"].includes(boot.run.state)
       ) {
         yield* operation("bootstrap", () =>
@@ -173,7 +172,8 @@ export function workerLifecycle(options: {
           const current = yield* operation("load-run", (signal) =>
             rpc<Run>("store", "get", ["run", runId], signal),
           );
-          if (terminal(current) || current.state === "stopping") return;
+          if (terminalRun(current.state) || current.state === "stopping")
+            return;
           if (
             !["paused", "pausing", "blocked"].includes(current.state) &&
             Date.now() >= current.deadline
@@ -191,7 +191,7 @@ export function workerLifecycle(options: {
       let phase: "active" | "draining" = "active";
       for (;;) {
         let run = yield* operation("load-run", () => store.get("run", runId));
-        if (terminal(run)) return 0;
+        if (terminalRun(run.state)) return 0;
         // Latch the stop intent. An interrupted write can journal its unknown
         // outcome as blocked; that must not strand a paid worker instead of
         // proceeding to reconciliation and registered cleanup.
@@ -290,7 +290,7 @@ export function workerLifecycle(options: {
         const current = yield* operation("load-run", () =>
           store.get("run", runId),
         );
-        if (terminal(current)) return 0;
+        if (terminalRun(current.state)) return 0;
         // A known transition already gives us work to do. Poll only while the
         // run is waiting in the same state, rather than delaying cleanup/pause.
         if (current.state !== run.state) continue;

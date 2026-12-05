@@ -1,3 +1,4 @@
+import { agentReportJSON } from "./agent-report.ts";
 import { verificationLimits } from "./verification-settings.ts";
 import { isCatalogPlan } from "./software-plan.ts";
 import { isDefaultScope } from "./scope.ts";
@@ -124,7 +125,7 @@ export async function saveNativeCheck(
   secrets: string[],
 ) {
   const report = nativeCheckReportSchema.parse(
-    JSON.parse(redact(answer, secrets)),
+    JSON.parse(agentReportJSON(redact(answer, secrets))),
   );
   ensure(run.nativeCheck || run.fixCheck, "This run has no saved check.");
   ensure(

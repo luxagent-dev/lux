@@ -1,4 +1,5 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
+import { plannedScheduleStop } from "./agent-status.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
@@ -11,6 +12,7 @@ import { deliverDiscordFinding } from "./discord-finding-threads.ts";
 import { renderDiscordFindingSummary } from "./discord-finding-presentation.ts";
 import { localRuntime } from "./runtime.ts";
 import { seal, unseal } from "./secrets.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 const endpoint = z.string().trim().url().max(2048);
 export const webhookInputSchema = z.discriminatedUnion("kind", [
@@ -570,11 +572,9 @@ export async function queueRunNotifications(store: PostgresStore, run: Run) {
     );
   if (
     run.scheduled &&
-    ["completed", "stopped", "failed"].includes(run.state) &&
+    terminalRun(run.state) &&
     agent.scheduleDisabledReason &&
-    /^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a confirmed bug|Stopped after an issue report)/.test(
-      agent.scheduleDisabledReason,
-    )
+    plannedScheduleStop(agent.scheduleDisabledReason)
   )
     await queueScheduleCompletion(store, agent);
 }

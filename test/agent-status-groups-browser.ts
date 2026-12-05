@@ -1,0 +1,607 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { performanceDatabase } from "./performance-database.ts";
+import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { createLux } from "./local-server.ts";
+import { checkPage } from "./ui-audit.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { digest } from "../src/secrets.ts";
+import {
+  agentListGroup,
+  agentListGroups,
+  type AgentListGroup,
+} from "../src/agent-status.ts";
+
+// The Agents list groups agents by status. Failures this journey catches:
+// - an agent lands in the wrong group, or none, for a run state, regression
+//   result, queued start, schedule error or planned schedule stop;
+// - Postgres ordering or counting disagrees with the TypeScript rules;
+// - groups repeat or split across hosted pages, or counts cover one page;
+// - run marks are out of order, exceed ten, or misclassify a run;
+// - a row offers the wrong next step;
+// - collapsing a group, switching sort, a phone width or a color scheme
+//   hides controls, breaks layout or loses the reorder menu;
+// - the local and hosted lists disagree for the same data;
+// - the run lookup index is unusable.
+
+type RunSpec =
+  | "completed"
+  | "stopped"
+  | "failed"
+  | "blocked"
+  | "running"
+  | "paused"
+  | "fixed"
+  | "still_failing";
+type Spec = {
+  name: string;
+  site?: "docs";
+  runs: (RunSpec | [RunSpec, number])[];
+  regression?: boolean;
+  scheduleDisabledReason?: string;
+  waitsFor?: string;
+  group: AgentListGroup;
+  label: string;
+  action?: string;
+  marks: string;
+};
+const P = "passed",
+  F = "findings",
+  X = "failed",
+  S = "stopped",
+  A = "active";
+const specs: Spec[] = [
+  {
+    name: "Checkout and refunds",
+    runs: [
+      ...Array<RunSpec>(7).fill("completed"),
+      ["completed", 1],
+      ["completed", 2],
+      ["completed", 3],
+    ],
+    group: "findings",
+    label: "3 findings",
+    action: "Review",
+    marks: [P, P, P, P, P, P, P, F, F, F].join(),
+  },
+  {
+    name: "Cloud login verification",
+    runs: ["completed", "failed", ["completed", 1]],
+    group: "findings",
+    label: "1 finding",
+    action: "Review",
+    marks: [P, X, F].join(),
+  },
+  {
+    name: "Coupon regression",
+    regression: true,
+    runs: ["fixed", "still_failing"],
+    group: "findings",
+    label: "Regression failed",
+    action: "Review",
+    marks: [P, F].join(),
+  },
+  {
+    name: "Stopped with a finding",
+    runs: [["stopped", 1]],
+    group: "findings",
+    label: "1 finding",
+    action: "Review",
+    marks: F,
+  },
+  {
+    name: "Pricing page",
+    runs: ["completed", "failed"],
+    group: "unfinished",
+    label: "Run failed",
+    action: "Retry",
+    marks: [P, X].join(),
+  },
+  {
+    name: "Signup flow",
+    runs: ["completed", "blocked"],
+    group: "unfinished",
+    label: "Blocked",
+    action: "Open run",
+    marks: [P, X].join(),
+  },
+  {
+    name: "Nightly smoke test",
+    runs: ["completed"],
+    scheduleDisabledReason: "Monthly run allowance reached.",
+    group: "unfinished",
+    label: "Schedule turned off",
+    action: "Edit",
+    marks: P,
+  },
+  {
+    name: "Search and filters",
+    runs: ["completed", "running"],
+    group: "active",
+    label: "Running",
+    action: "Open run",
+    marks: [P, A].join(),
+  },
+  {
+    name: "Billing settings",
+    runs: ["paused"],
+    group: "active",
+    label: "Paused",
+    action: "Open run",
+    marks: A,
+  },
+  {
+    name: "Onboarding emails",
+    runs: [],
+    waitsFor: "Search and filters",
+    group: "active",
+    label: "Waiting for Search and filters",
+    marks: "",
+  },
+  {
+    name: "docs.stripe.com",
+    site: "docs",
+    runs: Array<RunSpec>(12).fill("completed"),
+    group: "passing",
+    label: "No findings",
+    marks: Array(10).fill(P).join(),
+  },
+  {
+    name: "Marketing site",
+    runs: [["completed", 1], "completed"],
+    scheduleDisabledReason: "Schedule end reached.",
+    group: "passing",
+    label: "No findings",
+    marks: [F, P].join(),
+  },
+  {
+    name: "Account settings",
+    runs: [],
+    group: "none",
+    label: "Not run yet",
+    action: "Run now",
+    marks: "",
+  },
+  {
+    name: "Team invites",
+    runs: ["completed", "stopped"],
+    group: "none",
+    label: "Stopped",
+    action: "Run now",
+    marks: [P, S].join(),
+  },
+];
+const expectedOrder = agentListGroups.flatMap((group) =>
+  specs.filter((spec) => spec.group === group).map((spec) => spec.name),
+);
+const expectedCounts = Object.fromEntries(
+  agentListGroups.map((group) => [
+    group,
+    specs.filter((spec) => spec.group === group).length,
+  ]),
+);
+const titles: Record<AgentListGroup, string> = {
+  findings: "Findings to review",
+  unfinished: "Couldn't finish",
+  active: "In progress",
+  passing: "Passing",
+  none: "No result yet",
+};
+
+type Insert = (
+  kind: string,
+  data: Record<string, unknown>,
+) => Promise<Record<string, any>>;
+type Update = (
+  kind: string,
+  id: string,
+  data: Record<string, unknown>,
+) => Promise<unknown>;
+// Same records for both stores, inserted in the same order.
+async function seed(insert: Insert, update: Update) {
+  const acme = await insert(
+    "project",
+    projectSchema.parse({ name: "Acme app", origin: "https://app.acme.test" }),
+  );
+  const docs = await insert(
+    "project",
+    projectSchema.parse({
+      name: "Stripe docs",
+      origin: "https://docs.stripe.com",
+    }),
+  );
+  const agents = new Map<string, Record<string, any>>();
+  const latest = new Map<string, string>();
+  for (const [index, spec] of specs.entries()) {
+    const project = spec.site === "docs" ? docs : acme;
+    const agent = await insert("agent", {
+      ...agentSchema.parse({ name: spec.name, projectId: project.id }),
+      listOrder: index,
+      ...(spec.regression
+        ? {
+            regression: {
+              findingId: randomUUID(),
+              origin: project.origin,
+            },
+          }
+        : {}),
+      ...(spec.scheduleDisabledReason
+        ? { scheduleDisabledReason: spec.scheduleDisabledReason }
+        : {}),
+    });
+    agents.set(spec.name, agent);
+    for (const [position, entry] of spec.runs.entries()) {
+      const [kind, confirmed] = Array.isArray(entry) ? entry : [entry, 0];
+      const state =
+        kind === "fixed" || kind === "still_failing" ? "completed" : kind;
+      const ended = ["completed", "stopped", "failed"].includes(state);
+      const run = await insert("run", {
+        agentId: agent.id,
+        snapshot: { agent, project },
+        state,
+        phase: "explore",
+        execution: "openai_hosted",
+        verifierSessionIds: [],
+        actions: 3,
+        deadline: Date.now() + 60000,
+        cleanPasses: 0,
+        discoveryVersion: 1,
+        ...(ended ? { completedAt: new Date().toISOString() } : {}),
+        ...(kind === "fixed" || kind === "still_failing"
+          ? { fixResult: { status: kind, evidenceId: randomUUID() } }
+          : {}),
+      });
+      latest.set(spec.name, run.id);
+      for (let finding = 0; finding < confirmed; finding++)
+        await insert("finding", {
+          projectId: project.id,
+          runId: run.id,
+          title: `${spec.name} finding ${position}.${finding}`,
+          surface: `${project.origin}/checkout`,
+          impact: "Customers cannot finish checkout.",
+          suggestedFix: "Keep the saved values.",
+          severity: "medium",
+          expected: "The order is placed.",
+          actual: "The order is rejected.",
+          steps: "Open checkout and place the order.",
+          basis: "Checkout accepts saved values.",
+          verification: "Reproduced in a fresh session.",
+          status: "confirmed",
+          evidenceIds: [],
+          fingerprint: `${spec.name}-${position}-${finding}`,
+        });
+    }
+  }
+  for (const spec of specs)
+    if (spec.waitsFor)
+      await update("agent", agents.get(spec.name)!.id, {
+        queuedStart: {
+          requestedAt: new Date().toISOString(),
+          waitingForRunId: latest.get(spec.waitsFor),
+          waitingForAgentName: spec.waitsFor,
+        },
+      });
+}
+
+type Row = { name: string; label: string; action: string; marks: number };
+async function renderedList(page: Page) {
+  await page.locator(".agent-groups").waitFor();
+  const headings = await page
+    .locator(".agent-group-heading")
+    .evaluateAll((items) =>
+      items.map((item) => item.textContent!.replace(/\s+/g, " ").trim()),
+    );
+  const rows: Row[] = await page
+    .locator("li.agent-list-row")
+    .evaluateAll((items) =>
+      items.map((item) => ({
+        name: item.querySelector(".name")!.textContent!,
+        label: item.querySelector(".agent-list-outcome")!.textContent!,
+        action:
+          item.querySelector(".agent-list-action button")?.textContent ?? "",
+        marks: item.querySelectorAll(".agent-run-marks i[data-outcome]").length,
+      })),
+    );
+  return { headings, rows };
+}
+function assertList(list: Awaited<ReturnType<typeof renderedList>>) {
+  assert.deepEqual(
+    list.headings,
+    agentListGroups.map((group) => `${titles[group]}${expectedCounts[group]}`),
+  );
+  assert.deepEqual(
+    list.rows.map((row) => row.name),
+    expectedOrder,
+  );
+  for (const row of list.rows) {
+    const spec = specs.find((item) => item.name === row.name)!;
+    assert.equal(row.label, spec.label, row.name);
+    assert.equal(row.action, spec.action ?? "", row.name);
+    assert.equal(
+      row.marks,
+      spec.marks ? spec.marks.split(",").length : 0,
+      row.name,
+    );
+  }
+}
+
+const output = "test-results/agent-status-groups";
+await rm(output, { recursive: true, force: true });
+await mkdir(output, { recursive: true });
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const receipt: Record<string, unknown> = {
+  test: "test/agent-status-groups-browser.ts",
+  agents: specs.map(({ name, group, label, action, marks }) => ({
+    name,
+    group,
+    label,
+    action,
+    marks,
+  })),
+  checks: [] as unknown[],
+};
+const database = await performanceDatabase();
+process.env.LUX_TEST_DATABASE_URL = database.url;
+let hosted: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
+let local: Awaited<ReturnType<typeof createLux>> | undefined;
+let browser: Browser | undefined;
+const directory = await mkdtemp(join(tmpdir(), "lux-agent-groups-"));
+try {
+  hosted = await createHostedHTTPFixture();
+  const userId = `user_token_journey_${randomUUID()}`;
+  const owner = `clerk:${userId}`;
+  const store = new PostgresStore(owner, hosted.pool);
+  await seed(
+    (kind, data) => store.insert(kind as never, data as never),
+    (kind, id, data) => store.update(kind as never, id, data as never),
+  );
+
+  // API: every page reports full group counts; groups never repeat across
+  // pages; Postgres groups match the TypeScript rules for each agent.
+  const value = `lux_${randomBytes(32).toString("base64url")}`;
+  await hosted.pool.query(
+    "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at) VALUES($1,$2,'Agent groups',$3,$4,now()+interval '1 hour')",
+    [randomUUID(), owner, digest(value), ["read"]],
+  );
+  const search = async (body: Record<string, unknown>) => {
+    const response = await fetch(hosted!.origin + "/api/v1/history/search", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${value}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ kind: "agent", agentStatus: "active", ...body }),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const items: any[] = [];
+  let cursor: string | undefined;
+  let pages = 0;
+  do {
+    const page = await search({ agentGroup: "status", pageSize: 4, cursor });
+    assert.deepEqual(page.groupCounts, expectedCounts);
+    items.push(...page.items);
+    cursor = page.nextCursor ?? undefined;
+    pages++;
+  } while (cursor);
+  assert.equal(pages, 4);
+  assert.deepEqual(
+    items.map((item) => item.name),
+    expectedOrder,
+  );
+  for (const item of items) {
+    const spec = specs.find((entry) => entry.name === item.name)!;
+    assert.equal(item.listGroup, spec.group, item.name);
+    assert.equal(
+      agentListGroup(item, item.latestRun),
+      item.listGroup,
+      `TypeScript and Postgres disagree for ${item.name}`,
+    );
+    assert.equal(item.recentRuns.join(), spec.marks, item.name);
+  }
+  const flat = await search({ agentSort: "name", pageSize: 25 });
+  assert.equal(flat.groupCounts, undefined);
+  assert.ok(flat.items.every((item: any) => item.listGroup === undefined));
+  const client = await hosted.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL enable_seqscan=off");
+    const plan = (
+      await client.query(
+        "EXPLAIN SELECT id FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'agentId'=$2 ORDER BY sequence DESC LIMIT 10",
+        [owner, items[0].id],
+      )
+    ).rows
+      .map((row) => row["QUERY PLAN"])
+      .join("\n");
+    assert.match(plan, /lux_runs_agent/);
+    await client.query("ROLLBACK");
+  } finally {
+    client.release();
+  }
+  (receipt.checks as unknown[]).push({
+    check: "hosted API",
+    pages,
+    pageSize: 4,
+    groupCounts: expectedCounts,
+    order: expectedOrder,
+    runIndex: "lux_runs_agent",
+  });
+
+  // Hosted browser: the bounded list, at desktop and phone widths, light and dark.
+  browser = await chromium.launch();
+  const clerk = clerkBuildFixture();
+  const hostedPage = async (
+    viewport: { width: number; height: number },
+    colorScheme: "light" | "dark",
+  ) => {
+    const context = await browser!.newContext({
+      viewport,
+      colorScheme,
+      reducedMotion: "reduce",
+      ...(viewport.width < 600 ? { hasTouch: true, isMobile: true } : {}),
+    });
+    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.addCookies([
+      {
+        name: "__session",
+        value: hosted!.token(userId),
+        url: hosted!.origin,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+      {
+        name: "__client_uat",
+        value: String(Math.floor(Date.now() / 1000)),
+        url: hosted!.origin,
+      },
+    ]);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${hosted!.origin}/#agents`);
+    return { page, errors, context };
+  };
+  const desktop = { width: 1280, height: 1200 };
+  const phone = { width: 390, height: 2000 };
+  let hostedRows: Row[] = [];
+  for (const [label, viewport] of [
+    ["desktop", desktop],
+    ["phone", phone],
+  ] as const)
+    for (const scheme of ["light", "dark"] as const) {
+      const { page, errors, context } = await hostedPage(viewport, scheme);
+      if (label === "phone") {
+        // Phones start with the groups that need nothing collapsed.
+        await page.locator(".agent-groups").waitFor();
+        for (const group of ["Passing", "No result yet"]) {
+          const toggle = page.getByRole("button", {
+            name: new RegExp(`^${group}`),
+          });
+          assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+          await toggle.tap();
+        }
+      }
+      const list = await renderedList(page);
+      assertList(list);
+      if (label === "desktop" && scheme === "light") hostedRows = list.rows;
+      const report = await checkPage(page, policy);
+      assert.deepEqual(report.findings, [], `${label} ${scheme}`);
+      await page.screenshot({
+        path: `${output}/hosted-${label}-${scheme}.png`,
+        fullPage: true,
+      });
+      assert.deepEqual(errors, []);
+      (receipt.checks as unknown[]).push({
+        check: "hosted browser",
+        viewport: label,
+        scheme,
+        lintapple: "no findings",
+        screenshot: `${output}/hosted-${label}-${scheme}.png`,
+      });
+      await context.close();
+    }
+
+  // Collapse, sort change and reorder menu on the hosted desktop list.
+  {
+    const { page, errors, context } = await hostedPage(desktop, "light");
+    await page.locator(".agent-groups").waitFor();
+    const passing = page.getByRole("button", { name: /^Passing/ });
+    await passing.click();
+    assert.equal(await passing.getAttribute("aria-expanded"), "false");
+    assert.equal(await page.locator("#agent-group-passing").isHidden(), true);
+    assert.equal(
+      await page.locator(".agent-group-names").textContent(),
+      "docs.stripe.com, Marketing site",
+    );
+    await passing.click();
+    assert.equal(await page.locator("#agent-group-passing").isVisible(), true);
+    await page.getByRole("combobox", { name: "Sort agents" }).click();
+    await page.getByRole("option", { name: "Custom order" }).click();
+    await page.locator(".agent-groups").waitFor({ state: "detached" });
+    await page
+      .locator("li.agent-list-row")
+      .nth(specs.length - 1)
+      .waitFor();
+    assert.deepEqual(
+      await page.locator("li.agent-list-row .name").allTextContents(),
+      specs.map((spec) => spec.name),
+    );
+    await page
+      .getByRole("button", { name: "Actions for Cloud login verification" })
+      .click();
+    await page.getByRole("menuitem", { name: "Move up" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("combobox", { name: "Sort agents" }).click();
+    await page.getByRole("option", { name: "By status" }).click();
+    await page.locator(".agent-groups").waitFor();
+    await page
+      .getByRole("button", { name: "Actions for Cloud login verification" })
+      .click();
+    await page.getByRole("menu").waitFor();
+    assert.equal(
+      await page.getByRole("menuitem", { name: "Move up" }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    await page
+      .getByRole("button", { name: "Review for Checkout and refunds" })
+      .click();
+    await page.waitForURL(/#run\//);
+    assert.deepEqual(errors, []);
+    (receipt.checks as unknown[]).push({
+      check: "hosted interactions",
+      steps: [
+        "Collapse and expand Passing",
+        "Custom order shows a flat list with Move up",
+        "By status hides Move up",
+        "Review opens the latest run",
+      ],
+    });
+    await context.close();
+  }
+
+  // Local workspace: the same records render the same list.
+  process.env.OPENAI_API_KEY = "offline-test-not-real";
+  local = await createLux({ directory, port: 0, worker: false });
+  await seed(
+    async (kind, data) => local!.store.insert(kind as never, data as never),
+    async (kind, id, data) =>
+      local!.store.update(kind as never, id, data as never),
+  );
+  const page = await browser.newPage({
+    viewport: desktop,
+    reducedMotion: "reduce",
+  });
+  await page.goto(`${local.origin}/#agents`);
+  const list = await renderedList(page);
+  assertList(list);
+  assert.deepEqual(list.rows, hostedRows);
+  await page.screenshot({
+    path: `${output}/local-desktop.png`,
+    fullPage: true,
+  });
+  (receipt.checks as unknown[]).push({
+    check: "local browser matches hosted",
+    screenshot: `${output}/local-desktop.png`,
+  });
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify({ ...receipt, result: "passed" }, null, 2),
+  );
+  console.log(`Agent status groups passed. Receipt: ${output}/receipt.json`);
+} finally {
+  await browser?.close();
+  await local?.close();
+  await hosted?.close();
+  await database.close();
+  await rm(directory, { recursive: true, force: true });
+}

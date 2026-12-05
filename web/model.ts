@@ -403,8 +403,31 @@ export const date = (value: string) =>
     minute: "2-digit",
   });
 
-export const terminalRun = (state: string) =>
-  ["completed", "stopped", "failed"].includes(state);
+// "Today, 8:51 AM", "Yesterday, 6:02 PM", "Dec 3, 2:10 PM", or with the year
+// when it differs from this one.
+export const relativeDate = (value: string, now = new Date()) => {
+  const when = new Date(value);
+  const time = when.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const day = (offset: number) => {
+    const other = new Date(now);
+    other.setDate(other.getDate() - offset);
+    return other.toDateString() === when.toDateString();
+  };
+  if (day(0)) return `Today, ${time}`;
+  if (day(1)) return `Yesterday, ${time}`;
+  return when.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
+
+export { terminalRun } from "../src/run-transitions.ts";
 
 export const suggestedAgentName = (task: string) =>
   task.trim().replace(/\s+/g, " ").slice(0, 80).trim() || "New agent";
