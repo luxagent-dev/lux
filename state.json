@@ -9672,7 +9672,7 @@
       "number": 839,
       "head": "57e18bd728d05f916c3e265f6d779d586c84af20",
       "devSha": "57e18bd728d05f916c3e265f6d779d586c84af20",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-05T22:18:31.384Z",
       "requestedAt": "2026-12-05T22:17:33.000Z",
       "separateRelease": true,
@@ -9684,7 +9684,229 @@
         "base": "38c210fed90a71e149de29fdf8bbcbc158c3da08",
         "head": "57e18bd728d05f916c3e265f6d779d586c84af20",
         "branch": "lux-queue/candidate/839-57e18bd728d0-38c210fed90a"
-      }
+      },
+      "integrationRunId": 47576154797,
+      "integrationConclusion": "cancelled",
+      "integrationFailure": {
+        "sourceSha": "080f873b347ba7309d178baa6045615174f67d1e",
+        "runId": "47576154797",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 5,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 331514541,
+              "files": [
+                "test/advanced-command.test.ts",
+                "test/anthropic-traces.test.ts",
+                "test/batch-release.test.ts",
+                "test/billing.test.ts",
+                "test/browser-diagnostics.test.ts",
+                "test/clerk-build-fixture.test.ts",
+                "test/codex-sandbox.test.ts",
+                "test/control-imports.test.ts",
+                "test/costs.test.ts",
+                "test/customer-target.test.ts",
+                "test/database-migrations.test.ts",
+                "test/discord-create-form.test.ts",
+                "test/discord-home.test.ts",
+                "test/discord-refresh.test.ts",
+                "test/discord-verification.test.ts",
+                "test/finding-history.test.ts",
+                "test/finding-verification.test.ts",
+                "test/google-accounts.test.ts",
+                "test/guard-workflows.test.ts",
+                "test/local-cli.test.ts",
+                "test/local-relay.test.ts",
+                "test/native-artifact-reads.test.ts",
+                "test/operator-logs.test.ts",
+                "test/podman-inspection.test.ts",
+                "test/product-contracts.test.ts",
+                "test/project-files.test.ts",
+                "test/provider-accounts.test.ts",
+                "test/provider-recovery.test.ts",
+                "test/provider.test.ts",
+                "test/queue-controller.test.ts",
+                "test/queue-events.test.ts",
+                "test/queue-github.test.ts",
+                "test/release-acceptance.test.ts",
+                "test/request-diagnostics.test.ts",
+                "test/review-hosted.test.ts",
+                "test/schedule-form.test.ts",
+                "test/sqlite-contention.test.ts",
+                "test/state-revision.test.ts",
+                "test/verify-parallel.test.ts",
+                "test/workspace-history.test.ts"
+              ],
+              "concurrency": 2,
+              "failedTests": [
+                {
+                  "file": "test/discord-refresh.test.ts",
+                  "name": "test/discord-refresh.test.ts"
+                },
+                {
+                  "file": "test/operator-logs.test.ts",
+                  "name": "test/operator-logs.test.ts"
+                },
+                {
+                  "file": "test/local-cli.test.ts",
+                  "name": "test/local-cli.test.ts"
+                },
+                {
+                  "file": "test/control-imports.test.ts",
+                  "name": "test/control-imports.test.ts"
+                },
+                {
+                  "file": "test/google-accounts.test.ts",
+                  "name": "test/google-accounts.test.ts"
+                },
+                {
+                  "file": "test/discord-create-form.test.ts",
+                  "name": "test/discord-create-form.test.ts"
+                },
+                {
+                  "file": "test/anthropic-traces.test.ts",
+                  "name": "test/anthropic-traces.test.ts"
+                },
+                {
+                  "file": "test/finding-history.test.ts",
+                  "name": "test/finding-history.test.ts"
+                },
+                {
+                  "file": "test/provider-recovery.test.ts",
+                  "name": "test/provider-recovery.test.ts"
+                },
+                {
+                  "file": "test/batch-release.test.ts",
+                  "name": "test/batch-release.test.ts"
+                }
+              ],
+              "databasesRemoved": false
+            }
+          },
+          {
+            "suite": "unit",
+            "shard": 6,
+            "kind": "missing"
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 331514541,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/finding-inbox-browser.ts",
+                "test/agent-organization-http.ts",
+                "test/mcp-query-values-http.ts",
+                "test/session-origin-http.ts",
+                "test/finding-views-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/finding-linear-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/hosted-browser.ts",
+                  "name": "/home/lux-validation/lux-mini-ci-3/_work/lux/lux/.cache/ci-cases/863f9e43ac5d3de7/case.mjs"
+                },
+                {
+                  "file": "test/hosted-browser.ts",
+                  "name": "/home/lux-validation/lux-mini-ci-3/_work/lux/lux/.cache/ci-cases/46b417d340bb60e9/case.mjs"
+                },
+                {
+                  "file": "test/hosted-browser.ts",
+                  "name": "/home/lux-validation/lux-mini-ci-3/_work/lux/lux/.cache/ci-cases/29bba54eeeb5e3fb/case.mjs"
+                },
+                {
+                  "file": "test/finding-inbox-browser.ts",
+                  "name": "test/finding-inbox-browser.ts"
+                },
+                {
+                  "file": "test/finding-views-browser.ts",
+                  "name": "test/finding-views-browser.ts"
+                },
+                {
+                  "file": "test/finding-github-issue-browser.ts",
+                  "name": "test/finding-github-issue-browser.ts"
+                },
+                {
+                  "file": "test/finding-search-browser.ts",
+                  "name": "test/finding-search-browser.ts"
+                },
+                {
+                  "file": "test/finding-linear-browser.ts",
+                  "name": "test/finding-linear-browser.ts"
+                },
+                {
+                  "file": "test/session-origin-http.ts",
+                  "name": "test/session-origin-http.ts"
+                },
+                {
+                  "file": "test/mcp-query-values-http.ts",
+                  "name": "test/mcp-query-values-http.ts"
+                },
+                {
+                  "file": "test/agent-organization-http.ts",
+                  "name": "test/agent-organization-http.ts"
+                },
+                {
+                  "file": "test/deleted-account-recovery-http.ts",
+                  "name": "test/deleted-account-recovery-http.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": false
+            }
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "images",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "images",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "missing"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47576154797 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
