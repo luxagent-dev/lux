@@ -21,6 +21,7 @@ import {
   saveAutonomousFindings,
 } from "./autonomous-findings.ts";
 import { modelEstimate } from "./costs.ts";
+import { terminalRun } from "./run-transitions.ts";
 
 const localReportSchema = evidenceReportSchema.extend({
   findings: z
@@ -75,12 +76,7 @@ export async function runCodexLocal(input: {
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    if (
-      run &&
-      !["completed", "stopped", "failed"].includes(
-        store.get("run", run.id).state,
-      )
-    )
+    if (run && !terminalRun(store.get("run", run.id).state))
       store.update("run", run.id, { state: "stopping" });
     if (child?.pid) {
       child.kill("SIGTERM");
