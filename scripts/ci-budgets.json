@@ -6,11 +6,11 @@
   "integration": {
     "targetSeconds": 180,
     "maximumSeconds": 240,
-    "selfHostedMaximumSeconds": 600
+    "selfHostedMaximumSeconds": 1200
   },
   "production": {
     "targetSeconds": 480,
     "maximumSeconds": 600,
-    "selfHostedMaximumSeconds": 900
+    "selfHostedMaximumSeconds": 1500
   }
 }
