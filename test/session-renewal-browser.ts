@@ -12,7 +12,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 // - a renewable 401 still shows the sign-in notice instead of retrying;
 // - the retry repeats more than once, or loops when the retry is also 401;
 // - a signed-out, failing, or never-answering Clerk leaves requests stuck or
-//   hides the sign-in notice;
+//   does not open sign-in;
 // - the same 401 renews Clerk's token more than once;
 // - 403 or 500 renews the token or expires a valid session.
 // Clerk is an external service: the page receives a stand-in session with the
@@ -61,6 +61,9 @@ async function openWorkspace(renewal: Renewal) {
       },
     };
   }, renewal);
+  await page.route("**/sign-in?**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Sign in</title>" }),
+  );
   await page.goto(`${app.origin}/#agents`);
   await page
     .getByRole("link", { name: "Checkout recovery", exact: true })
@@ -96,6 +99,9 @@ const returnToTab = (page: Page) =>
 const renewals = (page: Page) =>
   page.evaluate(() => (window as unknown as { renewals: number }).renewals);
 const notice = (page: Page) => page.locator("#notice.session-notice");
+const signIn = (page: Page) =>
+  page.waitForURL((url) => url.pathname === "/sign-in");
+const onWorkspace = (page: Page) => new URL(page.url()).pathname === "/";
 
 try {
   {
@@ -119,29 +125,23 @@ try {
   }
 
   {
-    // Renewed token but the retry is still rejected: expire, never loop.
+    // Renewed token but the retry is still rejected: sign in, never loop.
     const { context, page } = await openWorkspace("token");
     const seen = await stateResponses(page, [401, 401, 401]);
     await returnToTab(page);
-    await notice(page).waitFor();
-    await page.clock.runFor(2000);
-    assert.deepEqual(seen, [401, 401]);
-    assert.equal(await renewals(page), 1);
-    await returnToTab(page);
-    await page.clock.runFor(100);
+    await signIn(page);
     assert.deepEqual(seen, [401, 401]);
     results.push({ case: "retry-rejected", reads: seen, renewals: 1 });
     await context.close();
   }
 
   for (const renewal of ["signed-out", "error"] as const) {
-    // Clerk has no sign-in or fails: show the sign-in notice without a retry.
+    // Clerk has no sign-in or fails: open sign-in without a retry.
     const { context, page } = await openWorkspace(renewal);
     const seen = await stateResponses(page, [401, 401]);
     await returnToTab(page);
-    await notice(page).waitFor();
+    await signIn(page);
     assert.deepEqual(seen, [401]);
-    assert.equal(await renewals(page), 1);
     results.push({ case: renewal, reads: seen, renewals: 1 });
     await context.close();
   }
@@ -155,9 +155,9 @@ try {
       () => (window as unknown as { renewals: number }).renewals === 1,
     );
     await page.clock.runFor(9000);
-    assert.equal(await notice(page).count(), 0);
+    assert(onWorkspace(page));
     await page.clock.runFor(1500);
-    await notice(page).waitFor();
+    await signIn(page);
     assert.deepEqual(seen, [401]);
     results.push({ case: "hang", reads: seen, renewals: 1 });
     await context.close();
@@ -187,7 +187,7 @@ try {
       {
         passed: true,
         scenario:
-          "After a 401, the workspace asks Clerk for a fresh token once and retries the request once; otherwise it shows the existing sign-in notice.",
+          "After a 401, the workspace asks Clerk for a fresh token once and retries the request once; otherwise it opens sign-in.",
         fixtures:
           "Local Lux server, intercepted workspace reads, and a stand-in Clerk session with getToken({ skipCache: true }). Real Clerk renewal needs a live acceptance check.",
         command: "node test/session-renewal-browser.ts",

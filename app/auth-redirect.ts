@@ -18,3 +18,10 @@ export function safeAuthRedirect(value: string | string[] | undefined) {
 export function authUrl(path: string, redirectUrl: string) {
   return `${path}?redirect_url=${encodeURIComponent(redirectUrl)}`;
 }
+
+// Sign-in opened because the workspace rejected an expired session.
+export const SESSION_ENDED_REASON = "session-ended";
+
+export function sessionEndedUrl(redirectUrl: string) {
+  return `${authUrl("/sign-in", redirectUrl)}&reason=${SESSION_ENDED_REASON}`;
+}
