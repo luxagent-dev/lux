@@ -44,6 +44,7 @@
   "hosted": {
     "test/agent-organization-http.ts": 3039,
     "test/mcp-query-values-http.ts": 3200,
+    "test/action-approvals-browser.ts": 60000,
     "test/deleted-account-recovery-http.ts": 2649,
     "test/deletion-webhook-http.ts": 4435,
     "test/finding-inbox-browser.ts": 5803,

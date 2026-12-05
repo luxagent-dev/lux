@@ -9,8 +9,8 @@ import { digest } from "../src/secrets.ts";
 // Failures: a query value never reaches the route; a user ID path value is
 // dropped or not encoded; unknown query keys pass through; an agent edits
 // another workspace without membership; an agent saves credentials without the
-// credentials permission; an agent resumes a deployment rule or disconnects
-// Linear, which still need the browser.
+// credentials permission; an agent invites, resumes a deployment rule or
+// disconnects Linear without the owner's approval.
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
@@ -87,11 +87,27 @@ try {
     tool(name);
   checks.push("New routes are listed with query and user ID inputs");
 
-  // Invitations go through the agent and return the link to share.
-  const invite = await call(ownerAgent, "lux_post_findings_team_invites", {
+  // Invitations wait for the owner's approval, then return the link to share.
+  const inviteArgs = {
     body: { email: "Teammate@Example.test" },
     idempotencyKey: key(),
-  });
+  };
+  const asked = await call(
+    ownerAgent,
+    "lux_post_findings_team_invites",
+    inviteArgs,
+  );
+  assert.equal(asked.status, 403, JSON.stringify(asked));
+  assert.equal(asked.result.approval.action, "team.invite");
+  await app.pool.query(
+    "UPDATE lux_action_approvals SET decision='approved',decided_at=now() WHERE id=$1",
+    [asked.result.approval.id],
+  );
+  const invite = await call(
+    ownerAgent,
+    "lux_post_findings_team_invites",
+    inviteArgs,
+  );
   assert(!invite.isError, JSON.stringify(invite));
   assert.equal(invite.result.email, "teammate@example.test");
   assert.match(invite.result.inviteUrl, /\/finding-invite\?token=/);
@@ -101,7 +117,9 @@ try {
     { id: invite.result.id },
   );
   assert(!cancelled.isError, JSON.stringify(cancelled));
-  checks.push("An agent invites a teammate and cancels the invitation");
+  checks.push(
+    "An approved agent invites a teammate and cancels the invitation",
+  );
 
   // A query value selects another workspace for its member.
   await app.pool.query(
@@ -211,12 +229,25 @@ try {
   // Deployment settings: read and pause, never resume or disconnect.
   const deployments = await call(ownerAgent, "lux_get_deployments_github");
   assert(!deployments.isError, JSON.stringify(deployments));
+  const agents = await call(ownerAgent, "lux_get_agents");
+  const agentList = agents.result.agents ?? agents.result;
+  assert(agentList[0]?.id, JSON.stringify(agents));
+  const ruleId = randomUUID();
+  await app.pool.query(
+    "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,7,'fixture-org',7,'unused')",
+    [owner],
+  );
+  await app.pool.query(
+    "INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id,enabled) VALUES($1,$2,7,7,'fixture-org/app',$3,false)",
+    [ruleId, owner, agentList[0].id],
+  );
   const resume = await call(
     ownerAgent,
     "lux_put_deployments_github_rules_by_id",
-    { id: randomUUID(), body: { enabled: true } },
+    { id: ruleId, body: { enabled: true } },
   );
   assert.equal(resume.status, 403);
+  assert.equal(resume.result.approval.action, "deployment.rule");
   const pause = await call(
     ownerAgent,
     "lux_put_deployments_github_rules_by_id",
@@ -226,7 +257,7 @@ try {
     },
   );
   assert.equal(pause.status, 404);
-  checks.push("Agents read deployment settings and pause, but cannot resume");
+  checks.push("Agents read deployment settings and pause; resuming waits");
 
   // Linear reads reach the integration; disconnect stays in the browser.
   const teams = await call(ownerAgent, "lux_get_integrations_linear_teams");
@@ -238,7 +269,12 @@ try {
     },
   });
   assert.equal(disconnect.status, 403);
-  checks.push("Linear reads are open to agents; disconnect is not");
+  assert.equal(
+    ((await disconnect.json()) as { approval: { action: string } }).approval
+      .action,
+    "linear.disconnect",
+  );
+  checks.push("Linear reads are open to agents; disconnect waits");
 
   await mkdir("test-results/mcp-query-values", { recursive: true });
   await writeFile(

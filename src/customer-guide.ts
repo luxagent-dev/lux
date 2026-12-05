@@ -61,6 +61,8 @@ export const customerGuide = {
     'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
   verification:
     "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. Verification is on demand by default. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls optional automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
+  approvals:
+    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
       "GET",
@@ -96,7 +98,87 @@ export const customerGuide = {
       "PUT",
       "/deployments/github/rules/{id}",
       "write",
-      "Pause a deployment rule: {enabled:false}. Resume it in Lux settings.",
+      "Pause or resume a deployment rule: {enabled}. Resuming needs approval.",
+    ],
+    [
+      "POST",
+      "/deployments/github/rules",
+      "run",
+      "Run a saved agent after each successful deployment: {installationId, repositoryId, repositoryName, agentId, maxRunsPerDay?}. The agent needs a cost limit. Needs approval.",
+    ],
+    [
+      "DELETE",
+      "/deployments/github/installations/{installationId}",
+      "cleanup",
+      "Disconnect a GitHub installation and its deployment rules. Needs approval.",
+    ],
+    [
+      "DELETE",
+      "/integrations/linear",
+      "cleanup",
+      "Disconnect Linear. Needs approval.",
+    ],
+    [
+      "GET",
+      "/approvals",
+      "read",
+      "List standing approvals and requests waiting for a decision.",
+    ],
+    [
+      "GET",
+      "/approvals/requests/{id}",
+      "read",
+      "Read one approval request. state is pending, approved, denied, expired, or used.",
+    ],
+    ["DELETE", "/approvals/grants/{id}", "write", "End a standing approval."],
+    [
+      "GET",
+      "/tokens",
+      "read",
+      "List API tokens with their permissions and expiry. Token values are never returned.",
+    ],
+    [
+      "POST",
+      "/tokens",
+      "credentials",
+      "Create an API token: {name, scopes, expiresInDays}. Use only permissions this connection has. Needs approval. Returns the token value once.",
+    ],
+    [
+      "DELETE",
+      "/tokens/{id}",
+      "credentials",
+      "Revoke an API token. Needs approval.",
+    ],
+    ["GET", "/connections", "read", "List connected agent applications."],
+    [
+      "DELETE",
+      "/connections/{id}",
+      "credentials",
+      "Disconnect an agent application. Needs approval.",
+    ],
+    [
+      "POST",
+      "/account/webhook/test",
+      "credentials",
+      "Send a test message to a notification destination. Body: {}. Query may include kind. Needs approval. At most 5 an hour.",
+    ],
+    [
+      "GET",
+      "/operator/accounts/{userId}/allowance",
+      "observe",
+      "Operators: read an account's run allowance and user limits.",
+    ],
+    [
+      "PUT",
+      "/operator/accounts/{userId}/allowance",
+      "observe",
+      "Operators: change an account's run allowance: {concurrentRuns, monthlyMinutes, reason, applyToUserLimits?}. Needs approval.",
+    ],
+    [
+      "PUT",
+      "/operator/accounts/{userId}/cost-reconciliation",
+      "observe",
+      "Operators: record a provider bill: {provider, periodStart, periodEnd, scope, actualUsdMicros, source}. Needs approval.",
     ],
     [
       "DELETE",
@@ -815,7 +897,13 @@ export const customerGuide = {
       "POST",
       "/findings/team/invites",
       "write",
-      "Invite someone to a finding queue by email: {email, role?}. role is member (default) or admin. Only queue admins can invite. Returns inviteUrl, valid for 7 days. Query may include workspaceOwner.",
+      "Invite someone to a finding queue by email: {email, role?}. role is member (default) or admin. Only queue admins can invite. Needs approval. Returns inviteUrl, valid for 7 days. Query may include workspaceOwner.",
+    ],
+    [
+      "POST",
+      "/findings/team/invites/accept",
+      "write",
+      "Join a finding queue with the token from an invitation link: {token}. Needs approval from the invited person, signed in with the invited email.",
     ],
     [
       "DELETE",

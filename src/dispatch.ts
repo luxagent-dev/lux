@@ -19,6 +19,7 @@ import { ensure, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
+import { removeOldActionApprovals } from "./action-approvals.ts";
 import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
@@ -213,6 +214,7 @@ async function dispatchCurrent(
     "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
   );
   await removeOldRequestReceipts(pool);
+  await removeOldActionApprovals(pool);
   const scheduled = startWork
     ? await pool.query(
         "SELECT owner,id FROM lux_records WHERE kind='agent' AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
