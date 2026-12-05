@@ -64,7 +64,7 @@ test("release security is bound to the required scanner and pinned source", () =
       ...rules[0],
       parameters: {
         required_status_checks: [
-          ...rules[0].parameters.required_status_checks,
+          ...rules[0]!.parameters.required_status_checks,
           { context: "Mac mini CI" },
         ],
       },

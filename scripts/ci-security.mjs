@@ -23,6 +23,7 @@ export function mergedSecurityHead(pulls, mergeSha) {
   return merged[0].head.sha;
 }
 
+/** @param {{sha: string, statuses: Array<{context: string, state: string}>}} status */
 export function reviewedSecurity(
   rules,
   checks,
