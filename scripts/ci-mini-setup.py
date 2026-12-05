@@ -50,33 +50,16 @@ apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libn
 """)
     for name, labels in RUNNERS.items():
         account = "lux-actions" if name == "lux-mini-control" else "lux-validation"
-        # Keep existing registrations while separating validation from release credentials.
         directory = "/home/lux-actions/runner" if name == "lux-mini-control" else f"/home/{account}/{name}"
         guest(f"""
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
-if [ {account} = lux-validation ] && [ -d /home/lux-actions/{name} ] && [ ! -d {directory} ]; then
-  cd /home/lux-actions/{name}
-  ./svc.sh stop
-  ./svc.sh uninstall
-  cd /
-  mv /home/lux-actions/{name} {directory}
-  chown -R {account}:{account} {directory}
-  cd {directory}
-  ./svc.sh install {account}
-fi
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
 {account} ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
 chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
-test ! -d {directory} || if [ "$(stat -c %U {directory})" != {account} ]; then
-  cd {directory}
-  ./svc.sh stop
-  ./svc.sh uninstall
-  chown -R {account}:{account} {directory}
-  ./svc.sh install {account}
-fi
+test ! -d {directory} || test "$(stat -c %U {directory})" = {account}
 """)
         configured = guest(f"test -f {directory}/.runner && echo configured || true").strip()
         if not configured:
@@ -89,6 +72,8 @@ cd {directory}
 sudo -u {account} ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
 ./svc.sh install {account}
 """)
+        identity = json.loads(guest(f"cat {directory}/.runner"))
+        assert identity["agentName"] == name and identity["gitHubUrl"] == f"https://github.com/{REPOSITORY}", "The runner directory belongs to another registration."
         guest(f"""
 cd {directory}
 sed -i '/^NODE_OPTIONS=/d' .env

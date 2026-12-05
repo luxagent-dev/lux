@@ -102,13 +102,24 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         id: public
+      - name: Restore the local compiler cache
+        if: runner.environment == 'self-hosted' && inputs.cold_cache != true
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$HOME/.cache/lux-next"
+          if [ -r "$cache/key" ] && [ "$(cat "$cache/key")" = "$CACHE_KEY" ] && [ -d "$cache/data" ]; then
+            mkdir -p .next
+            rm -rf .next/cache
+            cp -a "$cache/data" .next/cache
+          fi
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
           key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
           restore-keys: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-
         id: next-cache
-        if: inputs.cold_cache != true
+        if: runner.environment != 'self-hosted' && inputs.cold_cache != true
       - name: Build the exact production application before test fanout
         run: node scripts/ci-vercel-build.mjs create
         env:
@@ -117,11 +128,24 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      - name: Retain at most 3 GiB of local compiler cache
+        if: runner.environment == 'self-hosted'
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$HOME/.cache/lux-next"
+          mkdir -p "$cache"
+          rm -f "$cache/key"
+          rm -rf "$cache/data"
+          if [ -d .next/cache ] && [ "$(du -sk .next/cache | cut -f1)" -le 3145728 ]; then
+            cp -a .next/cache "$cache/data"
+            printf '%s\n' "$CACHE_KEY" > "$cache/key"
+          fi
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
           key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
-        if: (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
+        if: runner.environment != 'self-hosted' && (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
       - run: node scripts/ci-release-contract.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

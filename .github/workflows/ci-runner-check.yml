@@ -24,17 +24,20 @@ jobs:
           test "$RUNNER_OS" = Linux
           node --version
           gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
+          rm -rf runner-proof restored-proof
           mkdir -p runner-proof
-          printf '%s\n' "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH" > runner-proof/identity.txt
+          printf '%s\n' "$GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH" > runner-proof/identity.txt
       - uses: actions/upload-artifact@v4
         id: upload
         with:
           name: runner-proof-${{ matrix.runner }}
           path: runner-proof/identity.txt
           retention-days: 3
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
-          github-token: ${{ github.token }}
-          path: restored-proof
+      - name: Download this exact artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > runner-proof.zip
+          unzip -q runner-proof.zip -d restored-proof
       - run: cmp runner-proof/identity.txt restored-proof/identity.txt
