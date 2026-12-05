@@ -3,7 +3,6 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
-  DeleteObjectCommand,
   DeleteObjectsCommand,
   ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
@@ -101,21 +100,6 @@ export async function readEvidence(
     500,
   );
   return JSON.parse(body) as Evidence;
-}
-export async function deleteEvidence(
-  owner: string,
-  runId: string,
-  id: string,
-  key: string,
-) {
-  ensure(
-    key === `evidence/${digest(owner)}/${runId}/${id}.json`,
-    "Invalid evidence key.",
-    500,
-  );
-  await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }), {
-    abortSignal: AbortSignal.timeout(5000),
-  });
 }
 
 let deletionClient: S3Client | undefined;
