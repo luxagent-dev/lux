@@ -187,6 +187,40 @@ try {
   await page.goto(app.origin + "/#findings");
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
   await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
+  const switcher = page.getByRole("button", {
+    name: "Workspace: Personal workspace",
+    exact: true,
+  });
+  await switcher.click();
+  assert.equal(
+    await page
+      .getByRole("menuitemradio", { name: /Personal workspace/ })
+      .getAttribute("aria-checked"),
+    "true",
+  );
+  await page.screenshot({ path: `${output}/workspace-menu.png` });
+  await page
+    .getByRole("menuitem", { name: "Queue settings", exact: true })
+    .click();
+  const settings = page.getByRole("dialog", {
+    name: "Finding queue settings",
+    exact: true,
+  });
+  await settings.waitFor();
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
+  await settings.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: /^Notifications/ }).click();
+  const inbox = page.getByRole("dialog", {
+    name: "Notifications",
+    exact: true,
+  });
+  await inbox.getByText("No notifications yet.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await inbox.waitFor({ state: "detached" });
+  assert.match(
+    (await page.evaluate(() => document.activeElement?.textContent)) || "",
+    /^Notifications/,
+  );
   assert.equal(
     await page
       .getByRole("button", { name: "Create agent", exact: true })
@@ -405,6 +439,33 @@ try {
     `${width}px: real hosted filtering, playback, read persistence, draft cancellation, partial bulk failure and retry, search recovery and focus passed.`,
   );
   await page.close();
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+  });
+  await phone.goto(app.origin + "/#findings");
+  await phone.getByText(titles[0]!, { exact: true }).first().waitFor();
+  for (const name of [
+    "Workspace: Personal workspace",
+    "Select",
+    "Export CSV",
+    "Notifications",
+  ])
+    assert(
+      await phone.getByRole("button", { name, exact: true }).isVisible(),
+      `${name} is visible on a phone`,
+    );
+  assert(
+    await phone.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  await phone.screenshot({ path: `${output}/phone-header.png` });
+  await phone.close();
+  receipts.push(
+    "390px: workspace switcher, Select, Export CSV and Notifications stay visible without horizontal overflow.",
+  );
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

@@ -23,6 +23,8 @@ import { CrosshairIcon as Crosshair } from "@phosphor-icons/react/dist/csr/Cross
 import { CaretLeftIcon as CaretLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { CaretRightIcon as CaretRight } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { CaretDownIcon as CaretDown } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { CaretUpDownIcon as CaretUpDown } from "@phosphor-icons/react/dist/csr/CaretUpDown";
+import { BellIcon as Bell } from "@phosphor-icons/react/dist/csr/Bell";
 import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
 import { PlusIcon as Plus } from "@phosphor-icons/react/dist/csr/Plus";
 import { MinusIcon as Minus } from "@phosphor-icons/react/dist/csr/Minus";
@@ -92,6 +94,8 @@ export const FocusChangeIcon = icon(Crosshair);
 export const PreviousIcon = icon(CaretLeft);
 export const NextIcon = icon(CaretRight);
 export const DownIcon = icon(CaretDown);
+export const UpDownIcon = icon(CaretUpDown);
+export const NotificationsIcon = icon(Bell);
 export const CheckIcon = icon(Check);
 export const PlusIcon = icon(Plus);
 export const MinusIcon = icon(Minus);
