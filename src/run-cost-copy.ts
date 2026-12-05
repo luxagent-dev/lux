@@ -1,4 +1,6 @@
 export const COST_LIMIT_LABEL = "Projected cost limit";
+export const COST_LIMIT_FIELD = `${COST_LIMIT_LABEL} (USD)`;
+export const TIME_LIMIT_FIELD = "Time limit (minutes)";
 export const COST_LIMIT_STOP = "Lux stops the run at this cost.";
 export const COST_LIMIT_OVERAGE = "Late usage can add more.";
 export const COST_LIMIT_NOTICE = `${COST_LIMIT_STOP} ${COST_LIMIT_OVERAGE}`;

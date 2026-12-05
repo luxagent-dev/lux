@@ -11,6 +11,7 @@ import { WORKER_GUEST } from "./worker-size.ts";
 
 import { modelProvider, modelPrice } from "./models.ts";
 import { OPENAI_CONTAINER_BLOCK } from "./pricing.ts";
+import { terminalRun } from "./run-transitions.ts";
 export const MODEL_PRICE = modelPrice();
 
 export function modelEstimate(
@@ -367,7 +368,7 @@ async function calculateRunCost(store: PostgresStore, run: Run) {
             0,
           )
         : legacySandboxMicros;
-  const active = !["completed", "stopped", "failed"].includes(run.state);
+  const active = !terminalRun(run.state);
   const budgetCents = runCostLimit(run);
   let prepaid;
   let fundedUnknown = false;

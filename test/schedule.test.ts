@@ -49,13 +49,13 @@ test("UTC windows, interval, month boundaries, defaults and validation", () => {
   assert.equal(due("2026-09-15T09:00:00Z"), false);
   assert.equal(
     due("2026-09-14T09:00:00Z", {
-      lastRunAt: Date.parse("2026-09-14T08:01:00Z"),
+      lastScheduledRunAt: Date.parse("2026-09-14T08:01:00Z"),
     }),
     false,
   );
   assert.equal(
     due("2026-09-14T09:00:00Z", {
-      lastRunAt: Date.parse("2026-09-14T08:00:00Z"),
+      lastScheduledRunAt: Date.parse("2026-09-14T08:00:00Z"),
     }),
     true,
   );
@@ -128,7 +128,7 @@ test("finite hourly schedules stop after four admitted attempts", async () => {
     });
     const runner = new Runner(store);
     for (let index = 0; index < 4; index++) {
-      store.update("agent", agent.id, { nextRunAt: 1, lastRunAt: 1 });
+      store.update("agent", agent.id, { nextRunAt: 1, lastScheduledRunAt: 1 });
       const run = await runner.startRun(agent.id, true);
       store.update("run", run.id, { state: "failed" });
     }
@@ -282,7 +282,7 @@ test("scheduled admission is atomic and retains counts through edits and restart
     const restarted = new Runner(store);
     await assert.rejects(restarted.startRun(agent.id, true), /schedule/);
     // The monthly limit must still block after the interval has passed.
-    store.update("agent", agent.id, { lastRunAt: 1 });
+    store.update("agent", agent.id, { lastScheduledRunAt: 1 });
     await assert.rejects(restarted.startRun(agent.id, true), /schedule/);
     assert.equal(store.list("run").length, 1);
     const manual = await restarted.startRun(agent.id);
@@ -290,7 +290,7 @@ test("scheduled admission is atomic and retains counts through edits and restart
     store.update("run", manual.id, { state: "stopped" });
     store.update("agent", agent.id, {
       scheduledMonth: "2000-01",
-      lastRunAt: 1,
+      lastScheduledRunAt: 1,
       nextRunAt: 1,
     });
     await restarted.startRun(agent.id, true);
@@ -333,9 +333,47 @@ test("local scheduler checks windows and charges only scheduled runs", async () 
     assert.equal(store.list("run").length, 1);
     assert.equal(store.get("agent", agent.id).scheduledRuns, 1);
     store.update("run", store.list("run")[0]!.id, { state: "stopped" });
-    store.update("agent", agent.id, { lastRunAt: 1, nextRunAt: 1 });
+    store.update("agent", agent.id, { lastScheduledRunAt: 1, nextRunAt: 1 });
     await runner.tick();
     assert.equal(store.list("run").length, 1);
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// A schedule set for a fixed daily time must keep that time. Starting the
+// agent by hand must not move the next scheduled run or block it.
+test("manual runs keep an interval schedule on its saved time", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-schedule-manual-"));
+  const store = new Store(directory);
+  class IdleRunner extends Runner {
+    override async step(_runId: string) {}
+  }
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ name: "Test", origin: "https://example.com" }),
+    );
+    const nightly = Date.now() + 60 * 60000;
+    const agent = store.insert("agent", {
+      ...input,
+      projectId: project.id,
+      intervalMinutes: 1440,
+      scheduleWindow: scheduleWindowSchema.parse({}),
+      nextRunAt: nightly,
+    });
+    const runner = new IdleRunner(store);
+    const manual = await runner.startRun(agent.id);
+    assert.equal(store.get("agent", agent.id).nextRunAt, nightly);
+    store.update("run", manual.id, { state: "stopped" });
+    // The saved time arrives less than a day after the manual run.
+    store.update("agent", agent.id, { nextRunAt: Date.now() - 1000 });
+    await runner.tick();
+    const runs = store.list("run");
+    assert.equal(runs.length, 2);
+    assert.equal(runs.filter((run) => run.scheduled).length, 1);
+    assert.equal(store.get("agent", agent.id).scheduledRuns, 1);
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });

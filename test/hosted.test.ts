@@ -435,7 +435,7 @@ test(
         );
       await assert.rejects(
         () => approve(quickstart, true),
-        /signed-in Lux workspace/,
+        /requires the credentials permission/,
       );
       await assert.rejects(
         () => approve({ ...quickstart, credentials: [] }),
@@ -903,7 +903,7 @@ test(
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
         nextRunAt: 1,
-        lastRunAt: 0,
+        lastScheduledRunAt: 0,
         scheduleWindow: {
           days: [0, 1, 2, 3, 4, 5, 6],
           start: "00:00",
@@ -2828,7 +2828,7 @@ test(
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
         nextRunAt: 1,
-        lastRunAt: 1,
+        lastScheduledRunAt: 1,
         scheduleWindow: {
           days: [(today + 1) % 7],
           start: "00:00",
@@ -3077,7 +3077,7 @@ test(
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
-        lastRunAt: 1,
+        lastScheduledRunAt: 1,
         nextRunAt: Date.now() - 1,
         scheduledMonth: "2000-01",
         scheduledRuns: 0,
@@ -3117,7 +3117,7 @@ test(
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
         nextRunAt: Date.now() - 1,
-        lastRunAt: 0,
+        lastScheduledRunAt: 0,
         scheduleWindow: {
           days: [0, 1, 2, 3, 4, 5, 6],
           start: "00:00",
@@ -3190,7 +3190,7 @@ test(
         process.env.LUX_MONTHLY_MINUTES = "1";
         await alice.update("agent", agent.id, {
           nextRunAt: Date.now() - 1,
-          lastRunAt: 1,
+          lastScheduledRunAt: 1,
         });
         await enqueueScheduled(alice, agent.id);
         assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);

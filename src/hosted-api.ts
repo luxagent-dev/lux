@@ -118,10 +118,13 @@ import {
   credentialSchema,
   runControlSchema,
   verifyFixInputSchema,
+  quickstartApprovalSchema,
+  deploymentRuleChangeSchema,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
   changeAllowance,
+  costReconciliationSchema,
   isOperator,
 } from "./account-allowances.ts";
 import { localRuntime } from "./runtime.ts";
@@ -150,12 +153,16 @@ import {
 } from "./github-deployments.ts";
 import { selectedPaymentMethod } from "./prepaid.ts";
 import {
+  endActionGrant,
+  gateAgentAction,
+  listActionApprovals,
+  readActionApproval,
+} from "./action-approvals.ts";
+import {
   ensure,
   UserError,
   MODEL,
   agentSchema,
-  agentDraftSchema,
-  projectSchema,
   redact,
   evidenceSummary,
   setupSchema,
@@ -388,7 +395,32 @@ export async function hostedAPI(
         const store = sharedStore || new PostgresStore(owner);
         await requireCurrentSchema(store);
         await requireAccountNotDeleted(store);
-        return handleHostedAPI(request, owner, access, store, identity);
+        const gate = access
+          ? await gateAgentAction(store, access, request)
+          : ({ kind: "open" } as const);
+        if (gate.kind === "approval") return gate.response;
+        if (gate.kind === "open")
+          return handleHostedAPI(request, owner, access, store, identity);
+        // The approval is spent only when the action succeeds.
+        try {
+          const response = await handleHostedAPI(
+            request,
+            owner,
+            access,
+            store,
+            gate.approverEmail
+              ? {
+                  userId: owner.replace(/^clerk:/, ""),
+                  email: gate.approverEmail,
+                }
+              : identity,
+          );
+          if (!response.ok) await gate.release();
+          return response;
+        } catch (error) {
+          await gate.release();
+          throw error;
+        }
       }),
   );
 }
@@ -435,11 +467,6 @@ async function handleHostedAPI(
       access.owner === owner &&
         access.scopes.includes(requiredScope(method, path)),
       "API token does not permit this operation.",
-      403,
-    );
-    ensure(
-      !path.startsWith("/api/tokens") && !path.startsWith("/api/connections"),
-      "Manage API tokens through a signed-in browser session.",
       403,
     );
   }
@@ -506,7 +533,7 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
   if (operatorAccount) {
-    ensure(!access && isOperator(owner), "Operator access is required.", 403);
+    ensure(isOperator(owner), "Operator access is required.", 403);
     const target = new PostgresStore(`clerk:${operatorAccount[1]}`, store.pool);
     if (method === "GET") return send(await accountLimits(target));
     if (method === "PUT")
@@ -519,19 +546,9 @@ async function handleHostedAPI(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/cost-reconciliation$/,
   );
   if (costReconciliation) {
-    ensure(!access && isOperator(owner), "Operator access is required.", 403);
+    ensure(isOperator(owner), "Operator access is required.", 403);
     ensure(method === "PUT", "Method not allowed.", 405);
-    const input = z
-      .object({
-        provider: z.enum(["fly", "openai"]),
-        periodStart: z.iso.date(),
-        periodEnd: z.iso.date(),
-        scope: z.string().trim().min(1).max(200),
-        actualUsdMicros: z.number().int().min(0).max(1000000000000),
-        source: z.string().trim().min(1).max(500),
-      })
-      .strict()
-      .parse(await jsonBody(request));
+    const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
     const target = new PostgresStore(
       `clerk:${costReconciliation[1]}`,
@@ -600,6 +617,18 @@ async function handleHostedAPI(
     });
     return send(result);
   }
+  if (path === "/api/approvals" && method === "GET")
+    return send(await listActionApprovals(store));
+  const approvalRequest = path.match(
+    /^\/api\/approvals\/requests\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (approvalRequest && method === "GET")
+    return send(await readActionApproval(store, approvalRequest));
+  const approvalGrant = path.match(
+    /^\/api\/approvals\/grants\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (approvalGrant && method === "DELETE")
+    return send(await endActionGrant(store, approvalGrant));
   if (path === "/api/connections" && method === "GET") {
     return send(
       (
@@ -744,7 +773,6 @@ async function handleHostedAPI(
     });
   }
   if (path.startsWith("/api/deployments/github")) {
-    ensure(!access, "Manage GitHub deployments in Lux settings.", 403);
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
       return send(await deploymentSettings(store));
@@ -772,10 +800,9 @@ async function handleHostedAPI(
       /^\/api\/deployments\/github\/rules\/([a-f0-9-]{36})$/,
     )?.[1];
     if (ruleId && method === "PUT") {
-      const value = z
-        .object({ enabled: z.boolean() })
-        .strict()
-        .parse(await jsonBody(request, 128));
+      const value = deploymentRuleChangeSchema.parse(
+        await jsonBody(request, 128),
+      );
       return send(await changeDeploymentRule(store, ruleId, value.enabled));
     }
     if (ruleId && method === "DELETE")
@@ -808,7 +835,6 @@ async function handleHostedAPI(
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/webhook/test" && method === "POST") {
-    ensure(!access, "Send test messages from Lux settings.", 403);
     return send(await sendTestWebhook(store, undefined, webhookKind(request)));
   }
   if (path === "/api/account/webhook/mention" && method === "PUT")
@@ -1005,11 +1031,6 @@ async function handleHostedAPI(
   }
   const inviteAccept = path === "/api/findings/team/invites/accept";
   if (inviteAccept && method === "POST") {
-    ensure(
-      !access,
-      "Accept team invitations in a signed-in browser session.",
-      403,
-    );
     ensure(
       inviteEmail,
       "A verified sign-in email is required to accept this invitation.",
@@ -1278,13 +1299,6 @@ async function handleHostedAPI(
   if (path.startsWith("/api/integrations/linear")) {
     if (path === "/api/integrations/linear" && method === "GET")
       return send(await linearStatus(store));
-    ensure(
-      !access,
-      "Manage the Linear connection through a signed-in browser session.",
-      403,
-    );
-    if (path === "/api/integrations/linear" && method === "DELETE")
-      return send(await disconnectLinear(store));
     if (path === "/api/integrations/linear/teams" && method === "GET")
       return send(await linearTeams(store));
     if (path === "/api/integrations/linear/issues" && method === "GET")
@@ -1294,6 +1308,8 @@ async function handleHostedAPI(
           new URL(request.url).searchParams.get("query") || "",
         ),
       );
+    if (path === "/api/integrations/linear" && method === "DELETE")
+      return send(await disconnectLinear(store));
     ensure(false, "Method not allowed.", 405);
   }
   const lifecycle = await customerLifecycle(request, store, path);
@@ -1761,28 +1777,17 @@ async function handleHostedAPI(
       );
     });
   }
-  if (path === "/api/quickstart/plan" && method === "POST") {
-    ensure(
-      !access,
-      "Prepare a software plan in the signed-in Lux workspace.",
-      403,
-    );
+  if (path === "/api/quickstart/plan" && method === "POST")
     return send(await planQuickstart(store, await jsonBody(request)));
-  }
   if (path === "/api/quickstart/approve" && method === "POST") {
+    const input = quickstartApprovalSchema.parse(await jsonBody(request));
     ensure(
-      !access,
-      "Approve a software plan in the signed-in Lux workspace.",
+      !access ||
+        !input.credentials.length ||
+        access.scopes.includes("credentials"),
+      "Saving credentials requires the credentials permission.",
       403,
     );
-    const input = z
-      .object({
-        project: projectSchema,
-        agent: agentDraftSchema,
-        credentials: z.array(credentialSchema).max(3),
-      })
-      .strict()
-      .parse(await jsonBody(request));
     requireAvailableExecution(input.agent.execution);
     ensure(
       !scheduleEnabled(input.agent),

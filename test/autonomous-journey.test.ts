@@ -51,6 +51,8 @@ test(
     let completionItemReads = 0;
     let status = "running";
     let checking = false;
+    const summarized = (json: string) =>
+      `\`\`\`json\n${json}\n\`\`\`\n\nI checked the address form.\n\n- **Reloads:** two, with \`4B\`.`;
     let blocked = false;
     let partial = false;
     let repair = false;
@@ -197,29 +199,33 @@ test(
                 content: [
                   {
                     type: "output_text",
-                    text: JSON.stringify(
-                      checking
-                        ? {
-                            status: "fixed",
-                            expected: finding.expected,
-                            actual: "Apartment 4B remains after two reloads.",
-                            steps: finding.steps,
-                            evidence: "Two fresh address reloads retained 4B.",
-                            blockers: [],
-                          }
-                        : {
-                            findings:
-                              blocked && !partial
-                                ? []
-                                : [
-                                    {
-                                      ...finding,
-                                      surface: null,
-                                      primaryEvidenceId,
-                                    },
-                                  ],
-                            blockers: blocked ? [blocker] : [],
-                          },
+                    // Hosted agents often explain the JSON report after it.
+                    text: summarized(
+                      JSON.stringify(
+                        checking
+                          ? {
+                              status: "fixed",
+                              expected: finding.expected,
+                              actual: "Apartment 4B remains after two reloads.",
+                              steps: finding.steps,
+                              evidence:
+                                "Two fresh address reloads retained 4B.",
+                              blockers: [],
+                            }
+                          : {
+                              findings:
+                                blocked && !partial
+                                  ? []
+                                  : [
+                                      {
+                                        ...finding,
+                                        surface: null,
+                                        primaryEvidenceId,
+                                      },
+                                    ],
+                              blockers: blocked ? [blocker] : [],
+                            },
+                      ),
                     ),
                   },
                 ],
