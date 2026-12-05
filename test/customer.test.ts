@@ -162,8 +162,14 @@ test(
         /does not permit/,
       );
       await assert.rejects(
-        hostedAPI(new Request("https://lux.test/api/v1/tokens"), owner, access),
-        /signed-in browser/,
+        hostedAPI(
+          new Request(`https://lux.test/api/v1/tokens/${randomUUID()}`, {
+            method: "DELETE",
+          }),
+          owner,
+          { ...access, scopes: ["read", "write"] },
+        ),
+        /does not permit/,
       );
       await assert.rejects(
         hostedAPI(

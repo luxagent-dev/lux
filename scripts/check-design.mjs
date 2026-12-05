@@ -46,8 +46,30 @@ function spacingProblem(value) {
   return /\d+(?:\.\d+)?(?:px|rem|em)\b/.test(rest);
 }
 
-function checkDeclaration(property, value) {
+// Monospace is for code, commands, and identifiers, not labels or chrome.
+const MONO_SELECTOR = /(^|[\s>+~(])(pre|code|kbd|samp)\b|\.scope\b/;
+
+function checkDeclaration(property, value, selector) {
   if (property.startsWith("--")) return null;
+  // Labels are sentence case. Only a first letter may be raised.
+  if (
+    property === "text-transform" &&
+    /uppercase|capitalize/.test(value) &&
+    !selector.endsWith("::first-letter")
+  )
+    return "text-transform: write labels in sentence case; do not transform case.";
+  // Positive tracking is the eyebrow-label look; tightening headings is fine.
+  if (
+    property === "letter-spacing" &&
+    !/^(-[\d.]+[a-z]*|0|normal|inherit)$/.test(value)
+  )
+    return "letter-spacing: do not add tracking to labels.";
+  if (
+    property === "font-family" &&
+    value === "var(--font-mono)" &&
+    !selector.split(",").every((part) => MONO_SELECTOR.test(part.trim()))
+  )
+    return "font-family: use var(--font-mono) only for pre, code, kbd, samp, or .scope.";
   if (COLOR.test(value))
     return `${property}: use a color token from ${TOKEN_FILE} :root.`;
   if (
@@ -119,7 +141,7 @@ function checkCss(file) {
         );
         continue;
       }
-      const problem = checkDeclaration(property, value);
+      const problem = checkDeclaration(property, value, selector);
       if (problem) report(file, source, at, problem);
     }
   }
@@ -157,7 +179,7 @@ function checkTsx(file) {
   }
   for (const match of source.matchAll(/style=\{\{([^}]*)\}\}/g))
     if (
-      /\b(color|background\w*|font\w*|padding\w*|gap|border\w*|boxShadow)\s*:/.test(
+      /\b(color|background\w*|font\w*|padding\w*|gap|border\w*|boxShadow|textTransform|letterSpacing)\s*:/.test(
         match[1],
       )
     )

@@ -69,6 +69,7 @@ import {
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "./ui.tsx";
+import { describeCron, zoneLabel } from "./schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
@@ -98,9 +99,17 @@ import {
   ConnectionIcon,
   EditIcon,
   MoreIcon,
+  MoveDownIcon,
+  MoveUpIcon,
+  ArchiveIcon,
+  RestoreIcon,
+  OpenIcon,
+  PlayIcon,
   TrashIcon,
+  CopyIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
+import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
   runLimits,
@@ -150,6 +159,8 @@ import {
   StatusBadge,
   SessionNotice,
   RunButton,
+  SettingsList,
+  SettingsRow,
   containTabFocus,
   useInertBackground,
   useClientReady,
@@ -2040,14 +2051,12 @@ function AgentRow({
                 <Button
                   ref={trigger}
                   variant="ghost"
-                  className="icon-label-button"
+                  shape="square"
+                  className="agent-actions-trigger"
                   aria-label={`Actions for ${agent.name}`}
                   disabled={organizationBusy}
                 >
-                  <span className="icon-label-button-icon">
-                    <MoreIcon />
-                  </span>
-                  <span className="icon-label-button-label">Actions</span>
+                  <MoreIcon />
                 </Button>
               }
             />
@@ -2055,56 +2064,74 @@ function AgentRow({
           <DropdownMenu.Content align="end" className="agent-actions-menu">
             <DropdownMenu.Group ref={setMenu}>
               {agent.archivedAt ? null : active ? (
-                <DropdownMenu.Item onClick={() => navigate(`run/${run.id}`)}>
-                  Open run
+                <DropdownMenu.Item
+                  aria-label="Open run"
+                  onClick={() => navigate(`run/${run.id}`)}
+                >
+                  <OpenIcon />
+                  <span>Open run</span>
                 </DropdownMenu.Item>
               ) : (
                 <DropdownMenu.Item
+                  aria-label="Run now"
                   disabled={Boolean(startProgress)}
                   onClick={() => start(agent.id)}
                 >
-                  Run now
+                  <PlayIcon />
+                  <span>Run now</span>
                 </DropdownMenu.Item>
               )}
               <DropdownMenu.Item
+                aria-label="Edit"
                 onClick={() => openEditor({ type: "agent", id: agent.id })}
               >
-                Edit
+                <EditIcon />
+                <span>Edit</span>
               </DropdownMenu.Item>
               {reorder && !agent.archivedAt ? (
                 <>
                   <DropdownMenu.Item
+                    aria-label="Move up"
                     disabled={!canMoveUp}
                     onClick={() => organize("up")}
                   >
-                    Move up
+                    <MoveUpIcon />
+                    <span>Move up</span>
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
+                    aria-label="Move down"
                     disabled={!canMoveDown}
                     onClick={() => organize("down")}
                   >
-                    Move down
+                    <MoveDownIcon />
+                    <span>Move down</span>
                   </DropdownMenu.Item>
                 </>
               ) : null}
               <DropdownMenu.Separator />
               <DropdownMenu.Item
+                aria-label={agent.archivedAt ? "Restore" : "Archive"}
                 disabled={Boolean(active)}
                 onClick={() =>
                   organize(agent.archivedAt ? "restore" : "archive")
                 }
               >
-                {agent.archivedAt
-                  ? scheduleEnabled({ ...agent, archivedAt: undefined })
-                    ? "Restore and resume schedule"
-                    : "Restore"
-                  : "Archive"}
+                {agent.archivedAt ? <RestoreIcon /> : <ArchiveIcon />}
+                <span>
+                  {agent.archivedAt
+                    ? scheduleEnabled({ ...agent, archivedAt: undefined })
+                      ? "Restore and resume schedule"
+                      : "Restore"
+                    : "Archive"}
+                </span>
               </DropdownMenu.Item>
               <DropdownMenu.Item
+                aria-label="Delete"
                 disabled={Boolean(active)}
                 onClick={() => organize("delete")}
               >
-                Delete
+                <TrashIcon />
+                <span>Delete</span>
               </DropdownMenu.Item>
             </DropdownMenu.Group>
           </DropdownMenu.Content>
@@ -2164,21 +2191,6 @@ function AgentView({
           </div>
         </div>
         <div className="agent-primary-controls">
-          <IconLabelButton
-            className="agent-delete-icon"
-            icon={<TrashIcon />}
-            label="Delete agent"
-            aria-label="Delete agent"
-            onClick={() => void remove()}
-          />
-          {!(agent.regression || agent.nativeRegression) ? (
-            <Button
-              variant="secondary"
-              onClick={() => openEditor({ type: "agent", id, copy: true })}
-            >
-              Copy agent
-            </Button>
-          ) : null}
           {state.hosted &&
           (state.billingKeys?.filter(
             (key) => key.provider === modelProvider(agent.model),
@@ -2297,12 +2309,12 @@ function AgentView({
           ) : null}
         </div>
         <aside className="agent-configuration">
-          <section>
+          <section aria-labelledby="agent-settings-heading">
             <div className="agent-section-heading">
-              <h2>Agent settings</h2>
+              <h2 id="agent-settings-heading">This agent</h2>
               {!(agent.regression || agent.nativeRegression) ? (
                 <IconLabelButton
-                  icon={<SettingsIcon />}
+                  icon={<EditIcon />}
                   label="Edit"
                   tooltip="Edit agent settings"
                   aria-label="Edit agent settings"
@@ -2310,11 +2322,31 @@ function AgentView({
                 />
               ) : null}
             </div>
-            <Facts
-              items={[
-                ["Model", MODELS[agent.model || DEFAULT_MODEL].name],
-                [
-                  "Billing account",
+            <SettingsList label="This agent">
+              <SettingsRow label="Role" value={agent.role} />
+              <SettingsRow
+                label="Stops at"
+                value={
+                  agent.regression || agent.nativeRegression
+                    ? "Saved expectation"
+                    : agent.maxFindings === 1
+                      ? "First reproduced bug"
+                      : `Up to ${agent.maxFindings} findings`
+                }
+              />
+              {agent.mode !== "vanilla" ? (
+                <SettingsRow
+                  label="Limits"
+                  value={`${agent.maxMinutes} minutes · ${agent.maxActions.toLocaleString("en-US")} actions`}
+                />
+              ) : null}
+              <SettingsRow
+                label="Model"
+                value={MODELS[agent.model || DEFAULT_MODEL].name}
+              />
+              <SettingsRow
+                label="Billing"
+                value={
                   state.billingKeys?.find(
                     (key) =>
                       key.provider === modelProvider(agent.model) &&
@@ -2322,44 +2354,21 @@ function AgentView({
                         ? key.id === agent.providerKeyId
                         : key.isDefault),
                   )?.name ||
-                    agent.providerKeyId ||
-                    "Provider default",
-                ],
-                ["Execution", EXECUTIONS[agent.execution || "openai_hosted"]],
-                ["Role", agent.role],
-                [
-                  "Stop rule",
-                  agent.regression || agent.nativeRegression
-                    ? "Saved expectation"
-                    : agent.maxFindings === 1
-                      ? "First reproduced bug"
-                      : `Up to ${agent.maxFindings} findings`,
-                ],
-                ...(agent.mode !== "vanilla"
-                  ? [
-                      [
-                        "Limits",
-                        `${agent.maxMinutes} minutes · ${agent.maxActions} actions`,
-                      ] as [string, string],
-                    ]
-                  : []),
-                ["Schedule", scheduleText(agent)],
-              ]}
-            />
+                  agent.providerKeyId ||
+                  "Provider default"
+                }
+              />
+              <SettingsRow
+                label="Runs in"
+                value={EXECUTIONS[agent.execution || "openai_hosted"]}
+              />
+            </SettingsList>
             {agent.regression || agent.nativeRegression ? (
               <Button
                 variant="secondary"
                 onClick={() => openEditor({ type: "agent", id })}
               >
                 Edit test settings
-              </Button>
-            ) : null}
-            {state.hosted ? (
-              <Button
-                variant="secondary"
-                onClick={() => openDeploymentConnection(id)}
-              >
-                Run after deployment
               </Button>
             ) : null}
             {agent.mode !== "vanilla" ||
@@ -2406,27 +2415,65 @@ function AgentView({
                 <ContractGoals expectations={agent.expectations} />
               </Disclosure>
             ) : null}
-          </section>
-          <VerificationSettings
-            projectId={agent.projectId}
-            agentId={agent.id}
-            request={request}
-          />
-          <DeferredContent>
-            <Repairs
-              key={fixesRevision}
-              projectId={agent.projectId}
+            <VerificationTimeDefault
+              key={agent.id}
+              agentId={agent.id}
               request={request}
-              configure={() => openProjectFixSettings(agent.projectId)}
             />
-          </DeferredContent>
-          <Button
-            variant="ghost"
-            className="agent-delete"
-            onClick={() => void remove()}
-          >
-            Delete agent
-          </Button>
+          </section>
+          <section aria-labelledby="agent-schedule-heading">
+            <h2 id="agent-schedule-heading">When it runs</h2>
+            <SettingsList label="When it runs">
+              <SettingsRow
+                label="Schedule"
+                value={scheduleText(agent)}
+                onClick={() => openEditor({ type: "agent", id })}
+              />
+              {state.hosted ? (
+                <SettingsRow
+                  label="After deployment"
+                  onClick={() => openDeploymentConnection(id)}
+                />
+              ) : null}
+            </SettingsList>
+          </section>
+          <section aria-labelledby="agent-bug-heading">
+            <h2 id="agent-bug-heading">After it finds a bug</h2>
+            <SettingsList label="After it finds a bug">
+              <VerificationSettings
+                projectId={agent.projectId}
+                request={request}
+              />
+              <DeferredContent>
+                <Repairs
+                  key={fixesRevision}
+                  projectId={agent.projectId}
+                  request={request}
+                  configure={() => openProjectFixSettings(agent.projectId)}
+                />
+              </DeferredContent>
+            </SettingsList>
+            <p className="settings-list-note">
+              {project
+                ? `Applies to every agent on ${project.origin}.`
+                : "Applies to every agent in this project."}
+            </p>
+          </section>
+          <SettingsList label="Agent actions">
+            {!(agent.regression || agent.nativeRegression) ? (
+              <SettingsRow
+                icon={<CopyIcon />}
+                label="Copy agent"
+                onClick={() => openEditor({ type: "agent", id, copy: true })}
+              />
+            ) : null}
+            <SettingsRow
+              icon={<TrashIcon />}
+              tone="danger"
+              label="Delete agent"
+              onClick={() => void remove()}
+            />
+          </SettingsList>
         </aside>
       </div>
     </div>
@@ -2476,8 +2523,14 @@ const every = (count: number, unit: string) =>
 
 // How often an agent runs, in words: "every day on weekdays, 09:00–17:00 UTC".
 function scheduleFrequency(agent: Agent) {
-  if (agent.cronExpression)
+  if (agent.cronExpression) {
+    const simple = describeCron(agent.cronExpression);
+    if (simple)
+      return simple === "Every hour"
+        ? "every hour"
+        : `${simple.replace(/^E/, "e")} ${zoneLabel(agent.scheduleTimeZone)}`;
     return `on cron ${agent.cronExpression} (${agent.scheduleTimeZone})`;
+  }
   const minutes = agent.intervalMinutes;
   const interval =
     minutes % 10080 === 0

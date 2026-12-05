@@ -48,6 +48,11 @@ const config: NextConfig = {
         // response still uses no-referrer when redirecting to the client.
         headers: [{ key: "Referrer-Policy", value: "same-origin" }],
       },
+      {
+        // The approval form posts back to Lux and needs its Origin header.
+        source: "/approve/:id",
+        headers: [{ key: "Referrer-Policy", value: "same-origin" }],
+      },
     ];
   },
 };

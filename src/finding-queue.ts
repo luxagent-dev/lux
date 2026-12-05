@@ -15,6 +15,10 @@ import { ensure, UserError } from "./domain.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
+import {
+  findingTeamInviteSchema,
+  findingTeamInviteAcceptSchema,
+} from "./finding-team-inputs.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import {
@@ -484,13 +488,7 @@ export async function createFindingTeamInvite(
   raw: unknown,
   origin: string,
 ) {
-  const input = z
-    .object({
-      email: z.string().trim().email().max(320),
-      role: z.enum(["admin", "member"]).default("member"),
-    })
-    .strict()
-    .parse(raw);
+  const input = findingTeamInviteSchema.parse(raw);
   const email = input.email.toLowerCase();
   ensure(email.length <= 320, "Use a valid email address.");
   return store.transaction(async () => {
@@ -544,10 +542,7 @@ export async function acceptFindingTeamInvite(
   email: string,
   raw: unknown,
 ) {
-  const token = z
-    .object({ token: z.string().min(20).max(200) })
-    .strict()
-    .parse(raw).token;
+  const token = findingTeamInviteAcceptSchema.parse(raw).token;
   const invite = (
     await store.query(
       `SELECT owner,email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"

@@ -1926,7 +1926,9 @@ export function createServer(db: Db, onChange: () => void) {
       const created = saveAgent(undefined, {
         ...base,
         name: `Regression: ${item.title}`.slice(0, 200),
-        intervalMinutes: 1440,
+        intervalMinutes: 0,
+        cronExpression: "0 9 * * *",
+        scheduleWindow: { ...base.scheduleWindow, maxRunsPerMonth: 31 },
       });
       created.regression = {
         findingId: item.id,
