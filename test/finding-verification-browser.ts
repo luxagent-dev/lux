@@ -128,7 +128,7 @@ try {
             : state === "account-default"
               ? page.locator("#workspace-dialog .verification-advanced")
               : state === "agent-default"
-                ? page.locator(".verification-settings")
+                ? page.locator(".agent-configuration .verification-advanced")
                 : null;
         if (subject)
           await subject.screenshot({
@@ -164,9 +164,7 @@ try {
       await workspace
         .getByRole("button", { name: "Close Workspace", exact: true })
         .click();
-      const agentDefaults = page.locator(
-        ".verification-settings .verification-advanced",
-      );
+      const agentDefaults = page.locator(".verification-advanced");
       await agentDefaults.locator("summary").click();
       const agentTime = agentDefaults.getByRole("spinbutton", {
         name: "Agent verification time (minutes)",
@@ -258,16 +256,12 @@ try {
       assert.equal(app.store.list("run").length, countBefore + 1);
       app.store.update("run", check.id, { state: "completed" });
       await page.goto(`${app.origin}/#agent/${agent.id}`);
-      await page
-        .getByRole("button", { name: "Edit verification", exact: true })
-        .waitFor();
+      await page.getByRole("button", { name: /^Verification/ }).waitFor();
       await page
         .locator(".verification-settings")
         .getByText("On demand", { exact: true })
         .waitFor();
-      await page
-        .getByRole("button", { name: "Edit verification", exact: true })
-        .click();
+      await page.getByRole("button", { name: /^Verification/ }).click();
       const settings = page.getByRole("dialog", {
         name: "Verification settings",
       });
@@ -297,9 +291,7 @@ try {
         "Saving settings starts no check.",
       );
       await page.reload();
-      const timeDefaults = page.locator(
-        ".verification-settings .verification-advanced",
-      );
+      const timeDefaults = page.locator(".verification-advanced");
       await timeDefaults.locator("summary").click();
       await timeDefaults
         .getByRole("spinbutton", { name: "Agent verification time (minutes)" })

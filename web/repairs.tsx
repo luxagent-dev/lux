@@ -10,12 +10,11 @@ import type {
   RepairPlan,
   RepairResult,
 } from "../src/repair-plan.ts";
-import { IconLabelButton, NativeSelect, StatusBadge } from "./ui.tsx";
+import { NativeSelect, SettingsRow, StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
   LoadingIcon as LoadingCircle,
-  SettingsIcon,
 } from "./icons.tsx";
 type Status = {
   settings: RepairSettings;
@@ -288,30 +287,24 @@ export function Repairs({
     );
   if (configure && !findingId)
     return (
-      <section className="agent-fix-summary">
-        <div className="agent-section-heading">
-          <h2>Automatic fixes</h2>
-          <div className="agent-section-tools">
-            {status ? (
-              <span className="sub">
-                {status.settings.enabled ? "On" : "Off"}
-              </span>
-            ) : null}
-            <IconLabelButton
-              icon={<SettingsIcon />}
-              label="Configure fixes"
-              aria-label="Configure fixes"
-              onClick={configure}
-            />
-          </div>
-        </div>
-        {status ? <p>{status.settings.repository}</p> : null}
-        {error ? (
-          <p role="alert" className="error-text">
-            {error}
-          </p>
-        ) : null}
-      </section>
+      <SettingsRow
+        className="agent-fix-summary"
+        label="Automatic fixes"
+        onClick={configure}
+        value={
+          status ? (
+            status.settings.enabled ? (
+              ["On", status.settings.repository].filter(Boolean).join(" · ")
+            ) : (
+              "Off"
+            )
+          ) : error ? (
+            <span role="alert">{error}</span>
+          ) : (
+            <span role="status">Loading…</span>
+          )
+        }
+      />
     );
   return (
     <LayerCard
