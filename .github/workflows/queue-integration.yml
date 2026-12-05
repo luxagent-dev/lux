@@ -28,6 +28,7 @@ permissions:
   contents: read
   actions: read
   checks: read
+  statuses: read
 env:
   LUX_CI_UI_SCOPE: candidate
   LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":2,"hosted":2}'

@@ -5,7 +5,13 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ${{ vars.LUX_CONTROL_RUNNER || 'lux-mini-control' }}
+    strategy:
+      matrix:
+        runner:
+          - ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
+          - ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+          - ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 3
     steps:
       - name: Check the runner and GitHub connection
@@ -20,11 +26,11 @@ jobs:
           printf '%s\n' "$GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH" > runner-proof/identity.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: runner-proof
+          name: runner-proof-${{ matrix.runner }}
           path: runner-proof/identity.txt
           retention-days: 3
       - uses: actions/download-artifact@v4
         with:
-          name: runner-proof
+          name: runner-proof-${{ matrix.runner }}
           path: restored-proof
       - run: cmp runner-proof/identity.txt restored-proof/identity.txt

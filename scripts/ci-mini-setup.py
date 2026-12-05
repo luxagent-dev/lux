@@ -2,7 +2,9 @@
 """Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM."""
 import json
 import shlex
+import shutil
 import subprocess
+from pathlib import Path
 
 REPOSITORY = "gholtzap/lux"
 VM = "l9-ci"
@@ -20,7 +22,7 @@ def github(path, *arguments):
 def guest(script):
     result = subprocess.run(
         ["limactl", "shell", VM, "--", "sudo", "bash", "-se"],
-        input=script, text=True, capture_output=True, timeout=600,
+        input="cd /\n" + script, text=True, capture_output=True, timeout=600,
     )
     if result.returncode:
         raise RuntimeError(result.stderr[-2000:])
@@ -33,6 +35,7 @@ def main():
     assert any(json.loads(line).get("name") == VM and
                json.loads(line).get("status") == "Running"
                for line in instances.splitlines() if line.strip()), "Start the existing l9-ci VM first."
+    assert shutil.disk_usage(Path.home()).free > 3_000_000_000, "CI needs at least 3 GB free on the Mac mini."
     downloads = github(f"repos/{REPOSITORY}/actions/runners/downloads")
     archive = next(item for item in downloads if item["os"] == "linux" and item["architecture"] == "arm64")
     guest(f"""
@@ -42,6 +45,8 @@ install -d -m 700 /var/cache/lux-actions
 cd /var/cache/lux-actions
 curl -fsSL {shlex.quote(archive['download_url'])} -o runner.tar.gz
 printf '%s\\n' {shlex.quote(archive['sha256_checksum'] + '  runner.tar.gz')} | sha256sum -c -
+apt-get update -qq
+apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
 """)
     for name, labels in RUNNERS.items():
         account = "lux-actions" if name == "lux-mini-control" else "lux-validation"
@@ -61,7 +66,7 @@ if [ {account} = lux-validation ] && [ -d /home/lux-actions/{name} ] && [ ! -d {
   ./svc.sh install {account}
 fi
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
-{account} ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+{account} ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
 chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
@@ -98,6 +103,67 @@ printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
                        stdout=subprocess.DEVNULL)
         print(f"Configured {name}: {', '.join(labels)}")
     guest("rm /var/cache/lux-actions/runner.tar.gz")
+    install_build_runner()
+
+
+def install_build_runner():
+    """Run amd64 builds with Rosetta in a dedicated rootless Podman account."""
+    existing = guest("systemctl is-active --quiet lux-build-runner.service && uid=$(id -u lux-build) && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner && echo configured || true").strip()
+    if existing:
+        guest("systemctl is-active lux-build-runner.service")
+        print("Kept the existing lux-mini-build runner; active jobs were not interrupted")
+        return
+    containerfile = Path(__file__).resolve().parent.parent / ".github/mini-ci.Containerfile"
+    guest(f"""
+id lux-build >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash lux-build
+loginctl enable-linger lux-build
+install -d -o lux-build -g lux-build -m 700 /home/lux-build/work
+printf '%s' {shlex.quote(containerfile.read_text())} > /home/lux-build/Containerfile
+chown lux-build:lux-build /home/lux-build/Containerfile
+uid=$(id -u lux-build)
+systemctl start user@$uid.service
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus systemctl --user enable --now podman.socket
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman build --platform linux/amd64 -f /home/lux-build/Containerfile -t localhost/lux-actions-amd64:2.338.2 /home/lux-build
+if ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container exists lux-build-runner; then
+  runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman create --name lux-build-runner --platform linux/amd64 --memory=3g --cpus=4 --pids-limit=4096 \\
+    -v /home/lux-build/work:/home/lux-build/work \\
+    -v /run/user/$uid/podman/podman.sock:/run/podman/podman.sock \\
+    localhost/lux-actions-amd64:2.338.2
+fi
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman start lux-build-runner
+""")
+    configured = guest("uid=$(id -u lux-build); runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner sh -c 'test ! -f .runner || echo configured'").strip()
+    if not configured:
+        token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
+        guest(f"""
+uid=$(id -u lux-build)
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name lux-mini-build --labels lux-mini-bootstrap --work /home/lux-build/work
+""")
+    guest("""
+uid=$(id -u lux-build)
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman stop --time 30 lux-build-runner
+cat > /etc/systemd/system/lux-build-runner.service <<EOF
+[Unit]
+Description=Lux amd64 GitHub Actions runner in rootless Podman
+After=network-online.target user@$uid.service
+Wants=network-online.target user@$uid.service
+[Service]
+User=lux-build
+Environment=XDG_RUNTIME_DIR=/run/user/$uid
+ExecStart=/usr/bin/podman start --attach lux-build-runner
+ExecStop=/usr/bin/podman stop --time 30 lux-build-runner
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now lux-build-runner.service
+""")
+    runner = next(item for item in github(f"repos/{REPOSITORY}/actions/runners")["runners"] if item["name"] == "lux-mini-build")
+    subprocess.run(["gh", "api", "-X", "PUT", f"repos/{REPOSITORY}/actions/runners/{runner['id']}/labels", "--input", "-"], input=json.dumps({"labels": ["lux-mini-amd64"]}), text=True, check=True, stdout=subprocess.DEVNULL)
+    print("Configured lux-mini-build: linux/amd64 in rootless Podman")
 
 
 if __name__ == "__main__":
