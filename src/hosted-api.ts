@@ -1,4 +1,9 @@
 import {
+  withWorkspaceRequest,
+  currentWorkspaceRequest,
+} from "./workspace-request.ts";
+import { workspaceAPI } from "./workspaces.ts";
+import {
   linearFindingInputSchema,
   linearSearchSchema,
 } from "./linear-inputs.ts";
@@ -386,6 +391,37 @@ export async function hostedAPI(
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
 ): Promise<Response> {
+  return withWorkspaceRequest(
+    request,
+    access?.actor || owner,
+    access,
+    (context) =>
+      scopedHostedAPI(
+        request,
+        context.owner,
+        access
+          ? {
+              ...access,
+              owner: context.owner,
+              actor: context.actor,
+              scopes: [...context.scopes],
+            }
+          : undefined,
+        sharedStore?.owner === context.owner
+          ? sharedStore
+          : new PostgresStore(context.owner, sharedStore?.pool),
+        identity,
+      ),
+  );
+}
+
+async function scopedHostedAPI(
+  request: Request,
+  owner: string,
+  access?: CustomerAccess,
+  sharedStore?: PostgresStore,
+  identity?: { userId: string; email?: string },
+): Promise<Response> {
   const path = new URL(request.url).pathname;
   const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
   return withLogContext(
@@ -447,7 +483,8 @@ async function handleHostedAPI(
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const userId =
-    identity?.userId || (owner.startsWith("clerk:") ? owner.slice(6) : owner);
+    identity?.userId ||
+    (currentWorkspaceRequest()?.actor || owner).replace(/^clerk:/, "");
   const inviteEmail = identity?.email || "";
   // Browser sessions carry the verified email. API tokens look it up once.
   const signInEmail = async () =>
@@ -490,6 +527,25 @@ async function handleHostedAPI(
       await receiveBrowserDiagnostic(await jsonBody(request, 8192), store),
       202,
     );
+  if (
+    currentWorkspaceRequest()?.company &&
+    method !== "GET" &&
+    /^\/api\/findings\/team\/(?:invites|members|leave)/.test(path)
+  )
+    throw new UserError(
+      "Manage company membership through workspace settings or /workspace operations.",
+      409,
+    );
+  const workspaceResponse = await workspaceAPI(
+    request,
+    store,
+    path,
+    identity?.email ||
+      (access && /^\/api\/workspaces?(?:\/|$)/.test(path)
+        ? await signInEmail()
+        : undefined),
+  );
+  if (workspaceResponse) return workspaceResponse;
   if (
     path === "/api/operator/logs" ||
     path === "/api/operator/logs/open" ||

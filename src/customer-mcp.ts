@@ -58,7 +58,13 @@ export const mcpOperations = customerGuide.operations.map(
     for (const value of values)
       route = route.replace(`{${value}}`, pathValues[value].tool);
     const name = `lux_${method!.toLowerCase()}_${route.replaceAll(/[/-]/g, "_")}`;
-    const properties: Record<string, unknown> = {};
+    const properties: Record<string, unknown> = {
+      workspace: {
+        type: "string",
+        maxLength: 200,
+        description: "Optional company workspace ID from lux_get_workspaces.",
+      },
+    };
     const required: string[] = [];
     for (const value of values) {
       properties[value] = pathValues[value].json;
@@ -119,6 +125,7 @@ export const mcpOperations = customerGuide.operations.map(
 );
 const argumentsSchema = z
   .object({
+    workspace: z.string().max(200).optional(),
     id: z.string().optional(),
     userId: z.string().optional(),
     installationId: z.union([z.number(), z.string()]).optional(),
@@ -185,6 +192,7 @@ export async function callCustomerTool(
       method: operation.method,
       headers: {
         "Content-Type": "application/json",
+        ...(args.workspace ? { "X-Lux-Workspace": args.workspace } : {}),
         ...(args.idempotencyKey
           ? { "Idempotency-Key": args.idempotencyKey }
           : {}),

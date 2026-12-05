@@ -393,6 +393,10 @@ export function Dashboard({
   );
   const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
+  useEffect(() => {
+    if (new URL(location.href).searchParams.has("workspaceInvite"))
+      setDialog("workspace");
+  }, []);
   const queueFindingUpdatedAt = useRef(0);
 
   const request = useCallback<RequestFn>(

@@ -1,0 +1,296 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { PostgresStore } from "./postgres.ts";
+import { ensure } from "./domain.ts";
+import { digest } from "./secrets.ts";
+import { jsonBody } from "./hosted-api.ts";
+import {
+  currentWorkspaceRequest,
+  requireWorkspaceGrant,
+} from "./workspace-request.ts";
+import {
+  workspaceInput,
+  workspaceInvitationInput,
+  workspaceAcceptInput,
+  workspaceTransferInput,
+} from "./workspace-inputs.ts";
+
+const respond = (data: unknown, status = 200) =>
+  Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+
+export async function workspaceAPI(
+  request: Request,
+  store: PostgresStore,
+  path: string,
+  email?: string,
+): Promise<Response | undefined> {
+  if (
+    path !== "/api/workspaces" &&
+    !path.startsWith("/api/workspace/") &&
+    path !== "/api/workspace"
+  )
+    return;
+  const context = currentWorkspaceRequest();
+  ensure(context, "Workspace identity is required.", 401);
+  const actor = context.actor;
+  const method = request.method;
+  if (path === "/api/workspaces" && method === "GET") {
+    const rows = await store.query(
+      `SELECT w.owner,w.name,m.role,false AS personal FROM lux_workspace_members m
+       JOIN lux_workspaces w USING(owner) WHERE m.actor=$1 AND m.revoked_at IS NULL AND w.deleted_at IS NULL ORDER BY w.name,w.owner LIMIT 100`,
+      [actor],
+    );
+    return respond({
+      workspaces: [
+        {
+          owner: actor,
+          name: "Personal workspace",
+          role: "admin",
+          personal: true,
+        },
+        ...rows.rows,
+      ],
+      current: store.owner,
+      actor,
+    });
+  }
+  if (path === "/api/workspaces" && method === "POST") {
+    const { name } = workspaceInput.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const count = await store.query(
+        "SELECT count(*)::int AS n FROM lux_workspaces WHERE owner_actor=$1 AND deleted_at IS NULL",
+        [actor],
+      );
+      ensure(count.rows[0].n < 20, "You can own up to 20 workspaces.", 409);
+      const owner = `workspace:${randomUUID()}`;
+      await store.query(
+        "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,$2,$3)",
+        [owner, name, actor],
+      );
+      await store.query(
+        "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,'admin')",
+        [randomUUID(), owner, actor, email || null],
+      );
+      return respond({ owner, name }, 201);
+    });
+  }
+  if (path === "/api/workspace/invitations/accept" && method === "POST") {
+    const { token } = workspaceAcceptInput.parse(await jsonBody(request));
+    ensure(
+      email,
+      "Sign in with a verified email address to accept an invitation.",
+      403,
+    );
+    const invitation = (
+      await store.query(
+        "SELECT owner FROM lux_workspace_invitations WHERE token_hash=$1",
+        [digest(token)],
+      )
+    ).rows[0];
+    ensure(invitation, "Invitation not found.", 404);
+    // Lock the target workspace, not the accepting user's personal account.
+    const target = new PostgresStore(invitation.owner, store.pool);
+    return target.transaction(async () => {
+      const current = (
+        await target.query(
+          `SELECT i.*,w.deleted_at AS workspace_deleted FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1 FOR UPDATE OF i,w`,
+          [digest(token)],
+        )
+      ).rows[0];
+      ensure(
+        current && !current.revoked_at && !current.workspace_deleted,
+        "Invitation is unavailable.",
+        404,
+      );
+      ensure(
+        current.email === email.toLowerCase(),
+        "Sign in with the email address that received this invitation.",
+        403,
+      );
+      if (current.accepted_at) {
+        ensure(
+          current.accepted_by === actor,
+          "Invitation was already accepted.",
+          409,
+        );
+        return respond({ joined: true, owner: invitation.owner });
+      }
+      ensure(
+        new Date(current.expires_at).getTime() > Date.now(),
+        "Invitation has expired.",
+        409,
+      );
+      const count = await target.query(
+        "SELECT count(*)::int AS n FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL",
+        [invitation.owner],
+      );
+      ensure(
+        count.rows[0].n < 500,
+        "This workspace has reached its member limit.",
+        409,
+      );
+      await target.query(
+        `INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,'admin') ON CONFLICT(owner,actor) DO UPDATE SET revoked_at=NULL,email=EXCLUDED.email`,
+        [randomUUID(), invitation.owner, actor, email.toLowerCase()],
+      );
+      await target.query(
+        "UPDATE lux_workspace_invitations SET accepted_by=$2,accepted_at=now() WHERE id=$1",
+        [current.id, actor],
+      );
+      return respond({ joined: true, owner: invitation.owner });
+    });
+  }
+  ensure(context.company, "Select a company workspace.", 409);
+  await requireWorkspaceGrant(store);
+  if (path === "/api/workspace" && method === "GET") {
+    const workspace = (
+      await store.query(
+        'SELECT owner,name,owner_actor AS "ownerActor" FROM lux_workspaces WHERE owner=$1',
+        [store.owner],
+      )
+    ).rows[0];
+    const members = await store.query(
+      "SELECT id,actor,email,role FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL ORDER BY created_at,id LIMIT 500",
+      [store.owner],
+    );
+    const invitations = await store.query(
+      'SELECT id,email,expires_at AS "expiresAt" FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 100',
+      [store.owner],
+    );
+    return respond({
+      ...workspace,
+      ownerActive: members.rows.some(
+        (member) => member.actor === workspace.ownerActor,
+      ),
+      members: members.rows,
+      invitations: invitations.rows,
+    });
+  }
+  if (path === "/api/workspace" && method === "PUT") {
+    const { name } = workspaceInput.parse(await jsonBody(request));
+    await store.query("UPDATE lux_workspaces SET name=$2 WHERE owner=$1", [
+      store.owner,
+      name,
+    ]);
+    return respond({ owner: store.owner, name });
+  }
+  if (path === "/api/workspace/invitations" && method === "POST") {
+    const input = workspaceInvitationInput.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const count = await store.query(
+        "SELECT count(*)::int AS n FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>now()",
+        [store.owner],
+      );
+      ensure(
+        count.rows[0].n < 100,
+        "Cancel an invitation before creating another.",
+        409,
+      );
+      await store.query(
+        "UPDATE lux_workspace_invitations SET revoked_at=now() WHERE owner=$1 AND email=$2 AND accepted_at IS NULL AND revoked_at IS NULL",
+        [store.owner, input.email],
+      );
+      const token = randomBytes(32).toString("base64url"),
+        id = randomUUID();
+      await store.query(
+        "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '7 days')",
+        [id, store.owner, input.email, digest(token), actor],
+      );
+      return respond(
+        {
+          id,
+          token,
+          inviteUrl: `${process.env.APP_ORIGIN}/?workspaceInvite=${token}`,
+        },
+        201,
+      );
+    });
+  }
+  const revoke = path.match(
+    /^\/api\/workspace\/invitations\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (revoke && method === "DELETE") {
+    await store.query(
+      "UPDATE lux_workspace_invitations SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2",
+      [store.owner, z.uuid().parse(revoke)],
+    );
+    return respond({ revoked: true });
+  }
+  const member = path.match(
+    /^\/api\/workspace\/members\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (member && method === "DELETE") {
+    return store.transaction(async () => {
+      const target = (
+        await store.query(
+          "SELECT m.actor,w.owner_actor FROM lux_workspace_members m JOIN lux_workspaces w USING(owner) WHERE m.owner=$1 AND m.id=$2",
+          [store.owner, z.uuid().parse(member)],
+        )
+      ).rows[0];
+      ensure(target, "Member not found.", 404);
+      ensure(
+        target.actor !== target.owner_actor,
+        "Transfer ownership before removing the workspace owner.",
+        409,
+      );
+      await store.query(
+        "UPDATE lux_workspace_members SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2",
+        [store.owner, member],
+      );
+      return respond({ revoked: true });
+    });
+  }
+  if (path === "/api/workspace/transfer" && method === "POST") {
+    const { memberId } = workspaceTransferInput.parse(await jsonBody(request));
+    return store.transaction(async () => {
+      const workspace = (
+        await store.query(
+          "SELECT owner_actor FROM lux_workspaces WHERE owner=$1",
+          [store.owner],
+        )
+      ).rows[0];
+      const currentOwner = await store.query(
+        "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
+        [store.owner, workspace.owner_actor],
+      );
+      ensure(
+        workspace.owner_actor === actor || !currentOwner.rowCount,
+        "Only the workspace owner can transfer ownership.",
+        403,
+      );
+      const target = (
+        await store.query(
+          "SELECT actor FROM lux_workspace_members WHERE owner=$1 AND id=$2 AND revoked_at IS NULL AND role='admin'",
+          [store.owner, memberId],
+        )
+      ).rows[0];
+      ensure(target, "Choose an active administrator.", 409);
+      await store.query(
+        "UPDATE lux_workspaces SET owner_actor=$2 WHERE owner=$1",
+        [store.owner, target.actor],
+      );
+      return respond({ ownerActor: target.actor });
+    });
+  }
+  return respond({ error: "Workspace operation not found." }, 404);
+}
+
+// A deleted identity loses its memberships; company records and running work
+// retain workspace ownership. A remaining administrator can explicitly appoint
+// a new owner if the deleted identity owned the workspace.
+export async function revokeActorWorkspaces(actor: string) {
+  const personal = new PostgresStore(actor);
+  const memberships = await personal.query(
+    "SELECT owner FROM lux_workspace_members WHERE actor=$1 AND revoked_at IS NULL ORDER BY owner",
+    [actor],
+  );
+  for (const { owner } of memberships.rows) {
+    const store = new PostgresStore(owner, personal.pool);
+    await store.transaction(() =>
+      store.query(
+        "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
+        [owner, actor],
+      ),
+    );
+  }
+}

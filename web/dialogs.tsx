@@ -1,3 +1,4 @@
+import { WorkspaceManagement } from "./workspace-management.tsx";
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
@@ -802,6 +803,7 @@ export function WorkspaceDialog({
       }}
     >
       <DialogFrame id="workspace-dialog" title="Workspace" onClose={close} wide>
+        {state.hosted ? <WorkspaceManagement request={request} /> : null}
         {state.hosted ? (
           <form
             id="workspace-form"

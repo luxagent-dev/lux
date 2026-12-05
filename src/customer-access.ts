@@ -10,7 +10,12 @@ import { scheduleEnabled } from "./schedule.ts";
 import { scopes } from "./customer-permissions.ts";
 import { authenticateOAuth } from "./agent-oauth.ts";
 export { scopes } from "./customer-permissions.ts";
-export type CustomerAccess = { id: string; owner: string; scopes: string[] };
+export type CustomerAccess = {
+  id: string;
+  owner: string;
+  scopes: string[];
+  actor?: string;
+};
 export function requireSchedulePermission(
   access: CustomerAccess | undefined,
   agent: {
@@ -61,6 +66,7 @@ export function requiredScope(
   path: string,
 ): (typeof scopes)[number] {
   path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
+  if (path.startsWith("/workspace")) return method === "GET" ? "read" : "write";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
   if (/\/operator\/(?:logs(?:\/|$)|health$|accounts\/)/.test(path))

@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
@@ -22,7 +23,13 @@ export async function GET(request: NextRequest) {
       "GitHub connection was not approved.",
       400,
     );
-    const store = new PostgresStore(`clerk:${userId}`);
+    const owner = await withWorkspaceRequest(
+      request,
+      `clerk:${userId}`,
+      undefined,
+      async (context) => context.owner,
+    );
+    const store = new PostgresStore(owner);
     await requireCurrentSchema(store);
     const agentId = await finishInstallation(
       store,

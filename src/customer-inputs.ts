@@ -1,3 +1,9 @@
+import {
+  workspaceInput,
+  workspaceInvitationInput,
+  workspaceAcceptInput,
+  workspaceTransferInput,
+} from "./workspace-inputs.ts";
 import { jiraConnectionSchema, jiraIssueInputSchema } from "./jira.ts";
 import { findingExportQuerySchema } from "./finding-export.ts";
 import {
@@ -160,6 +166,11 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /workspaces": workspaceInput,
+  "PUT /workspace": workspaceInput,
+  "POST /workspace/invitations": workspaceInvitationInput,
+  "POST /workspace/invitations/accept": workspaceAcceptInput,
+  "POST /workspace/transfer": workspaceTransferInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,

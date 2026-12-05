@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
@@ -12,9 +13,15 @@ export async function GET(request: NextRequest) {
   try {
     const { userId } = await auth();
     ensure(userId, "Sign in to connect GitHub.", 401);
+    const workspace = await withWorkspaceRequest(
+      request,
+      `clerk:${userId}`,
+      undefined,
+      async (context) => context.owner,
+    );
     const { url, cookie } = installationAuthorization(
       request.cookies.get("lux_github_install")?.value,
-      `clerk:${userId}`,
+      workspace,
       request.nextUrl.searchParams.get("state"),
       request.nextUrl.searchParams.get("installation_id"),
     );

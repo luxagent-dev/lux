@@ -1,3 +1,7 @@
+import {
+  withWorkspaceRequest,
+  currentWorkspaceRequest,
+} from "./workspace-request.ts";
 import { requireCleanupAcknowledgementAccess } from "./deleted-account-recovery-access.ts";
 import {
   requireAccountNotDeleted,
@@ -48,6 +52,31 @@ export async function customerRequest(
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
   sharedStore?: PostgresStore,
 ) {
+  return withWorkspaceRequest(
+    request,
+    access.actor || access.owner,
+    access,
+    (context) =>
+      scopedCustomerRequest(
+        request,
+        {
+          ...access,
+          owner: context.owner,
+          actor: context.actor,
+          scopes: [...context.scopes],
+        },
+        execute,
+        sharedStore,
+      ),
+  );
+}
+
+async function scopedCustomerRequest(
+  request: Request,
+  access: CustomerAccess,
+  execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+  sharedStore?: PostgresStore,
+) {
   const path = new URL(request.url).pathname;
   const owner = access.owner;
   await enforceRequestRate(
@@ -78,7 +107,8 @@ export async function customerRequest(
       ))
   )
     return executeCustomerRequest(request, execute, sharedStore);
-  const key = request.headers.get("idempotency-key");
+  const suppliedKey = request.headers.get("idempotency-key");
+  const key = suppliedKey;
   ensure(
     key && /^[A-Za-z0-9_-]{16,100}$/.test(key),
     "Supply an Idempotency-Key of 16 to 100 letters, digits, underscores, or hyphens.",
@@ -107,6 +137,7 @@ export async function customerRequest(
         ? undefined
         : JSON.stringify(body),
   });
+  const receiptKey = `${digest(currentWorkspaceRequest()?.actor || owner)}:${key}`;
   const fingerprint = digest(
     JSON.stringify([
       request.method,
@@ -140,7 +171,7 @@ export async function customerRequest(
     const existing = (
       await store.query(
         "SELECT * FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
-        [owner, key],
+        [owner, receiptKey],
       )
     ).rows[0];
     if (existing) {
@@ -165,7 +196,7 @@ export async function customerRequest(
         "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
         [
           owner,
-          key,
+          receiptKey,
           fingerprint,
           response.status,
           JSON.stringify(await response.clone().json()),
@@ -179,12 +210,22 @@ export async function customerRequest(
 // browser identity or bypassing the handler's origin and CSRF checks.
 export async function sessionRequest(
   request: Request,
+  actor: string,
+  execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+) {
+  return withWorkspaceRequest(request, actor, undefined, (context) =>
+    scopedSessionRequest(request, context.owner, execute),
+  );
+}
+
+async function scopedSessionRequest(
+  request: Request,
   owner: string,
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
 ) {
   if (request.method === "GET" || !request.headers.has("idempotency-key")) {
     await enforceRequestRate(database, owner, request.method);
-    return executeCustomerRequest(request, execute);
+    return executeCustomerRequest(request, execute, new PostgresStore(owner));
   }
   ensure(
     process.env.APP_ORIGIN &&

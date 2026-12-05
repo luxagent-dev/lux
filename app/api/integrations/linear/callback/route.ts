@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
@@ -20,7 +21,12 @@ export async function GET(request: NextRequest) {
     const state = params.get("state");
     const cookie = request.cookies.get("lux_linear_oauth")?.value;
     ensure(code && state && cookie, "Linear connection expired. Try again.");
-    const owner = `clerk:${userId}`;
+    const owner = await withWorkspaceRequest(
+      request,
+      `clerk:${userId}`,
+      undefined,
+      async (context) => context.owner,
+    );
     const { verifier, findingId } = linearOAuthState(cookie, owner, state);
     const store = new PostgresStore(owner);
     await requireCurrentSchema(store);

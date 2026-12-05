@@ -66,6 +66,55 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/workspaces",
+      "read",
+      "List your personal and company workspaces.",
+    ],
+    [
+      "POST",
+      "/workspaces",
+      "write",
+      "Create a company workspace. Select it with X-Lux-Workspace or the MCP workspace argument.",
+    ],
+    [
+      "GET",
+      "/workspace",
+      "read",
+      "Read the selected company workspace and its members.",
+    ],
+    ["PUT", "/workspace", "write", "Rename the selected workspace."],
+    [
+      "POST",
+      "/workspace/invitations",
+      "write",
+      "Invite an administrator by verified email. Returns an invitation link for you to share.",
+    ],
+    [
+      "POST",
+      "/workspace/invitations/accept",
+      "write",
+      "Accept an invitation addressed to your verified email.",
+    ],
+    [
+      "DELETE",
+      "/workspace/invitations/{id}",
+      "write",
+      "Cancel a pending invitation.",
+    ],
+    [
+      "DELETE",
+      "/workspace/members/{id}",
+      "write",
+      "Revoke a member. Transfer ownership before removing the owner.",
+    ],
+    [
+      "POST",
+      "/workspace/transfer",
+      "write",
+      "Transfer ownership to an active administrator.",
+    ],
+    [
+      "GET",
       "/integrations/linear",
       "read",
       "Read this account's Linear connection status. Connect through the browser OAuth flow.",

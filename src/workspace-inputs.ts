@@ -1,0 +1,32 @@
+import { z } from "zod";
+
+export const workspaceInput = z
+  .object({ name: z.string().trim().min(1).max(100) })
+  .strict();
+export const workspaceInvitationInput = z
+  .object({
+    email: z
+      .email()
+      .max(320)
+      .transform((value) => value.toLowerCase()),
+  })
+  .strict();
+export const workspaceAcceptInput = z
+  .object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })
+  .strict();
+export const workspaceTransferInput = z.object({ memberId: z.uuid() }).strict();
+
+export type WorkspaceSummary = {
+  owner: string;
+  name: string;
+  role: string;
+  personal: boolean;
+};
+export type WorkspaceDetails = {
+  owner: string;
+  name: string;
+  ownerActor: string;
+  ownerActive: boolean;
+  members: { id: string; actor: string; email: string | null; role: string }[];
+  invitations: { id: string; email: string; expiresAt: string }[];
+};

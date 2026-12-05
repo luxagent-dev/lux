@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { log } from "../../../../../../src/operational-logs.ts";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
@@ -29,18 +30,19 @@ export async function GET(
     const state = request.nextUrl.searchParams.get("state");
     const cookie = request.cookies.get(`lux_chat_${kind.data}_oauth`)?.value;
     if (!state || !cookie) throw new Error("Connection state is missing.");
-    const connection = chatOAuthState(
-      cookie,
+    const owner = await withWorkspaceRequest(
+      request,
       `clerk:${userId}`,
-      kind.data,
-      state,
+      undefined,
+      async (context) => context.owner,
     );
+    const connection = chatOAuthState(cookie, owner, kind.data, state);
     agentId = connection.agentId;
     if (request.nextUrl.searchParams.has("error")) result = "cancelled";
     else {
       const code = request.nextUrl.searchParams.get("code");
       if (!code) throw new Error("Authorization code is missing.");
-      const store = new PostgresStore(`clerk:${userId}`);
+      const store = new PostgresStore(owner);
       await requireCurrentSchema(store);
       await connectChat(store, kind.data, code, connection.choice);
       try {

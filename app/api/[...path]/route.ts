@@ -21,6 +21,7 @@ async function execute(request: Request) {
     if (!userId) return failure(new UserError("Sign in to continue.", 401));
     const path = new URL(request.url).pathname;
     const needsUser =
+      path.startsWith("/api/workspace") ||
       path === "/api/findings/team/invites/accept" ||
       path === "/api/findings/workspaces" ||
       path === "/api/account/webhook/email" ||

@@ -1,3 +1,4 @@
+import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
@@ -11,8 +12,14 @@ export async function GET(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
-    const { url, cookie } = installationStart(
+    const workspace = await withWorkspaceRequest(
+      request,
       `clerk:${userId}`,
+      undefined,
+      async (context) => context.owner,
+    );
+    const { url, cookie } = installationStart(
+      workspace,
       request.nextUrl.searchParams.get("agentId") || undefined,
     );
     const response = NextResponse.redirect(url);
