@@ -771,7 +771,10 @@ async function verify() {
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
-  await choose(page.getByLabel("Run frequency"), "Hourly");
+  await page
+    .getByRole("group", { name: "How often" })
+    .getByRole("button", { name: "Hourly" })
+    .click();
   assert.equal(
     await page
       .locator("#editor")
