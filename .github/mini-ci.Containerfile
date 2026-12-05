@@ -9,4 +9,4 @@ RUN mkdir -p /opt/actions-runner && cd /opt/actions-runner \
     && tar -xzf runner.tgz && rm runner.tgz
 ENV RUNNER_ALLOW_RUNASROOT=1 CONTAINER_HOST=unix:///run/podman/podman.sock
 WORKDIR /opt/actions-runner
-CMD ["bash", "-c", "while [ ! -f .runner ]; do sleep 1; done; exec ./run.sh"]
+CMD ["bash", "-c", "while [ ! -f .ready ]; do sleep 1; done; exec ./run.sh"]

@@ -145,6 +145,10 @@ runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build
     guest("""
 uid=$(id -u lux-build)
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman stop --time 30 lux-build-runner
+touch /home/lux-build/ready
+chown lux-build:lux-build /home/lux-build/ready
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman cp /home/lux-build/ready lux-build-runner:/opt/actions-runner/.ready
+rm /home/lux-build/ready
 cat > /etc/systemd/system/lux-build-runner.service <<EOF
 [Unit]
 Description=Lux amd64 GitHub Actions runner in rootless Podman
