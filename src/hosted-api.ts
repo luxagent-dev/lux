@@ -118,6 +118,8 @@ import {
   credentialSchema,
   runControlSchema,
   verifyFixInputSchema,
+  quickstartApprovalSchema,
+  deploymentRuleChangeSchema,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
@@ -154,8 +156,6 @@ import {
   UserError,
   MODEL,
   agentSchema,
-  agentDraftSchema,
-  projectSchema,
   redact,
   evidenceSummary,
   setupSchema,
@@ -744,7 +744,6 @@ async function handleHostedAPI(
     });
   }
   if (path.startsWith("/api/deployments/github")) {
-    ensure(!access, "Manage GitHub deployments in Lux settings.", 403);
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
       return send(await deploymentSettings(store));
@@ -763,19 +762,26 @@ async function handleHostedAPI(
         .parse(url.searchParams.get("page") || "1");
       return send(await installationRepositories(store, installationId, page));
     }
-    if (path === "/api/deployments/github/rules" && method === "POST")
+    if (path === "/api/deployments/github/rules" && method === "POST") {
+      ensure(!access, "Add deployment rules in Lux settings.", 403);
       return send(
         await saveDeploymentRule(store, await jsonBody(request, 1024)),
         201,
       );
+    }
     const ruleId = path.match(
       /^\/api\/deployments\/github\/rules\/([a-f0-9-]{36})$/,
     )?.[1];
     if (ruleId && method === "PUT") {
-      const value = z
-        .object({ enabled: z.boolean() })
-        .strict()
-        .parse(await jsonBody(request, 128));
+      const value = deploymentRuleChangeSchema.parse(
+        await jsonBody(request, 128),
+      );
+      // Pausing only lowers spend. Resuming starts runs on future deployments.
+      ensure(
+        !access || !value.enabled,
+        "Resume deployment rules in Lux settings.",
+        403,
+      );
       return send(await changeDeploymentRule(store, ruleId, value.enabled));
     }
     if (ruleId && method === "DELETE")
@@ -783,8 +789,10 @@ async function handleHostedAPI(
     const installationId = path.match(
       /^\/api\/deployments\/github\/installations\/(\d+)$/,
     )?.[1];
-    if (installationId && method === "DELETE")
+    if (installationId && method === "DELETE") {
+      ensure(!access, "Disconnect GitHub in Lux settings.", 403);
       return send(await disconnectInstallation(store, Number(installationId)));
+    }
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/webhooks" && method === "GET")
@@ -1278,13 +1286,6 @@ async function handleHostedAPI(
   if (path.startsWith("/api/integrations/linear")) {
     if (path === "/api/integrations/linear" && method === "GET")
       return send(await linearStatus(store));
-    ensure(
-      !access,
-      "Manage the Linear connection through a signed-in browser session.",
-      403,
-    );
-    if (path === "/api/integrations/linear" && method === "DELETE")
-      return send(await disconnectLinear(store));
     if (path === "/api/integrations/linear/teams" && method === "GET")
       return send(await linearTeams(store));
     if (path === "/api/integrations/linear/issues" && method === "GET")
@@ -1294,6 +1295,13 @@ async function handleHostedAPI(
           new URL(request.url).searchParams.get("query") || "",
         ),
       );
+    ensure(
+      !access,
+      "Manage the Linear connection through a signed-in browser session.",
+      403,
+    );
+    if (path === "/api/integrations/linear" && method === "DELETE")
+      return send(await disconnectLinear(store));
     ensure(false, "Method not allowed.", 405);
   }
   const lifecycle = await customerLifecycle(request, store, path);
@@ -1761,28 +1769,17 @@ async function handleHostedAPI(
       );
     });
   }
-  if (path === "/api/quickstart/plan" && method === "POST") {
-    ensure(
-      !access,
-      "Prepare a software plan in the signed-in Lux workspace.",
-      403,
-    );
+  if (path === "/api/quickstart/plan" && method === "POST")
     return send(await planQuickstart(store, await jsonBody(request)));
-  }
   if (path === "/api/quickstart/approve" && method === "POST") {
+    const input = quickstartApprovalSchema.parse(await jsonBody(request));
     ensure(
-      !access,
-      "Approve a software plan in the signed-in Lux workspace.",
+      !access ||
+        !input.credentials.length ||
+        access.scopes.includes("credentials"),
+      "Saving credentials requires the credentials permission.",
       403,
     );
-    const input = z
-      .object({
-        project: projectSchema,
-        agent: agentDraftSchema,
-        credentials: z.array(credentialSchema).max(3),
-      })
-      .strict()
-      .parse(await jsonBody(request));
     requireAvailableExecution(input.agent.execution);
     ensure(
       !scheduleEnabled(input.agent),
