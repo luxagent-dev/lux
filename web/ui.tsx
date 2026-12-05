@@ -16,7 +16,7 @@ import { createPortal } from "react-dom";
 import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { authUrl } from "../app/auth-redirect";
+import { sessionEndedUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
@@ -65,19 +65,41 @@ export function useClientReady() {
   );
 }
 
+const SESSION_ENDED_AT = "lux.sessionEndedAt";
+const SIGN_IN_LOOP_MS = 60_000;
+
+// Expired -> sign-in, which returns to this page afterwards. If sign-in sent
+// the user back less than a minute ago and the session is still rejected,
+// stay here and show the link instead of opening sign-in again.
+function openSignIn(url: string) {
+  try {
+    const last = Number(sessionStorage.getItem(SESSION_ENDED_AT));
+    if (Date.now() - last < SIGN_IN_LOOP_MS) return false;
+    sessionStorage.setItem(SESSION_ENDED_AT, String(Date.now()));
+  } catch {
+    return false;
+  }
+  window.location.replace(url);
+  return true;
+}
+
 export function SessionNotice() {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const [href, setHref] = useState("/sign-in");
+  const [href, setHref] = useState<string>();
   useInertBackground(frame);
   useEffect(() => {
     const { pathname, search, hash } = window.location;
-    setHref(authUrl("/sign-in", pathname + search + hash));
+    const url = sessionEndedUrl(pathname + search + hash);
+    if (!openSignIn(url)) setHref(url);
+  }, []);
+  useEffect(() => {
     const focus = requestAnimationFrame(() => {
       frame?.scrollIntoView({ block: "nearest" });
       frame?.querySelector("a")?.focus();
     });
     return () => cancelAnimationFrame(focus);
   }, [frame]);
+  if (!href) return null;
   return (
     <Banner
       ref={setFrame}
