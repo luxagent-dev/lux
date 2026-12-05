@@ -21,7 +21,7 @@ concurrency:
 jobs:
   backup:
     if: vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 30
     env:
       POSTGRES_VERSION: ${{ vars.LUX_BACKUP_POSTGRES_VERSION || '17' }}

@@ -10,7 +10,7 @@ permissions:
 jobs:
   select:
     if: vars.QUEUE_ENABLED == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:
@@ -53,7 +53,7 @@ jobs:
       id-token: write
     needs: select
     if: needs.select.outputs.selected == 'true' && vars.QUEUE_PRODUCTION_HOLD != 'true'
-    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 30
     environment: Production
     env:
@@ -90,7 +90,9 @@ jobs:
           bun-version: 1.4.5
       - name: Install the release tools
         run: |
-          bun add --global vercel@66.6.0
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
       - name: Recover the same release attempt
         id: recover
         working-directory: source
@@ -197,7 +199,7 @@ jobs:
       - select
       - deploy
     if: always() && needs.select.outputs.selected == 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 5
     environment: Queue control
     concurrency:

@@ -21,7 +21,7 @@ concurrency:
 jobs:
   select:
     if: github.ref == 'refs/heads/main' && vars.QUEUE_ENABLED == 'true' && vars.LUX_BATCH_RELEASE_ENABLED == 'true'
-    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.LUX_QUEUE_RUNNER || 'lux-mini-control' }}
     timeout-minutes: 3
     environment: Queue control
     steps:

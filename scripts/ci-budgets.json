@@ -5,10 +5,12 @@
   },
   "integration": {
     "targetSeconds": 180,
-    "maximumSeconds": 240
+    "maximumSeconds": 240,
+    "selfHostedMaximumSeconds": 600
   },
   "production": {
     "targetSeconds": 480,
-    "maximumSeconds": 600
+    "maximumSeconds": 600,
+    "selfHostedMaximumSeconds": 900
   }
 }

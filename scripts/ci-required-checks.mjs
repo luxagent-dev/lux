@@ -1,4 +1,4 @@
-export function externalCheckResults(rules, checks) {
+export function externalCheckResults(rules, checks, statuses = []) {
   return rules
     .filter((rule) => rule.type === "required_status_checks")
     .flatMap((rule) => rule.parameters.required_status_checks)
@@ -16,15 +16,24 @@ export function externalCheckResults(rules, checks) {
           (!required.integration_id ||
             check.app?.id === required.integration_id),
       );
+      const status = !required.integration_id
+        ? statuses.find((status) => status.context === required.context)
+        : undefined;
       return {
         name: required.context,
         appId: required.integration_id,
         state:
-          !check || check.status !== "completed"
-            ? "pending"
-            : ["success", "neutral"].includes(check.conclusion)
+          !check && status
+            ? status.state === "success"
               ? "passed"
-              : "failed",
+              : status.state === "pending"
+                ? "pending"
+                : "failed"
+            : !check || check.status !== "completed"
+              ? "pending"
+              : ["success", "neutral"].includes(check.conclusion)
+                ? "passed"
+                : "failed",
       };
     });
 }
