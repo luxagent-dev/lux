@@ -10,7 +10,11 @@ const budgets = JSON.parse(
 );
 assert(Object.hasOwn(budgets, mode), "Choose dev, integration, or production.");
 function timingPolicy(budget) {
-  assert(Number.isFinite(budget.maximumSeconds) && budget.maximumSeconds > 0);
+  const maximumSeconds =
+    process.env.RUNNER_ENVIRONMENT === "self-hosted"
+      ? (budget.selfHostedMaximumSeconds ?? budget.maximumSeconds)
+      : budget.maximumSeconds;
+  assert(Number.isFinite(maximumSeconds) && maximumSeconds > 0);
   const timingWarningUntil =
     process.env.LUX_CI_TIMING_WARNING_UNTIL ?? budget.timingWarningUntil;
   assert(
@@ -19,7 +23,8 @@ function timingPolicy(budget) {
     "A timing exception needs a valid expiry.",
   );
   return {
-    budgetSeconds: budget.maximumSeconds,
+    budgetSeconds: maximumSeconds,
+    runnerEnvironment: process.env.RUNNER_ENVIRONMENT || "local",
     targetSeconds: budget.targetSeconds,
     timingWarningUntil: timingWarningUntil ?? null,
     timingEnforced:
@@ -170,6 +175,7 @@ try {
     startedAt,
     startSource,
     elapsedSeconds,
+    targetMet: elapsedSeconds < receipt.targetSeconds,
     correctnessPassed,
     passed:
       correctnessPassed !== false && elapsedSeconds < receipt.budgetSeconds,

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM."""
 import json
+import plistlib
 import shlex
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ RUNNERS = {
     "lux-mini-ci-1": ["lux-mini-arm64"],
     "lux-mini-ci-2": ["lux-mini-arm64"],
     "lux-mini-ci-3": ["lux-mini-arm64"],
+    "lux-mini-feedback": ["lux-mini-feedback"],
 }
 
 
@@ -91,6 +93,18 @@ printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
         print(f"Configured {name}: {', '.join(labels)}")
     guest("rm /var/cache/lux-actions/runner.tar.gz")
     install_build_runner()
+    configure_autostart()
+
+
+def configure_autostart():
+    """Use Lima's login service with the existing Mac mini memory guard."""
+    guard = Path.home() / ".local/share/l9-host-memory/host_memory.py"
+    assert guard.is_file(), "The Mac mini memory guard must be installed first."
+    subprocess.run(["limactl", "autostart", "enable", "--condition", "login", VM], check=True)
+    path = Path.home() / f"Library/LaunchAgents/io.lima-vm.autostart.{VM}.plist"
+    config = plistlib.loads(path.read_bytes())
+    config["ProgramArguments"] = ["/opt/homebrew/bin/python3", str(guard), "--runtime", *config["ProgramArguments"]]
+    path.write_bytes(plistlib.dumps(config))
 
 
 def install_build_runner():
