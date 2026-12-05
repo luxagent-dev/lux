@@ -146,7 +146,9 @@ async function scopedCustomerRequest(
         ? undefined
         : JSON.stringify(body),
   });
-  const receiptKey = `${digest(currentWorkspaceRequest()?.actor || owner)}:${key}`;
+  const receiptKey = currentWorkspaceRequest()?.company
+    ? `${digest(currentWorkspaceRequest()!.actor)}:${key}`
+    : key;
   const fingerprint = digest(
     JSON.stringify([
       request.method,
