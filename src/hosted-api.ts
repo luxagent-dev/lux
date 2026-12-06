@@ -2135,6 +2135,15 @@ async function handleHostedAPI(
         } else requireHostedPolicy(input);
         const data = {
           ...input,
+          // The verification time limit has its own endpoint, and the settings
+          // editor does not send it, so a PUT that omits it keeps it.
+          providerKeyId: input.providerKeyId ?? undefined,
+          inputFiles: input.inputFiles,
+          apiCredentials: input.apiCredentials,
+          execution: input.execution,
+          model: input.model,
+          systemPrompt: input.systemPrompt,
+          additionalOrigins: input.additionalOrigins,
           software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
