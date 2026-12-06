@@ -52,6 +52,35 @@ async function mode(page: Page, expected: string) {
 }
 try {
   browser = await chromium.launch();
+  const cold = await browser.newPage({ colorScheme: "light" });
+  let release = () => {};
+  const hydration = new Promise<void>((done) => {
+    release = done;
+  });
+  await cold.route("**/_next/static/**/*.js*", async (route) => {
+    await hydration;
+    await route.continue();
+  });
+  try {
+    await cold.goto(`${origin}/design?mode=light`, { waitUntil: "commit" });
+    const dark = cold.getByRole("button", { name: "Dark", exact: true });
+    await dark.waitFor();
+    assert.equal(
+      await dark.isDisabled(),
+      true,
+      "The switch must wait until the page can handle a click.",
+    );
+    release();
+    await dark.click();
+    await mode(cold, "dark");
+    receipts.push({
+      case: "first click after a cold load",
+      result: "disabled until ready, then switches to dark",
+    });
+  } finally {
+    release();
+    await cold.close();
+  }
   for (const width of [390, 1440]) {
     const page = await browser.newPage({
       viewport: { width, height: 960 },

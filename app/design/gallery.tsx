@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
-import { FilterTabs, NativeSelect } from "../../web/ui.tsx";
+import { FilterTabs, NativeSelect, useClientReady } from "../../web/ui.tsx";
 import { setColorScheme, useColorScheme } from "../../web/color-scheme.ts";
 import {
   devices,
@@ -123,6 +123,7 @@ function PreviewFrame({
 }
 
 export default function DesignGallery() {
+  const ready = useClientReady();
   const search = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
   const selected = readSelection(search);
   const { screen, device, state, group } = selected;
@@ -328,6 +329,7 @@ export default function DesignGallery() {
         <div className="design-controls">
           <FilterTabs
             label="Preview theme"
+            disabled={!ready}
             value={mode}
             options={[
               ["light", "Light"],
@@ -338,6 +340,7 @@ export default function DesignGallery() {
           />
           <FilterTabs
             label="Preview size"
+            disabled={!ready}
             value={device}
             options={[
               ["desktop", "Desktop"],

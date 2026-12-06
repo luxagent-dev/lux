@@ -82,6 +82,10 @@
 .design-controls .lux-filter-pills {
   gap: var(--space-2);
 }
+.design-controls button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .design-thumbnail {
   display: flex;
   align-items: center;
