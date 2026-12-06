@@ -10428,7 +10428,108 @@
       "71b1169df9931eec24317d903f5ac08ebb48bdda"
     ],
     "selectedAt": "2026-12-06T01:00:10.180Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "90c0fe5ad4e137865ddbc481cd8070e904504754",
+      "execution": "openai_hosted",
+      "url": "https://lux-4o16i18sz-gholtzaps-projects.vercel.app",
+      "checkRunId": 47589840087,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "acaa8cba265820d93161212fd6080f87592acc52",
+      "queueOwner": "47590734874",
+      "tree": "b7b4362c2169fb9cb1229b86c4ae6a7d398240b3",
+      "buildArtifact": {
+        "sha": "90c0fe5ad4e137865ddbc481cd8070e904504754",
+        "tree": "b7b4362c2169fb9cb1229b86c4ae6a7d398240b3",
+        "runId": "47589840087",
+        "runAttempt": "1",
+        "nodeMajor": 24,
+        "passed": true,
+        "buildId": "build-TfctsWXpff2fKS",
+        "publicConfiguration": {
+          "clerkPublishableKey": "pk_live_Y2xlcmsubHV4YWdlbnQuZGV2JA"
+        },
+        "projectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+        "orgId": "team_jU5U85eXdzKVCnRfWZ9U5qXl",
+        "environment": "production",
+        "outputSha256": "33abe35389eb4830a02c164e59c3c021e79f3d74df2630e885146eee42dea39c",
+        "publicEnvironmentSha256": "0def527ad89a8bb5140478e4e791bbe9f9e9351624d83204baae64f1ea8a22ad",
+        "buildSeconds": 52.691,
+        "archiveSha256": "a654bdf3c2fbccbf2034ec319514bdb37cec7e12388957930925dc698878ff9f"
+      },
+      "publishSeconds": 30.184,
+      "deploymentId": "dpl_8gEyxxdYzUCennAfigDRShE3CxFG",
+      "discordPrepared": {
+        "sha": "90c0fe5ad4e137865ddbc481cd8070e904504754",
+        "tree": "b7b4362c2169fb9cb1229b86c4ae6a7d398240b3",
+        "runId": "47589840087",
+        "runAttempt": "1",
+        "nodeMajor": 24,
+        "kind": "discord",
+        "inputs": "4c3ddd5ed04f400cd876d840471374dc5a855f55c0f2cee591819910daa785af",
+        "platform": "linux/amd64",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:63270eff55f9ef9a45c738de4dd2d0af9f306bcdb2eae53b6169df8b0140c469",
+        "cacheHit": false,
+        "machineId": "8654062a92dd08",
+        "mounts": [
+          {
+            "encrypted": true,
+            "path": "/data",
+            "size_gb": 1,
+            "volume": "vol_vz8mmyj68zkn019v",
+            "name": "lux_discord"
+          }
+        ]
+      },
+      "restoreWindow": {
+        "checked": false
+      },
+      "migration": {
+        "passed": true,
+        "sha": "90c0fe5ad4e137865ddbc481cd8070e904504754",
+        "schemaVersion": 49,
+        "migration": {
+          "applied": [
+            49
+          ],
+          "restorePoint": {
+            "lsn": "0/B115E738",
+            "capturedAt": "2026-12-06T01:01:21.153Z"
+          }
+        },
+        "storage": {
+          "passed": true
+        },
+        "runId": "47590734874",
+        "runAttempt": "1",
+        "completedAt": "2026-12-06T01:01:21.182Z"
+      },
+      "promotedAt": "2026-12-06T01:01:23.633Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_8gEyxxdYzUCennAfigDRShE3CxFG",
+      "canonicalStatus": 200,
+      "devSha": "71b1169df9931eec24317d903f5ac08ebb48bdda",
+      "discord": {
+        "commit": "90c0fe5ad4e137865ddbc481cd8070e904504754",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:63270eff55f9ef9a45c738de4dd2d0af9f306bcdb2eae53b6169df8b0140c469",
+        "sourceSha256": "42b284350815efb4e98eec5d60338991a0489ea67e23f2b80ecf0b2bc300f92d",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "outcome": {
+      "owner": "47590734874",
+      "sha": "90c0fe5ad4e137865ddbc481cd8070e904504754",
+      "mainSha": "acaa8cba265820d93161212fd6080f87592acc52",
+      "tree": "b7b4362c2169fb9cb1229b86c4ae6a7d398240b3",
+      "attempt": 1,
+      "phase": "promoting",
+      "at": "2026-12-06T01:01:14.652Z"
+    }
   },
   "deployed": {
     "requestedAt": "2026-12-05T23:12:36.000Z",
