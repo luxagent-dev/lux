@@ -138,7 +138,7 @@ import type {
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
-  confirmedFindingCounts,
+  newBugCounts,
   describeEvidence,
   date,
   relativeDate,
@@ -1839,39 +1839,28 @@ function AgentOrganizationControls({
   );
 }
 
-// The latest run, its confirmed finding count and the last ten outcomes, from
-// the paged item or, in a local workspace, from the full run list.
+// The latest run, its new bug count and the last ten outcomes, from the paged
+// item or, in a local workspace, from the full run list.
 function agentRunFacts(agent: AgentListItem, state: State) {
   const runs = agent.recentRuns
     ? undefined
     : state.runs.filter((run) => run.agentId === agent.id);
   const run = agent.latestRun || runs?.[0];
-  const confirmed = run
-    ? (run.confirmedFindings ??
-      state.findings.filter(
-        (finding) => finding.runId === run.id && finding.status === "confirmed",
-      ).length)
-    : 0;
+  const counts = newBugCounts(state.findings);
+  const withCount = (item: RunSummary) => ({
+    ...item,
+    newBugs: item.newBugs ?? counts.get(item.id) ?? 0,
+  });
+  const facts = run && withCount(run);
   const recent =
     agent.recentRuns ??
     runs!
       .slice(0, 10)
       .reverse()
-      .map((item) =>
-        listRunOutcome({
-          ...item,
-          confirmedFindings:
-            item.confirmedFindings ??
-            state.findings.filter(
-              (finding) =>
-                finding.runId === item.id && finding.status === "confirmed",
-            ).length,
-        }),
-      );
-  const facts = run ? { ...run, confirmedFindings: confirmed } : undefined;
+      .map((item) => listRunOutcome(withCount(item)));
   return {
     run,
-    confirmed,
+    newBugs: facts?.newBugs ?? 0,
     recent,
     outcome: facts && listRunOutcome(facts),
     group: agent.listGroup ?? agentListGroup(agent, facts),
@@ -2178,10 +2167,7 @@ const activeLabels: Record<string, string> = {
 };
 // What the row says about the latest result, and the one next step it offers.
 function agentRowSummary(agent: AgentListItem, state: State) {
-  const { run, confirmed, recent, outcome, group } = agentRunFacts(
-    agent,
-    state,
-  );
+  const { run, newBugs, recent, outcome, group } = agentRunFacts(agent, state);
   const when = run ? relativeDate(run.createdAt) : undefined;
   const regression = Boolean(run?.regressionResult);
   const scheduleError =
@@ -2211,7 +2197,7 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     label = "Not run yet";
     action = "run";
   } else if (outcome === "findings") {
-    label = regression ? "Regression failed" : plural(confirmed, "finding");
+    label = regression ? "Regression failed" : plural(newBugs, "finding");
     tone = "findings";
     action = "review";
   } else if (outcome === "failed") {
@@ -2946,10 +2932,7 @@ function RunList({
   page?: number;
   setPage?: (page: number) => void;
 }) {
-  const counts = useMemo(
-    () => confirmedFindingCounts(state.findings),
-    [state.findings],
-  );
+  const counts = useMemo(() => newBugCounts(state.findings), [state.findings]);
   const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
   return (
@@ -2960,10 +2943,9 @@ function RunList({
             <div>
               <span className="name">{run.agentName}</span>
               <span className="sub">
-                {runFacts(
-                  run,
-                  run.confirmedFindings ?? counts.get(run.id) ?? 0,
-                ).join(" · ")}
+                {runFacts(run, run.newBugs ?? counts.get(run.id) ?? 0).join(
+                  " · ",
+                )}
               </span>
               <span className="sub">{runOutcome(run, titles)}</span>
             </div>
@@ -3020,11 +3002,10 @@ function runResult(
   if (run.regressionResult)
     return { headline: `Regression ${run.regressionResult}`, detail: "" };
   const found = titles.byRun.get(run.id) ?? [];
-  const confirmed = run.confirmedFindings ?? found.length;
-  if (confirmed)
+  const count = run.newBugs ?? found.length;
+  if (count)
     return {
-      headline:
-        confirmed === 1 ? "Found a new bug" : `Found ${confirmed} new bugs`,
+      headline: count === 1 ? "Found a new bug" : `Found ${count} new bugs`,
       detail: found.length
         ? `${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`
         : "",
@@ -3095,7 +3076,7 @@ function plural(count: number, noun: string) {
 
 type FindingTitles = {
   byId: Map<string, string>;
-  // Titles of each run's confirmed findings.
+  // Titles of each run's new bugs.
   byRun: Map<string, string[]>;
 };
 
@@ -3104,7 +3085,7 @@ function findingTitles(findings: FindingSummary[]): FindingTitles {
   const byRun = new Map<string, string[]>();
   for (const finding of findings) {
     byId.set(finding.id, finding.title);
-    if (finding.status === "confirmed")
+    if (finding.newBug)
       byRun.set(finding.runId, [
         ...(byRun.get(finding.runId) ?? []),
         finding.title,
@@ -3114,7 +3095,7 @@ function findingTitles(findings: FindingSummary[]): FindingTitles {
 }
 
 // What a run did, under its facts. Fix checks and drafted fixes say which bug
-// they were for; test runs name the bugs they confirmed.
+// they were for; test runs name the bugs they found.
 function runOutcome(run: RunSummary, titles: FindingTitles) {
   const quoted = (id: string) => {
     const title = titles.byId.get(id);
@@ -3145,19 +3126,17 @@ function runLength(run: RunSummary) {
 }
 
 // The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, confirmed: number) {
+function runFacts(run: RunSummary, newBugs: number) {
   const length = runLength(run);
   return [
     date(run.createdAt),
     ...(length === undefined ? [] : [length]),
     ...(run.actions ? [plural(run.actions, "action")] : []),
     // Fix checks and drafted fixes don't look for new bugs.
-    ...(testsSite(run) ? [confirmedFindingsLabel(confirmed)] : []),
+    ...(testsSite(run)
+      ? [newBugs ? plural(newBugs, "finding") : "No findings"]
+      : []),
   ];
-}
-
-function confirmedFindingsLabel(count: number) {
-  return count ? plural(count, "confirmed finding") : "No confirmed findings";
 }
 
 function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {

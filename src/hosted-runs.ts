@@ -7,7 +7,12 @@ import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
-import { nativeExecution, NATIVE_RUN_SQL } from "./native-execution.ts";
+import {
+  nativeExecution,
+  NATIVE_RUN_SQL,
+  requireHostedPolicy,
+  UnsupportedExecutionPolicy,
+} from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
@@ -197,7 +202,11 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
-      if (error instanceof AllowanceError)
+      // Retrying cannot succeed until someone changes the agent or account.
+      if (
+        error instanceof AllowanceError ||
+        error instanceof UnsupportedExecutionPolicy
+      )
         await store.update("agent", agentId, {
           intervalMinutes: 0,
           cronExpression: undefined,
@@ -374,6 +383,8 @@ export async function enqueue(
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const local = agent.execution === "local_worker";
+    // Fix checks and repairs prepare their own execution; this guards agent runs.
+    if (!fix) requireHostedPolicy(agent, 409);
     const readiness = executionCheck(agent.execution);
     ensure(readiness.status === "pass", readiness.detail, 503);
     if (agent.nativeRegression)
