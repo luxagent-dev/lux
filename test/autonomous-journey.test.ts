@@ -422,8 +422,7 @@ test(
       // Use the production observer, so provider items reach private evidence.
       await dispatchVanilla(5, true);
       status = "idle";
-      await dispatchVanilla(5, false);
-      assert.equal((await store.get("run", blockedRun.id)).state, "stopping");
+      // The tick that reads the blocked report also removes the sandbox.
       await dispatchVanilla(5, false);
       const ended = await store.get("run", blockedRun.id);
       assert.equal(ended.state, "blocked");

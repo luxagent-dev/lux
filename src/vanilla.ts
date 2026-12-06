@@ -9,6 +9,7 @@ import { apiCredentialVariable } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
+import { afterResponse } from "./after-response.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
   nativeTask,
@@ -398,7 +399,15 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   }
 }
 
-async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
+type Turn = Awaited<ReturnType<AgentsAPI["latestTurn"]>>;
+
+// endedTurn is the session's last turn when the caller has already read it.
+async function finish(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  endedTurn?: Turn,
+) {
   if (!run.sessionId) {
     if (
       run.sessionCreating &&
@@ -446,9 +455,9 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
       session.status,
       session.usage,
     );
-    let turn;
+    let turn = endedTurn;
     if (session.status === "idle") {
-      turn = await api.latestTurn(run.sessionId);
+      turn ??= await api.latestTurn(run.sessionId);
       if (turn)
         await recordModelUsage(
           store,
@@ -467,7 +476,7 @@ async function finish(store: PostgresStore, run: Run, api: AgentsAPI) {
     try {
       try {
         if (session.status !== "idle")
-          turn = await api.latestTurn(run.sessionId);
+          turn ??= await api.latestTurn(run.sessionId);
         let secrets: string[] | undefined;
         if (run.execution === "openai_hosted" && turn) {
           secrets = await modelTraceSecrets(store, run, api.apiKey);
@@ -692,13 +701,13 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       providerTurnError(turn?.error, api.providerName),
       await modelTraceSecrets(store, run, api.apiKey),
     );
-    await store.update("run", run.id, {
+    const stopping = await store.update("run", run.id, {
       state: "stopping",
       error,
       stopReason: "Agent session failed",
     });
     await store.event(run.id, error);
-    return;
+    return finish(store, stopping, api, turn);
   }
   const cost = await runCost(store, run);
   const budget = runCostLimit(run);
@@ -706,13 +715,16 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     cost.meteringUnknown ||
     cost.totalEstimatedMicros + 10000 >= budget * 10000
   ) {
-    await store.update("run", run.id, {
-      state: "stopping",
-      stopReason: cost.meteringUnknown
-        ? "Cost usage is unavailable"
-        : "Projected cost limit reached",
-    });
-    return;
+    return finish(
+      store,
+      await store.update("run", run.id, {
+        state: "stopping",
+        stopReason: cost.meteringUnknown
+          ? "Cost usage is unavailable"
+          : "Projected cost limit reached",
+      }),
+      api,
+    );
   }
   if (session.status === "requires_action") {
     await api.browserAccess(
@@ -808,7 +820,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         : `The agent report could not be saved: ${redact(error instanceof UserError ? error.message : error instanceof ZodError ? error.issues.map((issue) => `${issue.path.join(".") || "report"}: ${issue.message}`).join("; ") : "The final report is not valid JSON.", secrets).slice(0, 1000)}`;
     }
   }
-  await store.update("run", run.id, {
+  const stopping = await store.update("run", run.id, {
     state: "stopping",
     ...(resultText ? { vanillaResult: resultText.slice(0, 100000) } : {}),
     blockers,
@@ -833,6 +845,8 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         ? "Agent finished its task."
         : "Agent ended without a final answer.",
   );
+  // The session has ended. Remove its sandbox now instead of on the next tick.
+  return finish(store, stopping, api, turn);
 }
 
 export async function reconcileVanillaRun(
@@ -858,6 +872,22 @@ export async function reconcileVanillaRun(
     throw error;
   }
   await recordNativeProgress(store, run.id, true);
+}
+
+// Check a hosted run once the current response is sent, instead of waiting up
+// to a minute for the scheduler. Overlapping with a scheduler check is safe:
+// each transition re-reads the run under the account's transaction lock. A
+// failure is left for the scheduler to retry.
+export function reconcileSoon(owner: string, id: string) {
+  afterResponse(async () => {
+    try {
+      await reconcileVanillaRun(new PostgresStore(owner), id);
+    } catch (error) {
+      // A rolled-back request can schedule a run that was never saved.
+      if (error instanceof UserError && error.status === 404) return;
+      log.error("An immediate hosted run check failed.", id, error);
+    }
+  });
 }
 
 // Check runs in batches until every active run was checked once, the batch

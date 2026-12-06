@@ -157,7 +157,8 @@ export async function accountProvider(
           if (final)
             await captureProviderDiagnostics(
               store,
-              run,
+              // The report can add blockers after this provider was created.
+              await store.get("run", run.id),
               api,
               session.id,
               secrets,

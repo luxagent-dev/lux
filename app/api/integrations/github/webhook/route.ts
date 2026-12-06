@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { PostgresStore } from "../../../../../src/postgres";
 import { requireCurrentSchema } from "../../../../../src/schema";
 import {
@@ -5,6 +6,10 @@ import {
   verifyGithubWebhook,
 } from "../../../../../src/github-deployments";
 import { failure } from "../../../../../src/hosted-api";
+import { useAfterResponse } from "../../../../../src/after-response";
+
+// Let shared code finish work after this route responds.
+useAfterResponse(after);
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

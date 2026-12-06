@@ -368,9 +368,10 @@ test(
           );
         },
       );
+      // The tick that sees the failed session also removes it.
       await dispatchVanilla(1);
       const vanillaFailure = await store.get("run", vanillaRun.id);
-      assert.equal(vanillaFailure.state, "stopping");
+      assert.equal(vanillaFailure.state, "failed");
       assert.match(
         vanillaFailure.error!,
         /usage_limit_exceeded: Provider billing limit reached/,
@@ -383,8 +384,6 @@ test(
         ),
       );
       assert(!JSON.stringify(trace).includes("sk-customer-model-private"));
-      await dispatchVanilla(1);
-      assert.equal((await store.get("run", vanillaRun.id)).state, "failed");
       assert.equal(
         (
           await store.query(
