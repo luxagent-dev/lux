@@ -24,7 +24,7 @@ export const customerGuide = {
   models: MODELS,
   executions: EXECUTIONS,
   executionSelection:
-    'GET /state returns availableExecutions for this Lux instance. Hosted Lux supports only openai_hosted (Hosted sandbox). local_worker is available only inside a configured local Lux installation with Podman; it does not connect hosted Lux to a personal device. Unavailable execution is rejected when saving settings and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
+    'GET /state returns availableExecutions for this Lux instance. Hosted sandbox uses openai_hosted. local_worker uses local Lux with Podman, or a workspace private connector selected with connectorId. GET /workspace/connectors lists approved origins and health. Private connectors poll outbound and receive only run-scoped worker credentials. Unavailable execution is rejected when saving settings and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   advancedCommands:
     "Web: press Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux home for buttons and forms, or mention @Lux with <command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
@@ -117,6 +117,36 @@ export const customerGuide = {
       "/workspace/sso/revoke-sessions",
       "admin",
       "Revoke all existing human sessions for this workspace by advancing its SSO sign-in cutoff. Everyone must sign out and sign in again. Other workspaces, active runs, and workspace service accounts retain their existing authority.",
+    ],
+    [
+      "GET",
+      "/workspace/connectors",
+      "read",
+      "List private connector approved origins, pinned image IDs, capacity, health, and revocation.",
+    ],
+    [
+      "POST",
+      "/workspace/connectors",
+      "admin",
+      "Create a workspace connector with name, origins (exact HTTP/HTTPS origins), immutable Podman image sha256 ID, and capacity 1–5. Save the returned token once. Run node scripts/connector.ts --help on the customer host. The connector uses outbound HTTPS and existing run-scoped worker RPC; it never receives model billing keys or database access.",
+    ],
+    [
+      "PUT",
+      "/workspace/connectors/{id}",
+      "admin",
+      "Update approved origins, pinned worker image, name, or capacity after all worker cleanup finishes. Pull and inspect the image on the customer host before updating its configuration. Image mismatch prevents new starts.",
+    ],
+    [
+      "POST",
+      "/workspace/connectors/{id}/rotate",
+      "admin",
+      "Rotate the connector identity after all workers retire. Old identity stops working immediately. Preserve the installation ID when replacing its token.",
+    ],
+    [
+      "DELETE",
+      "/workspace/connectors/{id}",
+      "admin",
+      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation.",
     ],
     [
       "GET",

@@ -228,6 +228,13 @@ const agentFields = {
     .describe(
       "Execution for new runs: openai_hosted (default) or local_worker. Local workers require a local Lux instance with Podman; unavailable execution never falls back to hosted compute.",
     ),
+  connectorId: z
+    .uuid()
+    .nullable()
+    .optional()
+    .describe(
+      "Private connector ID for local_worker execution. Omit for a local Lux worker.",
+    ),
   model: z
     .enum(MODEL_IDS)
     .optional()

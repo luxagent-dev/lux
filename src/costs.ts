@@ -404,6 +404,7 @@ async function calculateRunCost(store: PostgresStore, run: Run) {
   }
   return {
     currency: "USD" as const,
+    externalWorker: !!run.snapshot.agent.connectorId,
     ...(prepaid ? { prepaid } : {}),
     status:
       active ||

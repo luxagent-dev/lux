@@ -119,21 +119,29 @@ export async function recordReservation(
   runId: string,
   attemptId: string,
   minutes: number,
-  execution: "worker" | "hosted" = "worker",
+  execution: "worker" | "hosted" | "connector" = "worker",
 ) {
   const googleBrowser =
     execution === "hosted" &&
     modelProvider((await store.get("run", runId)).model) === "google";
-  const price = googleBrowser
-    ? MANAGED_BROWSER_PRICE
-    : execution === "hosted"
+  const price =
+    execution === "connector"
       ? {
-          region: modelProvider((await store.get("run", runId)).model),
-          size: "small",
-          version: "hosted-sandbox-separate",
+          region: "private",
+          size: "customer-managed",
+          version: "customer-managed-excluded",
           nanos: 0,
         }
-      : workerPrice();
+      : googleBrowser
+        ? MANAGED_BROWSER_PRICE
+        : execution === "hosted"
+          ? {
+              region: modelProvider((await store.get("run", runId)).model),
+              size: "small",
+              version: "hosted-sandbox-separate",
+              nanos: 0,
+            }
+          : workerPrice();
   await store.query(
     `INSERT INTO lux_reservations
       (attempt_id,run_id,owner,month,reserved_minutes,worker_region,worker_app,
@@ -146,7 +154,9 @@ export async function recordReservation(
       minutes,
       price?.region ?? null,
       price &&
-      !["local", "openai", "anthropic", "google"].includes(price.region)
+      !["local", "private", "openai", "anthropic", "google"].includes(
+        price.region,
+      )
         ? process.env.FLY_APP
         : null,
       price?.size ?? null,

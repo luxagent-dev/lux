@@ -154,9 +154,12 @@ export class Runner {
         };
       }
       const agent = { ...(fix?.snapshot.agent || savedAgent) },
-        project =
+        savedProject =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
+      const project = agent.connectorId
+        ? { ...savedProject, allowLocal: true }
+        : savedProject;
       if (agent.execution === "local_worker" && agent.mode === "vanilla")
         agent.mode = "coverage";
       if (selectedPaymentMethod(paymentMethod) === "prepaid")

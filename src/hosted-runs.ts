@@ -1,5 +1,6 @@
 import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
+import { requireAgentExecution } from "./connectors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
@@ -66,7 +67,6 @@ import {
 } from "./schedule.ts";
 import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
-import { executionCheck } from "./execution-readiness.ts";
 import { queueLocalWorker } from "./local-worker.ts";
 
 class AllowanceError extends UserError {
@@ -402,8 +402,7 @@ export async function enqueue(
     );
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const local = agent.execution === "local_worker";
-    const readiness = executionCheck(agent.execution);
-    ensure(readiness.status === "pass", readiness.detail, 503);
+    await requireAgentExecution(store, agent, fix?.snapshot.project, true);
     if (agent.nativeRegression)
       ensure(
         (await store.get("project", agent.projectId)).origin ===
@@ -971,8 +970,15 @@ export async function continueRun(
     const service = hostedServiceCheck();
     ensure(service.status === "pass", service.detail, 503);
     const local = run.execution === "local_worker";
-    const readiness = executionCheck(local ? "local_worker" : "openai_hosted");
-    ensure(readiness.status === "pass", readiness.detail, 503);
+    await requireAgentExecution(
+      store,
+      {
+        ...run.snapshot.agent,
+        execution: local ? "local_worker" : "openai_hosted",
+      },
+      run.snapshot.project,
+      true,
+    );
     const test = await validateTestAgent(store, run.snapshot.agent);
     if (test)
       ensure(

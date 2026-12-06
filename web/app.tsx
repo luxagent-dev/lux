@@ -180,6 +180,12 @@ const WorkspacePolicyDialog = lazy(() =>
     default: module.WorkspacePolicyDialog,
   })),
 );
+const ConnectorsDialog = lazy(() =>
+  import("./connectors.tsx").then((module) => ({
+    default: module.ConnectorsDialog,
+  })),
+);
+
 const WorkspaceDataDialog = lazy(() =>
   import("./workspace-data.tsx").then((module) => ({
     default: module.WorkspaceDataDialog,
@@ -299,6 +305,7 @@ type DialogName =
   | "service-accounts"
   | "audit"
   | "security"
+  | "connectors"
   | "data"
   | "openai"
   | "billing"
@@ -1306,6 +1313,15 @@ export function Dashboard({
             />
           </DeferredContent>
         ) : null}
+        {dialog === "connectors" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <ConnectorsDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
         {dialog === "data" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <WorkspaceDataDialog
@@ -1563,6 +1579,10 @@ function workspaceSettingsActions(
       ? [
           { label: "Workspace security", select: () => setDialog("security") },
           { label: "Data controls", select: () => setDialog("data") },
+          {
+            label: "Private connectors",
+            select: () => setDialog("connectors"),
+          },
           { label: "Audit log", select: () => setDialog("audit") },
         ]
       : []),
@@ -4400,8 +4420,14 @@ function RunCostCard({ cost }: { cost: CostReport }) {
           : {exactDollars(cost.model.estimatedMicros)}
         </p>
         <p>
-          Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}:{" "}
-          {exactDollars(cost.worker.estimatedMicros)}
+          {cost.externalWorker ? (
+            "Customer host compute is billed separately."
+          ) : (
+            <>
+              Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}
+              : {exactDollars(cost.worker.estimatedMicros)}
+            </>
+          )}
         </p>
         {cost.sandbox?.estimatedMicros ? (
           <p>

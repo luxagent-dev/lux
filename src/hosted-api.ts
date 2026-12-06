@@ -1,3 +1,5 @@
+import { workspaceConnectorAPI } from "./connector-api.ts";
+import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
@@ -571,6 +573,8 @@ async function handleHostedAPI(
     const page = await runDataExport(request, store, exportId);
     if (page) return page;
   }
+  const connectorResponse = await workspaceConnectorAPI(request, store, path);
+  if (connectorResponse) return connectorResponse;
   const dataResponse = await workspaceDataAPI(request, store, path);
   if (dataResponse) return dataResponse;
   const policyResponse = await workspacePolicyAPI(request, store, path);
@@ -1703,7 +1707,15 @@ async function handleHostedAPI(
       hosted: true,
       operator: isOperator(owner),
       localTargets: localRuntime(),
-      availableExecutions: availableExecutions().filter(
+      connectors: await listConnectors(store),
+      availableExecutions: [
+        ...new Set([
+          ...availableExecutions(),
+          ...((await listConnectors(store)).some((item) => !item.revokedAt)
+            ? ["local_worker" as const]
+            : []),
+        ]),
+      ].filter(
         (execution) =>
           !policy.executions || policy.executions.includes(execution),
       ),
@@ -1853,7 +1865,7 @@ async function handleHostedAPI(
           ...validated,
           agent: await withDefaultModel(store, validated.agent),
         };
-    requireAvailableExecution(input.agent.execution);
+    await requireAgentExecution(store, input.agent, input.project);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1938,7 +1950,7 @@ async function handleHostedAPI(
       "Saving credentials requires the credentials permission.",
       403,
     );
-    requireAvailableExecution(input.agent.execution);
+    await requireAgentExecution(store, input.agent, input.project);
     ensure(
       !scheduleEnabled(input.agent),
       "Approve a manual software agent first, then edit its schedule.",
@@ -2194,7 +2206,7 @@ async function handleHostedAPI(
     ) {
       const body = agentSchema.parse(await jsonBody(request));
       const input = id ? body : await withDefaultModel(store, body);
-      requireAvailableExecution(input.execution);
+      await requireAgentExecution(store, input);
       if (access && input.software) {
         const existing = id ? await store.get("agent", id) : undefined;
         ensure(
@@ -2268,6 +2280,7 @@ async function handleHostedAPI(
         }
         const data = {
           ...input,
+          connectorId: input.connectorId,
           software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
@@ -2313,6 +2326,7 @@ async function handleHostedAPI(
         ready: false,
       });
     }
+    await requireAgentExecution(store, policyAgent, policyProject, true);
     const result = await preflight(
       store,
       preflightMatch[1]!,

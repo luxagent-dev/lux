@@ -91,7 +91,15 @@ export async function preflight(
           },
         ]
       : []),
-    executionCheck(agent.execution),
+    ...(agent.connectorId
+      ? [
+          {
+            label: "Execution",
+            status: "pass" as const,
+            detail: "Private connector selected.",
+          },
+        ]
+      : [executionCheck(agent.execution)]),
     ...(usesLogin(agent.task) && agent.mode !== "vanilla"
       ? [
           {
@@ -165,24 +173,32 @@ export async function preflight(
         : "This project does not require a stored credential.",
     },
   ];
-  try {
-    const response = await safeRequest(project.origin, {
-      method: "HEAD",
-      allowLocal: project.allowLocal,
-    });
-    checks.push({
-      label: "Target access",
-      status: "pass",
-      detail: `The target answered with HTTP ${response.status}. Browser controls have not been tested.`,
-    });
-  } catch {
+  if (agent.connectorId) {
     checks.push({
       label: "Target access",
       status: "warning",
       detail:
-        "Lux could not reach the target with a HEAD request. The target can still permit browser or GET access.",
+        "Target access will be checked from the private connector when the run starts.",
     });
-  }
+  } else
+    try {
+      const response = await safeRequest(project.origin, {
+        method: "HEAD",
+        allowLocal: project.allowLocal,
+      });
+      checks.push({
+        label: "Target access",
+        status: "pass",
+        detail: `The target answered with HTTP ${response.status}. Browser controls have not been tested.`,
+      });
+    } catch {
+      checks.push({
+        label: "Target access",
+        status: "warning",
+        detail:
+          "Lux could not reach the target with a HEAD request. The target can still permit browser or GET access.",
+      });
+    }
   return {
     agent,
     project,

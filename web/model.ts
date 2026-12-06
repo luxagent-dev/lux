@@ -86,6 +86,7 @@ export interface State {
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];
+  connectors?: import("../src/connector-inputs.ts").ConnectorView[];
   allowedModels?: import("../src/models.ts").ModelId[];
   ready?: boolean;
   csrf: string;
@@ -124,6 +125,7 @@ export interface Detail {
 }
 
 export interface CostReport {
+  externalWorker?: boolean;
   prepaid?: {
     reservedMicros: number;
     chargedMicros: number | null;

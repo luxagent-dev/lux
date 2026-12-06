@@ -965,6 +965,7 @@ export async function workerAPI(
         rpc_window_count=CASE WHEN rpc_window<now()-interval '10 seconds' THEN 1 ELSE rpc_window_count+1 END,
         rpc_window=CASE WHEN rpc_window<now()-interval '10 seconds' THEN now() ELSE rpc_window END
         WHERE run_id=$1 AND token_hash=$2 AND state IN ('launching','active') AND expires_at>now()
+        AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))
         AND rpc_count<100000 AND (rpc_window<now()-interval '10 seconds' OR rpc_window_count<200) RETURNING *`,
       [input.runId, digest(token)],
     )
@@ -1001,7 +1002,7 @@ async function handleWorkerOperation(
   const store = new PostgresStore(job.owner as string);
   const authorizeAttempt = async () => {
     const current = await store.query(
-      "SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now()",
+      "SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now() AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))",
       [input.runId, job.attempt_id, digest(token)],
     );
     ensure(
@@ -1022,79 +1023,88 @@ async function handleWorkerOperation(
       service: "lux-worker",
     });
   } else if (operation === "bootstrap") {
-    if (!input.args.includes(WORKER_PROTOCOL)) {
-      const error = "The configured worker image is out of date.";
-      await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
-        run.id,
-        error,
-      ]);
-      await store.update("run", run.id, {
-        state: "blocked",
-        error,
-        remainingMs: Math.max(0, run.deadline - Date.now()),
-      });
-      await store.event(run.id, error);
-      throw new UserError(error, 409);
-    }
-    ensure(
-      !run.repair || input.args.includes("repair-v1"),
-      "This worker image does not support repository fixes.",
-      409,
-    );
-    const login = run.repair
-      ? undefined
-      : await readLogin(store, run.snapshot.project.id);
-    ensure(
-      !login || input.args.includes("login-credentials-v1"),
-      "This worker image does not support login credentials.",
-      409,
-    );
-    ensure(
-      !run.fixCheck || input.args.includes("verify-fix-v1"),
-      "This worker image does not support saved procedure replay.",
-      409,
-    );
-    ensure(
-      !run.continuation || input.args.includes("continue-run-v1"),
-      "This worker image does not support run continuation.",
-      409,
-    );
-    ensure(
-      !run.snapshot.agent.software ||
-        input.args.includes("software-computer-v1"),
-      "This worker image does not support software testing.",
-      409,
-    );
-    const credentials: Record<string, string> = {};
-    const rows = await store.query(
-      "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
-      [store.owner, run.snapshot.project.id],
-    );
-    const allowed = run.repair
-      ? []
-      : [
-          run.snapshot.project.credentialEnv,
-          ...run.snapshot.project.mcps.map((c) => c.credentialEnv),
-          ...(run.snapshot.agent.software?.credentials.map((item) =>
-            softwareSecretName(item.variable),
-          ) ?? []),
-        ];
-    for (const row of rows.rows)
-      if (allowed.includes(row.name))
-        credentials[row.name] = unseal(
-          row.value,
-          `${store.owner}:${run.snapshot.project.id}:${row.name}`,
-        );
-    await store.query(
-      "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND run_id=$2 AND attempt_id=$3",
-      [store.owner, run.id, job.attempt_id],
-    );
-    value = {
-      run,
-      credentials,
-      login,
-      expiresAt: new Date(job.expires_at).getTime(),
-    };
+    value = await store.transaction(async () => {
+      await authorizeAttempt();
+      if (!input.args.includes(WORKER_PROTOCOL)) {
+        const error = "The configured worker image is out of date.";
+        await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
+          run.id,
+          error,
+        ]);
+        await store.update("run", run.id, {
+          state: "blocked",
+          error,
+          remainingMs: Math.max(0, run.deadline - Date.now()),
+        });
+        await store.event(run.id, error);
+        throw new UserError(error, 409);
+      }
+      ensure(
+        !run.repair || input.args.includes("repair-v1"),
+        "This worker image does not support repository fixes.",
+        409,
+      );
+      const login = run.repair
+        ? undefined
+        : await readLogin(store, run.snapshot.project.id);
+      ensure(
+        !login || input.args.includes("login-credentials-v1"),
+        "This worker image does not support login credentials.",
+        409,
+      );
+      ensure(
+        !run.fixCheck || input.args.includes("verify-fix-v1"),
+        "This worker image does not support saved procedure replay.",
+        409,
+      );
+      ensure(
+        !run.continuation || input.args.includes("continue-run-v1"),
+        "This worker image does not support run continuation.",
+        409,
+      );
+      ensure(
+        !run.snapshot.agent.software ||
+          input.args.includes("software-computer-v1"),
+        "This worker image does not support software testing.",
+        409,
+      );
+      const credentials: Record<string, string> = {};
+      const rows = await store.query(
+        "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+        [store.owner, run.snapshot.project.id],
+      );
+      const allowed = run.repair
+        ? []
+        : [
+            run.snapshot.project.credentialEnv,
+            ...run.snapshot.project.mcps
+              .filter((c) =>
+                c.tools.some((tool) =>
+                  run.snapshot.agent.mcpTools.includes(`${c.name}/${tool}`),
+                ),
+              )
+              .map((c) => c.credentialEnv),
+            ...(run.snapshot.agent.software?.credentials.map((item) =>
+              softwareSecretName(item.variable),
+            ) ?? []),
+          ];
+      for (const row of rows.rows)
+        if (allowed.includes(row.name))
+          credentials[row.name] = unseal(
+            row.value,
+            `${store.owner}:${run.snapshot.project.id}:${row.name}`,
+          );
+      await store.query(
+        "UPDATE lux_reservations SET machine_started_at=COALESCE(machine_started_at,now()) WHERE owner=$1 AND run_id=$2 AND attempt_id=$3",
+        [store.owner, run.id, job.attempt_id],
+      );
+      return {
+        run,
+        credentials,
+        login,
+        expiresAt: new Date(job.expires_at).getTime(),
+      };
+    });
   } else if (operation === "failure") {
     const stage = z
       .enum(["bootstrap", "heartbeat", "load-run", "run-step", "wait"])

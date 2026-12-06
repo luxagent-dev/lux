@@ -14,6 +14,7 @@ import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore, requireRuntimeDatabase } from "./postgres.ts";
 import { withDatabaseClient } from "./database-client.ts";
 import { workerHost } from "./worker-host.ts";
+import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled, startQueuedRun } from "./hosted-runs.ts";
@@ -211,7 +212,7 @@ async function dispatchCurrent(
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
   }
-  const workers = host || (await workerHost());
+  const defaultWorkers = host || (await workerHost());
   await pool.query(
     "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
   );
@@ -281,6 +282,9 @@ async function dispatchCurrent(
   for (const job of jobs) {
     if (Date.now() - started > 15000) break;
     const store = new PostgresStore(job.owner);
+    const workers = job.connector_id
+      ? new ConnectorHost(job.connector_id)
+      : defaultWorkers;
     try {
       // A missing run fails only this job, not the rest of the tick.
       const run = await store.get("run", job.run_id);
@@ -290,7 +294,7 @@ async function dispatchCurrent(
         continue;
       }
       const local = run.execution === "local_worker";
-      if (local)
+      if (local && !job.connector_id)
         ensure(
           localRuntime(),
           "Local workers require a local Lux instance.",
@@ -343,6 +347,7 @@ async function dispatchCurrent(
         run.state = "stopping";
       }
       const expired = new Date(job.expires_at).getTime() <= Date.now();
+      if (job.connector_id && job.state === "queued" && !expired) continue;
       if (local && job.state === "queued" && !expired) {
         if (!startWork) continue;
         // Persist the launch claim before creating compute. An uncertain response
@@ -577,7 +582,12 @@ async function dispatchCurrent(
               );
             else providerStopped = false;
           }
-          if (!machine && !job.machine_id && job.started_at) {
+          if (
+            !machine &&
+            !job.machine_id &&
+            job.started_at &&
+            job.connector_machine_state !== "destroyed"
+          ) {
             await store.query(
               "UPDATE lux_jobs SET error='Creation remains uncertain. Operator review is required; reconciliation will continue.' WHERE run_id=$1",
               [run.id],

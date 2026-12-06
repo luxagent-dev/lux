@@ -13,6 +13,17 @@ export async function enterpriseStorage() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture");
     if (url.pathname.startsWith("/provider/")) {
+      if (req.method === "GET" && /\/models\/[^/]+$/.test(url.pathname))
+        return res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(
+            JSON.stringify({
+              id: url.pathname.split("/").at(-1),
+              object: "model",
+              created: 0,
+              owned_by: "offline",
+            }),
+          );
       if (req.method === "DELETE" && /\/sessions\/[^/]+$/.test(url.pathname)) {
         state.providerDeletes++;
         return res

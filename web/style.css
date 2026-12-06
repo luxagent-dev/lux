@@ -7551,3 +7551,19 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 #workspace-data-dialog .record-row {
   flex-wrap: wrap;
 }
+
+.connector-form {
+  display: grid;
+  gap: var(--space-4);
+  background: var(--color-kumo-elevated);
+}
+#connectors-dialog .record-row {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+#connectors-dialog .record-row > div {
+  min-width: 0;
+}
+.connector-origins {
+  overflow-wrap: anywhere;
+}

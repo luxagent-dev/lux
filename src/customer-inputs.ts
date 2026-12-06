@@ -1,3 +1,4 @@
+import { connectorInput } from "./connector-inputs.ts";
 import {
   runDataDeletionInput,
   runDataRetryInput,
@@ -201,6 +202,9 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /operator/workspace-sso": ssoBindingInput,
   "POST /operator/workspace-sso/recover": ssoRecoveryInput,
   "PUT /workspace/audit/stream": auditStreamInput,
+  "POST /workspace/connectors": connectorInput,
+  "PUT /workspace/connectors/{id}": connectorInput,
+  "POST /workspace/connectors/{id}/rotate": empty,
   "POST /workspace/service-accounts": serviceAccountInput,
   "PATCH /workspace/service-accounts/{id}": serviceAccountInput,
   "POST /workspace/service-accounts/{id}/tokens": serviceTokenInput,
