@@ -175,6 +175,12 @@ import { QuickStart } from "./quickstart.tsx";
 import { DeferredContent } from "./deferred.tsx";
 import { leaveFor } from "./leave.ts";
 
+const WorkspacePolicyDialog = lazy(() =>
+  import("./workspace-policy.tsx").then((module) => ({
+    default: module.WorkspacePolicyDialog,
+  })),
+);
+
 const WorkspaceAuditDialog = lazy(() =>
   import("./workspace-audit.tsx").then((module) => ({
     default: module.WorkspaceAuditDialog,
@@ -287,6 +293,7 @@ type DialogName =
   | "tokens"
   | "service-accounts"
   | "audit"
+  | "security"
   | "openai"
   | "billing"
   | "integrations"
@@ -1284,6 +1291,15 @@ export function Dashboard({
             />
           </DeferredContent>
         ) : null}
+        {dialog === "security" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspacePolicyDialog
+              refresh={refresh}
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
         {dialog === "audit" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <WorkspaceAuditDialog
@@ -1529,7 +1545,10 @@ function workspaceSettingsActions(
       select: () => setDialog("workspace"),
     },
     ...(state.permissions?.includes("admin")
-      ? [{ label: "Audit log", select: () => setDialog("audit") }]
+      ? [
+          { label: "Workspace security", select: () => setDialog("security") },
+          { label: "Audit log", select: () => setDialog("audit") },
+        ]
       : []),
     ...(state.hosted
       ? [

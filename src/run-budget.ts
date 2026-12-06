@@ -1,3 +1,6 @@
+import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { randomUUID } from "node:crypto";
 import { ensure } from "./domain.ts";
 import { runCost } from "./costs.ts";
@@ -40,6 +43,15 @@ export async function changeRunBudget(
       return receipt.response;
     }
     const run = await store.get("run", runId);
+    const automation = !currentWorkspaceRequest()
+      ? await workspaceAutomationAccess(store, run.snapshot.agent)
+      : undefined;
+    await requireWorkspaceRunPolicy(
+      store,
+      { ...run.snapshot.agent, execution: run.execution },
+      run.snapshot.project,
+      currentWorkspaceRequest()?.role || automation?.role,
+    );
     ensure(
       nativeExecution(run) &&
         !hasFixedRunBudget(run) &&

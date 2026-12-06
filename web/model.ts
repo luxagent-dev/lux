@@ -86,6 +86,7 @@ export interface State {
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];
+  allowedModels?: import("../src/models.ts").ModelId[];
   ready?: boolean;
   csrf: string;
   model: string;

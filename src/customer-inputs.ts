@@ -1,3 +1,4 @@
+import { workspacePolicyUpdateInput } from "./workspace-policy-inputs.ts";
 import {
   directoryInput,
   directorySyncInput,
@@ -184,6 +185,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "PUT /workspace/policy": workspacePolicyUpdateInput,
   "PUT /workspace/directory": directoryInput,
   "POST /workspace/directory/sync": directorySyncInput,
   "PUT /workspace/sso": workspaceSsoInput,

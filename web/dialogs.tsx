@@ -870,14 +870,30 @@ export function WorkspaceDialog({
                 onValueChange={(value) => setDefaultModel(value as ModelId)}
                 renderValue={(value) => <ModelLabel model={value as ModelId} />}
                 items={Object.fromEntries(
-                  MODEL_IDS.map((id) => [
+                  [
+                    ...new Set([
+                      defaultModel,
+                      ...(state.allowedModels ?? MODEL_IDS),
+                    ]),
+                  ].map((id) => [
                     id,
                     `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
                   ]),
                 )}
               >
-                {MODEL_IDS.map((id) => (
-                  <Select.Option key={id} value={id}>
+                {[
+                  ...new Set([
+                    defaultModel,
+                    ...(state.allowedModels ?? MODEL_IDS),
+                  ]),
+                ].map((id) => (
+                  <Select.Option
+                    key={id}
+                    value={id}
+                    disabled={
+                      !!state.allowedModels && !state.allowedModels.includes(id)
+                    }
+                  >
                     <ModelLabel model={id} />
                   </Select.Option>
                 ))}

@@ -19,3 +19,17 @@ export const rolePermissions: Record<WorkspaceRole, readonly string[]> = {
   viewer: ["read"],
   billing: ["billing"],
 };
+
+export const policyCapabilityRoles = {
+  credentialRoles: workspaceRoles.filter((role) =>
+    rolePermissions[role].includes("credentials"),
+  ),
+  exportRoles: workspaceRoles.filter((role) =>
+    rolePermissions[role].includes("read"),
+  ),
+  spendingRoles: workspaceRoles.filter(
+    (role) =>
+      rolePermissions[role].includes("run") ||
+      rolePermissions[role].includes("billing"),
+  ),
+};

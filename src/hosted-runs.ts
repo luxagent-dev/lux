@@ -1,3 +1,4 @@
+import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
@@ -392,6 +393,12 @@ export async function enqueue(
     const automation = !currentWorkspaceRequest()
       ? await workspaceAutomationAccess(store, agent)
       : undefined;
+    await requireWorkspaceRunPolicy(
+      store,
+      agent,
+      fix?.snapshot.project || (await store.get("project", agent.projectId)),
+      currentWorkspaceRequest()?.role || automation?.role,
+    );
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const local = agent.execution === "local_worker";
     const readiness = executionCheck(agent.execution);
@@ -850,6 +857,15 @@ export async function continueRun(
       return receipt.response;
     }
     const run = await store.get("run", runId);
+    const automation = !currentWorkspaceRequest()
+      ? await workspaceAutomationAccess(store, run.snapshot.agent)
+      : undefined;
+    await requireWorkspaceRunPolicy(
+      store,
+      { ...run.snapshot.agent, execution: run.execution },
+      run.snapshot.project,
+      currentWorkspaceRequest()?.role || automation?.role,
+    );
     agentSchema.parse(run.snapshot.agent);
     ensure(
       !hasFixedRunBudget(run),

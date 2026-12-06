@@ -65,6 +65,18 @@ export const customerGuide = {
     "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
+      "GET",
+      "/workspace/policy",
+      "read",
+      "Read workspace restrictions for providers, models, execution environments, target origins, credential management, evidence exports, and spending authorization.",
+    ],
+    [
+      "PUT",
+      "/workspace/policy",
+      "admin",
+      "Save workspace policy with expectedRevision from the latest GET revision. Conflicting saves are rejected without overwriting newer restrictions. Null allowlists permit all supported values. Role lists restrict existing grants and never expand token scopes. Run restrictions apply before new admission, queued starts, fix/repair starts, and continuations. Existing allocations retain their approved snapshots and can always stop/clean up. Evidence export restrictions cover run/finding exports and generated-file downloads; read access still permits viewing retained evidence.",
+    ],
+    [
       "POST",
       "/workspace/sso/revoke-sessions",
       "admin",

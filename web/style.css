@@ -7513,3 +7513,23 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     align-items: end;
   }
 }
+
+.workspace-policy-form,
+.policy-permissions {
+  display: grid;
+  gap: var(--space-4);
+}
+.policy-permissions {
+  padding-top: var(--space-4);
+}
+.policy-model-list {
+  max-height: 240px;
+  overflow: auto;
+}
+.workspace-policy-form {
+  background: var(--color-kumo-elevated);
+}
+#workspace-policy-dialog .dialog-body {
+  display: grid;
+  gap: var(--space-4);
+}

@@ -322,6 +322,7 @@ export function EditorDialog({
   const selectedModel =
     draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
   const rates = modelRates(selectedModel);
+  const models = state.allowedModels ?? MODEL_IDS;
   const executions = state.availableExecutions ?? ["openai_hosted"];
   const selectedExecution = draft.execution || "openai_hosted";
   const executionUnavailable = !executions.includes(selectedExecution);
@@ -969,7 +970,13 @@ export function EditorDialog({
                           update("model", next);
                         }}
                       >
-                        {MODEL_IDS.map((id) => (
+                        {!models.includes(selectedModel) ? (
+                          <option value={selectedModel} disabled>
+                            {MODELS[selectedModel].name} (not allowed by
+                            workspace policy)
+                          </option>
+                        ) : null}
+                        {models.map((id) => (
                           <option key={id} value={id}>
                             {MODELS[id].name}
                           </option>

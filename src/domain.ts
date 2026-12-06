@@ -1,3 +1,5 @@
+import { httpUrl } from "./http-url.ts";
+export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
@@ -68,15 +70,6 @@ const envName = z
   .regex(/^LUX_TARGET_[A-Z0-9_]+$/)
   .or(z.literal(""))
   .default("");
-const httpUrl = z
-  .string()
-  .url()
-  .refine((v) => {
-    const u = new URL(v);
-    return (
-      ["http:", "https:"].includes(u.protocol) && !u.username && !u.password
-    );
-  }, "Use HTTP or HTTPS without credentials.");
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),

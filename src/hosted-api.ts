@@ -1,3 +1,9 @@
+import { workspacePolicyAPI } from "./workspace-policy-api.ts";
+import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
+import {
+  workspacePolicy,
+  requireWorkspaceRunPolicy,
+} from "./workspace-policy.ts";
 import { workspaceDirectoryAPI } from "./workspace-directory.ts";
 import { workspaceSsoAPI } from "./workspace-sso.ts";
 import { workspaceAuditAPI } from "./workspace-audit.ts";
@@ -558,6 +564,8 @@ async function handleHostedAPI(
       "Manage company membership through workspace settings or /workspace operations.",
       409,
     );
+  const policyResponse = await workspacePolicyAPI(request, store, path);
+  if (policyResponse) return policyResponse;
   const directoryResponse = await workspaceDirectoryAPI(request, store, path);
   if (directoryResponse) return directoryResponse;
   const ssoResponse = await workspaceSsoAPI(request, store, path);
@@ -1603,6 +1611,10 @@ async function handleHostedAPI(
       version.month,
       MODEL,
       "bounded-workspace-v1",
+      currentWorkspaceRequest()?.role || null,
+      currentWorkspaceRequest()?.company
+        ? currentWorkspaceRequest()?.scopes
+        : null,
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
@@ -1659,8 +1671,10 @@ async function handleHostedAPI(
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
+    const policy = await workspacePolicy(store);
     const payload = {
       revision,
+      allowedModels: allowedWorkspaceModels(policy),
       permissions: currentWorkspaceRequest()?.company
         ? [...currentWorkspaceRequest()!.scopes]
         : undefined,
@@ -1680,7 +1694,10 @@ async function handleHostedAPI(
       hosted: true,
       operator: isOperator(owner),
       localTargets: localRuntime(),
-      availableExecutions: availableExecutions(),
+      availableExecutions: availableExecutions().filter(
+        (execution) =>
+          !policy.executions || policy.executions.includes(execution),
+      ),
       ready: missingServices().length === 0,
       projects,
       agents,
@@ -1715,22 +1732,33 @@ async function handleHostedAPI(
       ),
     );
   }
-  if (path === "/api/models" && method === "GET")
+  if (path === "/api/models" && method === "GET") {
+    const allowed = allowedWorkspaceModels(await workspacePolicy(store));
     return send({
       defaultModel: DEFAULT_MODEL,
       models: MODEL_IDS.map((id) => ({
         id,
         name: MODELS[id].name,
         provider: modelProvider(id),
+        allowed: allowed.includes(id),
         rates: modelPrice(id),
       })),
     });
+  }
   if (path === "/api/account/launch-defaults") {
     if (method === "PATCH") {
       const { applyToExistingAgents, ...patch } =
         launchDefaultsPatchSchema.parse(await jsonBody(request));
       if (patch.execution !== undefined)
         requireAvailableExecution(patch.execution);
+      if (patch.model)
+        ensure(
+          allowedWorkspaceModels(await workspacePolicy(store)).includes(
+            patch.model,
+          ),
+          "Choose a model allowed by workspace policy.",
+          403,
+        );
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -1782,6 +1810,14 @@ async function handleHostedAPI(
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
       requireAvailableExecution(settings.execution);
+      if (settings.model)
+        ensure(
+          allowedWorkspaceModels(await workspacePolicy(store)).includes(
+            settings.model,
+          ),
+          "Choose a model allowed by workspace policy.",
+          403,
+        );
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
         [owner, JSON.stringify(settings)],
@@ -2248,6 +2284,26 @@ async function handleHostedAPI(
       request.body ? await jsonBody(request, 256) : {},
     );
     const paymentMethod = selectedPaymentMethod(input.paymentMethod);
+    const policyAgent = await store.get("agent", preflightMatch[1]!);
+    const policyProject = await store.get("project", policyAgent.projectId);
+    try {
+      await requireWorkspaceRunPolicy(
+        store,
+        policyAgent,
+        policyProject,
+        currentWorkspaceRequest()?.role,
+      );
+    } catch (error) {
+      if (!(error instanceof UserError)) throw error;
+      return send({
+        agent: policyAgent,
+        project: policyProject,
+        checks: [
+          { label: "Workspace policy", status: "fail", detail: error.message },
+        ],
+        ready: false,
+      });
+    }
     const result = await preflight(
       store,
       preflightMatch[1]!,

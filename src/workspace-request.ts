@@ -169,4 +169,6 @@ export async function requireWorkspaceGrant(
     "Your workspace role does not permit this operation.",
     403,
   );
+  const { requireWorkspacePolicy } = await import("./workspace-policy.ts");
+  await requireWorkspacePolicy(store, context);
 }
