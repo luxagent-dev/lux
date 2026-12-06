@@ -7567,3 +7567,28 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .connector-origins {
   overflow-wrap: anywhere;
 }
+
+.workspace-finance,
+.workspace-finance-panel,
+.workspace-billing-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.workspace-finance-panel {
+  padding: var(--space-4);
+}
+.workspace-finance .record-row {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.workspace-finance .record-row > div {
+  min-width: 0;
+}
+.workspace-finance {
+  margin-bottom: var(--space-6);
+}
+.workspace-billing-form {
+  background: var(--color-kumo-elevated);
+  max-width: 640px;
+  width: 100%;
+}

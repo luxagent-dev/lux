@@ -8,6 +8,17 @@ export function workspacePermission(
     .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
     .replace(/\/$/, "");
   if (
+    path.startsWith("/workspace/billing") ||
+    path.startsWith("/workspace/usage") ||
+    (path === "/account" && method === "PUT")
+  )
+    return "billing";
+  if (
+    path === "/operator/workspace-billing" ||
+    path === "/operator/workspace-allowance"
+  )
+    return "observe";
+  if (
     path.startsWith("/workspace/audit") ||
     path.startsWith("/workspace/data/deletions")
   )

@@ -1,3 +1,4 @@
+import { requireProjectAllowance } from "./project-allowances.ts";
 import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
 import { requireAgentExecution } from "./connectors.ts";
@@ -83,10 +84,10 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     `SELECT to_char(date_trunc('month',now()),'YYYY-MM') AS month,
       COALESCE(u.minutes,0) AS committed,
       COALESCE((SELECT sum(reserved_minutes)::int FROM lux_reservations WHERE owner=$1
-        AND month=date_trunc('month',now())::date AND settled_at IS NULL),0) AS reserved,
+        AND month=date_trunc('month',now() AT TIME ZONE 'UTC')::date AND settled_at IS NULL),0) AS reserved,
       (SELECT count(*)::int FROM lux_jobs WHERE owner=$1 AND state IN ('launching','active','retiring')) AS workers
     FROM (VALUES ($1::text)) AS account(owner)
-    LEFT JOIN lux_usage u ON u.owner=account.owner AND u.month=date_trunc('month',now())::date`,
+    LEFT JOIN lux_usage u ON u.owner=account.owner AND u.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date`,
     [store.owner],
   );
   return {
@@ -336,7 +337,7 @@ async function reserveAllowance(
     503,
   );
   const globalUsage = await store.query(
-    `INSERT INTO lux_usage(owner,month,minutes) VALUES('__platform__',date_trunc('month',now())::date,$1) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$2 RETURNING minutes`,
+    `INSERT INTO lux_usage(owner,month,minutes) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$2 RETURNING minutes`,
     [reservedMinutes, globalLimit],
   );
   if (reservedMinutes > globalLimit || globalUsage.rowCount !== 1)
@@ -344,7 +345,7 @@ async function reserveAllowance(
       "The platform has insufficient minutes for this run.",
     );
   const usage = await store.query(
-    `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now())::date,$2) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$3 RETURNING minutes`,
+    `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$2) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$3 RETURNING minutes`,
     [store.owner, reservedMinutes, limits.monthly_minutes],
   );
   if (reservedMinutes > limits.monthly_minutes || usage.rowCount !== 1)
@@ -449,6 +450,11 @@ export async function enqueue(
         409,
       );
     }
+    const reservedMinutes =
+      (method === "prepaid"
+        ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
+        : agent.maxMinutes) + 10;
+    await requireProjectAllowance(store, agent.projectId, reservedMinutes);
     const selectedKey =
       method === "prepaid"
         ? undefined
@@ -465,10 +471,6 @@ export async function enqueue(
       method,
       selectedKey?.id,
     );
-    const reservedMinutes =
-      (method === "prepaid"
-        ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
-        : agent.maxMinutes) + 10;
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedMinutes,
@@ -1026,6 +1028,11 @@ export async function continueRun(
       429,
     );
     const reservedMinutes = data.additionalMinutes + 10;
+    await requireProjectAllowance(
+      store,
+      run.snapshot.project.id,
+      reservedMinutes,
+    );
     await checkModelAccess(
       store,
       run.model || MODEL,

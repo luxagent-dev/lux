@@ -38,7 +38,8 @@ export function policyOperation(
   if (
     method !== "GET" &&
     (/\/(?:runs|continue|budget|verify-fix|repair)$/.test(path) ||
-      (path === "/account" && method === "PUT"))
+      (path === "/account" && method === "PUT") ||
+      path.startsWith("/workspace/usage/projects/"))
   )
     return "spendingRoles" as const;
 }

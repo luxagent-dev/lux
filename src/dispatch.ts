@@ -1,3 +1,4 @@
+import { checkProjectCostAlerts } from "./project-allowances.ts";
 import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams } from "./workspace-audit.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
@@ -746,6 +747,16 @@ async function dispatchCurrent(
     } catch (error) {
       log.error("Slack run threads need another attempt.", error);
     }
+  if (Date.now() - started < 47000) {
+    try {
+      await checkProjectCostAlerts(
+        3,
+        Math.min(started + 49000, Date.now() + 2000),
+      );
+    } catch (error) {
+      log.error("Project cost alerts need another attempt.", error);
+    }
+  }
   if (Date.now() - started < 49000)
     try {
       await processRunDataDeletions(

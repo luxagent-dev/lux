@@ -74,6 +74,16 @@ export function requiredScope(
 ): (typeof scopes)[number] {
   path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
   if (
+    path.startsWith("/workspace/billing") ||
+    path.startsWith("/workspace/usage")
+  )
+    return "billing";
+  if (
+    path === "/operator/workspace-billing" ||
+    path === "/operator/workspace-allowance"
+  )
+    return "observe";
+  if (
     path.startsWith("/workspace/audit") ||
     path.startsWith("/workspace/data/deletions")
   )

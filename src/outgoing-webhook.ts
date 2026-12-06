@@ -585,6 +585,7 @@ export async function queueCostAlert(
   month: string,
   thresholdCents: number,
   estimatedMicros: number,
+  project?: { id: string; name: string },
 ) {
   await store.query(
     `INSERT INTO lux_webhook_deliveries
@@ -593,9 +594,10 @@ export async function queueCostAlert(
      FROM lux_webhooks WHERE owner=$1 ON CONFLICT DO NOTHING`,
     [
       store.owner,
-      month,
+      project ? `${month}:${project.id}` : month,
       JSON.stringify({
-        summary: `Estimated ${month} use reached $${(estimatedMicros / 1000000).toFixed(2)}, above your $${(thresholdCents / 100).toFixed(2)} alert threshold.`,
+        ...(project ? { project } : {}),
+        summary: `Estimated ${project ? `${project.name} ` : ""}${month} use reached $${(estimatedMicros / 1000000).toFixed(2)}, above your $${(thresholdCents / 100).toFixed(2)} alert threshold.`,
         cost: { month, thresholdCents, estimatedMicros },
       }),
     ],

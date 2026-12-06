@@ -2,34 +2,17 @@ import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
 import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
 import { runFinished } from "./run-transitions.ts";
-import { z } from "zod";
 import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { workerEstimate, workerPrice } from "./costs.ts";
 
-export const allowanceSchema = z
-  .object({
-    concurrentRuns: z.number().int().min(1).max(20),
-    monthlyMinutes: z.number().int().min(1).max(1000000),
-  })
-  .strict();
-
-export const costReconciliationSchema = z
-  .object({
-    provider: z.enum(["fly", "openai"]),
-    periodStart: z.iso.date(),
-    periodEnd: z.iso.date(),
-    scope: z.string().trim().min(1).max(200),
-    actualUsdMicros: z.number().int().min(0).max(1000000000000),
-    source: z.string().trim().min(1).max(500),
-  })
-  .strict();
-
-export const allowanceChangeSchema = allowanceSchema.extend({
-  reason: z.string().trim().min(1).max(1000),
-  applyToUserLimits: z.boolean().default(false),
-});
+import { allowanceChangeSchema } from "./allowance-inputs.ts";
+export {
+  allowanceSchema,
+  allowanceChangeSchema,
+  costReconciliationSchema,
+} from "./allowance-inputs.ts";
 
 export function isOperator(owner: string) {
   return (
@@ -73,8 +56,9 @@ export async function changeAllowance(
 ) {
   const value = allowanceChangeSchema.parse(input);
   ensure(
-    /^clerk:user_[A-Za-z0-9_-]+$/.test(store.owner),
-    "Use a stable Clerk user ID.",
+    /^clerk:user_[A-Za-z0-9_-]+$/.test(store.owner) ||
+      /^workspace:[a-f0-9-]{36}$/.test(store.owner),
+    "Use a stable user or workspace ID.",
   );
   ensure(
     actor.length > 0 && actor.length < 200,
@@ -146,7 +130,7 @@ export async function recordReservation(
     `INSERT INTO lux_reservations
       (attempt_id,run_id,owner,month,reserved_minutes,worker_region,worker_app,
        worker_size,worker_price_version,worker_nanos_per_second,worker_estimated_usd_micros)
-    VALUES($1,$2,$3,date_trunc('month',now())::date,$4,$5,$6,$7,$8,$9,$10)`,
+    VALUES($1,$2,$3,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$4,$5,$6,$7,$8,$9,$10)`,
     [
       attemptId,
       runId,

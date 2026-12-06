@@ -1,6 +1,7 @@
 // Run content is erased in bounded batches. Usage, payment, and security audit
 // facts remain; none of their retained columns contain prompts or evidence.
 export const retainedRunTables = new Set([
+  "lux_run_attribution",
   "lux_model_usage",
   "lux_reservations",
   "lux_prepaid_reservations",

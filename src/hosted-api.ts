@@ -1,3 +1,4 @@
+import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { workspaceConnectorAPI } from "./connector-api.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
@@ -573,6 +574,8 @@ async function handleHostedAPI(
     const page = await runDataExport(request, store, exportId);
     if (page) return page;
   }
+  const billingResponse = await workspaceBillingAPI(request, store, path);
+  if (billingResponse) return billingResponse;
   const connectorResponse = await workspaceConnectorAPI(request, store, path);
   if (connectorResponse) return connectorResponse;
   const dataResponse = await workspaceDataAPI(request, store, path);

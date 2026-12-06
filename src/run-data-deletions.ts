@@ -1,3 +1,4 @@
+import { prepareFinancialErasure } from "./run-attribution.ts";
 import { randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
 import { ensure, UserError } from "./domain.ts";
@@ -102,6 +103,7 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     return "waiting" as const;
   }
   if (job.state === "stopping") {
+    await prepareFinancialErasure(store, run);
     const recorded = (
       await store.query(
         "SELECT session_id FROM lux_sessions WHERE owner=$1 AND run_id=$2 ORDER BY session_id LIMIT 501",

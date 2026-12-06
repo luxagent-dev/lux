@@ -1,3 +1,11 @@
+import {
+  billingBindingInput,
+  billingProfileUpdateInput,
+  projectLimitsUpdateInput,
+  projectUsageQuery,
+  invoicesQuery,
+} from "./workspace-billing-inputs.ts";
+import { workspaceAllowanceInput } from "./workspace-billing-inputs.ts";
 import { connectorInput } from "./connector-inputs.ts";
 import {
   runDataDeletionInput,
@@ -161,6 +169,8 @@ const webhookKindQuery = z
 // Query values for operations whose handlers read the URL. MCP tools take them
 // as JSON and send them as query strings; each route still parses its own URL.
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
+  "GET /workspace/usage": projectUsageQuery,
+  "GET /workspace/billing/invoices": invoicesQuery,
   "GET /workspace/audit": auditQuery,
   "GET /workspace/audit/export": auditQuery,
   "GET /findings/{id}/verify-fix": z
@@ -202,6 +212,10 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /operator/workspace-sso": ssoBindingInput,
   "POST /operator/workspace-sso/recover": ssoRecoveryInput,
   "PUT /workspace/audit/stream": auditStreamInput,
+  "PUT /workspace/billing": billingProfileUpdateInput,
+  "PUT /workspace/usage/projects/{id}": projectLimitsUpdateInput,
+  "PUT /operator/workspace-billing": billingBindingInput,
+  "PUT /operator/workspace-allowance": workspaceAllowanceInput,
   "POST /workspace/connectors": connectorInput,
   "PUT /workspace/connectors/{id}": connectorInput,
   "POST /workspace/connectors/{id}/rotate": empty,

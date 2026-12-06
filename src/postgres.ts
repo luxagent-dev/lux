@@ -1,3 +1,4 @@
+import { recordRunAttribution, financialRunFields } from "./run-attribution.ts";
 import { retainedEvidence, requireRunDataWritable } from "./workspace-data.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
@@ -370,6 +371,7 @@ export class PostgresStore implements Storage {
         await this.get("run", (row as Records["event"]).runId),
       );
     if (kind === "run") {
+      await recordRunAttribution(this, row as Records["run"]);
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);
     }
@@ -475,6 +477,8 @@ export class PostgresStore implements Storage {
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
     const updated = result.rows[0].data as Records[K];
+    if (kind === "run" && keys.some((key) => financialRunFields.has(key)))
+      await recordRunAttribution(this, updated as Records["run"]);
     this.noteAuditResource(kind, id, "update");
     if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
       const run = updated as Records["run"];
