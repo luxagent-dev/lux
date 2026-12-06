@@ -2121,6 +2121,14 @@ async function handleHostedAPI(
         } else requireHostedPolicy(input);
         const data = {
           ...input,
+          verificationMaxMinutes: input.verificationMaxMinutes,
+          providerKeyId: input.providerKeyId ?? undefined,
+          inputFiles: input.inputFiles,
+          apiCredentials: input.apiCredentials,
+          execution: input.execution,
+          model: input.model,
+          systemPrompt: input.systemPrompt,
+          additionalOrigins: input.additionalOrigins,
           software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
