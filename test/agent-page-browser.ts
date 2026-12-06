@@ -169,7 +169,7 @@ try {
 
       if (width === 390 && colorScheme === "dark") {
         await opensDialog(page, /^Verification/, "Verification settings");
-        await opensDialog(page, /^Automatic fixes/, "Project fix settings");
+        await opensDialog(page, /^Automatic fixes/, "Automatic fixes");
         await page.getByRole("button", { name: /^Schedule/ }).click();
         await page.getByRole("dialog").waitFor();
         await page.keyboard.press("Escape");

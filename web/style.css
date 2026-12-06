@@ -2958,36 +2958,12 @@ textarea,
 .repair-panel {
   margin-bottom: var(--space-4);
 }
-.repair-settings {
-  display: grid;
-  gap: var(--space-4);
-  margin: var(--space-4) 0;
-}
-.repair-limits {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-}
 .repair-result {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4);
   margin-top: var(--space-4);
-}
-@media (max-width: 600px) {
-  .repair-limits {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.repair-account {
-  display: grid;
-  gap: var(--space-2);
-  font-weight: var(--font-weight-medium);
-}
-.repair-account select {
-  max-width: 100%;
 }
 
 .reproduction-steps {
@@ -6144,6 +6120,44 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .settings-row-danger .settings-row-label {
   color: var(--text-color-kumo-danger);
 }
+.settings-switch {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.settings-switch .settings-row-label {
+  color: var(--color-strong);
+}
+.settings-switch-track {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-kumo-fill);
+  transition: background-color 160ms ease;
+}
+.settings-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-strong);
+  transition: translate 160ms ease;
+}
+.settings-switch[aria-checked="true"] .settings-switch-track {
+  background: var(--color-kumo-brand);
+}
+.settings-switch[aria-checked="true"] .settings-switch-track::after {
+  background: var(--text-color-kumo-inverse);
+  translate: 16px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-switch-track,
+  .settings-switch-track::after {
+    transition: none;
+  }
+}
 .settings-list-note {
   margin: 0;
   color: var(--color-subtle);
@@ -6160,17 +6174,76 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-#project-fix-settings .repair-panel {
-  border: 0;
-  background: transparent;
-  padding: 0;
+/* Project fix settings: grouped rows, with build details on their own page. */
+#project-fix-settings .dialog-body > .form-error {
+  margin-bottom: var(--space-4);
 }
-#project-fix-settings .repair-panel > h3 {
-  display: none;
+.fix-settings {
+  display: grid;
+  gap: var(--space-6);
 }
-#project-fix-settings .repair-settings {
-  padding-left: 0;
-  border-left: 0;
+.fix-settings-group {
+  display: grid;
+  gap: var(--space-2);
+}
+.fix-settings-group > h3 {
+  margin: 0 0 0 var(--space-2);
+  color: var(--color-subtle);
+  font-weight: var(--font-weight-normal);
+}
+.fix-settings-group > .settings-list-note {
+  padding: 0 var(--space-2);
+}
+.fix-settings .settings-row:not(.settings-row-command) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.fix-settings .settings-row-label {
+  color: var(--color-strong);
+}
+.fix-settings .settings-row-value {
+  justify-self: end;
+  color: var(--color-subtle);
+  text-align: right;
+}
+.fix-settings .settings-row-action .settings-row-value {
+  grid-column: 2;
+}
+.fix-settings .settings-row-action .settings-row-chevron {
+  grid-column: 3;
+}
+.fix-settings .settings-row-action:not(.settings-row-command) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.fix-control-row .settings-row-value {
+  color: var(--color-strong);
+}
+.fix-control-row .lux-select {
+  max-width: 220px;
+}
+.fix-name-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.fix-add-row {
+  color: var(--color-default);
+}
+.fix-settings-back {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fix-settings-back > h3 {
+  margin: 0;
+}
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.stepper output {
+  min-width: 64px;
+  color: var(--color-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 @container (max-width: 800px) {
   .agent-detail-grid {
