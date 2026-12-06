@@ -17,7 +17,8 @@ export type RunOutcome =
   | "stopped";
 export type RunOutcomeFacts = {
   state: string;
-  confirmedFindings?: number;
+  // New bugs the run found: see newBugFinding.
+  newBugs?: number;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
 };
 
@@ -27,7 +28,7 @@ export function runOutcome(run: RunOutcomeFacts): RunOutcome {
   if (run.regressionResult === "passed") return "passed";
   if (run.regressionResult === "blocked") return "failed";
   const ended = ["completed", "stopped", "failed"].includes(run.state);
-  if (ended && (run.confirmedFindings ?? 0) > 0) return "findings";
+  if (ended && (run.newBugs ?? 0) > 0) return "findings";
   if (run.state === "failed" || run.state === "blocked") return "failed";
   if (run.state === "completed") return "passed";
   if (run.state === "stopped") return "stopped";
@@ -62,7 +63,7 @@ export function agentListGroup(
 }
 
 // runOutcome for a lux_records run row aliased `run`. `findings` is a boolean
-// SQL expression: the run has at least one confirmed finding.
+// SQL expression: the run found at least one new bug.
 export const runOutcomeSql = (run: string, findings: string) => `CASE
   WHEN ${run}.data IS NULL THEN NULL
   WHEN COALESCE(${run}.data#>'{snapshot,agent,nativeRegression}',${run}.data#>'{snapshot,agent,regression}') IS NOT NULL
