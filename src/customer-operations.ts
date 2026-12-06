@@ -20,7 +20,9 @@ export function customerOperation(method: string, rawPath: string) {
         "$",
     ),
   }));
-  const path = rawPath.replace(/^\/api(?:\/v1)?(?=\/|$)/, "").replace(/\/$/, "");
+  const path = rawPath
+    .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
+    .replace(/\/$/, "");
   return patterns.find(
     (entry) => entry.operation[0] === method && entry.pattern.test(path),
   )?.operation;
