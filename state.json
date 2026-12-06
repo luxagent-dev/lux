@@ -10992,7 +10992,7 @@
       "number": 891,
       "head": "a3530935db22ef67e2a5e97cc8480d4a8235c6fa",
       "devSha": "a3530935db22ef67e2a5e97cc8480d4a8235c6fa",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-06T15:44:04.912Z",
       "requestedAt": "2026-12-06T15:43:51.000Z",
       "separateRelease": true,
@@ -11004,7 +11004,91 @@
         "base": "941888d23976263c597f917a8023bb4c49907b6a",
         "head": "a3530935db22ef67e2a5e97cc8480d4a8235c6fa",
         "branch": "lux-queue/candidate/891-a3530935db22-941888d23976"
-      }
+      },
+      "integrationRunId": 47668739982,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "3cf99238a3d70c4f5780cb9d59321f1b9432af59",
+        "runId": "47668739982",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 3,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 424099726,
+              "files": [
+                "test/agent-connection.test.ts",
+                "test/artifact-evidence-bodies.test.ts",
+                "test/attachments.test.ts",
+                "test/autonomous-findings.test.ts",
+                "test/autonomous-journey.test.ts",
+                "test/browser-observation-runner.test.ts",
+                "test/chat-commands.test.ts",
+                "test/ci-artifact.test.ts",
+                "test/ci-test-isolation.test.ts",
+                "test/codex-sandbox.test.ts",
+                "test/customer-target.test.ts",
+                "test/deleted-account-cleanup.test.ts",
+                "test/deployable-runtime-files.test.ts",
+                "test/discord-image-restore.test.ts",
+                "test/discord-refresh.test.ts",
+                "test/discord-verification.test.ts",
+                "test/execution-settings.test.ts",
+                "test/finding-steps.test.ts",
+                "test/finding-text.test.ts",
+                "test/google-agents.test.ts",
+                "test/google-vault-reads.test.ts",
+                "test/hosted.test.ts",
+                "test/linear.test.ts",
+                "test/local.test.ts",
+                "test/managed-cleanup.test.ts",
+                "test/model-defaults.test.ts",
+                "test/named-key-commands.test.ts",
+                "test/native-artifact-reads.test.ts",
+                "test/network-tls.test.ts",
+                "test/podman-inspection.test.ts",
+                "test/queue-submit.test.ts",
+                "test/release-diagnostics.test.ts",
+                "test/request-diagnostics.test.ts",
+                "test/request-rates.test.ts",
+                "test/reviews.test.ts",
+                "test/run-budget.test.ts",
+                "test/run-diagnostics.test.ts",
+                "test/schedule.test.ts",
+                "test/surface-contract.test.ts",
+                "test/worker-job-rotation.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/hosted.test.ts",
+                  "name": "hosted storage, admission, worker boundaries, evidence and lifecycle"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47668739982 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
