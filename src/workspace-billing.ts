@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { stripe } from "./billing.ts";

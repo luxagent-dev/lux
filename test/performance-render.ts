@@ -46,7 +46,7 @@ try {
     const page = await context.newPage();
     const response = await page.goto(app.origin);
     assert.equal(response?.status(), 200);
-    const html = await response!.text();
+    const html = await response.text();
     await page
       .getByRole("heading", { name: "Find your first bug.", exact: true })
       .waitFor();
@@ -57,11 +57,11 @@ try {
     assert.equal(await page.locator(".lux-sidebar").isVisible(), width > 900);
     if (width <= 900) {
       const main = await page.locator("main").boundingBox();
-      assert(main && main.x === 0 && main.width >= width - 1);
+      assert(main?.x === 0 && main.width >= width - 1);
     }
     assert(html.includes("Current account project"));
     assert(!html.includes("Other account private project"));
-    assert(/private|no-store/.test(response!.headers()["cache-control"] || ""));
+    assert(/private|no-store/.test(response.headers()["cache-control"] || ""));
     await page.screenshot({
       path: `artifacts/performance/server-render-${width}.png`,
     });

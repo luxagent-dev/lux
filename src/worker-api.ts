@@ -16,7 +16,7 @@ import {
   redactToolResult,
 } from "./finding-report.ts";
 import { readLogin } from "./login-credentials.ts";
-import { z } from "zod";
+import * as z from "zod";
 import {
   ensure,
   canSendRunInput,
@@ -33,7 +33,7 @@ import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";
 import { AgentsAPI } from "./provider.ts";
-import type { PendingAction, ToolResult } from "./provider.ts";
+import type { ToolResult } from "./provider.ts";
 import "./tools.ts";
 import { APIError, APIConnectionTimeoutError } from "openai";
 import { workerRecords, runPatch } from "./worker-records.ts";
@@ -793,7 +793,7 @@ async function providerOperation(
     };
     return api.result(
       sessionId,
-      action as PendingAction,
+      action,
       JSON.parse(saved.result) as ToolResult,
     );
   }
@@ -999,7 +999,7 @@ async function handleWorkerOperation(
   token: string,
   api?: AgentsAPI,
 ) {
-  const store = new PostgresStore(job.owner as string);
+  const store = new PostgresStore(job.owner);
   const authorizeAttempt = async () => {
     const current = await store.query(
       "SELECT 1 FROM lux_jobs WHERE run_id=$1 AND attempt_id=$2 AND token_hash=$3 AND state IN ('launching','active') AND expires_at>now() AND (connector_id IS NULL OR EXISTS (SELECT 1 FROM lux_connectors c WHERE c.id=lux_jobs.connector_id AND c.revoked_at IS NULL))",

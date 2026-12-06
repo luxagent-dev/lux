@@ -11,7 +11,7 @@ export { findingQueueQuerySchema } from "./finding-query.ts";
 import { siteOrigins } from "./site.ts";
 import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
@@ -51,7 +51,6 @@ export const findingQueueUpdateSchema = z
   .refine((value) => Object.keys(value).length > 0, "Choose a queue change.");
 
 type WorkflowState = z.infer<typeof workflowStateSchema>;
-type QueueQuery = z.infer<typeof findingQueueQuerySchema>;
 
 async function lockWorkspace(store: PostgresStore) {
   await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
@@ -101,7 +100,7 @@ export async function listFindingQueue(
   raw: unknown = {},
   reader = store.owner.replace(/^clerk:/, ""),
 ) {
-  const query = findingQueueQuerySchema.parse(raw) as QueueQuery;
+  const query = findingQueueQuerySchema.parse(raw);
   const actionable =
     query.feedStatus === "reviewed"
       ? ACTIONABLE_FINDING_SQL.replace(
@@ -148,7 +147,7 @@ export async function listFindingQueue(
        WHERE owner=$1 AND kind='finding'
          AND coalesce(data->>'status','') <> 'duplicate'
          AND ($2='' OR data->>'projectId'=$2)
-         AND ($3='' OR lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')) LIKE '%' || lower($3) || '%')
+         AND ($3='' OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
          AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
          AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
          AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -181,7 +180,7 @@ export async function listFindingQueue(
      WHERE owner=$1 AND kind='finding'
        AND coalesce(data->>'status','') <> 'duplicate'
        AND ($2='' OR data->>'projectId'=$2)
-       AND ($3::text IS NULL OR lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')) LIKE '%' || lower($3) || '%')
+       AND ($3::text IS NULL OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
        AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
        AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
        AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -381,12 +380,20 @@ export async function updateFindingQueue(
       changes.closeReason = undefined;
     const updated = await store.update("finding", id, changes);
     await changeSnooze(store, finding, updated, actor);
+    // Activity stores the effective prior value, including queue defaults.
+    const previous = (key: string) =>
+      key === "queueState"
+        ? currentState.key
+        : key === "priority"
+          ? finding.priority || "normal"
+          : finding[key as keyof Finding];
     const items = Object.entries(changes).filter(
-      ([key, value]) => finding[key as keyof Finding] !== value,
+      ([key, value]) => previous(key) !== value,
     );
     for (const [key, value] of items) {
-      const before = finding[key as keyof Finding];
-      if (key === "notABugReason") continue;
+      const before = previous(key);
+      // The state change row already carries these reasons.
+      if (key === "notABugReason" || key === "closeReason") continue;
       const kind = key === "queueState" ? "state" : key;
       await store.query(
         `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)

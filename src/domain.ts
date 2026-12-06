@@ -520,6 +520,7 @@ export interface UsageLedger {
   monthlyMinutes: number;
   remainingMinutes: number;
   activeWorkers: number;
+  activeRuns: number;
   concurrentRuns: number;
 }
 export interface Snapshot {

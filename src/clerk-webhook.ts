@@ -1,5 +1,5 @@
 import { verifyWebhook } from "@clerk/backend/webhooks";
-import { z } from "zod";
+import * as z from "zod";
 import { directoryNotification } from "./workspace-directory.ts";
 import { revokeActorWorkspaces } from "./workspaces.ts";
 import { requestAccountDeletion } from "./account-openai.ts";

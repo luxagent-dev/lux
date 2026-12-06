@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { z } from "zod";
+import * as z from "zod";
 import {
   allowanceChangeSchema,
   costReconciliationSchema,
@@ -462,7 +462,9 @@ export async function gateAgentAction(
       await recordUse();
       return {
         kind: "approved" as const,
-        release: async () => void (await removeUse()),
+        release: async () => {
+          await removeUse();
+        },
       };
     }
     const approved = (

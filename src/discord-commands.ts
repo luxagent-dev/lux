@@ -24,7 +24,7 @@ import {
 import { DISCORD_RULE_PAGE_SIZE } from "./discord-forms.ts";
 import { chatAgentOption } from "./chat-agent.ts";
 import { previewText } from "./chat-preview.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
 import {
   parseFormSave,
@@ -150,7 +150,7 @@ export function startResult(
 export function createInput(argument: string) {
   const parts = argument.split("|");
   ensure(parts.length >= 3, "Use create <URL> | <agent name> | <task>.");
-  return createAgentInput(parts[0]!, parts[1]!, parts.slice(2).join("|"));
+  return createAgentInput(parts[0]!, parts[1], parts.slice(2).join("|"));
 }
 export function createAgentInput(
   rawUrl: string,
@@ -1061,12 +1061,12 @@ export async function executeDiscordCommand(
       monthlyMinutes?: number;
       remainingMinutes?: number;
       reservedMinutes?: number;
-      activeWorkers?: number;
+      activeRuns?: number;
       concurrent_runs?: number;
       monthly_minutes?: number;
     };
     return {
-      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive workers: ${usage.activeWorkers}`}\nUse limits <concurrent runs> <monthly minutes> to set limits within your account allowance. Manage account settings in Lux.`,
+      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive runs: ${usage.activeRuns}`}\nUse limits <concurrent runs> <monthly minutes> to set limits within your account allowance. Manage account settings in Lux.`,
     };
   }
   if (name === "delete-agent" || name === "delete-project") {

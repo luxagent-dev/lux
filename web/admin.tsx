@@ -21,8 +21,10 @@ function eventMessage(event: Record<string, unknown>) {
   if (typeof event.message !== "string") return event;
   try {
     const parsed: unknown = JSON.parse(event.message);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-      return { ...event, ...parsed } as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const merged: Record<string, unknown> = { ...event, ...parsed };
+      return merged;
+    }
   } catch {
     /* Platform logs can also contain ordinary text. */
   }

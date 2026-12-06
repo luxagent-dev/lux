@@ -478,7 +478,7 @@ export function LinearFindingDialog({
                       label="Use this team for this project's findings"
                       checked={remember}
                       disabled={busy}
-                      onCheckedChange={(value) => setRemember(value === true)}
+                      onCheckedChange={(value) => setRemember(value)}
                     />
                   ) : null}
                   <div className="linear-issue-preview">

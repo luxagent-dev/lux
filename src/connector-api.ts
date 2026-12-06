@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { ensure } from "./domain.ts";

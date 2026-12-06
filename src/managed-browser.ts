@@ -227,7 +227,9 @@ export async function activateManagedBrowser(
         await r.body?.cancel();
         return;
       }
-    } catch {}
+    } catch {
+      // Not ready yet; poll again.
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error("Isolated browser did not become ready. Cleanup is pending.");

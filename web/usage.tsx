@@ -176,9 +176,9 @@ export function UsagePage({
             )}
           </section>
           <section className="metric">
-            <h3 className="metric-label">Active workers</h3>
+            <h3 className="metric-label">Active runs</h3>
             <strong>
-              {usage.activeWorkers} / {usage.concurrentRuns}
+              {usage.activeRuns} / {usage.concurrentRuns}
             </strong>
           </section>
         </Grid>

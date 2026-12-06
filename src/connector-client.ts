@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 import { ensure } from "./domain.ts";
 import type { WorkerHost } from "./worker-host.ts";

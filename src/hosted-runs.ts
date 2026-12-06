@@ -95,6 +95,7 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     monthlyMinutes: limits.monthly_minutes,
     remainingMinutes: Math.max(0, limits.monthly_minutes - row!.committed),
     activeWorkers: row!.workers,
+    activeRuns: Number(await activeRunCount(store)),
     concurrentRuns: limits.concurrent_runs,
   };
 }

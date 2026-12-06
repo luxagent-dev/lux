@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { APIError } from "openai";
-import { z } from "zod";
+import * as z from "zod";
 import { AgentsAPI } from "../src/provider.ts";
 import { MODEL } from "../src/domain.ts";
 import { modelEstimate } from "../src/costs.ts";
@@ -202,7 +202,7 @@ try {
         current.passed = true;
       } catch (error) {
         current.error = String(error).replaceAll(
-          process.env.OPENAI_API_KEY!,
+          process.env.OPENAI_API_KEY,
           "[redacted]",
         );
         throw error;

@@ -1,7 +1,7 @@
 import { log } from "../../../../../src/operational-logs.ts";
 import { normalizeSlackCommand } from "../../../../../src/advanced-command";
 import { after } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import { executeChatCommand } from "../../../../../src/chat-commands";
 import { prepareChatRun } from "../../../../../src/chat-run";
 import {

@@ -413,7 +413,7 @@ try {
     (req, _owner, a) => hostedAPI(req, _owner, a, store),
   );
   assert.equal(siteTool.isError, false);
-  assert.equal(JSON.parse(siteTool.content[0]!.text!).result.total, 3);
+  assert.equal(JSON.parse(siteTool.content[0]!.text).result.total, 3);
   const foreignSite = await hostedAPI(
     new Request("https://lux.example.test/api/findings/search", {
       method: "POST",

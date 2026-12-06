@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { dataPageInput } from "./workspace-data-inputs.ts";

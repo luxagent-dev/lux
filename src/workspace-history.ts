@@ -6,7 +6,7 @@ import {
   runOutcomeSql,
 } from "./agent-status.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ACTIVE, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { regressionOutcome } from "./regression-result.ts";
@@ -121,7 +121,7 @@ export function historySelection(owner: string, raw: unknown) {
       ensure(false, "History cursor is invalid.");
     }
     ensure(
-      position!.query === query,
+      position.query === query,
       "History cursor belongs to a different query.",
     );
   }

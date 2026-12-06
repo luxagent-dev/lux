@@ -94,7 +94,7 @@ export function RegressionSettingsDialog({
           <Checkbox
             label="Run on a schedule"
             checked={scheduled}
-            onCheckedChange={(value) => setScheduled(value === true)}
+            onCheckedChange={(value) => setScheduled(value)}
           />
           {scheduled ? (
             <>

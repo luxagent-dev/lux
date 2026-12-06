@@ -29,7 +29,7 @@ export function externalCheckResults(rules, checks, statuses = []) {
               : status.state === "pending"
                 ? "pending"
                 : "failed"
-            : !check || check.status !== "completed"
+            : check?.status !== "completed"
               ? "pending"
               : ["success", "neutral"].includes(check.conclusion)
                 ? "passed"

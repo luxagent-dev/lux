@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { artifactInventory } from "./artifact-inventory.ts";
-import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
+import type {
+  ManagedSession,
+  ManagedTurn,
+  ManagedUsage,
+} from "./managed-session.ts";
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import type {
   BetaManagedAgentsSession,
@@ -238,15 +242,12 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     session: ManagedSession,
     events: BetaManagedAgentsSessionEvent[],
   ) {
-    type Turn = NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
-    const turns: Turn[] = [];
-    let current: Turn | undefined;
+    const turns: ManagedTurn[] = [];
+    let current: ManagedTurn | undefined;
     for (const event of events) {
       if (event.type === "user.message") {
-        current = {
+        const turn: ManagedTurn = {
           id: event.id,
-          object: "agent.session.turn",
-          session_id: session.id,
           status: "in_progress",
           created_at: seconds(event.processed_at || new Date().toISOString()),
           started_at: seconds(event.processed_at || new Date().toISOString()),
@@ -254,7 +255,8 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           usage: null,
           error: null,
           inactiveToolTurn: false,
-        } as Turn;
+        };
+        current = turn;
         turns.push(current);
       }
       if (!current) continue;
@@ -308,7 +310,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           content: event.content.flatMap((b) =>
             b.type === "text" ? [{ type: "output_text", text: b.text }] : [],
           ),
-        } as AgentSessionItem;
+        };
       return {
         id: event.id,
         type: "command_execution",
@@ -391,7 +393,6 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         ],
       }),
     );
-    return;
   }
   override async cancel(id: string) {
     await this.call(() =>
@@ -399,7 +400,6 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         events: [{ type: "user.interrupt" }],
       }),
     );
-    return;
   }
   override async browserAccess() {
     return false;
@@ -854,8 +854,5 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     }
     if (!this.resources)
       await this.call(() => this.anthropic.beta.sessions.delete(id));
-    return { id, object: "agent.session.deleted", deleted: true } as Awaited<
-      ReturnType<AgentsAPI["delete"]>
-    >;
   }
 }

@@ -4,7 +4,7 @@ import {
   dataPageInput,
 } from "./workspace-data-inputs.ts";
 import { requestRunDataDeletion } from "./run-data-deletions.ts";
-import { z } from "zod";
+import * as z from "zod";
 import type { PostgresStore } from "./postgres.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { workspaceData } from "./workspace-data.ts";

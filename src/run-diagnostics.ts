@@ -141,7 +141,7 @@ export function buildRunDiagnostics(input: Inputs) {
       code: "cleanup_pending",
       message: "Cleanup remains unconfirmed.",
     });
-  if (cost && (cost.status === "incomplete" || cost.unknown.length > 0))
+  if (cost && (cost.status === "incomplete" || cost.meteringUnknown))
     issues.push({
       code: "cost_unknown",
       message: "Some usage is unavailable. The recorded cost is incomplete.",

@@ -372,10 +372,10 @@ test("a hold applied after selection defers work only when GitHub proves the fir
   const f = fixture();
   f.cloud.api = async (path: string) =>
     path.includes("/artifacts")
-      ? ({ artifacts: [] } as never)
+      ? { artifacts: [] }
       : path.includes("/jobs?")
         ? ({ jobs: [{ name: "deploy", conclusion: "skipped" }] } as never)
-        : ({
+        : {
             id: 123,
             status: "completed",
             run_attempt: 1,
@@ -383,7 +383,7 @@ test("a hold applied after selection defers work only when GitHub proves the fir
             path: ".github/workflows/queue-release.yml",
             head_branch: "main",
             head_repository: { full_name: "gholtzap/lux" },
-          } as never);
+          };
   assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "deferred");
   assert.equal(f.state.release, null);
   assert.equal(f.state.entries[0]?.phase, "merged");

@@ -329,7 +329,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
                 duplicateOf: original.id,
                 duplicateReason: "Same selector and expected name",
               },
-            } as PendingAction);
+            });
             const current = await store.get("run", run.id);
             assert.equal(current.phase, "explore");
             assert.equal(current.state, "running");

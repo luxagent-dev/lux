@@ -1,5 +1,5 @@
 import { workspaceRoles } from "./workspace-roles.ts";
-import { z } from "zod";
+import * as z from "zod";
 
 export const workspaceInput = z
   .object({ name: z.string().trim().min(1).max(100) })

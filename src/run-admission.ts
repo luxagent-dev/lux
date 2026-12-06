@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { PostgresStore, database } from "./postgres.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { ensure, UserError, ScopeConflictError } from "./domain.ts";

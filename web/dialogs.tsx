@@ -892,7 +892,7 @@ export function WorkspaceDialog({
                 label="Default model"
                 value={defaultModel}
                 onValueChange={(value) => setDefaultModel(value as ModelId)}
-                renderValue={(value) => <ModelLabel model={value as ModelId} />}
+                renderValue={(value) => <ModelLabel model={value} />}
                 items={Object.fromEntries(
                   [
                     ...new Set([

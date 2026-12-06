@@ -6,7 +6,7 @@ import {
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { createWorkspaceAutomation } from "./service-accounts.ts";
 import { randomBytes, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { digest } from "./secrets.ts";

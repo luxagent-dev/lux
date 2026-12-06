@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { MODEL_IDS, DEFAULT_MODEL, modelProvider } from "./models.ts";
 import { acceptedModel } from "./model-command.ts";
 

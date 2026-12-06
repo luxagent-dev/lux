@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 export const findingTeamInviteSchema = z
   .object({
     email: z.string().trim().email().max(320),

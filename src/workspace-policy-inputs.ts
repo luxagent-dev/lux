@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { httpUrl } from "./http-url.ts";
 import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";

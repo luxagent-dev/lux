@@ -180,7 +180,7 @@ export async function restoreWorkerCache() {
     );
     if (!artifact) continue;
     const attempt = resolve(directory, String(run.id));
-    await download(run.id, artifact.name, attempt);
+    download(run.id, artifact.name, attempt);
     const receipt = await read(`${attempt}/receipt.json`);
     assert.equal(receipt.sha, artifact.name.slice("queue-receipt-".length));
     try {
@@ -221,7 +221,7 @@ export async function restoreWorkerCache() {
       )
     )
       continue;
-    await download(run.id, acceptance, `${attempt}/acceptance`);
+    download(run.id, acceptance, `${attempt}/acceptance`);
     const verification = await read(
       `${attempt}/acceptance/test-results/verification.json`,
     );
@@ -242,7 +242,7 @@ export async function restoreWorkerCache() {
     const validation = { receipt, verification, budget };
     const expected = { runId: run.id, runAttempt: run.run_attempt };
     await validateWorkerCache(validation, expected);
-    await download(run.id, worker, `${attempt}/image`);
+    download(run.id, worker, `${attempt}/image`);
     assert.deepEqual(await read(`${attempt}/image/receipt.json`), receipt);
     const archive = `${attempt}/image/worker.oci`;
     await validateWorkerCache(validation, expected, archive);

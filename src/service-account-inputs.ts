@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { workspaceRoles } from "./workspace-roles.ts";
 import { scopes } from "./customer-permissions.ts";
 

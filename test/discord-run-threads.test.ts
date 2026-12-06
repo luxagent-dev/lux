@@ -431,7 +431,7 @@ test(
         id: String((BigInt(Date.now() - 1420070400000) << 22n) + counter++),
         content: "",
         components: legacy.components,
-        author: { id: process.env.DISCORD_APPLICATION_ID! },
+        author: { id: process.env.DISCORD_APPLICATION_ID },
       });
       await store.update("run", blocked.id, {
         state: "failed",

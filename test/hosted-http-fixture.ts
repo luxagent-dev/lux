@@ -147,7 +147,9 @@ export async function createHostedHTTPFixture(
           ready = true;
           break;
         }
-      } catch {}
+      } catch {
+        // Not ready yet; poll again.
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert(ready, "The production Next server did not start.");

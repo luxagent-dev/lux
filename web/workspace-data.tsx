@@ -148,7 +148,7 @@ export function WorkspaceDataDialog({
                 checked={data[key as keyof typeof fields]}
                 disabled={busy}
                 onCheckedChange={(checked) => {
-                  setData({ ...data, [key]: checked === true });
+                  setData({ ...data, [key]: checked });
                   setSaved(false);
                 }}
               />

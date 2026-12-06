@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { z } from "zod";
+import * as z from "zod";
 import { httpUrl } from "../src/http-url.ts";
 import { connectorCycle } from "../src/connector-client.ts";
 import type { ConnectorState } from "../src/connector-client.ts";

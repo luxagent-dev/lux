@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { createClerkClient } from "@clerk/backend";
 // Backend identity operations also run in worker and offline-test processes.

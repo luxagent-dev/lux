@@ -36,5 +36,5 @@ try {
   assert.equal((await pool.query("SELECT 42 AS answer")).rows[0].answer, 42);
 } finally {
   await pool.end();
-  process.disconnect!();
+  process.disconnect();
 }

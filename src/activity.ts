@@ -172,16 +172,13 @@ export function displayActivity(
         event.message,
       );
     if (!legacy) return event;
-    const tool =
-      event.details?.tool ||
-      (
-        {
-          "Browser action": "browser",
-          "HTTP request": "http_request",
-          "MCP tool call": "mcp",
-          "Software command": "computer",
-        } as Record<string, string>
-      )[legacy[1]!]!;
+    const legacyTools: Record<string, string> = {
+      "Browser action": "browser",
+      "HTTP request": "http_request",
+      "MCP tool call": "mcp",
+      "Software command": "computer",
+    };
+    const tool = event.details?.tool || legacyTools[legacy[1]!]!;
     const saved = event.details?.evidenceIds
       .map((id) => byId.get(id))
       .find(Boolean);

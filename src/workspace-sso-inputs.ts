@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 export const workspaceSsoInput = z.object({ required: z.boolean() }).strict();
 export const ssoRecoveryInput = z
   .object({

@@ -3,7 +3,7 @@ import { plannedScheduleStop } from "./agent-status.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
@@ -795,7 +795,7 @@ export function chatAlert(
             type: "button",
             action_id: "lux_verify_fix",
             text: { type: "plain_text", text: "Verify fix" },
-            value: `${row.id}:${finding!.id}`,
+            value: `${row.id}:${finding.id}`,
             visible_to_user_ids: [row.connected_user_id],
             confirm: {
               title: { type: "plain_text", text: "Start a fix check?" },
@@ -862,7 +862,7 @@ export function chatAlert(
       type: 2,
       style: 1,
       label: "Verify fix",
-      custom_id: `lux:alert-verify:${row.id}:${finding!.id}`,
+      custom_id: `lux:alert-verify:${row.id}:${finding.id}`,
     });
   if (buttons.length) components.push({ type: 1, components: buttons });
   return {

@@ -13,7 +13,7 @@ import {
   Routes,
   MessageFlags,
 } from "discord.js";
-import { z } from "zod";
+import * as z from "zod";
 import { createHash } from "node:crypto";
 import {
   agentForm,
@@ -824,12 +824,12 @@ export async function runDiscordBot() {
           );
         const identity = {
           userId: interaction.user.id,
-          workspaceId: interaction.guildId!,
-          channelId: interaction.channelId!,
+          workspaceId: interaction.guildId,
+          channelId: interaction.channelId,
         };
         const useToken = allowedMessage(config, {
           guildId: interaction.guildId,
-          channelId: interaction.channelId!,
+          channelId: interaction.channelId,
           parentId: interaction.channel?.isThread()
             ? interaction.channel.parentId
             : undefined,
@@ -839,11 +839,11 @@ export async function runDiscordBot() {
         if (action === "chat-cancel") {
           await chatAction(
             { mode: "preview", text: "find a bug in my app" },
-            messageId!,
+            messageId,
             identity,
             useToken,
           );
-          store.delivered(messageId!);
+          store.delivered(messageId);
           await interaction.editReply({
             ...renderDiscord(
               { text: "Canceled." },
@@ -852,32 +852,30 @@ export async function runDiscordBot() {
             ),
             flags: MessageFlags.IsComponentsV2,
           });
+        } else if (action === "chat-select") {
+          const preview = await chatAction(
+            { mode: "preview", agentId },
+            messageId,
+            identity,
+            useToken,
+          );
+          await interaction.editReply({
+            ...renderDiscord(preview, config.origin, `chat-${messageId}`),
+            flags: MessageFlags.IsComponentsV2,
+          });
         } else {
-          if (action === "chat-select") {
-            const preview = await chatAction(
-              { mode: "preview", agentId },
-              messageId!,
-              identity,
-              useToken,
-            );
-            await interaction.editReply({
-              ...renderDiscord(preview, config.origin, `chat-${messageId}`),
-              flags: MessageFlags.IsComponentsV2,
-            });
-          } else {
-            const started = await chatAction(
-              { mode: "start", agentId, revision },
-              messageId!,
-              identity,
-              useToken,
-            );
-            store.delivered(messageId!);
-            if (started.runId) store.watchRun(messageId!, started.runId);
-            await interaction.editReply({
-              ...renderDiscord(started, config.origin, `chat-${messageId}`),
-              flags: MessageFlags.IsComponentsV2,
-            });
-          }
+          const started = await chatAction(
+            { mode: "start", agentId, revision },
+            messageId,
+            identity,
+            useToken,
+          );
+          store.delivered(messageId);
+          if (started.runId) store.watchRun(messageId, started.runId);
+          await interaction.editReply({
+            ...renderDiscord(started, config.origin, `chat-${messageId}`),
+            flags: MessageFlags.IsComponentsV2,
+          });
         }
       } catch (error) {
         const message = safeText(
@@ -1429,7 +1427,7 @@ export async function runDiscordBot() {
     if (stopping) return;
     stopping = true;
     clearInterval(timer);
-    client.destroy();
+    await client.destroy();
     while (busy) await new Promise((r) => setTimeout(r, 100));
     store.close();
     await flushLogs();

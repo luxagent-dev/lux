@@ -80,7 +80,7 @@ import {
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { regressionSettingsSchema } from "./regression-tests.ts";
 import { groupingSchema } from "./finding-inputs.ts";
-import { z } from "zod";
+import * as z from "zod";
 import {
   agentSchema,
   agentPatchSchema,

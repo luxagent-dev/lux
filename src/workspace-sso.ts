@@ -29,7 +29,7 @@ async function connection(id: string, organizationId: string, status = 409) {
     value.organizationId === organizationId &&
       value.active &&
       value.disableAdditionalIdentifications &&
-      value.authenticatable === true,
+      value.authenticatable,
     "The enterprise connection must be active, organization-bound, and require SSO.",
     status,
   );

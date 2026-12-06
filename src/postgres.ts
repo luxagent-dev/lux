@@ -369,6 +369,7 @@ export class PostgresStore implements Storage {
     }
     if ("runId" in data) await this.get("run", String(data.runId));
     if ("projectId" in data) await this.get("project", String(data.projectId));
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- TypeScript cannot relate a spread generic record to Records[K].
     const row = {
       ...data,
       id: randomUUID(),
@@ -457,14 +458,14 @@ export class PostgresStore implements Storage {
         ? await this.get("run", id)
         : undefined;
     if (current) {
-      const patch = { ...changes } as Partial<Run>;
+      const patch: Partial<Run> = { ...changes };
       if (!canTransitionRun(current, patch.state!, patch.continuation)) {
         delete patch.state;
         delete patch.completedAt;
       }
       changes = patch as typeof changes;
     }
-    const clean = { ...changes } as Record<string, unknown>;
+    const clean: Record<string, unknown> = { ...changes };
     if (kind === "run" && "state" in changes) {
       if (["stopping", "cleaning"].includes(String(changes.state)))
         clean.stoppingAt = current?.stoppingAt || new Date().toISOString();

@@ -1023,7 +1023,7 @@ export function Dashboard({
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
-        style={{ "--sidebar-width": "204px" } as React.CSSProperties}
+        style={{ "--sidebar-width": "204px" }}
       >
         <WorkspaceSidebar section={section}>
           <WorkspaceSettings actions={settings} accountAction={accountAction} />
@@ -1672,18 +1672,17 @@ function workspaceSettingsActions(
       select: () => openEditor({ type: "project" }),
     },
   ].filter((action) => {
-    const permission = (
-      {
-        "Usage and billing": "billing",
-        "Agent access": "admin",
-        "Lux API tokens": "admin",
-        "Service accounts": "admin",
-        "AI provider keys": "credentials",
-        Credentials: "credentials",
-        Connections: "credentials",
-        "Add project": "write",
-      } as Record<string, string>
-    )[action.label];
+    const permissions: Record<string, string | undefined> = {
+      "Usage and billing": "billing",
+      "Agent access": "admin",
+      "Lux API tokens": "admin",
+      "Service accounts": "admin",
+      "AI provider keys": "credentials",
+      Credentials: "credentials",
+      Connections: "credentials",
+      "Add project": "write",
+    };
+    const permission = permissions[action.label];
     return (
       !state.permissions ||
       !permission ||
@@ -2051,7 +2050,7 @@ function AgentOrganizationControls({
           all: "All agents",
         }}
         value={view}
-        onValueChange={(value) => setView((value || "active") as AgentStatus)}
+        onValueChange={(value) => setView(value || "active")}
       />
       <Select
         aria-label="Sort agents"
@@ -2063,9 +2062,7 @@ function AgentOrganizationControls({
           name: "Name",
         }}
         value={sort}
-        onValueChange={(value) =>
-          setSort((value || "status") as AgentListOrder)
-        }
+        onValueChange={(value) => setSort(value || "status")}
       />
     </>
   );
@@ -3049,7 +3046,9 @@ function scheduleFrequency(agent: Agent) {
         : minutes % 60 === 0
           ? every(minutes / 60, "hour")
           : every(minutes, "minute");
-  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted();
+  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted(
+    (a, b) => a - b,
+  );
   const daysText =
     days.length === 7
       ? ""
@@ -3484,6 +3483,29 @@ function FindingLocation({
   );
 }
 
+function queueActivityLabel(
+  event: FindingQueueDetail["activity"][number],
+  workflow: FindingQueueDetail["workflow"],
+  members: Record<string, string>,
+) {
+  const value = event.toValue == null ? "" : String(event.toValue);
+  switch (event.kind) {
+    case "state":
+      return `Moved to ${workflow.find((item) => item.key === value)?.name || value}`;
+    case "priority":
+      return `Priority set to ${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+    case "assignee":
+    case "assigneeId":
+      return value ? `Assigned to ${members[value] || value}` : "Unassigned";
+    case "snoozedUntil":
+      return value ? `Snoozed until ${date(value)}` : "Snooze ended";
+    case "note":
+      return value ? "Note updated" : "Note removed";
+    default:
+      return "Queue updated";
+  }
+}
+
 function FindingView({
   id,
   queueFinding,
@@ -3694,7 +3716,7 @@ function FindingView({
                       closeActions();
                       setError("");
                       setTransition({
-                        state: notABugState!.key,
+                        state: notABugState.key,
                         reason: "",
                         phase: "editing",
                       });
@@ -3935,25 +3957,23 @@ function FindingView({
             <section>
               <h3>Queue activity</h3>
               {activity.length ? (
-                activity.map((event) => (
-                  <div className="queue-activity-row" key={event.id}>
-                    <span>
-                      {event.kind === "snoozedUntil"
-                        ? event.toValue
-                          ? `Snoozed until ${date(String(event.toValue))}`
-                          : "Snooze ended"
-                        : event.kind === "note"
-                          ? event.toValue
-                            ? "Note updated"
-                            : "Note removed"
-                          : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
-                    </span>
-                    <span className="sub">
-                      {event.reason || event.actor || event.actorUserId} ·{" "}
-                      {date(event.createdAt)}
-                    </span>
-                  </div>
-                ))
+                activity
+                  // Older releases saved the closing reason as its own row.
+                  .filter((event) => event.kind !== "closeReason")
+                  .map((event) => (
+                    <div className="queue-activity-row" key={event.id}>
+                      <span className="queue-activity-change">
+                        {queueActivityLabel(event, workflow, memberItems)}
+                      </span>
+                      <span className="sub">
+                        {event.actor || event.actorUserId} ·{" "}
+                        {date(event.createdAt)}
+                      </span>
+                      {event.reason ? (
+                        <p className="queue-activity-reason">{event.reason}</p>
+                      ) : null}
+                    </div>
+                  ))
               ) : (
                 <p className="sub">No queue changes yet.</p>
               )}

@@ -1,5 +1,5 @@
 import { allowanceChangeSchema } from "./allowance-inputs.ts";
-import { z } from "zod";
+import * as z from "zod";
 export const projectLimitsInput = z
   .object({
     monthlyMinutes: z.number().int().min(0).max(1000000).nullable(),

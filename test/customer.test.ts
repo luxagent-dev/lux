@@ -188,8 +188,8 @@ test(
       };
       const requestTest = () => api("/tests", "POST", input, testKey);
       const simultaneous = await Promise.all([requestTest(), requestTest()]);
-      const first = await simultaneous[0]!.json();
-      assert.equal((await simultaneous[1]!.json()).id, first.id);
+      const first = await simultaneous[0].json();
+      assert.equal((await simultaneous[1].json()).id, first.id);
       assert.equal((await store.list("project")).length, 1);
       const retry = await requestTest();
       assert.equal(retry.headers.get("Idempotency-Replayed"), "true");

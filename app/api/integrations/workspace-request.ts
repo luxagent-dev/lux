@@ -11,7 +11,7 @@ export async function withIntegrationWorkspace(
 ) {
   try {
     const { userId, sessionId } = await auth();
-    if (!userId) return work();
+    if (!userId) return await work();
     return await withWorkspaceRequest(
       request,
       `clerk:${userId}`,

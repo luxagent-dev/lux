@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { evidenceRetentionSchema } from "./domain.ts";
 export const dataPrivacyInput = z
   .object({

@@ -976,7 +976,8 @@ pre {
   overflow-wrap: anywhere;
 }
 .finding-location .sub a,
-.finding-content a {
+.finding-content a,
+.fix-reproduction-steps a {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1030,12 +1031,16 @@ pre {
   color: var(--color-kumo-default);
 }
 .queue-activity-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-kumo-line);
+}
+.queue-activity-reason {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-kumo-default);
 }
 .queue-settings-tabs,
 .queue-settings-section,
@@ -4561,7 +4566,11 @@ ol.reproduction-steps li {
   margin: 0;
   align-content: start;
 }
-.finding-content code {
+.finding-content code,
+.fix-reproduction-steps code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-kumo-tint);
   font-size: var(--text-xs);
 }
 .finding-impact {

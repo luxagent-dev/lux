@@ -324,52 +324,57 @@ export function TokenDialog({
               </div>
             ) : null}
             <div id="token-list">
-              {tokens.map((token) => (
-                <div key={token.id} className="token-row">
-                  <div className="token-identity">
-                    <strong>{token.name}</strong>
-                    {!token.revoked_at ? (
-                      <p>Expires {date(token.expires_at)}</p>
+              {tokens.map((token) => {
+                const ended = token.revoked_at
+                  ? "Revoked"
+                  : Date.parse(token.expires_at) <= Date.now()
+                    ? "Expired"
+                    : "";
+                return (
+                  <div key={token.id} className="token-row">
+                    <div className="token-identity">
+                      <strong>{token.name}</strong>
+                      {!ended ? <p>Expires {date(token.expires_at)}</p> : null}
+                    </div>
+                    {ended ? (
+                      <span className="token-revoked">{ended}</span>
+                    ) : (
+                      <div className="actions">
+                        {supportsRotation ? (
+                          <Button
+                            onClick={() => {
+                              setReplacement(token.id);
+                              setName(token.name);
+                              setScopes(token.scopes);
+                              issuanceKey.current = crypto.randomUUID();
+                              dispatch({ type: "edit" });
+                            }}
+                          >
+                            Rotate
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="secondary"
+                          disabled={revocation.status === "pending"}
+                          onClick={() => void revoke(token.id)}
+                        >
+                          {revocation.status === "pending" &&
+                          revocation.id === token.id
+                            ? "Revoking…"
+                            : "Revoke"}
+                        </Button>
+                      </div>
+                    )}
+                    <p className="token-scopes">{token.scopes.join(", ")}</p>
+                    {revocation.status === "error" &&
+                    revocation.id === token.id ? (
+                      <p role="alert" className="form-error token-revoke-error">
+                        {revocation.message}
+                      </p>
                     ) : null}
                   </div>
-                  {token.revoked_at ? (
-                    <span className="token-revoked">Revoked</span>
-                  ) : (
-                    <div className="actions">
-                      {supportsRotation ? (
-                        <Button
-                          onClick={() => {
-                            setReplacement(token.id);
-                            setName(token.name);
-                            setScopes(token.scopes);
-                            issuanceKey.current = crypto.randomUUID();
-                            dispatch({ type: "edit" });
-                          }}
-                        >
-                          Rotate
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="secondary"
-                        disabled={revocation.status === "pending"}
-                        onClick={() => void revoke(token.id)}
-                      >
-                        {revocation.status === "pending" &&
-                        revocation.id === token.id
-                          ? "Revoking…"
-                          : "Revoke"}
-                      </Button>
-                    </div>
-                  )}
-                  <p className="token-scopes">{token.scopes.join(", ")}</p>
-                  {revocation.status === "error" &&
-                  revocation.id === token.id ? (
-                    <p role="alert" className="form-error token-revoke-error">
-                      {revocation.message}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
+                );
+              })}
               {listLoad.status === "ready" && !tokens.length ? (
                 <p>No tokens.</p>
               ) : null}

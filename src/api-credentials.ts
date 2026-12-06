@@ -1,7 +1,7 @@
 import { requireProjectAccessIdle } from "./project-access.ts";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import {
   sealRecord as sealApiCredential,

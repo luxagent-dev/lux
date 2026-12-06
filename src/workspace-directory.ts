@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";

@@ -10,7 +10,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
+import * as z from "zod";
 import { customerGuide } from "./customer-guide.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { hostedAPI, failure, jsonBody } from "./hosted-api.ts";
