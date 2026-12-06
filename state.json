@@ -11521,7 +11521,7 @@
     {
       "number": 944,
       "head": "c56ac1c5f109f0968bfd04ea0a1c2940f663a986",
-      "phase": "testing",
+      "phase": "merging",
       "queuedAt": "2026-12-06T21:02:14.006Z",
       "separateRelease": true,
       "checkId": 146245819260,
@@ -11532,7 +11532,9 @@
         "base": "c0a18afc3fc215363afb32a71a25f62058fba1a1",
         "head": "c56ac1c5f109f0968bfd04ea0a1c2940f663a986",
         "branch": "lux-queue/candidate/944-c56ac1c5f109-c0a18afc3fc2"
-      }
+      },
+      "integrationRunId": 47701346775,
+      "integrationConclusion": "success"
     }
   ],
   "release": null,
