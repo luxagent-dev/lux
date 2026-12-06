@@ -5,7 +5,9 @@
 // restored copy is missing rows or migrations; a dump of the wrong database is
 // accepted; a backup overwrites an earlier one; a failed dump still uploads;
 // the database password reaches the receipt or logs; the uploaded file does not
-// restore on its own; a check database is left behind.
+// restore on its own; a check database is left behind; a backup is uploaded
+// without an Object Lock retention date, so a leaked or mistaken delete could
+// remove it before its 35 days end.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, randomBytes } from "node:crypto";
@@ -34,6 +36,7 @@ const control = new Pool({ connectionString: admin.toString(), max: 1 });
 
 // A minimal S3 endpoint that keeps uploaded objects and honors If-None-Match.
 const objects = new Map<string, Buffer>();
+const retention = new Map<string, { mode: string; until: string }>();
 const s3 = createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -43,6 +46,15 @@ const s3 = createServer((request, response) => {
     if (request.headers["if-none-match"] !== "*")
       return response.writeHead(400).end("If-None-Match is required");
     if (objects.has(key)) return response.writeHead(412).end();
+    // S3 requires a checksum algorithm header for uploads with a retention date.
+    const mode = String(request.headers["x-amz-object-lock-mode"] || "");
+    const until = String(
+      request.headers["x-amz-object-lock-retain-until-date"] || "",
+    );
+    if (!mode || !until)
+      return response.writeHead(400).end("Object Lock retention is required");
+    if (request.headers["x-amz-sdk-checksum-algorithm"] !== "SHA256")
+      return response.writeHead(400).end("Checksum algorithm is required");
     const body = Buffer.concat(chunks);
     if (
       request.headers["x-amz-checksum-sha256"] !==
@@ -50,6 +62,7 @@ const s3 = createServer((request, response) => {
     )
       return response.writeHead(400).end("Checksum mismatch");
     objects.set(key, body);
+    retention.set(key, { mode, until });
     response.writeHead(200, { etag: '"fixture"' }).end();
   });
 });
@@ -127,6 +140,12 @@ try {
   const uploaded = objects.get(`/lux-evidence/${receipt.key}`);
   assert(uploaded, "The backup was not uploaded.");
   assert.equal(uploaded.length, receipt.bytes);
+  const lock = retention.get(`/lux-evidence/${receipt.key}`)!;
+  assert.equal(lock.mode, "GOVERNANCE");
+  const lockedDays =
+    (Date.parse(lock.until) - Date.parse(receipt.startedAt)) / 86400000;
+  assert(lockedDays >= 35 && lockedDays < 36, `Locked for ${lockedDays} days`);
+  assert.equal(receipt.retainUntil, new Date(lock.until).toISOString());
   assert.equal(
     createHash("sha256").update(uploaded).digest("hex"),
     receipt.sha256,
@@ -222,6 +241,7 @@ try {
         encryptionContextRestored: true,
         sequenceRestored: true,
         failedDumpUploaded: false,
+        objectLock: lock,
         checkDatabasesLeft: 0,
       },
       null,
