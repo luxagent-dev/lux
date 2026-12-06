@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import "@cloudflare/kumo/styles/standalone";
+import "../../../web/workspace.css";
 import AuthProvider from "../../auth-provider";
 import { appOrigin } from "../../../src/agent-oauth";
 import { readActionApproval } from "../../../src/action-approvals";

@@ -539,6 +539,7 @@ try {
     ),
   );
   await copyFile("web/style.css", `${artifacts}/style.css`);
+  await copyFile("web/workspace.css", `${artifacts}/workspace.css`);
   await copyFile("dist/web/kumo.css", `${artifacts}/kumo.css`);
   await copyFile("public/logo.png", `${artifacts}/logo.png`);
   await writeFile(
@@ -546,6 +547,7 @@ try {
     (await readFile("web/index.html", "utf8"))
       .replace("Lux · Agents", "Lux · Trace preview")
       .replace("/style.css", `/style.css?v=${run.id}`)
+      .replace("/workspace.css", `/workspace.css?v=${run.id}`)
       .replace("/app.js", `/preview.js?v=${run.id}`),
   );
   await mkdir(`${artifacts}/api/runs/${run.id}`, { recursive: true });
