@@ -1808,8 +1808,9 @@ function WorkspaceView(props: {
   if (props.route.name === "agent")
     return <AgentView key={props.route.id} {...props} id={props.route.id} />;
   if (props.route.name === "finding")
-    return props.queueFinding ? (
+    return props.queueFinding?.finding.id === props.route.id ? (
       <FindingView
+        key={props.route.id}
         {...props}
         queueFinding={props.queueFinding}
         id={props.route.id}
@@ -3713,6 +3714,7 @@ function FindingView({
         ) : null}
         {runDetail ? (
           <FindingAttachments
+            key={finding.id}
             finding={finding}
             evidence={runDetail.evidence}
             request={request}
