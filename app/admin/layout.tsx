@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { adminOwner } from "./access.ts";
 import "@cloudflare/kumo/styles/standalone";
+import "../../web/workspace.css";
 
 export default async function Layout({ children }: { children: ReactNode }) {
   if (!(await adminOwner()))

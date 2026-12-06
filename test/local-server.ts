@@ -982,6 +982,7 @@ export async function createLux(
         "/": ["web/index.html", "text/html"],
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
+        "/workspace.css": ["web/workspace.css", "text/css"],
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],
         "/brand/lux-logo-black.png": [
@@ -1008,7 +1009,9 @@ export async function createLux(
         : files[reviewLocation(path) ? "/" : path];
       ensure(file, "Not found.", 404);
       const source = await readFile(resolve(root, file[0]));
-      const contents = path === "/style.css" ? productionCss(source) : source;
+      const contents = file[1] === "text/css" && path !== "/kumo.css"
+        ? productionCss(source)
+        : source;
       response.writeHead(200, {
         "Content-Type": file[1],
         "Cache-Control": "no-cache",
