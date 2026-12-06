@@ -1,4 +1,4 @@
-import { callCustomerTool } from "../src/customer-mcp.ts";
+import { callCustomerTool, mcpOperations } from "../src/customer-mcp.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -21,8 +21,18 @@ import { seal } from "../src/secrets.ts";
 import { migrate } from "../scripts/migrate.ts";
 
 test("customer token validation and every published operation's permission", () => {
-  for (const [method, path, scope] of customerGuide.operations)
+  for (const operation of customerGuide.operations) {
+    assert.equal(operation.length, 4);
+    const [method, path, scope] = operation;
     assert.equal(requiredScope(method!, path!), scope);
+  }
+  assert(
+    mcpOperations.some(
+      (operation) =>
+        operation.method === "GET" &&
+        operation.path === "/findings/{id}/github-issue",
+    ),
+  );
   for (const input of [
     { name: "a", scopes: ["admin"], expiresInDays: 1 },
     { name: "a", scopes: [], expiresInDays: 1 },
@@ -803,6 +813,79 @@ test("an oversized request is rejected without waiting for an unread body copy",
     clearTimeout(timer);
     if (!request.body?.locked) await request.body?.cancel();
     await result;
+  }
+});
+
+test("PUT /api/agents/{id} clears omitted optional fields", async () => {
+  const { randomBytes } = await import("node:crypto");
+  const { performanceDatabase } = await import("./performance-database.ts");
+  const previousDb = process.env.DATABASE_URL;
+  const previousCsrf = process.env.LUX_CSRF_SECRET;
+  const previousOrigin = process.env.APP_ORIGIN;
+  const db = await performanceDatabase();
+  try {
+    process.env.DATABASE_URL = db.url;
+    process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
+    process.env.APP_ORIGIN = "https://lux.example.test";
+    const owner = `clerk:user_${randomUUID()}`;
+    const store = new PostgresStore(owner, db.pool);
+    const token = csrf(owner);
+    const send = (path: string, method: string, body?: unknown) =>
+      hostedAPI(
+        new Request(`https://lux.example.test${path}`, {
+          method,
+          headers: {
+            origin: "https://lux.example.test",
+            "x-lux-csrf": token,
+            ...(body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        owner,
+        undefined,
+        store,
+      );
+
+    const project = (await (
+      await send("/api/projects", "POST", {
+        name: "Optional Fields",
+        origin: "https://optional-fields.example.test",
+      })
+    ).json()) as { id: string };
+    const created = (await (
+      await send("/api/agents", "POST", {
+        projectId: project.id,
+        name: "Full agent",
+        systemPrompt: "Old custom prompt",
+        verificationMaxMinutes: 15,
+        additionalOrigins: ["https://api.optional-fields.example.test"],
+        model: "gpt-6.2-sol",
+        execution: "openai_hosted",
+      })
+    ).json()) as { id: string };
+
+    const putRes = await send(`/api/agents/${created.id}`, "PUT", {
+      projectId: project.id,
+      name: "Minimal agent",
+    });
+    assert.equal(putRes.status, 200);
+    const updated = (await putRes.json()) as Record<string, unknown>;
+    assert.equal(updated.name, "Minimal agent");
+    assert.equal(updated.systemPrompt, undefined);
+    assert.equal(updated.verificationMaxMinutes, 15);
+    assert.equal(updated.additionalOrigins, undefined);
+    assert.equal(updated.model, undefined);
+    assert.equal(updated.execution, undefined);
+  } finally {
+    if (previousDb === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDb;
+    if (previousCsrf === undefined) delete process.env.LUX_CSRF_SECRET;
+    else process.env.LUX_CSRF_SECRET = previousCsrf;
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+    await db.close();
   }
 });
 

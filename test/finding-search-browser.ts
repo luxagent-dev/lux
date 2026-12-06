@@ -193,6 +193,18 @@ try {
       records[2]!.id,
     );
     await page.screenshot({ path: `${output}/custom-range.png` });
+    // Pasting >200 characters into the shared #agents search must not crash #findings.
+    await page.goto(`${app.origin}/#agents`);
+    const sharedSearch = page.getByLabel("Search", { exact: true });
+    await sharedSearch.waitFor({ state: "visible" });
+    await sharedSearch.fill("x".repeat(250));
+    assert.equal((await sharedSearch.inputValue()).length, 200);
+    await page.locator("#findings-nav").click();
+    await page.getByLabel("Search findings").waitFor({ state: "visible" });
+    assert.equal(
+      await page.getByText("Could not load this view.").isVisible(),
+      false,
+    );
     await page.close();
   } finally {
     await browser.close();

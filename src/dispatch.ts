@@ -220,7 +220,7 @@ async function dispatchCurrent(
   await removeOldActionApprovals(pool);
   const scheduled = startWork
     ? await pool.query(
-        "SELECT owner,id FROM lux_records WHERE kind='agent' AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
+        "SELECT owner,id FROM lux_records WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
         [Date.now()],
       )
     : { rows: [] };

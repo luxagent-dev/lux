@@ -517,3 +517,14 @@ export function dollars(micros: number) {
 export function exactDollars(micros: number) {
   return `$${(micros / 1000000).toFixed(micros < 1000000 ? 4 : 2)}`;
 }
+
+// Formats an ISO timestamp for <input type="datetime-local"> in browser local time.
+export function localDateTimeInput(value?: string) {
+  if (!value) return "";
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime())
+    ? new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 16)
+    : "";
+}

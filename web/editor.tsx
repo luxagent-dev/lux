@@ -38,6 +38,7 @@ import {
 } from "../src/product-contracts.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import {
+  localDateTimeInput,
   terminalRun,
   suggestedAgentName,
   weekDays,
@@ -217,12 +218,8 @@ function draftFor(editor: EditorState, state: State): Draft {
     cronExpression: source?.cronExpression ?? "0 * * * *",
     scheduleTimeZone: source?.scheduleTimeZone ?? "UTC",
     scheduleStartMode: source?.scheduleStartAt ? "date" : "next",
-    scheduleStartAt: source?.scheduleStartAt
-      ? new Date(source.scheduleStartAt).toISOString().slice(0, 16)
-      : "",
-    scheduleEndAt: source?.scheduleEndAt
-      ? new Date(source.scheduleEndAt).toISOString().slice(0, 16)
-      : "",
+    scheduleStartAt: localDateTimeInput(source?.scheduleStartAt),
+    scheduleEndAt: localDateTimeInput(source?.scheduleEndAt),
     maxScheduledRuns: String(source?.maxScheduledRuns ?? ""),
     maxScheduledMinutes: String(source?.maxScheduledMinutes ?? ""),
     maxScheduledCostDollars: source?.maxScheduledCostCents
