@@ -254,7 +254,7 @@ export const customerGuide = {
       "GET",
       "/workspace/audit",
       "admin",
-      "Read workspace audit events with cursor/direction/limit pagination. Events omit secret values.",
+      "Read workspace audit events with cursor/direction/limit pagination. Events omit secret values. Lux keeps events for 400 days; stream or export them to keep them longer.",
     ],
     [
       "GET",
@@ -272,7 +272,7 @@ export const customerGuide = {
       "PUT",
       "/workspace/audit/stream",
       "admin",
-      "Configure signed audit delivery. Preserve event IDs for deduplication. Verify X-Lux-Signature as HMAC-SHA256 over X-Lux-Timestamp + '.' + raw body, and reject stale timestamps. Delivery pauses after five failures; save the connection to retry.",
+      "Configure signed audit delivery. Preserve event IDs for deduplication. Verify X-Lux-Signature as HMAC-SHA256 over X-Lux-Timestamp + '.' + raw body, and reject stale timestamps. Each delivery sends up to 500 events, and a backlog keeps sending until it clears. Delivery pauses after five failures; save the connection to retry. Undelivered events are kept for up to 800 days.",
     ],
     [
       "DELETE",

@@ -161,7 +161,7 @@ export function WorkspaceAuditDialog({
           <p>
             {delivery?.configured
               ? `${delivery.destinationHost} · ${delivery.state === "paused" ? "Paused" : delivery.state === "delivering" ? "Delivering" : "Ready"}`
-              : "No destination configured."}
+              : "No destination configured. Lux keeps audit history for 400 days."}
           </p>
           {delivery?.lastError ? (
             <p role="status">{delivery.lastError}</p>
@@ -222,7 +222,7 @@ export function WorkspaceAuditDialog({
                   onClick={() => {
                     if (
                       window.confirm(
-                        "Disconnect audit delivery? Audit history stays saved.",
+                        "Disconnect audit delivery? Lux keeps audit history for 400 days.",
                       )
                     )
                       void act(async () => {

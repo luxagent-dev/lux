@@ -4,7 +4,11 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
-import { deliverAuditStreams } from "../src/workspace-audit.ts";
+import {
+  AUDIT_BATCH_SIZE,
+  deliverAuditStreams,
+  pruneWorkspaceAudit,
+} from "../src/workspace-audit.ts";
 
 const f = await enterpriseFixture("audit");
 const user = `user_audit_${randomUUID().replaceAll("-", "")}`;
@@ -294,6 +298,36 @@ try {
     release();
     await first;
   }
+  // A large backlog drains in one cron pass instead of one batch per minute.
+  await f.pool.query(
+    `INSERT INTO lux_workspace_audit(owner,actor,action,outcome)
+     SELECT $1,'clerk:backlog','PUT /workspace','succeeded' FROM generate_series(1,$2::int)`,
+    [owner, AUDIT_BATCH_SIZE * 2 + 7],
+  );
+  await f.pool.query(
+    "UPDATE lux_workspace_audit_streams SET next_attempt_at=now(),lease_until=NULL WHERE owner=$1",
+    [owner],
+  );
+  let backlogBatches = 0;
+  await deliverAuditStreams(5, Date.now() + 10000, async (url, options) => {
+    backlogBatches++;
+    return send(url, options);
+  });
+  const newest = (
+    await f.pool.query(
+      "SELECT max(id)::text AS id FROM lux_workspace_audit WHERE owner=$1",
+      [owner],
+    )
+  ).rows[0].id;
+  const drained = await f.call(
+    user,
+    "/workspace/audit/stream",
+    "GET",
+    undefined,
+    owner,
+  );
+  assert.equal(drained.data.cursor, newest, "The audit backlog must drain.");
+  assert.equal(backlogBatches, 3);
   await f.call(
     user,
     "/workspace",
@@ -319,8 +353,39 @@ try {
       .data.state,
     "paused",
   );
+  // Retention removes expired history but keeps expired events a paused
+  // stream has not delivered, up to a hard limit.
+  const aged = async (days: number) =>
+    (
+      await f.pool.query(
+        `INSERT INTO lux_workspace_audit(owner,actor,action,outcome,created_at)
+         VALUES($1,'clerk:retention','PUT /workspace','succeeded',now()-make_interval(days=>$2::int)) RETURNING id::text`,
+        [owner, days],
+      )
+    ).rows[0].id as string;
+  const delivered400 = await aged(401);
+  const pending400 = await aged(402);
+  const pending800 = await aged(801);
+  const recent = await aged(1);
+  await f.pool.query(
+    "UPDATE lux_workspace_audit_streams SET cursor=$2::bigint WHERE owner=$1",
+    [owner, delivered400],
+  );
+  await pruneWorkspaceAudit(Date.now() + 10000);
+  const kept = new Set(
+    (
+      await f.pool.query(
+        "SELECT id::text FROM lux_workspace_audit WHERE id = ANY($1::bigint[])",
+        [[delivered400, pending400, pending800, recent]],
+      )
+    ).rows.map((row) => row.id),
+  );
+  assert(!kept.has(delivered400), "Delivered expired events are removed.");
+  assert(kept.has(pending400), "Undelivered events wait for the stream.");
+  assert(!kept.has(pending800), "The hard limit bounds paused streams.");
+  assert(kept.has(recent), "Recent events are kept.");
   console.log(
-    "Transactional audit, secret exclusion, export, signed delivery, and bounded retries passed.",
+    "Transactional audit, secret exclusion, export, signed delivery, bounded retries, backlog draining, and retention passed.",
   );
 } finally {
   await f.close();

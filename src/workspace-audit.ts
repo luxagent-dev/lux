@@ -7,6 +7,11 @@ import { jsonBody } from "./hosted-api.ts";
 import { ensure } from "./domain.ts";
 import { auditQuery, auditStreamInput } from "./workspace-audit-inputs.ts";
 
+export const AUDIT_BATCH_SIZE = 500;
+// Audit history is kept for 400 days. An expired event waits for an active
+// stream to deliver it, but never past 800 days.
+export const AUDIT_RETENTION_DAYS = 400;
+const AUDIT_HARD_LIMIT_DAYS = 800;
 const send = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
@@ -147,8 +152,8 @@ export async function deliverAuditStreams(
     try {
       const events = (
         await store.query(
-          "SELECT * FROM lux_workspace_audit WHERE owner=$1 AND id>$2::bigint ORDER BY id LIMIT 100",
-          [row.owner, row.cursor],
+          "SELECT * FROM lux_workspace_audit WHERE owner=$1 AND id>$2::bigint ORDER BY id LIMIT $3",
+          [row.owner, row.cursor, AUDIT_BATCH_SIZE],
         )
       ).rows;
       if (events.length) {
@@ -181,7 +186,7 @@ export async function deliverAuditStreams(
         );
       }
       await store.query(
-        `UPDATE lux_workspace_audit_streams SET cursor=$4,attempts=0,next_attempt_at=now()+interval '1 minute',lease_id=NULL,lease_until=NULL,last_error=NULL,
+        `UPDATE lux_workspace_audit_streams SET cursor=$4,attempts=0,next_attempt_at=CASE WHEN $6 THEN now() ELSE now()+interval '1 minute' END,lease_id=NULL,lease_until=NULL,last_error=NULL,
         delivered_at=CASE WHEN $5 THEN now() ELSE delivered_at END WHERE owner=$1 AND revision=$2 AND lease_id=$3`,
         [
           row.owner,
@@ -189,6 +194,8 @@ export async function deliverAuditStreams(
           lease,
           events.at(-1)?.id || row.cursor,
           events.length > 0,
+          // A full batch means more events are waiting.
+          events.length === AUDIT_BATCH_SIZE,
         ],
       );
     } catch {
@@ -199,5 +206,21 @@ export async function deliverAuditStreams(
         [row.owner, row.revision, lease],
       );
     }
+  }
+}
+
+// Deletes expired audit history in bounded batches through the retention index.
+export async function pruneWorkspaceAudit(deadline = Date.now() + 5000) {
+  for (let batch = 0; batch < 10 && Date.now() < deadline - 250; batch++) {
+    const removed = await database().query(
+      `DELETE FROM lux_workspace_audit WHERE id IN (
+        SELECT a.id FROM lux_workspace_audit a
+        LEFT JOIN lux_workspace_audit_streams s ON s.owner=a.owner
+        WHERE a.created_at < now()-make_interval(days=>$1::int)
+          AND (s.owner IS NULL OR a.id<=s.cursor OR a.created_at < now()-make_interval(days=>$2::int))
+        ORDER BY a.created_at,a.id LIMIT 5000)`,
+      [AUDIT_RETENTION_DAYS, AUDIT_HARD_LIMIT_DAYS],
+    );
+    if ((removed.rowCount || 0) < 5000) return;
   }
 }
