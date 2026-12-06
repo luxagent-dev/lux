@@ -64,7 +64,7 @@ test("the actual pre-push entry checks changed files and writes a receipt", asyn
       calls.map((c) => [c.tool, c.args[0]]),
       [
         ["bun", "fmt"],
-        ["oxlint", "--deny-warnings"],
+        ["oxlint", "--type-aware"],
         ["bun", "check"],
       ],
     );

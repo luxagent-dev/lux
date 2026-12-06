@@ -1,7 +1,7 @@
 import { agentReportJSON } from "./agent-report.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, fingerprint, inScope, redact, UserError } from "./domain.ts";
 import type { Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";

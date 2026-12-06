@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { oldestReviewFirst } from "./review-order.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import {
+  gh,
   githubClient,
   userAccessToken,
   installationRepositoryPage,
@@ -91,11 +92,24 @@ export type ReviewFeed = {
   bugs: Review[];
   hasMore: boolean;
 };
-export async function reviewGithub(store: PostgresStore, raw: unknown) {
+// Repositories this process recently confirmed in an installation. Media
+// files and range requests reuse a check made in the last minute.
+const permittedRepositories = new Map<string, number>();
+const permittedFor = 60_000;
+export async function reviewGithub(
+  store: PostgresStore,
+  raw: unknown,
+  options: { reuseCheck?: boolean } = {},
+) {
   const input = reviewRepositorySchema.parse(raw);
   const token = await userAccessToken(store, input.installationId);
-  let permitted = false;
-  for (let page = 1; page <= 100; page++) {
+  const key = `${store.owner}:${input.installationId}:${input.repository.toLowerCase()}`;
+  const checked = permittedRepositories.get(key);
+  let permitted =
+    options.reuseCheck === true &&
+    checked !== undefined &&
+    Date.now() - checked < permittedFor;
+  for (let page = 1; !permitted && page <= 100; page++) {
     const result = await installationRepositoryPage(
       token,
       input.installationId,
@@ -112,6 +126,11 @@ export async function reviewGithub(store: PostgresStore, raw: unknown) {
     if (!result.hasMore) break;
   }
   ensure(permitted, "Choose a repository from this GitHub installation.", 403);
+  if (permittedRepositories.size >= 1000) permittedRepositories.clear();
+  permittedRepositories.set(
+    key,
+    checked && options.reuseCheck ? checked : Date.now(),
+  );
   const api = githubClient(token);
   return { api, token };
 }
@@ -121,13 +140,15 @@ export async function listReviews(
 ): Promise<ReviewFeed> {
   const input = reviewSearchSchema.parse(raw),
     root = `/repos/${input.repository}`;
-  const repo = await api(root);
-  const pulls = await api(
-    `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
+  const repo = gh.repository.parse(await api(root));
+  const pulls = gh.pulls.parse(
+    await api(
+      `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
+    ),
   );
   const hasMore = pulls.length === 100;
-  if (input.number && !pulls.some((pr: any) => pr.number === input.number)) {
-    const pr = await api(`${root}/pulls/${input.number}`);
+  if (input.number && !pulls.some((pr) => pr.number === input.number)) {
+    const pr = gh.pull.parse(await api(`${root}/pulls/${input.number}`));
     ensure(
       pr.state === "open" &&
         pr.base.ref === repo.default_branch &&
@@ -142,7 +163,7 @@ export async function listReviews(
     targetBranch: repo.default_branch,
     hasMore,
     bugs: pulls
-      .map((pr: any) => ({
+      .map((pr) => ({
         id: String(pr.number),
         title: pr.title,
         sha: pr.head.sha,
@@ -150,7 +171,7 @@ export async function listReviews(
         url: `https://github.com/${input.repository}/pull/${pr.number}`,
         draft: Boolean(pr.draft),
         author: pr.user.login,
-        evidence: reviewEvidence(pr.body, pr.head.sha),
+        evidence: reviewEvidence(pr.body ?? undefined, pr.head.sha),
       }))
       .filter((pr: Review) => pr.evidence !== null)
       .sort(oldestReviewFirst),
@@ -160,8 +181,8 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   const input = reviewDecisionSchema.parse(raw),
     root = `/repos/${input.repository}`;
   const [repo, pr] = await Promise.all([
-    api(root),
-    api(`${root}/pulls/${input.number}`),
+    api(root).then((value) => gh.repository.parse(value)),
+    api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value)),
   ]);
   ensure(
     repo.permissions?.push && !repo.archived && !repo.disabled,
@@ -187,25 +208,29 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   ensure(pr.state === "open", "This pull request is no longer open.", 409);
   if (input.action === "merge") {
     ensure(
-      !pr.draft && reviewEvidence(pr.body, pr.head.sha),
+      !pr.draft && reviewEvidence(pr.body ?? undefined, pr.head.sha),
       "A ready PR with matching before and after evidence is required.",
       409,
     );
     const [checks, status] = await Promise.all([
-      api(`${root}/commits/${input.sha}/check-runs?per_page=100`),
-      api(`${root}/commits/${input.sha}/status?per_page=100`),
+      api(`${root}/commits/${input.sha}/check-runs?per_page=100`).then(
+        (value) => gh.checkRuns.parse(value),
+      ),
+      api(`${root}/commits/${input.sha}/status?per_page=100`).then((value) =>
+        gh.status.parse(value),
+      ),
     ]);
     ensure(
       checks.total_count <= 100 &&
         status.total_count <= 100 &&
         (checks.check_runs.some(
-          (c: any) => c.status === "completed" && c.conclusion === "success",
+          (c) => c.status === "completed" && c.conclusion === "success",
         ) ||
           (status.total_count > 0 && status.state === "success")) &&
         checks.check_runs.every(
-          (c: any) =>
+          (c) =>
             c.status === "completed" &&
-            ["success", "neutral", "skipped"].includes(c.conclusion),
+            ["success", "neutral", "skipped"].includes(c.conclusion ?? ""),
         ) &&
         (!status.total_count || status.state === "success"),
       "All commit checks must pass before merge. Open GitHub if the check list is too large.",
@@ -217,10 +242,12 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
       "This repository does not allow squash merges. Merge on GitHub.",
       409,
     );
-    const result = await api(`${root}/pulls/${input.number}/merge`, "PUT", {
-      sha: input.sha,
-      merge_method: "squash",
-    });
+    const result = gh.merge.parse(
+      await api(`${root}/pulls/${input.number}/merge`, "PUT", {
+        sha: input.sha,
+        merge_method: "squash",
+      }),
+    );
     ensure(
       result.merged,
       "GitHub did not merge this PR. Check its reviews, branch rules, or merge queue on GitHub.",
@@ -229,14 +256,16 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   } else if (input.action === "deny")
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {
-    const user = await api("/user");
     const marker = `<!-- lux-review:${createHash("sha256").update(input.requestId).digest("hex")} -->`;
     const body = `Changes requested for commit ${input.sha}:\n\n${input.feedback}\n\n${marker}`;
-    const comments = await api(
-      `${root}/issues/${input.number}/comments?per_page=100`,
-    );
+    const [user, comments] = await Promise.all([
+      api("/user").then((value) => gh.user.parse(value)),
+      api(`${root}/issues/${input.number}/comments?per_page=100`).then(
+        (value) => gh.comments.parse(value),
+      ),
+    ]);
     const existing = comments.find(
-      (c: any) => c.user.login === user.login && c.body?.includes(marker),
+      (c) => c.user.login === user.login && c.body?.includes(marker),
     );
     if (existing)
       ensure(
@@ -332,7 +361,12 @@ export async function reviewMedia(store: PostgresStore, request: Request) {
     input.repository,
     sha,
   );
-  const { token } = await reviewGithub(store, input);
+  const { token } = await reviewGithub(store, input, { reuseCheck: true });
+  // GitHub serves single byte ranges, so a video range request fetches only
+  // that range. Other range forms get 416 below.
+  const range = request.headers.get("range");
+  const match = range ? /^bytes=(\d*)-(\d*)$/.exec(range) : null;
+  const forward = match && (match[1] || match[2]) ? range : null;
   const upstream = await fetch(
     `https://api.github.com/repos/${input.repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`,
     {
@@ -340,32 +374,12 @@ export async function reviewMedia(store: PostgresStore, request: Request) {
         Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github.raw+json",
         "X-GitHub-Api-Version": "2022-11-28",
+        ...(forward ? { Range: forward } : {}),
       },
       signal: AbortSignal.timeout(15000),
     },
   );
-  ensure(upstream.ok, "Evidence is unavailable on GitHub.", 502);
-  const max = 20_000_000;
-  if (Number(upstream.headers.get("content-length")) > max) {
-    await upstream.body?.cancel();
-    ensure(false, "Evidence exceeds the 20 MB limit.", 413);
-  }
-  const reader = upstream.body!.getReader(),
-    chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const value = await reader.read();
-      if (value.done) break;
-      size += value.value.length;
-      ensure(size <= max, "Evidence exceeds the 20 MB limit.", 413);
-      chunks.push(value.value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  const bytes = Buffer.concat(chunks),
-    ext = path.split(".").at(-1)!.toLowerCase();
+  const ext = path.split(".").at(-1)!.toLowerCase();
   const types: Record<string, string> = {
     png: "image/png",
     jpg: "image/jpeg",
@@ -381,34 +395,85 @@ export async function reviewMedia(store: PostgresStore, request: Request) {
     "X-Content-Type-Options": "nosniff",
     "Accept-Ranges": "bytes",
   };
-  const range = request.headers.get("range");
+  const max = 20_000_000;
+  const total = (value: string | null) =>
+    Number(/\/(\d+)$/.exec(value || "")?.[1]);
+  if (upstream.status === 416) {
+    await upstream.body?.cancel();
+    const size = total(upstream.headers.get("content-range"));
+    ensure(!(size > max), "Evidence exceeds the 20 MB limit.", 413);
+    return new Response(null, {
+      status: 416,
+      headers: { ...headers, "Content-Range": `bytes */${size || 0}` },
+    });
+  }
+  ensure(upstream.ok, "Evidence is unavailable on GitHub.", 502);
+  const contentRange = upstream.headers.get("content-range");
+  const length = Number(upstream.headers.get("content-length"));
+  const size =
+    upstream.status === 206 ? total(contentRange) : length || undefined;
+  if (size !== undefined && !(size <= max)) {
+    await upstream.body?.cancel();
+    ensure(false, "Evidence exceeds the 20 MB limit.", 413);
+  }
+  // Stream a sized response as GitHub sends it.
+  if (
+    upstream.body &&
+    length &&
+    (upstream.status === 206 || (!range && upstream.status === 200))
+  )
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: {
+        ...headers,
+        "Content-Length": String(length),
+        ...(upstream.status === 206 && contentRange
+          ? { "Content-Range": contentRange }
+          : {}),
+      },
+    });
+  // Without a length or a served range, read the file and slice it here.
+  const reader = upstream.body!.getReader(),
+    chunks: Uint8Array[] = [];
+  let read = 0;
+  try {
+    for (;;) {
+      const value = await reader.read();
+      if (value.done) break;
+      read += value.value.length;
+      ensure(read <= max, "Evidence exceeds the 20 MB limit.", 413);
+      chunks.push(value.value);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  const bytes = Buffer.concat(chunks);
   if (range) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (!match || (!match[1] && !match[2]))
+    if (!forward || !match)
       return new Response(null, {
         status: 416,
-        headers: { ...headers, "Content-Range": `bytes */${size}` },
+        headers: { ...headers, "Content-Range": `bytes */${read}` },
       });
     const start = match[1]
       ? Number(match[1])
-      : Math.max(0, size - Number(match[2]));
+      : Math.max(0, read - Number(match[2]));
     const end =
-      match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
-    if (start > end || start >= size)
+      match[1] && match[2] ? Math.min(read - 1, Number(match[2])) : read - 1;
+    if (start > end || start >= read)
       return new Response(null, {
         status: 416,
-        headers: { ...headers, "Content-Range": `bytes */${size}` },
+        headers: { ...headers, "Content-Range": `bytes */${read}` },
       });
     return new Response(bytes.subarray(start, end + 1), {
       status: 206,
       headers: {
         ...headers,
-        "Content-Range": `bytes ${start}-${end}/${size}`,
+        "Content-Range": `bytes ${start}-${end}/${read}`,
         "Content-Length": String(end - start + 1),
       },
     });
   }
   return new Response(bytes, {
-    headers: { ...headers, "Content-Length": String(size) },
+    headers: { ...headers, "Content-Length": String(read) },
   });
 }

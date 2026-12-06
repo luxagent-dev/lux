@@ -42,7 +42,7 @@ test("named key aliases reach the shared API from friendly commands", async () =
   );
   assert(launch);
   assert.equal((launch.body as any).agent.providerKeyId, "acme");
-  assert.equal((launch!.body as any).agent.model, "claude-sonnet-5-5");
+  assert.equal((launch.body as any).agent.model, "claude-sonnet-5-5");
   await assert.rejects(
     () => resolve(`run ${id} --key acme --key personal`),
     /once|Use/,

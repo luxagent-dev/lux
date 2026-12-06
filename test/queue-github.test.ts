@@ -224,7 +224,7 @@ test("durable queue history still loads when GitHub omits large Contents API bod
 test("accepted batches remove both owned temporary source branches", async () => {
   const cloud = new GithubQueue(),
     removed: string[] = [];
-  cloud.api = async (path, method) => {
+  cloud.api = async (path, method = "GET") => {
     if (method === "DELETE") {
       removed.push(path);
       return null;

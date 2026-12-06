@@ -42,6 +42,30 @@ async function rowCounts(client) {
   return counts;
 }
 
+// Read in bounded pages from the same exported snapshot. Hash canonical JSONB
+// rows in content order, including duplicates. Counts alone miss altered data.
+async function contentDigests(client) {
+  const digests = {};
+  for (const table of (await client.query(tables)).rows) {
+    const hash = createHash("sha256");
+    await client.query(
+      `DECLARE backup_rows NO SCROLL CURSOR FOR SELECT to_jsonb(t)::text AS value FROM ${table.name} t ORDER BY to_jsonb(t)::text COLLATE "C"`,
+    );
+    try {
+      for (;;) {
+        const page = (await client.query("FETCH 500 FROM backup_rows")).rows;
+        if (!page.length) break;
+        for (const { value } of page)
+          hash.update(`${Buffer.byteLength(value)}:${value}\n`);
+      }
+    } finally {
+      await client.query("CLOSE backup_rows");
+    }
+    digests[table.table_name] = hash.digest("hex");
+  }
+  return digests;
+}
+
 async function schemaVersion(client) {
   return Number(
     (await client.query("SELECT max(version) AS version FROM lux_migrations"))
@@ -77,9 +101,11 @@ export async function backupDatabase(env = process.env) {
     await source.connect();
     // Count and dump from one snapshot, so the restore must match exactly.
     await source.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await source.query("SET LOCAL TIME ZONE 'UTC'");
     const snapshot = (await source.query("SELECT pg_export_snapshot() AS id"))
       .rows[0].id;
     const expected = await rowCounts(source);
+    const contentSha256 = await contentDigests(source);
     const version = await schemaVersion(source);
     await run(
       "pg_dump",
@@ -118,12 +144,20 @@ export async function backupDatabase(env = process.env) {
     const restored = new pg.Client({ connectionString: checkUrl });
     await restored.connect();
     try {
+      await restored.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await restored.query("SET LOCAL TIME ZONE 'UTC'");
       assert.deepEqual(
         await rowCounts(restored),
         expected,
         "The restored copy does not have the same rows.",
       );
       assert.equal(await schemaVersion(restored), version);
+      assert.deepEqual(
+        await contentDigests(restored),
+        contentSha256,
+        "Restored row contents changed.",
+      );
+      await restored.query("COMMIT");
     } finally {
       await restored.end();
     }
@@ -167,6 +201,8 @@ export async function backupDatabase(env = process.env) {
       sha256,
       schemaVersion: version,
       tables: expected,
+      contentSha256,
+      verification: "schema, row counts and canonical row contents",
       startedAt: startedAt.toISOString(),
       completedAt: new Date().toISOString(),
     };

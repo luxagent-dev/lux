@@ -307,20 +307,6 @@ test("monthly source costs rate model sessions once and include worker use", asy
     owner: "owner",
     async query(sql: string) {
       queries.push(sql);
-      if (sql.includes("FROM lux_records WHERE"))
-        return {
-          rows: [
-            {
-              id: slack,
-              data: {
-                source: "slack",
-                billing: { markupPercent: 30 },
-                snapshot: { agent: { mode: "first" } },
-              },
-            },
-            { id: legacy, data: { snapshot: { agent: { mode: "first" } } } },
-          ],
-        };
       if (sql.includes("FROM lux_model_usage"))
         return {
           rows: [
@@ -340,6 +326,20 @@ test("monthly source costs rate model sessions once and include worker use", asy
         };
       if (sql.includes("FROM lux_reservations"))
         return { rows: [{ run_id: slack, worker_estimated_usd_micros: 300 }] };
+      if (sql.startsWith("SELECT id,data FROM"))
+        return {
+          rows: [
+            {
+              id: slack,
+              data: {
+                source: "slack",
+                billing: { markupPercent: 30 },
+                snapshot: { agent: { mode: "first" } },
+              },
+            },
+            { id: legacy, data: { snapshot: { agent: { mode: "first" } } } },
+          ],
+        };
       return { rows: [] };
     },
   } as unknown as PostgresStore;

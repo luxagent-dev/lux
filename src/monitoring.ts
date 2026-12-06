@@ -6,6 +6,7 @@ export interface OperationalHeartbeat {
     failures: number;
   };
   backlogs: {
+    recovery?: { action: string; command: string };
     stage: string;
     pending: number;
     overdue: number;
@@ -114,9 +115,17 @@ export function reportOperationalHeartbeat(
     },
     backlogs: report.backlogs
       .filter((stage) => stage.overdue > 0)
-      .slice(0, 8)
+      .slice(0, 16)
       .map((stage) => ({
         stage: stage.stage.slice(0, 64),
+        ...(stage.recovery
+          ? {
+              recovery: {
+                action: stage.recovery.action.slice(0, 500),
+                command: stage.recovery.command.slice(0, 200),
+              },
+            }
+          : {}),
         pending: stage.pending,
         overdue: stage.overdue,
         oldestAgeSeconds: stage.oldestAgeSeconds,

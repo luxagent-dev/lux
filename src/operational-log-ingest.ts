@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { operationalLogs, withLogContext } from "./operational-logs.ts";
 import type { LogContext } from "./operational-logs.ts";
 import { verifyDiscordRequest } from "./discord-action-request.ts";

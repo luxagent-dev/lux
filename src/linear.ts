@@ -5,7 +5,7 @@ import {
 } from "./linear-inputs.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { createHash, randomBytes } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";

@@ -322,7 +322,9 @@ export class RepairWorkspace {
           ]),
         });
         if (r.ok) return origin;
-      } catch {}
+      } catch {
+        // Not ready yet; poll again.
+      }
       await new Promise((r) => setTimeout(r, 250));
     }
     throw new Error(
@@ -481,10 +483,12 @@ export class RepairWorkspace {
         files.some((f) => f.path !== regressionPath),
       "A source fix is required.",
     );
-    const media = {} as RepairPayload["media"];
-    for (const phase of ["before", "after"] as const) {
-      const ext = input.kind === "video" ? "mp4" : "png",
-        path = join(/* turbopackIgnore: true */ this.media, `${phase}.${ext}`);
+    const ext = input.kind === "video" ? "mp4" : "png";
+    const readMedia = async (phase: "before" | "after") => {
+      const path = join(
+        /* turbopackIgnore: true */ this.media,
+        `${phase}.${ext}`,
+      );
       ensure(!(await lstat(path)).isSymbolicLink(), "Media cannot use links.");
       const data = await readFile(/* turbopackIgnore: true */ path);
       ensure(
@@ -499,12 +503,16 @@ export class RepairWorkspace {
           : data.subarray(4, 8).toString() === "ftyp",
         "Invalid evidence format.",
       );
-      media[phase] = {
+      return {
         path: `recordings/lux/${this.plan.id}/${phase}.${ext}`,
         content: data.toString("base64"),
-        mode: "100644",
+        mode: "100644" as const,
       };
-    }
+    };
+    const media: RepairPayload["media"] = {
+      before: await readMedia("before"),
+      after: await readMedia("after"),
+    };
     const payload = { ...input, files, media, checks: this.latestChecks() };
     ensure(
       Buffer.byteLength(JSON.stringify(payload)) < 3_500_000,

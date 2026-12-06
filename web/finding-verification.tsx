@@ -293,9 +293,7 @@ export function VerificationSettings({
                   name="enabled"
                   label="Verify new findings automatically"
                   checked={autoEnabled}
-                  onCheckedChange={(checked) =>
-                    setAutoEnabled(checked === true)
-                  }
+                  onCheckedChange={(checked) => setAutoEnabled(checked)}
                   disabled={busy}
                 />
                 <label>

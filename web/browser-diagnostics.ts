@@ -23,7 +23,7 @@ function bundleFrame(file: string, line = 0, column = 0) {
       column: Math.min(10000000, Math.max(0, column)),
     };
   } catch {
-    return;
+    // Frames without a parseable URL have no source location.
   }
 }
 

@@ -1,5 +1,5 @@
 import { knownFindingsSchema, verdictSchema } from "./finding-inputs.ts";
-import { z } from "zod";
+import * as z from "zod";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
 import { assertionSchema } from "./domain.ts";
 import { HTTP_METHODS } from "./scope.ts";

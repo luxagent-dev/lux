@@ -1,3 +1,8 @@
+import { recordRunAttribution, financialRunFields } from "./run-attribution.ts";
+import { retainedEvidence, requireRunDataWritable } from "./workspace-data.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
+import type { AuditedResource } from "./workspace-audit-events.ts";
 import {
   isCustomerOperation,
   requireAccountNotDeleted,
@@ -49,6 +54,22 @@ const runBookkeeping = new Set([
 ]);
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+// Read-only CTEs and SELECT ... FOR UPDATE are not mutations. Ignore SQL
+// literals/comments so polling cannot turn string values into audit events.
+// Data-modifying CTEs still use the same transaction and audit boundary.
+function mutatesRows(sql: string) {
+  const statement = sql
+    .replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ")
+    .replace(/"(?:""|[^"])*"/g, "identifier")
+    .trim();
+  return (
+    /^(INSERT|UPDATE|DELETE|MERGE)\b/i.test(statement) ||
+    (/^WITH\b/i.test(statement) &&
+      /\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|UPDATE\s+(?!OF\b|SKIP\b|NOWAIT\b)[a-z_])/i.test(
+        statement,
+      ))
+  );
+}
 export function database() {
   const url = process.env.LUX_RUNTIME_DATABASE_URL || process.env.DATABASE_URL;
   ensure(url, "DATABASE_URL is required.", 503);
@@ -95,7 +116,12 @@ export async function requireRuntimeDatabase() {
 export class PostgresStore implements Storage {
   readonly owner: string;
   readonly pool: Pool;
-  private context = new AsyncLocalStorage<PoolClient>();
+  private context = new AsyncLocalStorage<{
+    client: PoolClient;
+    mutated: boolean;
+    resources: AuditedResource[];
+    resourceCount: number;
+  }>();
   constructor(owner: string, connection = database()) {
     ensure(owner.length > 0 && owner.length < 200, "Invalid account.", 401);
     this.owner = owner;
@@ -104,16 +130,20 @@ export class PostgresStore implements Storage {
   async query(sql: string, values: unknown[] = []): Promise<QueryResult> {
     if (process.env.LUX_RUNTIME_DATABASE_URL)
       await requireRestrictedDatabase(this.pool);
-    if (
-      isCustomerOperation() &&
-      !this.context.getStore() &&
-      /^(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql.trim())
-    )
+    const mutation = mutatesRows(sql);
+    if (isCustomerOperation() && !this.context.getStore() && mutation)
       return this.transaction(() => this.query(sql, values));
+    const transaction = this.context.getStore();
+    if (
+      transaction &&
+      mutation &&
+      !/^INSERT INTO lux_workspace_audit\b/i.test(sql.trim())
+    )
+      transaction.mutated = true;
     return observe(
       "db.query",
       { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
-      () => (this.context.getStore() || this.pool).query(sql, values),
+      () => (this.context.getStore()?.client || this.pool).query(sql, values),
     );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
@@ -128,9 +158,23 @@ export class PostgresStore implements Storage {
           "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
           [this.owner],
         );
-        const result = await this.context.run(client, async () => {
+        const transaction = {
+          client,
+          mutated: false,
+          resources: [] as AuditedResource[],
+          resourceCount: 0,
+        };
+        const result = await this.context.run(transaction, async () => {
           if (isCustomerOperation()) await requireAccountNotDeleted(this);
-          return fn();
+          const value = await fn();
+          if (transaction.mutated && isCustomerOperation())
+            await auditWorkspaceMutation(
+              this,
+              currentWorkspaceRequest(),
+              transaction.resources,
+              transaction.resourceCount,
+            );
+          return value;
         });
         await client.query("COMMIT");
         return result;
@@ -145,6 +189,39 @@ export class PostgresStore implements Storage {
         throw error;
       }
     });
+  }
+  noteAuditResource(kind: string, id: string, operation: string) {
+    const transaction = this.context.getStore();
+    if (!transaction) return;
+    transaction.mutated = true;
+    transaction.resourceCount++;
+    if (transaction.resources.length < 100)
+      transaction.resources.push({ kind, id, operation });
+  }
+  // Call sequentially inside the owner's transaction. A rejected admission
+  // rolls back both database effects and the transaction's audit projection.
+  async savepoint<T>(work: () => Promise<T>): Promise<T> {
+    const context = this.context.getStore();
+    ensure(context, "A savepoint requires a transaction.");
+    const name = `lux_attempt_${randomUUID().replaceAll("-", "")}`;
+    const before = {
+      mutated: context.mutated,
+      count: context.resourceCount,
+      length: context.resources.length,
+    };
+    await this.query(`SAVEPOINT ${name}`);
+    try {
+      const result = await work();
+      await this.query(`RELEASE SAVEPOINT ${name}`);
+      return result;
+    } catch (error) {
+      await this.query(`ROLLBACK TO SAVEPOINT ${name}`);
+      await this.query(`RELEASE SAVEPOINT ${name}`);
+      context.mutated = before.mutated;
+      context.resourceCount = before.count;
+      context.resources.splice(before.length);
+      throw error;
+    }
   }
   knownFindings(runId: string, query: KnownFindingsQuery) {
     return this.transaction(() => readKnownFindings(this, runId, query));
@@ -273,16 +350,10 @@ export class PostgresStore implements Storage {
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
   ): Promise<Records[K]> {
-    if (
-      kind === "finding" &&
-      "status" in data &&
-      ["suspected", "duplicate"].includes(String(data.status)) &&
-      !this.context.getStore()
-    )
+    if (!this.context.getStore())
       return this.transaction(() => this.insert(kind, data));
+    if ("runId" in data) await requireRunDataWritable(this, String(data.runId));
     if (kind === "evidence" && "trace" in data && data.trace) {
-      if (!this.context.getStore())
-        return this.transaction(() => this.insert(kind, data));
       const trace = traceStepSchema.parse(data.trace);
       ensure(
         "runId" in data &&
@@ -298,6 +369,7 @@ export class PostgresStore implements Storage {
     }
     if ("runId" in data) await this.get("run", String(data.runId));
     if ("projectId" in data) await this.get("project", String(data.projectId));
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- TypeScript cannot relate a spread generic record to Records[K].
     const row = {
       ...data,
       id: randomUUID(),
@@ -305,7 +377,7 @@ export class PostgresStore implements Storage {
     } as Records[K];
     let saved: unknown = row;
     if (kind === "evidence") {
-      const evidence = row as Records["evidence"];
+      const evidence = await retainedEvidence(this, row as Records["evidence"]);
       const blob = await putEvidence(this.owner, evidence);
       saved = {
         ...evidenceSummary(evidence),
@@ -325,6 +397,7 @@ export class PostgresStore implements Storage {
         await this.get("run", (row as Records["event"]).runId),
       );
     if (kind === "run") {
+      await recordRunAttribution(this, row as Records["run"]);
       await queueDiscordRunThread(this, row as Records["run"], true);
       await queueSlackRunThread(this, row as Records["run"], true);
     }
@@ -336,6 +409,7 @@ export class PostgresStore implements Storage {
       await bumpFindingRevision(this, finding.projectId);
       await this.reportFinding(finding);
     }
+    this.noteAuditResource(kind, row.id, "create");
     return row;
   }
   async update<K extends keyof Records>(
@@ -356,12 +430,18 @@ export class PostgresStore implements Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Promise<Records[K]> {
-    if (
-      kind === "run" &&
-      ("state" in changes || "fixResult" in changes) &&
-      !this.context.getStore()
-    )
+    if (!this.context.getStore())
       return this.transaction(() => this.updateRecord(kind, id, changes));
+    if (kind === "run") await requireRunDataWritable(this, id);
+    else if (!["project", "agent"].includes(kind)) {
+      const source = (
+        await this.query(
+          "SELECT data->>'runId' AS run_id FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
+          [this.owner, kind, id],
+        )
+      ).rows[0];
+      if (source?.run_id) await requireRunDataWritable(this, source.run_id);
+    }
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",
@@ -378,14 +458,14 @@ export class PostgresStore implements Storage {
         ? await this.get("run", id)
         : undefined;
     if (current) {
-      const patch = { ...changes } as Partial<Run>;
+      const patch: Partial<Run> = { ...changes };
       if (!canTransitionRun(current, patch.state!, patch.continuation)) {
         delete patch.state;
         delete patch.completedAt;
       }
       changes = patch as typeof changes;
     }
-    const clean = { ...changes } as Record<string, unknown>;
+    const clean: Record<string, unknown> = { ...changes };
     if (kind === "run" && "state" in changes) {
       if (["stopping", "cleaning"].includes(String(changes.state)))
         clean.stoppingAt = current?.stoppingAt || new Date().toISOString();
@@ -423,6 +503,9 @@ export class PostgresStore implements Storage {
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
     const updated = result.rows[0].data as Records[K];
+    if (kind === "run" && keys.some((key) => financialRunFields.has(key)))
+      await recordRunAttribution(this, updated as Records["run"]);
+    this.noteAuditResource(kind, id, "update");
     if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
       const run = updated as Records["run"];
       if ("state" in changes) {

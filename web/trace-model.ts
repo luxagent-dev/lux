@@ -36,6 +36,13 @@ const state = (value: string) => {
 
 // Describe saved facts only. A successful action does not prove a test passed.
 // List rows can use linked evidence without fetching every private payload.
+const toolLabels: Record<string, string | undefined> = {
+  candidate: "Propose finding",
+  coverage: "Record coverage",
+  inspect_run: "Read run evidence",
+  register_cleanup: "Record resource for cleanup",
+  finish: "Finish run",
+};
 export function describeTrace(item: Evidence, related: Evidence[] = []) {
   const step = item.trace;
   const body = object(traceContent(item.observation.body));
@@ -84,15 +91,7 @@ export function describeTrace(item: Evidence, related: Evidence[] = []) {
     action =
       body.type === "function_call_output"
         ? "Tool result"
-        : (
-            {
-              candidate: "Propose finding",
-              coverage: "Record coverage",
-              inspect_run: "Read run evidence",
-              register_cleanup: "Record resource for cleanup",
-              finish: "Finish run",
-            } as Record<string, string>
-          )[text(body.name) || step.name] ||
+        : toolLabels[text(body.name) || step.name] ||
           `Call ${(text(body.name) || step.name).replaceAll("_", " ")}`;
   const target =
     (description?.target !== "Target not saved" ? description?.target : "") ||

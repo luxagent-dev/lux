@@ -1,3 +1,5 @@
+import { withIntegrationWorkspace } from "../../../workspace-request";
+import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../../src/agent-oauth";
@@ -10,7 +12,7 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
+async function execute(
   request: NextRequest,
   { params }: { params: Promise<{ kind: string }> },
 ) {
@@ -22,12 +24,13 @@ export async function GET(
     const agentId = request.nextUrl.searchParams.get("agentId") ?? undefined;
     const { userId } = await auth();
     if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
-    const { url, cookie } = chatAuthorization(
+    const workspace = await withWorkspaceRequest(
+      request,
       `clerk:${userId}`,
-      kind,
-      choice,
-      agentId,
+      undefined,
+      async (context) => context.owner,
     );
+    const { url, cookie } = chatAuthorization(workspace, kind, choice, agentId);
     const response = NextResponse.redirect(url);
     response.cookies.set(`lux_chat_${kind}_oauth`, cookie, {
       httpOnly: true,
@@ -40,4 +43,11 @@ export async function GET(
   } catch {
     return NextResponse.redirect(`${appOrigin()}/?notification=failed#agents`);
   }
+}
+
+export async function GET(
+  request: NextRequest,
+  options: { params: Promise<{ kind: string }> },
+) {
+  return withIntegrationWorkspace(request, () => execute(request, options));
 }

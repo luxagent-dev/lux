@@ -148,7 +148,7 @@ test(
         (check) => check.label === "Access restrictions",
       );
       assert.equal(access?.status, "fail");
-      assert.match(access!.detail, /required cleanup/);
+      assert.match(access.detail, /required cleanup/);
       const started = await call("POST", `/agents/${legacy.id}/runs`, {});
       assert.equal(started.status, 409);
       assert.match(message(started.detail), /hosted sandbox/);

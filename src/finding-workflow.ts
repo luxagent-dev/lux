@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 // Workflow definitions stay free of server dependencies so every client can
 // validate and display the same states.

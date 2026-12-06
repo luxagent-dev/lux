@@ -9,10 +9,35 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Empty } from "@cloudflare/kumo/components/empty";
 import { Input } from "@cloudflare/kumo/components/input";
-import { permissionLabels } from "../src/customer-permissions.ts";
+import { Radio } from "@cloudflare/kumo/components/radio";
+import {
+  accessLevelFor,
+  accessLevels,
+  permissionLabels,
+  type AccessLevel,
+} from "../src/customer-permissions.ts";
+import { CopyIcon, KeyIcon, PlusIcon } from "./icons.tsx";
 import { date, type RequestFn, type TokenRecord } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { Collapsible, DialogFrame } from "./ui.tsx";
+
+const expiryChoices = [1, 7, 30, 90] as const;
+const day = 86400000;
+
+// "Read, write, run" for tokens whose scopes match no access level.
+const scopeSummary = (scopes: readonly string[]) => {
+  const text = scopes.join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const accessName = (scopes: readonly string[], available: readonly string[]) =>
+  accessLevelFor(scopes, available)?.label ?? scopeSummary(scopes);
+const endedLabel = (token: TokenRecord) =>
+  token.revoked_at
+    ? "Revoked"
+    : Date.parse(token.expires_at) <= Date.now()
+      ? "Expired"
+      : "";
 
 type CreatedToken = Omit<TokenRecord, "revoked_at"> & { token: string };
 type TokenFlow =
@@ -68,12 +93,20 @@ type Revocation =
 
 export function TokenDialog({
   operator = false,
+  tokenPath = "/api/tokens",
+  allowedScopes,
+  supportsRotation = false,
+  title: baseTitle = "Lux API tokens",
   request,
   close,
 }: {
   request: RequestFn;
   close: () => void;
   operator?: boolean;
+  tokenPath?: string;
+  allowedScopes?: readonly string[];
+  supportsRotation?: boolean;
+  title?: string;
 }) {
   const [flow, dispatch] = useReducer(transition, { step: "list" });
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
@@ -81,7 +114,25 @@ export function TokenDialog({
   const [revocation, setRevocation] = useState<Revocation>({ status: "idle" });
   const [name, setName] = useState("");
   const [days, setDays] = useState("7");
-  const [scopes, setScopes] = useState<string[]>(["read"]);
+  const available = Object.keys(permissionLabels).filter(
+    (scope) =>
+      (!allowedScopes || allowedScopes.includes(scope)) &&
+      (scope !== "observe" || operator),
+  );
+  const levels = accessLevels(available);
+  // An access level id, or "custom" when permissions are chosen one by one.
+  const [access, setAccess] = useState<AccessLevel["id"] | "custom">(
+    levels[0]?.id ?? "custom",
+  );
+  const [scopes, setScopes] = useState<string[]>([
+    allowedScopes?.includes("read") === false ? allowedScopes[0]! : "read",
+  ]);
+  const level = levels.find((option) => option.id === access);
+  const chosenScopes = level ? level.scopes : scopes;
+  // Rows revoked while the dialog is open stay in place so the list does not jump.
+  const [revokedHere, setRevokedHere] = useState<string[]>([]);
+  const [replacement, setReplacement] = useState<string>();
+  const issuanceKey = useRef(crypto.randomUUID());
   const active = useRef(true);
   const loadAttempt = useRef(0);
   // Synchronous locks reject repeated events before React commits disabled UI.
@@ -93,7 +144,7 @@ export function TokenDialog({
     const attempt = ++loadAttempt.current;
     setListLoad({ status: "loading" });
     try {
-      const records = await request<TokenRecord[]>("/api/tokens");
+      const records = await request<TokenRecord[]>(tokenPath);
       if (active.current && attempt === loadAttempt.current) {
         setTokens(records);
         setListLoad({ status: "ready" });
@@ -106,7 +157,7 @@ export function TokenDialog({
             cause instanceof Error ? cause.message : "Could not load tokens.",
         });
     }
-  }, [request]);
+  }, [request, tokenPath]);
   useEffect(() => {
     active.current = true;
     void load();
@@ -132,11 +183,17 @@ export function TokenDialog({
     pendingCreate.current = true;
     dispatch({ type: "submit" });
     try {
-      const result = await request<CreatedToken>("/api/tokens", "POST", {
-        name,
-        expiresInDays: Number(days),
-        scopes,
-      });
+      const result = await request<CreatedToken>(
+        tokenPath,
+        "POST",
+        {
+          name,
+          expiresInDays: Number(days),
+          scopes: chosenScopes,
+          ...(replacement ? { replaceTokenId: replacement } : {}),
+        },
+        { "Idempotency-Key": issuanceKey.current },
+      );
       if (!active.current) {
         await request(`/api/tokens/${result.id}`, "DELETE");
         return;
@@ -152,11 +209,18 @@ export function TokenDialog({
       };
       setTokens((rows) => [
         record,
-        ...rows.filter((row) => row.id !== record.id),
+        ...rows
+          .filter((row) => row.id !== record.id)
+          .map((row) =>
+            row.id === replacement
+              ? { ...row, revoked_at: new Date().toISOString() }
+              : row,
+          ),
       ]);
       setListLoad({ status: "ready" });
       dispatch({ type: "created", result });
     } catch (cause) {
+      if (supportsRotation) void load();
       if (active.current)
         dispatch({
           type: "failed",
@@ -182,6 +246,7 @@ export function TokenDialog({
               : row,
           ),
         );
+        setRevokedHere((ids) => [...ids, id]);
         setListLoad({ status: "ready" });
         setRevocation({ status: "idle" });
       }
@@ -217,12 +282,97 @@ export function TokenDialog({
     }
   };
   const creating = flow.step === "creating";
+  const startCreate = (token?: TokenRecord) => {
+    setReplacement(token?.id);
+    if (token) {
+      setName(token.name);
+      setScopes(token.scopes);
+      setAccess(accessLevelFor(token.scopes, available)?.id ?? "custom");
+    }
+    issuanceKey.current = crypto.randomUUID();
+    dispatch({ type: "edit" });
+  };
+  const newTokenButton = (
+    <Button
+      id="new-token-button"
+      variant="secondary"
+      className="primary-action"
+      icon={<PlusIcon />}
+      onClick={() => startCreate()}
+    >
+      New token
+    </Button>
+  );
+  const current = tokens.filter(
+    (token) => !endedLabel(token) || revokedHere.includes(token.id),
+  );
+  const ended = tokens.filter((token) => !current.includes(token));
+  const row = (token: TokenRecord) => {
+    const ending = endedLabel(token);
+    const left = Date.parse(token.expires_at) - Date.now();
+    return (
+      <li key={token.id} className="token-row">
+        <div className="token-identity">
+          <strong>{token.name}</strong>
+          <p>
+            <span>{accessName(token.scopes, available)}</span>
+            {ending ? null : (
+              <span
+                className={
+                  left < day ? "token-expiry token-expiring" : "token-expiry"
+                }
+              >
+                <span className="token-separator" aria-hidden="true">
+                  ·
+                </span>
+                Expires {date(token.expires_at)}
+              </span>
+            )}
+          </p>
+        </div>
+        {ending ? (
+          <span className="token-ended">{ending}</span>
+        ) : (
+          <div className="actions">
+            {supportsRotation ? (
+              <Button variant="ghost" onClick={() => startCreate(token)}>
+                Rotate
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              disabled={revocation.status === "pending"}
+              onClick={() => void revoke(token.id)}
+            >
+              {revocation.status === "pending" && revocation.id === token.id
+                ? "Revoking…"
+                : "Revoke"}
+            </Button>
+          </div>
+        )}
+        {revocation.status === "error" && revocation.id === token.id ? (
+          <p role="alert" className="form-error token-revoke-error">
+            {revocation.message}
+          </p>
+        ) : null}
+      </li>
+    );
+  };
+  const empty = listLoad.status === "ready" && !tokens.length;
   const title =
     flow.step === "list"
-      ? "Lux API tokens"
+      ? baseTitle
       : flow.step === "result"
-        ? "Token created"
-        : "Create token";
+        ? `${flow.result.name} is ready`
+        : replacement
+          ? "Rotate token"
+          : "New token";
+  const description =
+    flow.step === "list"
+      ? "Let scripts and agents use Lux."
+      : flow.step === "result"
+        ? "Copy it now. Lux won’t show it again."
+        : undefined;
   return (
     <Dialog.Root
       open
@@ -234,19 +384,18 @@ export function TokenDialog({
       <DialogFrame
         id="token-editor"
         title={title}
-        description={
-          flow.step === "result"
-            ? undefined
-            : "Let scripts and agents access Lux."
-        }
+        description={description}
         onClose={close}
-        showCloseLabel
         wide
         footer={
           flow.step === "create" || creating ? (
             <>
+              <span className="token-footer-note">
+                Stops working{" "}
+                {date(new Date(Date.now() + Number(days) * day).toISOString())}
+              </span>
               <Button
-                variant="secondary"
+                variant="ghost"
                 onClick={() =>
                   creating ? close() : dispatch({ type: "cancel" })
                 }
@@ -265,112 +414,151 @@ export function TokenDialog({
               </Button>
             </>
           ) : flow.step === "result" ? (
-            <Button onClick={close}>Done</Button>
+            <>
+              <span className="token-footer-note">
+                {accessName(flow.result.scopes, available)} · Expires{" "}
+                {date(flow.result.expires_at)}
+              </span>
+              <Button variant="secondary" onClick={close}>
+                Done
+              </Button>
+            </>
+          ) : tokens.length ? (
+            newTokenButton
           ) : undefined
         }
       >
         {flow.step === "list" ? (
           <>
-            <div className="token-toolbar">
-              <Button
-                id="new-token-button"
-                variant="secondary"
-                className="primary-action"
-                onClick={() => dispatch({ type: "edit" })}
-              >
-                New token
-              </Button>
-            </div>
             {listLoad.status === "loading" ? (
-              <p role="status">Loading tokens…</p>
+              <p role="status" className="token-status">
+                Loading tokens…
+              </p>
             ) : null}
             {listLoad.status === "error" ? (
               <div className="token-load-error">
                 <p role="alert" className="form-error">
                   {listLoad.message}
                 </p>
-                <Button onClick={() => void load()}>
+                <Button variant="secondary" onClick={() => void load()}>
                   Retry loading tokens
                 </Button>
               </div>
             ) : null}
-            <div id="token-list">
-              {tokens.map((token) => (
-                <div key={token.id} className="token-row">
-                  <div className="token-identity">
-                    <strong>{token.name}</strong>
-                    {!token.revoked_at ? (
-                      <p>Expires {date(token.expires_at)}</p>
-                    ) : null}
-                  </div>
-                  {token.revoked_at ? (
-                    <span className="token-revoked">Revoked</span>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      disabled={revocation.status === "pending"}
-                      onClick={() => void revoke(token.id)}
-                    >
-                      {revocation.status === "pending" &&
-                      revocation.id === token.id
-                        ? "Revoking…"
-                        : "Revoke"}
-                    </Button>
-                  )}
-                  <p className="token-scopes">{token.scopes.join(", ")}</p>
-                  {revocation.status === "error" &&
-                  revocation.id === token.id ? (
-                    <p role="alert" className="form-error token-revoke-error">
-                      {revocation.message}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
-              {listLoad.status === "ready" && !tokens.length ? (
-                <p>No tokens.</p>
-              ) : null}
-            </div>
+            {empty ? (
+              <Empty
+                className="token-empty"
+                size="sm"
+                icon={<KeyIcon />}
+                title="No tokens yet"
+                description="Create one for each script or agent. Lux shows each token once."
+                contents={newTokenButton}
+              />
+            ) : null}
+            {tokens.length ? (
+              <div id="token-list">
+                {current.length ? (
+                  <ul className="token-rows">{current.map(row)}</ul>
+                ) : null}
+                {ended.length ? (
+                  <Collapsible.Root className="token-ended-group">
+                    <Collapsible.DefaultTrigger>
+                      Expired and revoked{" "}
+                      <span className="token-count">{ended.length}</span>
+                    </Collapsible.DefaultTrigger>
+                    <Collapsible.Panel>
+                      <ul className="token-rows">{ended.map(row)}</ul>
+                    </Collapsible.Panel>
+                  </Collapsible.Root>
+                ) : null}
+              </div>
+            ) : null}
           </>
         ) : flow.step === "create" || creating ? (
           <form id="token-form" onSubmit={(event) => void create(event)}>
             <fieldset className="token-fields" disabled={creating}>
-              <div className="field-row">
-                <Input
-                  id="token-name"
-                  label="Token name"
-                  required
-                  maxLength={100}
-                  autoComplete="off"
-                  value={name}
-                  onValueChange={setName}
-                />
-                <Input
-                  id="token-days"
-                  label="Expires in days"
-                  type="number"
-                  min={1}
-                  max={90}
-                  required
-                  value={days}
-                  onValueChange={setDays}
-                />
-              </div>
-              <Checkbox.Group
-                legend="Permissions"
-                value={scopes}
-                onValueChange={setScopes}
-              >
-                {Object.entries(permissionLabels)
-                  .filter(([scope]) => scope !== "observe" || operator)
-                  .map(([value, label]) => (
+              <Input
+                id="token-name"
+                label="Token name"
+                description="Name it after where it will run."
+                required
+                maxLength={100}
+                autoComplete="off"
+                value={name}
+                onValueChange={setName}
+              />
+              {level ? (
+                <Radio.Group
+                  legend="Access"
+                  appearance="card"
+                  controlPosition="start"
+                  value={access}
+                  onValueChange={setAccess}
+                  disabled={creating}
+                >
+                  {levels.map((option) => (
+                    <Radio.Item
+                      key={option.id}
+                      value={option.id}
+                      label={option.label}
+                      description={option.description}
+                    />
+                  ))}
+                </Radio.Group>
+              ) : (
+                <Checkbox.Group
+                  legend="Access"
+                  value={scopes}
+                  onValueChange={setScopes}
+                >
+                  {available.map((value) => (
                     <Checkbox.Item
                       key={value}
                       value={value}
-                      label={label}
+                      label={
+                        permissionLabels[value as keyof typeof permissionLabels]
+                      }
                       disabled={creating}
                     />
                   ))}
-              </Checkbox.Group>
+                </Checkbox.Group>
+              )}
+              {levels.length ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="token-access-switch"
+                  onClick={() => {
+                    if (level) {
+                      setScopes(level.scopes);
+                      setAccess("custom");
+                    } else
+                      setAccess(
+                        accessLevelFor(scopes, available)?.id ?? levels[0]!.id,
+                      );
+                  }}
+                >
+                  {level
+                    ? "Choose permissions one by one"
+                    : "Use an access level"}
+                </Button>
+              ) : null}
+              <Radio.Group
+                legend="Expires"
+                orientation="horizontal"
+                className="token-expiry"
+                value={days}
+                onValueChange={(value) => setDays(String(value))}
+                disabled={creating}
+              >
+                {expiryChoices.map((choice) => (
+                  <Radio.Item
+                    key={choice}
+                    value={String(choice)}
+                    label={choice === 1 ? "1 day" : `${choice} days`}
+                  />
+                ))}
+              </Radio.Group>
             </fieldset>
             {flow.step === "create" && flow.error ? (
               <p id="token-error" className="form-error" role="alert">
@@ -380,44 +568,42 @@ export function TokenDialog({
           </form>
         ) : (
           <section className="token-result">
-            <h3>{flow.result.name}</h3>
-            <p>Copy this token now. It won’t be shown again.</p>
-            <pre className="token-secret">
-              {/* design-system: native textarea: the read-only secret must stay selectable as plain text. */}
-              <textarea
-                ref={secret}
-                id="new-token"
-                aria-label="New token (shown once)"
-                autoComplete="off"
-                spellCheck={false}
-                readOnly
-                rows={2}
-                value={flow.result.token}
-              />
-            </pre>
-            <Button
-              id="copy-token"
-              variant="secondary"
-              className="primary-action"
-              disabled={flow.copy === "pending"}
-              onClick={() => void copy()}
-              aria-live="polite"
-            >
-              {flow.copy === "copied" ? "Copied" : "Copy token"}
-            </Button>
+            <div className="token-secret">
+              <pre>
+                {/* design-system: native textarea: the read-only secret must stay selectable as plain text. */}
+                <textarea
+                  ref={secret}
+                  id="new-token"
+                  aria-label="New token (shown once)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  readOnly
+                  rows={1}
+                  value={flow.result.token}
+                />
+              </pre>
+              <Button
+                id="copy-token"
+                variant="secondary"
+                className="primary-action"
+                icon={<CopyIcon />}
+                disabled={flow.copy === "pending"}
+                onClick={() => void copy()}
+                aria-live="polite"
+              >
+                {flow.copy === "copied" ? "Copied" : "Copy token"}
+              </Button>
+            </div>
             {flow.copy === "failed" ? (
               <p className="form-error" role="alert">
                 Select and copy the token above.
               </p>
             ) : null}
-            <div className="token-result-meta">
-              {flow.result.scopes.map((scope) => (
-                <p key={scope}>
-                  {permissionLabels[scope as keyof typeof permissionLabels] ||
-                    scope}
-                </p>
-              ))}
-              <p>Expires {date(flow.result.expires_at)}</p>
+            <div className="token-usage">
+              <p>Save it as LUX_TOKEN, then check that it works:</p>
+              <pre>
+                <code id="token-usage">{`curl -H "Authorization: Bearer $LUX_TOKEN" ${location.origin}/api/v1/account`}</code>
+              </pre>
             </div>
           </section>
         )}

@@ -1,5 +1,5 @@
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
-import { z } from "zod";
+import * as z from "zod";
 import type { Storage } from "./storage.ts";
 import type { Agent, Project } from "./domain.ts";
 

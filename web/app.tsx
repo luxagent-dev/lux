@@ -1,19 +1,12 @@
 "use client";
-import { FindingNoteDialog } from "./finding-note.tsx";
+import { admissionDescription, admissionWait } from "../src/admission-view.ts";
+import { selectWorkspace } from "./workspace-selection.ts";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
-import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
-import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
-import { FindingSnoozeDialog } from "./finding-snooze.tsx";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
-
-import {
-  VerifyFinding,
-  VerificationSettings,
-} from "./finding-verification.tsx";
 
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
@@ -30,14 +23,9 @@ import {
   type AgentStatus,
 } from "../src/agent-order.ts";
 
-import { GeneratedFiles } from "./generated-files.tsx";
-import { AgentLatestResult } from "./agent-results.tsx";
-
 import { runFinished } from "../src/run-transitions.ts";
 
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
-
-import { AdvancedCommandDialog } from "./advanced-command.tsx";
 
 import {
   DEFAULT_MODEL,
@@ -63,13 +51,16 @@ import {
 } from "./bug-feed.tsx";
 import {
   Fragment,
+  Suspense,
   lazy,
+  use,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
+  type ComponentType,
   type ReactNode,
   type ReactElement,
   type Dispatch,
@@ -119,8 +110,6 @@ import {
   CopyIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
-import { VerificationTimeDefault } from "./verification-time-default.tsx";
-import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
   runLimits,
   hasCompleteRunCost,
@@ -183,6 +172,79 @@ import { QuickStart } from "./quickstart.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { leaveFor } from "./leave.ts";
+
+type DetailParts = typeof import("./detail-parts.ts");
+let loadedDetailParts: DetailParts | undefined;
+let detailPartsLoad: Promise<DetailParts> | undefined;
+const detailParts = () =>
+  (detailPartsLoad ??= import("./detail-parts.ts").then(
+    (parts) => (loadedDetailParts = parts),
+  ));
+// DetailPage waits for the chunk once; after that each part renders at once,
+// so opening a menu or panel never swaps the page back to its skeleton.
+function detailPart<P extends object>(
+  pick: (parts: DetailParts) => ComponentType<P>,
+) {
+  return function DetailPart(props: P) {
+    const Part = pick(loadedDetailParts ?? use(detailParts()));
+    return <Part {...props} />;
+  };
+}
+const AgentLatestResult = detailPart((m) => m.AgentLatestResult);
+const GeneratedFiles = detailPart((m) => m.GeneratedFiles);
+const PauseButton = detailPart((m) => m.PauseButton);
+const RunBudgetRecovery = detailPart((m) => m.RunBudgetRecovery);
+const RunDiagnosticsView = detailPart((m) => m.RunDiagnosticsView);
+const VerificationTimeDefault = detailPart((m) => m.VerificationTimeDefault);
+const VerifyFinding = detailPart((m) => m.VerifyFinding);
+const VerificationSettings = detailPart((m) => m.VerificationSettings);
+const AdvancedCommandDialog = lazy(() =>
+  import("./advanced-command.tsx").then((m) => ({
+    default: m.AdvancedCommandDialog,
+  })),
+);
+const FindingGithubIssueDialog = lazy(() =>
+  import("./finding-github-issue.tsx").then((m) => ({
+    default: m.FindingGithubIssueDialog,
+  })),
+);
+const FindingNoteDialog = lazy(() =>
+  import("./finding-note.tsx").then((m) => ({ default: m.FindingNoteDialog })),
+);
+const FindingSnoozeDialog = lazy(() =>
+  import("./finding-snooze.tsx").then((m) => ({
+    default: m.FindingSnoozeDialog,
+  })),
+);
+
+const WorkspacePolicyDialog = lazy(() =>
+  import("./workspace-policy.tsx").then((module) => ({
+    default: module.WorkspacePolicyDialog,
+  })),
+);
+const ConnectorsDialog = lazy(() =>
+  import("./connectors.tsx").then((module) => ({
+    default: module.ConnectorsDialog,
+  })),
+);
+
+const WorkspaceDataDialog = lazy(() =>
+  import("./workspace-data.tsx").then((module) => ({
+    default: module.WorkspaceDataDialog,
+  })),
+);
+
+const WorkspaceAuditDialog = lazy(() =>
+  import("./workspace-audit.tsx").then((module) => ({
+    default: module.WorkspaceAuditDialog,
+  })),
+);
+
+const ServiceAccountsDialog = lazy(() =>
+  import("./service-accounts.tsx").then((module) => ({
+    default: module.ServiceAccountsDialog,
+  })),
+);
 
 const FindingInbox = lazy(() =>
   import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
@@ -287,6 +349,11 @@ type DialogName =
   | "command"
   | "workspace"
   | "tokens"
+  | "service-accounts"
+  | "audit"
+  | "security"
+  | "connectors"
+  | "data"
   | "openai"
   | "billing"
   | "integrations"
@@ -318,6 +385,10 @@ export function Dashboard({
   const [route, setRoute] = useState<Route>({ name: "feed" });
   const routeRef = useRef(route);
   routeRef.current = route;
+  // Start the detail chunk with the page's data request, not after it.
+  useEffect(() => {
+    if (["run", "agent", "finding"].includes(route.name)) void detailParts();
+  }, [route.name]);
   const [notice, setNoticeState] = useState({
     message: initialError || "",
     variant: "error" as "error" | "default",
@@ -416,6 +487,13 @@ export function Dashboard({
   );
   const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
+  useEffect(() => {
+    if (state?.role === "billing" && route.name !== "usage") navigate("usage");
+  }, [state?.role, route.name]);
+  useEffect(() => {
+    if (new URL(location.href).searchParams.has("workspaceInvite"))
+      setDialog("workspace");
+  }, []);
   const queueFindingUpdatedAt = useRef(0);
 
   const request = useCallback<RequestFn>(
@@ -565,15 +643,15 @@ export function Dashboard({
             queueFindingUpdatedAt.current = 0;
             if (route.name === "run") {
               try {
-                const version = await request<{ revision: string }>(
-                  `/api/runs/${route.id}/revision`,
-                );
-                if (routeRef.current !== route) return;
                 const nextDetail = await request<Detail>(
                   `/api/runs/${route.id}`,
                 );
                 if (routeRef.current !== route) return;
-                runRevision.current = { id: route.id, value: version.revision };
+                // Without a revision the next poll reads the detail again.
+                runRevision.current = {
+                  id: route.id,
+                  value: nextDetail.revision || "",
+                };
                 setDetailError(undefined);
                 setDetail(nextDetail);
               } catch (cause) {
@@ -756,15 +834,12 @@ export function Dashboard({
   }, [refresh, route.name]);
 
   useEffect(() => {
-    if (
-      route.name !== "run" ||
-      detail?.run.id !== route.id ||
-      (terminalRun(detail.run.state) &&
-        !detail.evidence.length &&
-        !detail.resources.some((resource) => resource.state !== "complete") &&
-        (!detail.worker || detail.worker.state === "retired"))
-    )
-      return;
+    if (route.name !== "run" || detail?.run.id !== route.id) return;
+    const settled =
+      terminalRun(detail.run.state) &&
+      !detail.resources.some((resource) => resource.state !== "complete") &&
+      (!detail.worker || detail.worker.state === "retired");
+    if (settled && !detail.evidence.length) return;
     let cancelled = false;
     let polling = false;
     const poll = async () => {
@@ -784,7 +859,10 @@ export function Dashboard({
         if (version.revision !== runRevision.current.value) {
           const updated = await request<Detail>(`/api/runs/${route.id}`);
           if (cancelled) return;
-          runRevision.current = { id: route.id, value: version.revision };
+          runRevision.current = {
+            id: route.id,
+            value: updated.revision || version.revision,
+          };
           setDetail(updated);
         }
       } catch (cause) {
@@ -798,7 +876,9 @@ export function Dashboard({
     };
     const interval = window.setInterval(
       () => void poll(),
-      terminalRun(detail.run.state) ? 15000 : 5000,
+      // A settled run changes only when its saved evidence expires, after a
+      // day or more, so check it rarely.
+      settled ? 300000 : terminalRun(detail.run.state) ? 15000 : 5000,
     );
     const visible = () => {
       if (document.visibilityState === "visible") void poll();
@@ -874,6 +954,13 @@ export function Dashboard({
       }
     }
     if (!state) return setNotice("Wait for workspace settings to load.");
+    if (
+      state.permissions &&
+      !state.permissions.includes(
+        next.type === "credential" ? "credentials" : "write",
+      )
+    )
+      return setNotice("Your workspace role does not permit this action.");
     if (next.type === "credential" && !state.projects.length)
       return setNotice("Add a project first.");
     if (next.type === "agent" && !state.projects.length)
@@ -934,6 +1021,12 @@ export function Dashboard({
             >
               Try again
             </Button>
+            {notice.message.includes("SSO") ? accountAction : null}
+            {document.cookie.includes("lux_workspace=") ? (
+              <Button onClick={() => selectWorkspace("", true)}>
+                Open personal workspace
+              </Button>
+            ) : null}
           </>
         ) : (
           <>
@@ -967,7 +1060,7 @@ export function Dashboard({
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
-        style={{ "--sidebar-width": "204px" } as React.CSSProperties}
+        style={{ "--sidebar-width": "204px" }}
       >
         <WorkspaceSidebar section={section}>
           <WorkspaceSettings actions={settings} accountAction={accountAction} />
@@ -1070,6 +1163,7 @@ export function Dashboard({
                   <Input
                     ref={searchInput}
                     aria-label="Search"
+                    maxLength={200}
                     type="search"
                     value={search}
                     onValueChange={(value) => {
@@ -1279,11 +1373,13 @@ export function Dashboard({
           </DeferredContent>
         ) : null}
         {dialog === "command" ? (
-          <AdvancedCommandDialog
-            request={request}
-            refresh={refresh}
-            close={() => setDialog(undefined)}
-          />
+          <DeferredContent close={() => setDialog(undefined)}>
+            <AdvancedCommandDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
         ) : null}
         {dialog === "workspace" ? (
           <DeferredContent close={() => setDialog(undefined)}>
@@ -1301,6 +1397,49 @@ export function Dashboard({
         {dialog === "connections" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <AgentConnectionDialog
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "security" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspacePolicyDialog
+              refresh={refresh}
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "connectors" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <ConnectorsDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "data" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspaceDataDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "audit" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspaceAuditDialog
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "service-accounts" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <ServiceAccountsDialog
               request={request}
               close={() => setDialog(undefined)}
             />
@@ -1525,6 +1664,17 @@ function workspaceSettingsActions(
       icon: <SettingsIcon />,
       select: () => setDialog("workspace"),
     },
+    ...(state.permissions?.includes("admin")
+      ? [
+          { label: "Workspace security", select: () => setDialog("security") },
+          { label: "Data controls", select: () => setDialog("data") },
+          {
+            label: "Private connectors",
+            select: () => setDialog("connectors"),
+          },
+          { label: "Audit log", select: () => setDialog("audit") },
+        ]
+      : []),
     ...(state.hosted
       ? [
           {
@@ -1533,9 +1683,10 @@ function workspaceSettingsActions(
             select: () => setDialog("connections"),
           },
           {
-            label: "Lux API tokens",
+            label: state.permissions ? "Service accounts" : "Lux API tokens",
             icon: <TokenIcon />,
-            select: () => setDialog("tokens"),
+            select: () =>
+              setDialog(state.permissions ? "service-accounts" : "tokens"),
           },
           {
             label: "AI provider keys",
@@ -1560,7 +1711,24 @@ function workspaceSettingsActions(
       separator: true,
       select: () => openEditor({ type: "project" }),
     },
-  ];
+  ].filter((action) => {
+    const permissions: Record<string, string | undefined> = {
+      "Usage and billing": "billing",
+      "Agent access": "admin",
+      "Lux API tokens": "admin",
+      "Service accounts": "admin",
+      "AI provider keys": "credentials",
+      Credentials: "credentials",
+      Connections: "credentials",
+      "Add project": "write",
+    };
+    const permission = permissions[action.label];
+    return (
+      !state.permissions ||
+      !permission ||
+      state.permissions.includes(permission)
+    );
+  });
 }
 
 function MobileNavigation({
@@ -1793,7 +1961,9 @@ function WorkspaceView(props: {
     );
   if (props.route.name === "run")
     return props.detail ? (
-      <RunView key={props.detail.run.id} {...props} detail={props.detail} />
+      <DetailPage>
+        <RunView key={props.detail.run.id} {...props} detail={props.detail} />
+      </DetailPage>
     ) : props.detailError?.id === props.route.id ? (
       <RunUnavailable
         error={props.detailError}
@@ -1806,14 +1976,21 @@ function WorkspaceView(props: {
       <SkeletonView />
     );
   if (props.route.name === "agent")
-    return <AgentView key={props.route.id} {...props} id={props.route.id} />;
+    return (
+      <DetailPage>
+        <AgentView key={props.route.id} {...props} id={props.route.id} />
+      </DetailPage>
+    );
   if (props.route.name === "finding")
-    return props.queueFinding ? (
-      <FindingView
-        {...props}
-        queueFinding={props.queueFinding}
-        id={props.route.id}
-      />
+    return props.queueFinding?.finding.id === props.route.id ? (
+      <DetailPage>
+        <FindingView
+          key={props.route.id}
+          {...props}
+          queueFinding={props.queueFinding}
+          id={props.route.id}
+        />
+      </DetailPage>
     ) : (
       <SkeletonView />
     );
@@ -1872,6 +2049,21 @@ function RunUnavailable({
   );
 }
 
+// Run, agent and finding pages show the skeleton until their chunk is ready.
+function DetailPage({ children }: { children: ReactNode }) {
+  return (
+    <DeferredContent>
+      <Suspense fallback={<SkeletonView />}>
+        <DetailPartsReady>{children}</DetailPartsReady>
+      </Suspense>
+    </DeferredContent>
+  );
+}
+function DetailPartsReady({ children }: { children: ReactNode }) {
+  if (!loadedDetailParts) use(detailParts());
+  return children;
+}
+
 function SkeletonView() {
   return (
     <LayerCard className="loading-card">
@@ -1922,7 +2114,7 @@ function AgentOrganizationControls({
           all: "All agents",
         }}
         value={view}
-        onValueChange={(value) => setView((value || "active") as AgentStatus)}
+        onValueChange={(value) => setView(value || "active")}
       />
       <Select
         aria-label="Sort agents"
@@ -1934,9 +2126,7 @@ function AgentOrganizationControls({
           name: "Name",
         }}
         value={sort}
-        onValueChange={(value) =>
-          setSort((value || "status") as AgentListOrder)
-        }
+        onValueChange={(value) => setSort(value || "status")}
       />
     </>
   );
@@ -2293,7 +2483,7 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     detail = scheduleError.replace(/\.$/, "");
     action = "edit";
   } else if (agent.queuedStart) {
-    label = `Waiting for ${agent.queuedStart.waitingForAgentName}`;
+    label = admissionWait(agent.queuedStart);
     tone = "active";
     detail = undefined;
   } else if (!run || !outcome) {
@@ -2619,8 +2809,8 @@ function AgentView({
         <Banner
           id="queued-start"
           className="agent-detail-banner"
-          title={`Waiting for ${agent.queuedStart.waitingForAgentName} to finish`}
-          description="This run starts automatically after that."
+          title={admissionWait(agent.queuedStart)}
+          description={admissionDescription(agent.queuedStart)}
           action={
             <Button
               variant="secondary"
@@ -2920,7 +3110,9 @@ function scheduleFrequency(agent: Agent) {
         : minutes % 60 === 0
           ? every(minutes / 60, "hour")
           : every(minutes, "minute");
-  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted();
+  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted(
+    (a, b) => a - b,
+  );
   const daysText =
     days.length === 7
       ? ""
@@ -3355,6 +3547,29 @@ function FindingLocation({
   );
 }
 
+function queueActivityLabel(
+  event: FindingQueueDetail["activity"][number],
+  workflow: FindingQueueDetail["workflow"],
+  members: Record<string, string>,
+) {
+  const value = event.toValue == null ? "" : String(event.toValue);
+  switch (event.kind) {
+    case "state":
+      return `Moved to ${workflow.find((item) => item.key === value)?.name || value}`;
+    case "priority":
+      return `Priority set to ${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+    case "assignee":
+    case "assigneeId":
+      return value ? `Assigned to ${members[value] || value}` : "Unassigned";
+    case "snoozedUntil":
+      return value ? `Snoozed until ${date(value)}` : "Snooze ended";
+    case "note":
+      return value ? "Note updated" : "Note removed";
+    default:
+      return "Queue updated";
+  }
+}
+
 function FindingView({
   id,
   queueFinding,
@@ -3565,7 +3780,7 @@ function FindingView({
                       closeActions();
                       setError("");
                       setTransition({
-                        state: notABugState!.key,
+                        state: notABugState.key,
                         reason: "",
                         phase: "editing",
                       });
@@ -3690,6 +3905,7 @@ function FindingView({
         ) : null}
         {runDetail ? (
           <FindingAttachments
+            key={finding.id}
             finding={finding}
             evidence={runDetail.evidence}
             request={request}
@@ -3697,27 +3913,31 @@ function FindingView({
           />
         ) : null}
         {githubIssueOpen ? (
-          <FindingGithubIssueDialog
-            key={finding.id}
-            id={finding.id}
-            request={request}
-            close={() => {
-              setGithubIssueOpen(false);
-              requestAnimationFrame(() => actionsTrigger.current?.focus());
-            }}
-          />
+          <DeferredContent close={() => setGithubIssueOpen(false)}>
+            <FindingGithubIssueDialog
+              key={finding.id}
+              id={finding.id}
+              request={request}
+              close={() => {
+                setGithubIssueOpen(false);
+                requestAnimationFrame(() => actionsTrigger.current?.focus());
+              }}
+            />
+          </DeferredContent>
         ) : null}
         {noteOpen ? (
-          <FindingNoteDialog
-            id={finding.id}
-            note={finding.note}
-            request={request}
-            saved={() => refresh(true)}
-            close={() => {
-              setNoteOpen(false);
-              focusActions();
-            }}
-          />
+          <DeferredContent close={() => setNoteOpen(false)}>
+            <FindingNoteDialog
+              id={finding.id}
+              note={finding.note}
+              request={request}
+              saved={() => refresh(true)}
+              close={() => {
+                setNoteOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
         ) : null}
         {jiraOpen ? (
           <DeferredContent close={() => setJiraOpen(false)}>
@@ -3732,15 +3952,17 @@ function FindingView({
           </DeferredContent>
         ) : null}
         {snoozeOpen ? (
-          <FindingSnoozeDialog
-            finding={finding}
-            request={request}
-            saved={() => refresh(true)}
-            close={() => {
-              setSnoozeOpen(false);
-              requestAnimationFrame(() => actionsTrigger.current?.focus());
-            }}
-          />
+          <DeferredContent close={() => setSnoozeOpen(false)}>
+            <FindingSnoozeDialog
+              finding={finding}
+              request={request}
+              saved={() => refresh(true)}
+              close={() => {
+                setSnoozeOpen(false);
+                requestAnimationFrame(() => actionsTrigger.current?.focus());
+              }}
+            />
+          </DeferredContent>
         ) : null}
 
         <Collapsible.Root>
@@ -3806,25 +4028,23 @@ function FindingView({
             <section>
               <h3>Queue activity</h3>
               {activity.length ? (
-                activity.map((event) => (
-                  <div className="queue-activity-row" key={event.id}>
-                    <span>
-                      {event.kind === "snoozedUntil"
-                        ? event.toValue
-                          ? `Snoozed until ${date(String(event.toValue))}`
-                          : "Snooze ended"
-                        : event.kind === "note"
-                          ? event.toValue
-                            ? "Note updated"
-                            : "Note removed"
-                          : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
-                    </span>
-                    <span className="sub">
-                      {event.reason || event.actor || event.actorUserId} ·{" "}
-                      {date(event.createdAt)}
-                    </span>
-                  </div>
-                ))
+                activity
+                  // Older releases saved the closing reason as its own row.
+                  .filter((event) => event.kind !== "closeReason")
+                  .map((event) => (
+                    <div className="queue-activity-row" key={event.id}>
+                      <span className="queue-activity-change">
+                        {queueActivityLabel(event, workflow, memberItems)}
+                      </span>
+                      <span className="sub">
+                        {event.actor || event.actorUserId} ·{" "}
+                        {date(event.createdAt)}
+                      </span>
+                      {event.reason ? (
+                        <p className="queue-activity-reason">{event.reason}</p>
+                      ) : null}
+                    </div>
+                  ))
               ) : (
                 <p className="sub">No queue changes yet.</p>
               )}
@@ -4655,8 +4875,14 @@ function RunCostCard({ cost }: { cost: CostReport }) {
           : {exactDollars(cost.model.estimatedMicros)}
         </p>
         <p>
-          Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}:{" "}
-          {exactDollars(cost.worker.estimatedMicros)}
+          {cost.externalWorker ? (
+            "Customer host compute is billed separately."
+          ) : (
+            <>
+              Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}
+              : {exactDollars(cost.worker.estimatedMicros)}
+            </>
+          )}
         </p>
         {cost.sandbox?.estimatedMicros ? (
           <p>

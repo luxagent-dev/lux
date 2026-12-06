@@ -1,6 +1,6 @@
 import { MAX_RUN_SESSIONS, MAX_RUN_MINUTES } from "./run-limits.ts";
 import { screenshotSchema } from "./finding-report.ts";
-import { z } from "zod";
+import * as z from "zod";
 import {
   assertionSchema,
   assertionComparisonSchema,

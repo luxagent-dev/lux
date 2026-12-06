@@ -145,6 +145,14 @@ test(
       ["triage", "invalid"],
     );
     assert.deepEqual(
+      stateChanges.map((item) => item.fromValue),
+      ["invalid", "triage"],
+    );
+    assert(
+      !activity.some((item) => item.kind === "closeReason"),
+      "The state change already records the closing reason.",
+    );
+    assert.deepEqual(
       stateChanges.map((item) => item.reason),
       [
         "New evidence confirms this bug.",

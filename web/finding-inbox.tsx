@@ -1,4 +1,5 @@
 import { FindingDateFields } from "./finding-date-fields.tsx";
+import { useTypingDelay } from "./typing-delay.ts";
 import {
   datePeriodLabels,
   findingDateInputSchema,
@@ -107,7 +108,7 @@ function listQuery(
     createdFrom: filters.createdFrom,
     createdTo: filters.createdTo,
     timeZone: filters.timeZone,
-    search,
+    search: search.trim().slice(0, 200),
     projectId: projectId || undefined,
     state: filters.state || undefined,
     priority: filters.priority || undefined,
@@ -250,7 +251,7 @@ export function FindingInbox({
     createdFrom: filters.createdFrom,
     createdTo: filters.createdTo,
     timeZone: filters.timeZone,
-    search,
+    search: search.trim().slice(0, 200),
     projectId: projectId || undefined,
     state: filters.state || undefined,
     priority: filters.priority || undefined,
@@ -324,6 +325,7 @@ export function FindingInbox({
       current = false;
     };
   }, [request, workspaceOwner]);
+  const typingDelay = useTypingDelay(search, 150);
   useEffect(() => {
     if (!workspaceOwner || !locationReady || locationError) return;
     const attempt = ++sequence.current;
@@ -347,12 +349,13 @@ export function FindingInbox({
         .finally(() => {
           if (attempt === sequence.current) setLoading(false);
         });
-    }, 150);
+    }, typingDelay());
     return () => {
       sequence.current++;
       window.clearTimeout(timer);
     };
   }, [
+    typingDelay,
     request,
     search,
     projectId,

@@ -1,3 +1,7 @@
+import { requireRunNotDeleting } from "./workspace-data.ts";
+import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { randomUUID } from "node:crypto";
 import { ensure } from "./domain.ts";
 import { runCost } from "./costs.ts";
@@ -22,10 +26,12 @@ export async function changeRunBudget(
   runId: string,
   input: unknown,
 ) {
+  await requireRunNotDeleting(store, runId);
   const data = runBudgetSchema.parse(input);
   const key = `budget:${data.requestId}`;
   const fingerprint = digest(JSON.stringify([runId, data]));
   return store.transaction(async () => {
+    await requireRunNotDeleting(store, runId);
     const receipt = (
       await store.query(
         "SELECT fingerprint,response FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
@@ -41,6 +47,15 @@ export async function changeRunBudget(
       return receipt.response;
     }
     const run = await store.get("run", runId);
+    const automation = !currentWorkspaceRequest()
+      ? await workspaceAutomationAccess(store, run.snapshot.agent)
+      : undefined;
+    await requireWorkspaceRunPolicy(
+      store,
+      { ...run.snapshot.agent, execution: run.execution },
+      run.snapshot.project,
+      currentWorkspaceRequest()?.role || automation?.role,
+    );
     ensure(
       nativeExecution(run) &&
         !hasFixedRunBudget(run) &&

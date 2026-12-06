@@ -1,3 +1,4 @@
+import { requireWorkspaceGrant } from "./workspace-request.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ensure } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -13,6 +14,7 @@ export async function isAccountDeleted(store: PostgresStore): Promise<boolean> {
 // Call inside the account transaction when persisting customer access. Cleanup
 // deliberately bypasses this guard so deletion can finish after access revocation.
 export async function requireAccountNotDeleted(store: PostgresStore) {
+  if (isCustomerOperation()) await requireWorkspaceGrant(store);
   ensure(!(await isAccountDeleted(store)), "Account is deleted.", 403);
 }
 

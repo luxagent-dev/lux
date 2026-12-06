@@ -42,7 +42,7 @@ test("Discord watches skip unchanged reports and preserve recovery", async () =>
       createdAt: new Date().toISOString(),
       snapshot: { project, agent },
       verifierSessionIds: [],
-    } as RunReport["run"],
+    },
     findings: [],
     coverage: [],
     resources: [],

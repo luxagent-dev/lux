@@ -71,7 +71,7 @@ export function AdvancedCommand({
         command.body,
         command.method === "GET"
           ? {}
-          : { "Idempotency-Key": attempt.current!.key },
+          : { "Idempotency-Key": attempt.current.key },
       );
       const run =
         command.path === "/setup" ||

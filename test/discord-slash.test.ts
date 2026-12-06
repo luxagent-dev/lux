@@ -14,9 +14,9 @@ function options(name: string, values: Record<string, string | number> = {}) {
   return {
     getSubcommand: () => name,
     getString: (key: string) =>
-      typeof values[key] === "string" ? (values[key] as string) : null,
+      typeof values[key] === "string" ? values[key] : null,
     getInteger: (key: string) =>
-      typeof values[key] === "number" ? (values[key] as number) : null,
+      typeof values[key] === "number" ? values[key] : null,
   } as Parameters<typeof discordSlashCommand>[0];
 }
 

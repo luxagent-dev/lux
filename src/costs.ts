@@ -1,3 +1,4 @@
+import { billingRunRows } from "./run-attribution.ts";
 import { nativeExecution } from "./native-execution.ts";
 import { observe, annotateTelemetry } from "./observability.ts";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
@@ -404,6 +405,7 @@ async function calculateRunCost(store: PostgresStore, run: Run) {
   }
   return {
     currency: "USD" as const,
+    externalWorker: !!run.snapshot.agent.connectorId,
     ...(prepaid ? { prepaid } : {}),
     status:
       active ||
@@ -502,7 +504,7 @@ export async function accountModelEstimate(
            coalesce((r.data#>>'{billing,markupPercent}')::int,
              CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
          FROM sessions s
-         LEFT JOIN lux_records r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
+         LEFT JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
          LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id
          WHERE $2::timestamptz IS NULL OR (r.data->>'createdAt')::timestamptz >= $2
        ) SELECT coalesce(sum(ceil(greatest(coalesce(session_cost,0),turn_cost)::numeric
@@ -510,77 +512,98 @@ export async function accountModelEstimate(
          count(*) FILTER (WHERE pending)::int AS pending_sessions,
          (SELECT count(*)::int FROM lux_sessions s
            LEFT JOIN sessions u ON u.session_id=s.session_id
-           WHERE s.owner=$1 AND (u.session_id IS NULL OR u.unknown)) AS unknown_sessions
+           WHERE s.owner=$1 AND (u.session_id IS NULL OR u.unknown))
+         + (SELECT count(*)::int FROM sessions u WHERE u.unknown AND NOT EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.session_id=u.session_id))
+         + (SELECT COALESCE(sum((a.facts->>'missingUsageSessions')::int),0)::int FROM lux_run_attribution a WHERE a.owner=$1 AND NOT EXISTS(SELECT 1 FROM lux_records r WHERE r.owner=a.owner AND r.kind='run' AND r.id=a.run_id)) AS unknown_sessions
        FROM rated`,
     [store.owner, runsStartedSince],
   );
 }
 
-export async function runSourceCosts(store: PostgresStore) {
+async function attributedCosts(
+  store: PostgresStore,
+  grouping: "source" | "project",
+  projectIds?: string[],
+) {
   const month = new Date();
   month.setUTCDate(1);
   month.setUTCHours(0, 0, 0, 0);
-  const runRows = await store.query(
-    `SELECT id,data FROM lux_records WHERE owner=$1 AND kind='run'
-      AND (data->>'createdAt')::timestamptz >= $2`,
-    [store.owner, month],
-  );
-  const modelRows = await store.query(
-    `WITH sessions AS (
+  const [runRows, modelRows, workerRows, sessionRows] = await Promise.all([
+    store.query(
+      `SELECT id,data FROM ${billingRunRows} WHERE owner=$1 AND kind='run'
+      AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3))`,
+      [store.owner, month, projectIds || null],
+    ),
+    store.query(
+      `WITH sessions AS (
         SELECT u.run_id,u.session_id,
           max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
-          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost
-        FROM lux_model_usage u JOIN lux_records r ON r.owner=u.owner AND r.id=u.run_id AND r.kind='run'
-        WHERE u.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2
+          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,bool_or(state IN ('unknown','pending')) AS incomplete
+        FROM lux_model_usage u JOIN ${billingRunRows} r ON r.owner=u.owner AND r.id=u.run_id AND r.kind='run'
+        WHERE u.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))
         GROUP BY u.run_id,u.session_id
-      ) SELECT s.run_id,s.session_cost,s.turn_cost,
+      ) SELECT s.run_id,s.session_cost,s.turn_cost,(s.incomplete AND s.session_cost IS NULL) AS incomplete,
           coalesce((r.data#>>'{billing,markupPercent}')::int,
             CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
-        FROM sessions s JOIN lux_records r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
-        LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id`,
-    [store.owner, month],
-  );
-  const workerRows = await store.query(
-    `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
+        FROM sessions s JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
+        LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id WHERE $3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3)`,
+      [store.owner, month, projectIds || null],
+    ),
+    store.query(
+      `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
       machine_stopped_at,worker_nanos_per_second FROM lux_reservations w
-      JOIN lux_records r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run'
-      WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2`,
-    [store.owner, month],
-  );
-  const sessionRows = await store.query(
-    `SELECT s.run_id,count(*)::int AS count FROM lux_sessions s
-      JOIN lux_records r ON r.owner=s.owner AND r.id=s.run_id AND r.kind='run'
-      WHERE s.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 GROUP BY s.run_id`,
-    [store.owner, month],
-  );
-  const runs = runRows.rows as { id: string; data: Run }[];
+      JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run'
+      WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
+      [store.owner, month, projectIds || null],
+    ),
+    store.query(
+      `SELECT r.id AS run_id,GREATEST((SELECT count(*)::int FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id),CASE WHEN r.data->>'hasNativeSession'='true' THEN 1 ELSE 0 END) AS count FROM ${billingRunRows} r WHERE r.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
+      [store.owner, month, projectIds || null],
+    ),
+  ]);
+  const runs = runRows.rows as {
+    id: string;
+    data: Run & { missingUsageSessions?: number };
+  }[];
   const byRun = new Map(runs.map((row) => [row.id, row.data]));
   const totals = new Map<
     string,
     {
-      source: string;
+      key: string;
+      name: string;
       runs: number;
       modelEstimatedMicros: number;
       workerEstimatedMicros: number;
       sandboxEstimatedMicros: number;
+      incomplete: boolean;
     }
   >();
+  const group = (run: Run | undefined) =>
+    grouping === "source"
+      ? run?.source || "unattributed"
+      : run?.snapshot?.project?.id || "unattributed";
   for (const row of runs) {
-    const source = row.data.source || "unattributed";
+    const source = group(row.data);
     const entry = totals.get(source) || {
-      source,
+      key: source,
+      name:
+        grouping === "project"
+          ? row.data.snapshot?.project?.name || "Deleted project"
+          : source,
       runs: 0,
       modelEstimatedMicros: 0,
       workerEstimatedMicros: 0,
       sandboxEstimatedMicros: 0,
+      incomplete: false,
     };
     entry.runs++;
+    entry.incomplete ||= (row.data.missingUsageSessions || 0) > 0;
     totals.set(source, entry);
   }
-  const entryFor = (runId: string) =>
-    totals.get(byRun.get(runId)?.source || "unattributed");
+  const entryFor = (runId: string) => totals.get(group(byRun.get(runId)));
   for (const row of modelRows.rows) {
     if (!byRun.has(row.run_id)) continue;
+    entryFor(row.run_id)!.incomplete ||= !!row.incomplete;
     const micros = Math.max(
       Number(row.session_cost || 0),
       Number(row.turn_cost || 0),
@@ -603,6 +626,10 @@ export async function runSourceCosts(store: PostgresStore) {
               : Number(row.worker_nanos_per_second),
           ) || 0
         : Number(row.worker_estimated_usd_micros);
+    entryFor(row.run_id)!.incomplete ||=
+      row.worker_estimated_usd_micros === null &&
+      !!row.machine_started_at &&
+      row.worker_nanos_per_second === null;
     workerProviderEstimatedMicros += providerMicros;
     entryFor(row.run_id)!.workerEstimatedMicros += workerCharge(
       byRun.get(row.run_id),
@@ -614,7 +641,7 @@ export async function runSourceCosts(store: PostgresStore) {
     if (
       !run ||
       modelProvider(run.model) !== "openai" ||
-      run.snapshot.agent.mode !== "vanilla" ||
+      run.snapshot?.agent?.mode !== "vanilla" ||
       run.fixCheck ||
       !row.count
     )
@@ -632,7 +659,34 @@ export async function runSourceCosts(store: PostgresStore) {
   return {
     month: month.toISOString().slice(0, 7),
     workerProviderEstimatedMicros,
-    sources: [...totals.values()],
+    entries: [...totals.values()],
+  };
+}
+
+export async function runSourceCosts(store: PostgresStore) {
+  const value = await attributedCosts(store, "source");
+  return {
+    month: value.month,
+    workerProviderEstimatedMicros: value.workerProviderEstimatedMicros,
+    sources: value.entries.map(
+      ({ key, name: _name, incomplete: _incomplete, ...entry }) => ({
+        source: key,
+        ...entry,
+      }),
+    ),
+  };
+}
+export async function projectCosts(
+  store: PostgresStore,
+  projectIds?: string[],
+) {
+  const value = await attributedCosts(store, "project", projectIds);
+  return {
+    month: value.month,
+    projects: value.entries.map(({ key, ...entry }) => ({
+      projectId: key,
+      ...entry,
+    })),
   };
 }
 
@@ -642,7 +696,7 @@ export async function accountCost(store: PostgresStore) {
     store.query(
       `SELECT w.worker_app,w.machine_started_at,w.machine_stopped_at,w.settled_at,
         w.worker_nanos_per_second,w.worker_estimated_usd_micros,r.data->'billing' AS billing
-       FROM lux_reservations w JOIN lux_records r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run' WHERE w.owner=$1`,
+       FROM lux_reservations w JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run' WHERE w.owner=$1`,
       [store.owner],
     ),
     store.query(

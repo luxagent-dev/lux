@@ -12,7 +12,7 @@ const db = createDb();
 const server = createServer(db, () =>
   listeners.forEach((listener) => listener()),
 );
-seed(db, { changed: () => {}, completed: () => {} });
+seed(db);
 
 const apiPath = (value: string) => {
   try {
@@ -102,6 +102,7 @@ export function installDemo(remount: () => void) {
   };
   navigator.sendBeacon = () => true;
 
+  // oxlint-disable-next-line typescript/unbound-method -- The original is kept and always called with `.call`.
   const setAttribute = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name: string, value: string) {
     if (this instanceof HTMLImageElement && name === "src") {

@@ -386,7 +386,7 @@ try {
     }
     const turn = await diagnostics(sessionId);
     assert(
-      turn && turn.status === "completed",
+      turn?.status === "completed",
       "Qualification did not complete. Inspect its saved diagnostics.",
     );
     const artifactDeadline = Date.now() + 20000;

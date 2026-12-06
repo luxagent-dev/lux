@@ -224,7 +224,7 @@ const fixCheck = (id: number, fields: Partial<Run> & Pick<Run, "state">) =>
     fixCheck: {
       findingId: "d0000000-0000-4000-8000-000000000001",
       sourceRunId: completed.id,
-      assertion: { kind: "status", expected: 200 } as never,
+      assertion: { field: "status", operator: "equals", value: 200 },
       sourceContext: "",
       target: { kind: "http", url: `${project.origin}/cart/discount` },
       steps: [],

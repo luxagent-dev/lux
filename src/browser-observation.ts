@@ -98,8 +98,7 @@ export class BrowserObservationPresenter {
     };
     const unchanged: Partial<Record<"body" | "controls", string>> = {};
     if (
-      previous &&
-      previous.frame === frame &&
+      previous?.frame === frame &&
       previous.lastId !== evidence.id &&
       ![
         "navigate",

@@ -379,3 +379,103 @@ test("manual runs keep an interval schedule on its saved time", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("editing an archived scheduled agent never writes nextRunAt and enqueueScheduled clears stale nextRunAt", async () => {
+  const { randomBytes, randomUUID } = await import("node:crypto");
+  const { performanceDatabase } = await import("./performance-database.ts");
+  const { PostgresStore } = await import("../src/postgres.ts");
+  const { hostedAPI, csrf } = await import("../src/hosted-api.ts");
+  const { enqueueScheduled } = await import("../src/hosted-runs.ts");
+  const { operationalHealth } = await import("../src/operation-backlog.ts");
+  const previousDb = process.env.DATABASE_URL;
+  const previousCsrf = process.env.LUX_CSRF_SECRET;
+  const previousOrigin = process.env.APP_ORIGIN;
+  const db = await performanceDatabase();
+  try {
+    process.env.DATABASE_URL = db.url;
+    process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
+    process.env.APP_ORIGIN = "https://lux.example.test";
+    const owner = `clerk:user_${randomUUID()}`;
+    const store = new PostgresStore(owner, db.pool);
+    const token = csrf(owner);
+    const send = (path: string, method: string, body?: unknown) =>
+      hostedAPI(
+        new Request(`https://lux.example.test${path}`, {
+          method,
+          headers: {
+            origin: "https://lux.example.test",
+            "x-lux-csrf": token,
+            ...(body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        owner,
+        undefined,
+        store,
+      );
+
+    const project = (await (
+      await send("/api/projects", "POST", {
+        name: "Archive Schedule",
+        origin: "https://archive-schedule.example.test",
+      })
+    ).json()) as { id: string };
+    const created = (await (
+      await send("/api/agents", "POST", {
+        projectId: project.id,
+        name: "Scheduled",
+        intervalMinutes: 1,
+      })
+    ).json()) as { id: string; nextRunAt?: number };
+    assert(typeof created.nextRunAt === "number");
+
+    const archivedRes = await send(
+      `/api/agents/${created.id}/organization`,
+      "POST",
+      { action: "archive" },
+    );
+    assert.equal(archivedRes.status, 200);
+
+    // Editing as a write-only API token must succeed and keep nextRunAt unset.
+    const writeOnlyRes = await hostedAPI(
+      new Request(`https://lux.example.test/api/agents/${created.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Renamed archived" }),
+      }),
+      owner,
+      { id: randomUUID(), owner, scopes: ["read", "write"] },
+      store,
+    );
+    assert.equal(writeOnlyRes.status, 200);
+    const edited = (await writeOnlyRes.json()) as {
+      name: string;
+      archivedAt?: string;
+      nextRunAt?: number;
+    };
+    assert.equal(edited.name, "Renamed archived");
+    assert(edited.archivedAt);
+    assert.equal(edited.nextRunAt, undefined);
+
+    // Even if a legacy archived row has a stale past nextRunAt, backlog ignores it
+    // and enqueueScheduled clears it.
+    await store.update("agent", created.id, { nextRunAt: Date.now() - 60_000 });
+    const health = await operationalHealth(store);
+    const scheduleBacklog = health.backlogs.find(
+      (item) => item.stage === "schedule",
+    );
+    assert.equal(scheduleBacklog?.pending, 0);
+    await enqueueScheduled(store, created.id);
+    assert.equal((await store.get("agent", created.id)).nextRunAt, undefined);
+  } finally {
+    if (previousDb === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDb;
+    if (previousCsrf === undefined) delete process.env.LUX_CSRF_SECRET;
+    else process.env.LUX_CSRF_SECRET = previousCsrf;
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+    await db.close();
+  }
+});

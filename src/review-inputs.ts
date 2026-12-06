@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { githubRepositoryPattern } from "./github-issue-draft.ts";
 export const reviewRepositorySchema = z
   .object({

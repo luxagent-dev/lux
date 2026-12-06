@@ -141,5 +141,5 @@ export async function sendDiscordOnce(
     "Discord did not return a message ID.",
     502,
   );
-  return message.id as string;
+  return message.id;
 }
