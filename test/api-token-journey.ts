@@ -129,7 +129,7 @@ export async function verifyApiTokenJourney({
       const session = {
         id: "sess_" + randomUUID(),
         status: "idle",
-        usage: null,
+        usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
         metadata: body.metadata,
         environment: { type: "openai_hosted", id: "env_fixture" },
         created_at: Math.floor(Date.now() / 1000),

@@ -59,6 +59,12 @@ test(
         }
         if (fail) throw new Error("GitHub temporarily unavailable");
         return Response.json({
+          number: Number(path.split("/").at(-1)),
+          title: "Repair checkout",
+          html_url: `https://github.com/acme/shop/pull/${path.split("/").at(-1)}`,
+          created_at: "2026-10-27T00:00:00Z",
+          user: { login: "lux" },
+          base: { ref: "main", repo: { full_name: "acme/shop" } },
           state: "closed",
           head: { sha: "a".repeat(40) },
         });

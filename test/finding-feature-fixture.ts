@@ -13,6 +13,8 @@ import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 // the production handlers against PostgreSQL. Identity transport is synthetic.
 export async function findingFeatureFixture() {
   const database = await performanceDatabase();
+  // Background workers must use the same isolated schema as API requests.
+  process.env.DATABASE_URL = database.url;
   const directory = await mkdtemp(join(tmpdir(), "lux-finding-feature-"));
   const reader = `user_${randomUUID()}`,
     owner = `clerk:${reader}`;
