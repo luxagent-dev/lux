@@ -10308,7 +10308,7 @@
       "number": 862,
       "head": "327f86a827763a27ebdc044185a69063263bbdd8",
       "devSha": "327f86a827763a27ebdc044185a69063263bbdd8",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-06T00:30:02.163Z",
       "requestedAt": "2026-12-06T00:29:48.000Z",
       "separateRelease": true,
@@ -10320,7 +10320,72 @@
         "base": "6df1cd585e209234be8213eb064e621b4b8c9934",
         "head": "327f86a827763a27ebdc044185a69063263bbdd8",
         "branch": "lux-queue/candidate/862-327f86a82776-6df1cd585e20"
-      }
+      },
+      "integrationRunId": 47588089200,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "9f853e4e03aa3b11ae166c410a2063346cd1f070",
+        "runId": "47588089200",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 343448944,
+              "files": [
+                "test/browser-check.ts",
+                "test/dashboard-requests-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/schedule-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/token-dialog-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/run-review-browser.ts",
+                  "name": "test/run-review-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 343448944,
+              "files": [
+                "test/fix-feed-api.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/mcp-query-values-http.ts",
+                "test/session-origin-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-views-browser.ts",
+                "test/finding-search-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/action-approvals-browser.ts",
+                  "name": "test/action-approvals-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47588089200 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
