@@ -2053,8 +2053,8 @@ async function handleHostedAPI(
       const body = agentSchema.parse(await jsonBody(request));
       const input = id ? body : await withDefaultModel(store, body);
       requireAvailableExecution(input.execution);
+      const existing = id ? await store.get("agent", id) : undefined;
       if (access && input.software) {
-        const existing = id ? await store.get("agent", id) : undefined;
         ensure(
           isCatalogPlan(input.software) ||
             (existing?.software &&
@@ -2063,7 +2063,12 @@ async function handleHostedAPI(
           403,
         );
       }
-      requireSchedulePermission(access, input);
+      requireSchedulePermission(
+        access,
+        existing?.archivedAt
+          ? { ...input, archivedAt: existing.archivedAt }
+          : input,
+      );
       return store.transaction(async () => {
         if (id) {
           const current = await store.get("agent", id);
@@ -2107,8 +2112,10 @@ async function handleHostedAPI(
             modelProvider(input.model),
             input.providerKeyId,
           );
+        let archivedAt: string | undefined;
         if (id) {
           const current = await store.get("agent", id);
+          archivedAt = current.archivedAt;
           const expected = request.headers.get("if-match");
           ensure(
             !expected ||
@@ -2136,7 +2143,7 @@ async function handleHostedAPI(
           maxScheduledMinutes: input.maxScheduledMinutes,
           maxScheduledCostCents: input.maxScheduledCostCents,
           scheduleDisabledReason: undefined,
-          nextRunAt: initialScheduleTime(input),
+          nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
         };
         return send(
           id
