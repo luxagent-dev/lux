@@ -6,7 +6,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { DialogFrame } from "./ui.tsx";
 import { date, type RequestFn } from "./model.ts";
 import type { Finding } from "../src/domain.ts";
-import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
 function localInput(value: string) {
   const date = new Date(value);

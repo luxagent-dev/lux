@@ -1,4 +1,4 @@
-import { agentSortSchema, agentStatusSchema } from "./agent-order.ts";
+import { agentSorts, agentStatuses } from "./agent-order.ts";
 import {
   agentListGroupSql,
   agentListGroups,
@@ -19,8 +19,8 @@ export const historyQuerySchema = z
     cursor: z.string().max(1000).optional(),
     projectId: z.string().uuid().optional(),
     agentId: z.string().uuid().optional(),
-    agentSort: agentSortSchema.optional(),
-    agentStatus: agentStatusSchema.optional(),
+    agentSort: z.enum(agentSorts).optional(),
+    agentStatus: z.enum(agentStatuses).optional(),
     // Order agents by status group first; the page reports each group's size.
     agentGroup: z.enum(["status"]).optional(),
     search: z.string().trim().max(200).default(""),

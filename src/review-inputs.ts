@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { githubRepositoryPattern } from "./github-issue-draft.ts";
 export const reviewRepositorySchema = z
   .object({
     installationId: z.number().int().positive().safe(),
-    repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+    repository: z.string().regex(githubRepositoryPattern),
   })
   .strict();
 export const reviewRepositoriesSchema = reviewRepositorySchema

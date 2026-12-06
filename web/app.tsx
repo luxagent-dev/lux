@@ -8,7 +8,7 @@ import { renewSession } from "./session-renewal.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
 import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
-import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
 import {
   VerifyFinding,

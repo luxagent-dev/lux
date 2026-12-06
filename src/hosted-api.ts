@@ -53,11 +53,7 @@ import {
 import { acknowledgeDeletedAccountCleanup } from "./deleted-account-recovery.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { readOperationalHealth } from "./operation-backlog.ts";
-import {
-  markFindingRead,
-  presentFinding,
-  findingReadSchema,
-} from "./finding-reading.ts";
+import { markFindingRead, presentFinding } from "./finding-reading.ts";
 import {
   findingReproduction,
   findingRecording,
@@ -120,6 +116,7 @@ import {
   verifyFixInputSchema,
   quickstartApprovalSchema,
   deploymentRuleChangeSchema,
+  findingReadSchema,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
@@ -217,10 +214,8 @@ import {
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
 import { githubIssueReport } from "./github-issue.ts";
-import {
-  githubIssueDraft,
-  githubIssueInputSchema,
-} from "./github-issue-inputs.ts";
+import { githubIssueDraft } from "./github-issue-draft.ts";
+import { githubIssueInputSchema } from "./github-issue-inputs.ts";
 import {
   findingViews,
   saveFindingView,

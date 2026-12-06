@@ -6,7 +6,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { ControlTooltip, DialogFrame, LocalDate } from "./ui.tsx";
 import type { Run } from "../src/domain.ts";
 import type { CostReport, RequestFn } from "./model.ts";
-import { budgetSessionAvailable } from "../src/run-budget-inputs.ts";
+import { budgetSessionAvailable } from "../src/run-limits.ts";
 import { runCostLimit } from "../src/run-limits.ts";
 
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
