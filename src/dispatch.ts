@@ -1,6 +1,7 @@
 import { checkProjectCostAlerts } from "./project-allowances.ts";
 import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
+import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
 import { log, withLogContext } from "./operational-logs.ts";
@@ -753,6 +754,7 @@ async function dispatchCurrent(
         Math.min(started + 52000, Date.now() + 8000),
       );
       await pruneWorkspaceAudit(Math.min(started + 53000, Date.now() + 2000));
+      await pruneIdentityChecks();
     } catch (error) {
       log.error("Audit delivery needs another attempt.", error);
     }

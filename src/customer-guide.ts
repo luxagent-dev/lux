@@ -230,7 +230,7 @@ export const customerGuide = {
       "GET",
       "/workspace/sso",
       "read",
-      "Read company SSO status. Clerk handles SAML/OIDC, verified domains and sign-in. Native bypass allowlists must remain disabled. SSO requires a fresh native session; personal tokens cannot enter an enforced workspace. Use workspace service accounts for automation.",
+      "Read company SSO status. Clerk handles SAML/OIDC, verified domains and sign-in. Native bypass allowlists must remain disabled. SSO requires a fresh native session; personal tokens cannot enter an enforced workspace. Use workspace service accounts for automation. Lux rechecks a session with Clerk at most once a minute; directory events and session revocation apply at once.",
     ],
     [
       "PUT",

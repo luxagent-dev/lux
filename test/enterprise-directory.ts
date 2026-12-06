@@ -131,8 +131,21 @@ try {
   assert.equal((await publish("organizationMembership.created")).status, 200);
   assert.equal((await call("/projects")).status, 200);
   native.state.deprovisioned = true;
-  assert.equal((await call("/projects")).status, 403);
+  // A directory event applies at once.
   assert.equal((await publish("user.updated")).status, 200);
+  assert.equal((await call("/projects")).status, 403);
+  native.state.deprovisioned = false;
+  assert.equal((await publish("user.updated")).status, 200);
+  assert.equal((await call("/projects")).status, 200);
+  // Without an event, a Clerk change applies once the one-minute check expires.
+  native.state.deprovisioned = true;
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61000;
+  try {
+    assert.equal((await call("/projects")).status, 403);
+  } finally {
+    Date.now = realNow;
+  }
   console.log(
     "Signed directory events, role mapping, replay safety, stale-event protection, and deprovision denial passed.",
   );

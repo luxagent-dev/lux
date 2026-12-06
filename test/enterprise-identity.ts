@@ -8,6 +8,7 @@ export function nativeIdentityFixture(user: string) {
     membershipRole: "org:admin" as string | null,
     sessionCreated: Date.now() - 60000,
     connectionOwner: "",
+    clerkRequests: 0,
   };
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -18,6 +19,7 @@ export function nativeIdentityFixture(user: string) {
         return fetchOriginal(input, init);
       throw Error("Unexpected external request");
     }
+    state.clerkRequests++;
     if (path === "/v1/enterprise_connections/ent_fixture")
       return Response.json({
         object: "enterprise_connection",

@@ -81,7 +81,30 @@ try {
     (await f.call(user, "/projects", "GET", undefined, owner, personal)).status,
     403,
   );
+  // A verified SSO session is reused briefly instead of calling Clerk on
+  // every request.
+  const clerkCalls = native.state.clerkRequests;
+  for (let request = 0; request < 3; request++)
+    assert.equal(
+      (
+        await f.call(
+          user,
+          "/projects",
+          "GET",
+          undefined,
+          owner,
+          undefined,
+          {},
+          "sess_fixture",
+        )
+      ).status,
+      200,
+    );
+  assert.equal(native.state.clerkRequests, clerkCalls);
   native.state.identityActive = false;
+  // Identity changes in Clerk apply once the short verification expires.
+  const realNow = Date.now;
+  Date.now = () => realNow() + 61000;
   assert.equal(
     (
       await f.call(
@@ -97,6 +120,7 @@ try {
     ).status,
     403,
   );
+  Date.now = realNow;
   native.state.identityActive = true;
   native.state.sessionCreated = Date.now();
   assert.equal(

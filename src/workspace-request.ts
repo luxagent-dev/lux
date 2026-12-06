@@ -152,6 +152,10 @@ export async function requireWorkspaceGrant(
         [context.owner, context.actor],
       );
   ensure(member.rowCount, "You do not have access to this workspace.", 403);
+  // Check SSO before the directory so a request without a company session
+  // never causes a directory lookup.
+  const { requireWorkspaceSso } = await import("./workspace-sso.ts");
+  await requireWorkspaceSso(store, context);
   const { directoryRole } = await import("./workspace-directory.ts");
   const role = await directoryRole(
     store,
@@ -160,8 +164,6 @@ export async function requireWorkspaceGrant(
   );
   const allowed = rolePermissions[role];
   ensure(allowed, "Workspace role is invalid.", 403);
-  const { requireWorkspaceSso } = await import("./workspace-sso.ts");
-  await requireWorkspaceSso(store, context);
   context.role = role;
   context.scopes = allowed.filter((scope) =>
     context.delegatedScopes.includes(scope),

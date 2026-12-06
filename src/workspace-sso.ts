@@ -11,6 +11,10 @@ import { currentWorkspaceRequest } from "./workspace-request.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import {
+  rememberIdentityCheck,
+  rememberedIdentityCheck,
+} from "./workspace-identity-checks.ts";
+import {
   workspaceSsoInput,
   ssoSessionRevocationInput,
   ssoBindingInput,
@@ -55,6 +59,16 @@ export async function requireWorkspaceSso(
     403,
   );
   if (context.ssoRevision === row.revision) return;
+  const check = {
+    actor: context.actor,
+    sessionId: context.sessionId,
+    kind: "sso" as const,
+    revision: row.revision,
+  };
+  if ((await rememberedIdentityCheck(store, check)) !== undefined) {
+    context.ssoRevision = row.revision;
+    return;
+  }
   const client = identityProvider();
   const [session, user, provider] = await Promise.all([
     client.sessions.getSession(context.sessionId),
@@ -97,6 +111,7 @@ export async function requireWorkspaceSso(
     "Your company SSO identity is unavailable.",
     403,
   );
+  await rememberIdentityCheck(store, check, "verified", session.expireAt);
   context.ssoRevision = row.revision;
 }
 export async function workspaceSsoAPI(
