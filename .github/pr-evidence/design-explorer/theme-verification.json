@@ -1,0 +1,59 @@
+{
+  "sourceCommit": "3d3c4539d218e684cd182c4122d04b2f6ea9d859",
+  "command": "bun run build && bun run test:theme && bun run test:design",
+  "theme": {
+    "command": "bun run build && bun run test:theme",
+    "cases": [
+      {
+        "width": 390,
+        "cases": "switch, reload, persisted choice, system override, gallery, standalone preview, preserved input",
+        "result": "passed"
+      },
+      {
+        "width": 1440,
+        "cases": "switch, reload, persisted choice, system override, gallery, standalone preview, preserved input",
+        "result": "passed"
+      },
+      {
+        "case": "blocked browser storage",
+        "result": "URL choice still works and reloads in dark mode"
+      }
+    ]
+  },
+  "explorerCases": 134,
+  "reports": {
+    "settings-1280-light.json": {
+      "findings": 0
+    },
+    "settings-1440-dark.json": {
+      "findings": 0
+    },
+    "settings-1440-light.json": {
+      "findings": 0
+    },
+    "settings-390-dark.json": {
+      "findings": 0
+    },
+    "settings-390-light.json": {
+      "findings": 0
+    },
+    "workspace-1440-dark.json": {
+      "findings": 0
+    },
+    "workspace-390-dark.json": {
+      "findings": 0
+    }
+  },
+  "screenshot": {
+    "file": "settings-theme-phone.png",
+    "viewport": {
+      "width": 390,
+      "height": 960
+    },
+    "theme": "dark",
+    "data": "Synthetic in-memory demo workspace",
+    "portraitReason": "Shows the phone Settings sheet and its theme controls."
+  },
+  "checks": ["Production build", "Type check", "Lint", "Formatting"],
+  "platform": "macOS Chromium; full Linux integration was not run in this session."
+}
