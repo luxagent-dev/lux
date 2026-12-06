@@ -43,6 +43,7 @@ test(
       "\n```";
     const pr = {
       number: 7,
+      html_url: "https://github.com/owner/repo/pull/7",
       created_at: "2026-10-27T00:00:00Z",
       state: "open",
       draft: false,

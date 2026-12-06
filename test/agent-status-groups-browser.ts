@@ -153,7 +153,7 @@ const specs: Spec[] = [
     runs: [],
     waitsFor: "Search and filters",
     group: "active",
-    label: "Waiting for Search and filters",
+    label: "Waiting for Search and filters to finish",
     marks: "",
   },
   {
