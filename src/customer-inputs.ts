@@ -1,3 +1,8 @@
+import {
+  runDataDeletionInput,
+  runDataRetryInput,
+} from "./workspace-data-inputs.ts";
+import { workspaceDataUpdateInput } from "./workspace-data-inputs.ts";
 import { workspacePolicyUpdateInput } from "./workspace-policy-inputs.ts";
 import {
   directoryInput,
@@ -185,6 +190,9 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /workspace/data/deletions": runDataDeletionInput,
+  "POST /workspace/data/deletions/{id}/retry": runDataRetryInput,
+  "PUT /workspace/data": workspaceDataUpdateInput,
   "PUT /workspace/policy": workspacePolicyUpdateInput,
   "PUT /workspace/directory": directoryInput,
   "POST /workspace/directory/sync": directorySyncInput,

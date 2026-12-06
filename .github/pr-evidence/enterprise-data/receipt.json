@@ -1,0 +1,65 @@
+{
+  "identity": "Fixture identity; built dashboard and real PostgreSQL handlers",
+  "reports": [
+    {
+      "label": "1440-light",
+      "screenshot": "test-results/enterprise/data-controls-browser/1440-light.png",
+      "findings": []
+    },
+    {
+      "label": "1440-light-error",
+      "screenshot": "test-results/enterprise/data-controls-browser/1440-light-error.png",
+      "findings": []
+    },
+    {
+      "label": "1440-light-deletion",
+      "screenshot": "test-results/enterprise/data-controls-browser/1440-light-deletion.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark",
+      "screenshot": "test-results/enterprise/data-controls-browser/1440-dark.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark-error",
+      "screenshot": "test-results/enterprise/data-controls-browser/1440-dark-error.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark-deletion",
+      "screenshot": "test-results/enterprise/data-controls-browser/1440-dark-deletion.png",
+      "findings": []
+    },
+    {
+      "label": "390-light",
+      "screenshot": "test-results/enterprise/data-controls-browser/390-light.png",
+      "findings": []
+    },
+    {
+      "label": "390-light-error",
+      "screenshot": "test-results/enterprise/data-controls-browser/390-light-error.png",
+      "findings": []
+    },
+    {
+      "label": "390-light-deletion",
+      "screenshot": "test-results/enterprise/data-controls-browser/390-light-deletion.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark",
+      "screenshot": "test-results/enterprise/data-controls-browser/390-dark.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark-error",
+      "screenshot": "test-results/enterprise/data-controls-browser/390-dark-error.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark-deletion",
+      "screenshot": "test-results/enterprise/data-controls-browser/390-dark-deletion.png",
+      "findings": []
+    }
+  ]
+}

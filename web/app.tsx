@@ -180,6 +180,11 @@ const WorkspacePolicyDialog = lazy(() =>
     default: module.WorkspacePolicyDialog,
   })),
 );
+const WorkspaceDataDialog = lazy(() =>
+  import("./workspace-data.tsx").then((module) => ({
+    default: module.WorkspaceDataDialog,
+  })),
+);
 
 const WorkspaceAuditDialog = lazy(() =>
   import("./workspace-audit.tsx").then((module) => ({
@@ -294,6 +299,7 @@ type DialogName =
   | "service-accounts"
   | "audit"
   | "security"
+  | "data"
   | "openai"
   | "billing"
   | "integrations"
@@ -1300,6 +1306,15 @@ export function Dashboard({
             />
           </DeferredContent>
         ) : null}
+        {dialog === "data" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspaceDataDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
         {dialog === "audit" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <WorkspaceAuditDialog
@@ -1547,6 +1562,7 @@ function workspaceSettingsActions(
     ...(state.permissions?.includes("admin")
       ? [
           { label: "Workspace security", select: () => setDialog("security") },
+          { label: "Data controls", select: () => setDialog("data") },
           { label: "Audit log", select: () => setDialog("audit") },
         ]
       : []),

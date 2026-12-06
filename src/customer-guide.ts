@@ -66,6 +66,42 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/workspace/data/deletions",
+      "admin",
+      "List deletion requests with cursor and limit pagination. Completion requires object-storage confirmation, managed provider-session deletion, and removal of run content. Billing and security audit facts remain.",
+    ],
+    [
+      "POST",
+      "/workspace/data/deletions",
+      "admin",
+      "Request irreversible deletion of one run's records and artifacts. Stops active work through the existing lifecycle. Duplicate requests return the same job. Outstanding cleanup and uncertain provider work keep deletion incomplete.",
+    ],
+    [
+      "GET",
+      "/workspace/data/deletions/{id}",
+      "admin",
+      "Read deletion progress, storage/provider confirmations, and the last actionable error.",
+    ],
+    [
+      "POST",
+      "/workspace/data/deletions/{id}/retry",
+      "admin",
+      "Retry incomplete deletion after fixing storage, original billing-key access, or cleanup. Does not create model sessions or workers.",
+    ],
+    [
+      "GET",
+      "/workspace/data",
+      "read",
+      "Read evidence retention and saved-evidence privacy settings with their revision.",
+    ],
+    [
+      "PUT",
+      "/workspace/data",
+      "admin",
+      "Save evidenceDays, retainScreenshots, retainRecordings, retainGeneratedFiles, and redactEmails with expectedRevision from GET. Controls apply to newly retained evidence. Email redaction covers observation/action text, not binary file contents or live provider processing. Retention uses the existing workspace evidence policy.",
+    ],
+    [
+      "GET",
       "/workspace/policy",
       "read",
       "Read workspace restrictions for providers, models, execution environments, target origins, credential management, evidence exports, and spending authorization.",
@@ -987,7 +1023,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}/export",
       "read",
-      "Full recorded evidence; may contain sensitive target data",
+      "Full recorded evidence; may contain sensitive target data. Add format=ndjson for bounded pages of at most five records and 4.3 MB. Continue with X-Lux-Next-Cursor. MCP returns a private download link instead of embedding binary evidence in model context.",
     ],
     [
       "GET",

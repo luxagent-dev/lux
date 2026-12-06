@@ -1,3 +1,4 @@
+import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
@@ -553,8 +554,7 @@ export async function enqueue(
 // waiting --cancel-------------------------> none
 // The same agent's unfinished run is never queued behind; it stays a 409.
 export type ManualStart =
-  | { kind: "started"; run: Run }
-  | { kind: "queued"; queuedStart: QueuedStart };
+  { kind: "started"; run: Run } | { kind: "queued"; queuedStart: QueuedStart };
 const QUEUED_START_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60_000;
 export function queuedStartView(agentId: string, queuedStart: QueuedStart) {
   return {
@@ -686,9 +686,13 @@ export async function command(
   name: string,
   message?: string,
 ) {
+  if (!["stop", "pause"].includes(name))
+    await requireRunNotDeleting(store, runId);
   const current = await store.get("run", runId);
   if (nativeExecution(current)) {
     return store.transaction(async () => {
+      if (!["stop", "pause"].includes(name))
+        await requireRunNotDeleting(store, runId);
       const run = await store.get("run", runId);
       ensure(
         !((run.fixCheck || run.nativeCheck) && name === "message"),
@@ -758,6 +762,8 @@ export async function command(
   }
   return store.transaction(async () => {
     const run = await store.get("run", runId);
+    if (!["stop", "pause"].includes(name))
+      await requireRunNotDeleting(store, runId);
     if (name === "resume") agentSchema.parse(run.snapshot.agent);
     ensure(
       !run.fixCheck || name !== "message",
@@ -838,10 +844,12 @@ export async function continueRun(
   runId: string,
   input: unknown,
 ) {
+  await requireRunNotDeleting(store, runId);
   const data = continuationSchema.parse(input);
   const key = `continue:${data.requestId}`;
   const fingerprint = digest(JSON.stringify([runId, data]));
   return store.transaction(async () => {
+    await requireRunNotDeleting(store, runId);
     const receipt = (
       await store.query(
         "SELECT fingerprint,response FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",

@@ -200,6 +200,26 @@ export async function callCustomerTool(
       execute(buffered, access.owner, access, store),
     );
     const contentType = response.headers.get("content-type") || "";
+    if (response.ok && response.headers.get("x-lux-export-kind") === "run-data")
+      return {
+        content: [
+          {
+            type: "resource_link" as const,
+            uri: request.url,
+            name: "Run data export",
+            mimeType: contentType,
+            description:
+              "Private export page. Fetch with the same Lux access token.",
+          },
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              status: response.status,
+              nextCursor: response.headers.get("x-lux-next-cursor"),
+            }),
+          },
+        ],
+      };
     if (response.ok && contentType.startsWith("video/"))
       return {
         content: [

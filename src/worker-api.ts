@@ -787,7 +787,9 @@ async function providerOperation(
     api.readImage = async (id) => {
       const evidence = await ownedRecord(store, run.id, "evidence", id);
       ensure("observation" in evidence, "Image evidence is unavailable.");
-      return evidence.observation.screenshot;
+      return evidence.attachmentsOmitted?.includes("screenshot")
+        ? null
+        : evidence.observation.screenshot;
     };
     return api.result(
       sessionId,

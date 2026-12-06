@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { enterpriseBrowser } from "./enterprise-browser.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { Runner } from "../src/runner.ts";
+const f = await enterpriseFixture("data-controls-browser");
+const user = `user_data_browser_${randomUUID().replaceAll("-", "")}`;
+const owner = (await f.call(user, "/workspaces", "POST", { name: "Acme" })).data
+  .owner;
+const app = await enterpriseBrowser(f, "data-controls");
+const project = (
+  await f.call(
+    user,
+    "/projects",
+    "POST",
+    { name: "Staging", origin: "https://example.test" },
+    owner,
+  )
+).data;
+const agent = (
+  await f.call(
+    user,
+    "/agents",
+    "POST",
+    { projectId: project.id, model: "gpt-6.2-sol" },
+    owner,
+  )
+).data;
+const run = await new Runner(new PostgresStore(owner, f.pool)).startRun(
+  agent.id,
+);
+const store = new PostgresStore(owner, f.pool);
+await store.update("run", run.id, { state: "stopping" });
+await store.update("run", run.id, {
+  state: "stopped",
+  completedAt: new Date().toISOString(),
+});
+try {
+  for (const width of [1440, 390])
+    for (const theme of ["light", "dark"] as const) {
+      const { page, context } = await app.page(user, owner, width, theme);
+      await app.openSettings(page, width, "Data controls");
+      await page
+        .getByRole("button", { name: "Save data controls", exact: true })
+        .waitFor();
+      await page
+        .getByLabel("Evidence retention (days)", { exact: true })
+        .fill("7");
+      await page
+        .getByRole("checkbox", { name: "Save screenshots", exact: true })
+        .setChecked(false);
+      await page
+        .getByRole("checkbox", {
+          name: "Redact email addresses in saved text",
+          exact: true,
+        })
+        .setChecked(true);
+      await page
+        .getByRole("button", { name: "Save data controls", exact: true })
+        .click();
+      await page.getByText("Data controls saved.", { exact: true }).waitFor();
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}`)).findings,
+        [],
+      );
+      const settings = (
+        await f.call(user, "/workspace/data", "GET", undefined, owner)
+      ).data;
+      assert.equal(settings.evidenceDays, 7);
+      assert.equal(settings.retainScreenshots, false);
+      await page.getByLabel("Run ID", { exact: true }).fill(randomUUID());
+      page.once("dialog", (dialog) => dialog.accept());
+      await page
+        .getByRole("button", { name: "Delete run data", exact: true })
+        .click();
+      await page.getByText("run not found.", { exact: true }).waitFor();
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-error`)).findings,
+        [],
+      );
+      await page.getByLabel("Run ID", { exact: true }).fill(run.id);
+      page.once("dialog", (dialog) => dialog.accept());
+      await page
+        .getByRole("button", { name: "Delete run data", exact: true })
+        .click();
+      await page.getByText("Waiting for cleanup", { exact: true }).waitFor();
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-deletion`)).findings,
+        [],
+      );
+      await context.close();
+    }
+} finally {
+  await app.close();
+  await f.close();
+}

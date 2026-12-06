@@ -695,6 +695,7 @@ export interface ResponseContractCheck {
   }[];
 }
 export interface Evidence extends RecordBase {
+  attachmentsOmitted?: ("screenshot" | "recording" | "file")[];
   runId: string;
   phase: "explore" | "verify" | "cleanup";
   kind: string;

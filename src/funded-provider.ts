@@ -14,7 +14,6 @@ import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import type { Run } from "./domain.ts";
 import { MODEL, ensure, canSendRunInput } from "./domain.ts";
-import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { recordModelUsage, workerEstimate } from "./costs.ts";
@@ -50,6 +49,7 @@ export class FundedAPI extends AgentsAPI {
       )
     ).rows[0];
     ensure(row, "Session is outside this run.", 403);
+    ensure(row.value, "Session data has been deleted.", 410);
     return JSON.parse(unseal(row.value, this.context(id)));
   }
   private async save(id: string, value: SavedSession) {
@@ -446,20 +446,7 @@ export class FundedAPI extends AgentsAPI {
       "Tool call is not pending.",
       409,
     );
-    const images =
-      result.success && result.imageEvidenceIds?.length
-        ? await Promise.all(
-            toolImageIdsSchema
-              .parse(result.imageEvidenceIds)
-              .map(async (evidenceId) => {
-                ensure(
-                  this.readImage,
-                  "Private image evidence is unavailable.",
-                );
-                return screenshotSchema.parse(await this.readImage(evidenceId));
-              }),
-          )
-        : [];
+    const images = await this.toolImages(result);
     saved.input.push({
       type: "function_call_output",
       call_id: action.call_id,

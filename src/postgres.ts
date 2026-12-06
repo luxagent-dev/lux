@@ -1,3 +1,4 @@
+import { retainedEvidence, requireRunDataWritable } from "./workspace-data.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
 import type { AuditedResource } from "./workspace-audit-events.ts";
@@ -323,16 +324,10 @@ export class PostgresStore implements Storage {
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
   ): Promise<Records[K]> {
-    if (
-      kind === "finding" &&
-      "status" in data &&
-      ["suspected", "duplicate"].includes(String(data.status)) &&
-      !this.context.getStore()
-    )
+    if (!this.context.getStore())
       return this.transaction(() => this.insert(kind, data));
+    if ("runId" in data) await requireRunDataWritable(this, String(data.runId));
     if (kind === "evidence" && "trace" in data && data.trace) {
-      if (!this.context.getStore())
-        return this.transaction(() => this.insert(kind, data));
       const trace = traceStepSchema.parse(data.trace);
       ensure(
         "runId" in data &&
@@ -355,7 +350,7 @@ export class PostgresStore implements Storage {
     } as Records[K];
     let saved: unknown = row;
     if (kind === "evidence") {
-      const evidence = row as Records["evidence"];
+      const evidence = await retainedEvidence(this, row as Records["evidence"]);
       const blob = await putEvidence(this.owner, evidence);
       saved = {
         ...evidenceSummary(evidence),
@@ -407,12 +402,18 @@ export class PostgresStore implements Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Promise<Records[K]> {
-    if (
-      kind === "run" &&
-      ("state" in changes || "fixResult" in changes) &&
-      !this.context.getStore()
-    )
+    if (!this.context.getStore())
       return this.transaction(() => this.updateRecord(kind, id, changes));
+    if (kind === "run") await requireRunDataWritable(this, id);
+    else if (!["project", "agent"].includes(kind)) {
+      const source = (
+        await this.query(
+          "SELECT data->>'runId' AS run_id FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
+          [this.owner, kind, id],
+        )
+      ).rows[0];
+      if (source?.run_id) await requireRunDataWritable(this, source.run_id);
+    }
     ensure(
       !["evidence", "event"].includes(kind),
       "Evidence and activity are immutable.",
@@ -555,8 +556,7 @@ export class PostgresStore implements Storage {
       [this.owner, runId, phase, callId],
     );
     return result.rows[0] as
-      | { state: string; result: string | null }
-      | undefined;
+      { state: string; result: string | null } | undefined;
   }
   async beginCall(runId: string, phase: string, callId: string) {
     await this.query(

@@ -10,7 +10,6 @@ import type { BetaManagedAgentsSessionEvent } from "@anthropic-ai/sdk/resources/
 import { APIError } from "openai";
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
-import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 import { ensure, redact } from "./domain.ts";
 import { executionSignal } from "./execution-scope.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
@@ -613,19 +612,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
   override async result(id: string, action: PendingAction, result: ToolResult) {
     const content: import("@anthropic-ai/sdk/resources/beta/sessions/events").BetaManagedAgentsUserCustomToolResultEventParams["content"] =
       [{ type: "text", text: result.success ? result.output : result.error }];
-    if (result.success && result.imageEvidenceIds?.length) {
-      ensure(this.readImage, "Private image evidence is unavailable.", 502);
-      for (const imageId of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
-        const image = screenshotSchema.parse(await this.readImage(imageId));
-        content.push({
-          type: "image",
-          source: {
-            type: "base64",
-            media_type: image.mediaType,
-            data: image.data,
-          },
-        });
-      }
+    for (const image of await this.toolImages(result)) {
+      content.push({
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: image.mediaType,
+          data: image.data,
+        },
+      });
     }
     await this.call(() =>
       this.anthropic.beta.sessions.events.send(id, {

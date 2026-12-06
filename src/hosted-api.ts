@@ -1,3 +1,5 @@
+import { runDataExport } from "./run-data-export.ts";
+import { workspaceDataAPI } from "./workspace-data-api.ts";
 import { workspacePolicyAPI } from "./workspace-policy-api.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
 import {
@@ -564,6 +566,13 @@ async function handleHostedAPI(
       "Manage company membership through workspace settings or /workspace operations.",
       409,
     );
+  const exportId = path.match(/^\/api\/runs\/([a-f0-9-]{36})\/export$/)?.[1];
+  if (exportId && method === "GET") {
+    const page = await runDataExport(request, store, exportId);
+    if (page) return page;
+  }
+  const dataResponse = await workspaceDataAPI(request, store, path);
+  if (dataResponse) return dataResponse;
   const policyResponse = await workspacePolicyAPI(request, store, path);
   if (policyResponse) return policyResponse;
   const directoryResponse = await workspaceDirectoryAPI(request, store, path);

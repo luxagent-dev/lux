@@ -1,3 +1,4 @@
+import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams } from "./workspace-audit.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
@@ -734,6 +735,15 @@ async function dispatchCurrent(
       await deliverSlackRunThreads(1);
     } catch (error) {
       log.error("Slack run threads need another attempt.", error);
+    }
+  if (Date.now() - started < 49000)
+    try {
+      await processRunDataDeletions(
+        3,
+        Math.min(started + 54000, Date.now() + 5000),
+      );
+    } catch (error) {
+      log.error("Run data deletion needs another attempt.", error);
     }
   return { processed };
 }
