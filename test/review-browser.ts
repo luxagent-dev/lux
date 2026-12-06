@@ -1,5 +1,6 @@
 import { copyMediaFixture } from "./media-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
+import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -261,6 +262,29 @@ try {
     await page.getByRole("tab", { name: "Both", exact: true }).click();
     assert.equal(await page.locator(".image-surface img").count(), 2);
     await capture("image-review");
+    // With classic scrollbars, the header menu's tooltip must not push the
+    // page into overflow and flicker it.
+    const scrollbars = await launchWithScrollbars();
+    try {
+      const desktop = await scrollbars.newPage({
+        viewport: { width: 1440, height: 900 },
+      });
+      await desktop.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
+      await desktop.locator('[data-recording-ready="true"]').waitFor();
+      const frames = await assertSteadyHover(
+        desktop.getByRole("button", {
+          name: "More review actions",
+          exact: true,
+        }),
+      );
+      await desktop
+        .getByRole("tooltip", { name: "More review actions" })
+        .waitFor({ state: "visible" });
+      await desktop.screenshot({ path: `${output}/more-actions-hover.png` });
+      receipts.push({ state: "more-actions-hover", frames });
+    } finally {
+      await scrollbars.close();
+    }
     // Wipe overlays the screenshots in one frame with a divider to drag.
     await page.getByRole("tab", { name: "Wipe", exact: true }).click();
     const wipe = page.getByRole("slider", { name: "Wipe position" });

@@ -2339,7 +2339,7 @@ function AgentRow({
             requestAnimationFrame(() => trigger.current?.focus());
         }}
       >
-        <ControlTooltip label="Agent actions">
+        <ControlTooltip label="Agent actions" portal>
           <DropdownMenu.Trigger
             render={
               <Button

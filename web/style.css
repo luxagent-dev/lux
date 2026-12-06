@@ -2930,7 +2930,8 @@ textarea,
   display: block;
 }
 
-.table-card .control-tooltip > [role="tooltip"] {
+.table-card .control-tooltip > [role="tooltip"],
+.review-header-controls .control-tooltip > [role="tooltip"] {
   left: auto;
   right: 0;
 }
