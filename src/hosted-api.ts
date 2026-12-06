@@ -54,6 +54,7 @@ import { RateLimitError } from "./request-rates.ts";
 import { httpFailure } from "./http-errors.ts";
 import {
   ProviderKeyRequiredError,
+  defaultKeyStatus,
   providerKeyCatalog,
   selectedProviderKey,
   storedProviderKey,
@@ -293,6 +294,42 @@ import {
   storeForFindingMember,
   updateFindingQueue,
 } from "./finding-queue.ts";
+
+// A run changes when its record, related records, usage, worker, reservation
+// or evidence retention changes. Clients poll this instead of the full detail.
+async function runRevision(store: PostgresStore, owner: string, id: string) {
+  const result = await store.query(
+    `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
+      data->>'nativeLastReconciledAt' AS native_reconciled,
+      data->>'nativeReconciliationFailures' AS native_failures,
+      (SELECT max(sequence)::text FROM lux_records
+       WHERE owner=$1 AND ((kind='run' AND id=$2) OR
+         (kind IN ('event','evidence','finding','coverage','resource')
+           AND data->>'runId'=$2::text))) AS last_record,
+      (SELECT max(data->>'updatedAt') FROM lux_records
+       WHERE owner=$1 AND kind IN ('event','evidence','finding','coverage','resource')
+         AND data->>'runId'=$2::text) AS related_updated,
+      (SELECT max(updated_at)::text FROM lux_model_usage
+       WHERE owner=$1 AND run_id=$2) AS model_updated,
+      (SELECT concat_ws(':',state,error,expires_at::text,
+        heartbeat_at::text,compute_stopped_at::text)
+       FROM lux_jobs WHERE owner=$1 AND run_id=$2) AS worker,
+      (SELECT concat_ws(':',count(*)::text,max(settled_at)::text,
+        max(machine_stopped_at)::text) FROM lux_reservations
+       WHERE owner=$1 AND run_id=$2) AS reservation,
+      COALESCE(p.days,30) AS retention_days,
+      (${expiredRun}) AS evidence_expired
+     FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+     WHERE r.owner=$1 AND r.kind='run' AND r.id=$2`,
+    [owner, id],
+  );
+  ensure(result.rows[0], "Run not found.", 404);
+  const { state, ...version } = result.rows[0];
+  return {
+    state: state as string,
+    revision: JSON.stringify({ state, ...version }),
+  };
+}
 
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
@@ -1652,7 +1689,7 @@ async function handleHostedAPI(
       findingPage,
       activePage,
       usage,
-      openaiKey,
+      catalog,
       launch,
     ] = await Promise.all([
       workspaceHistory(
@@ -1669,9 +1706,13 @@ async function handleHostedAPI(
       workspaceHistory(store, { kind: "finding", pageSize: 100 }),
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
       usageLedger(store),
-      openaiKeyStatus(store, selectedPaymentMethod()),
+      providerKeyCatalog(store),
       launchDefaults(store),
     ]);
+    const openaiKey =
+      selectedPaymentMethod() === "prepaid"
+        ? await openaiKeyStatus(store, "prepaid")
+        : { ...defaultKeyStatus(catalog.keys, "openai"), model: MODEL };
     const projects = projectPage.items.map(
         ({ credentialNames: _credentialNames, ...project }) => project,
       ),
@@ -1709,11 +1750,11 @@ async function handleHostedAPI(
       prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
-      billingKeys: (await providerKeyCatalog(store)).keys,
+      billingKeys: catalog.keys,
       providerKeys: {
         openai: openaiKey,
-        anthropic: await providerKeyStatus(store, "anthropic"),
-        google: await providerKeyStatus(store, "google"),
+        anthropic: defaultKeyStatus(catalog.keys, "anthropic"),
+        google: defaultKeyStatus(catalog.keys, "google"),
       },
       hosted: true,
       operator: isOperator(owner),
@@ -2588,36 +2629,14 @@ async function handleHostedAPI(
   );
   if (runMatch) {
     const id = runMatch[1]!;
-    if (runMatch[2] === "revision" && method === "GET") {
-      const result = await store.query(
-        `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
-          data->>'nativeLastReconciledAt' AS native_reconciled,
-          data->>'nativeReconciliationFailures' AS native_failures,
-          (SELECT max(sequence)::text FROM lux_records
-           WHERE owner=$1 AND ((kind='run' AND id=$2) OR
-             (kind IN ('event','evidence','finding','coverage','resource')
-               AND data->>'runId'=$2::text))) AS last_record,
-          (SELECT max(data->>'updatedAt') FROM lux_records
-           WHERE owner=$1 AND kind IN ('event','evidence','finding','coverage','resource')
-             AND data->>'runId'=$2::text) AS related_updated,
-          (SELECT max(updated_at)::text FROM lux_model_usage
-           WHERE owner=$1 AND run_id=$2) AS model_updated,
-          (SELECT concat_ws(':',state,error,expires_at::text,
-            heartbeat_at::text,compute_stopped_at::text)
-           FROM lux_jobs WHERE owner=$1 AND run_id=$2) AS worker,
-          (SELECT concat_ws(':',count(*)::text,max(settled_at)::text,
-            max(machine_stopped_at)::text) FROM lux_reservations
-           WHERE owner=$1 AND run_id=$2) AS reservation,
-          COALESCE(p.days,30) AS retention_days,
-          (${expiredRun}) AS evidence_expired
-         FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
-         WHERE r.owner=$1 AND r.kind='run' AND r.id=$2`,
-        [owner, id],
-      );
-      ensure(result.rows[0], "Run not found.", 404);
-      const { state, ...version } = result.rows[0];
-      return send({ state, revision: JSON.stringify({ state, ...version }) });
-    }
+    if (runMatch[2] === "revision" && method === "GET")
+      return send(await runRevision(store, owner, id));
+    // Detail carries the revision read before its records, so a change that
+    // lands during the read shows up as a newer revision on the next poll.
+    const detailRevision =
+      !runMatch[2] && method === "GET"
+        ? (await runRevision(store, owner, id)).revision
+        : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
       return send(await readRunDiagnostics(store, run));
@@ -2654,28 +2673,29 @@ async function handleHostedAPI(
     if (runMatch[2] === "cost" && method === "GET")
       return send(await runCost(store, run));
     if (method === "GET") {
-      const cost = await runCost(store, run);
-      const [savedEvents, evidence, findings, coverage, resources, threadUrl] =
-        await Promise.all([
-          store.forRun("event", id),
-          store.forRun("evidence", id, false),
-          store.forRun("finding", id),
-          store.forRun("coverage", id),
-          store.forRun("resource", id),
-          discordRunThreadUrl(store, id),
-        ]);
-      const events = displayActivity(savedEvents, evidence);
-      const diagnostics = await readRunDiagnostics(store, run, {
-        evidence,
-        resources,
-        findings,
+      const [
         cost,
-      });
+        savedEvents,
+        evidence,
+        findings,
+        coverage,
+        resources,
+        threadUrl,
+      ] = await Promise.all([
+        runCost(store, run),
+        store.forRun("event", id),
+        store.forRun("evidence", id, false),
+        store.forRun("finding", id),
+        store.forRun("coverage", id),
+        store.forRun("resource", id),
+        discordRunThreadUrl(store, id),
+      ]);
+      const events = displayActivity(savedEvents, evidence);
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
-      const history = await store.findingHistory(
-        run.snapshot.project.id,
-        roots,
-      );
+      const [diagnostics, history] = await Promise.all([
+        readRunDiagnostics(store, run, { evidence, resources, findings, cost }),
+        store.findingHistory(run.snapshot.project.id, roots),
+      ]);
       const resolvedFindings = findingResolutions(
         history.findings,
         history.runs,
@@ -2741,6 +2761,7 @@ async function handleHostedAPI(
         );
       }
       const response = send({
+        revision: detailRevision,
         worker,
         sessionsStarted,
         cost,

@@ -146,7 +146,7 @@
   pointer-events: none;
 }
 /* Centered in normal flow, so the backdrop's overflow clips it. */
-.backdrop > svg {
+.backdrop > img {
   display: block;
   height: auto;
   margin-left: 50%;
@@ -208,7 +208,7 @@
 
 @media (max-width: 700px) {
   /* Phones show the middle of the drawing at a smaller scale. */
-  .backdrop > svg {
+  .backdrop > img {
     width: 1667px;
   }
   .topNav {

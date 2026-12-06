@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import "../web/style.css";
+import { themeScript } from "../web/theme-script.ts";
 export const metadata = {
   title: "Lux · Bugs",
   description: "Scoped software tests with verified findings.",
@@ -7,10 +8,10 @@ export const metadata = {
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    // theme.js sets data-mode from the system color scheme before hydration.
+    // themeScript sets data-mode from the system color scheme before hydration.
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script src="/theme.js" />
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>{children}</body>
     </html>

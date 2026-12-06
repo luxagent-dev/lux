@@ -1,21 +1,12 @@
 "use client";
 import { admissionDescription, admissionWait } from "../src/admission-view.ts";
 import { selectWorkspace } from "./workspace-selection.ts";
-import { FindingNoteDialog } from "./finding-note.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
 
 import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
-import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
-import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
-import { FindingSnoozeDialog } from "./finding-snooze.tsx";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
-
-import {
-  VerifyFinding,
-  VerificationSettings,
-} from "./finding-verification.tsx";
 
 import { scheduleEnabled } from "../src/schedule.ts";
 import {
@@ -32,14 +23,9 @@ import {
   type AgentStatus,
 } from "../src/agent-order.ts";
 
-import { GeneratedFiles } from "./generated-files.tsx";
-import { AgentLatestResult } from "./agent-results.tsx";
-
 import { runFinished } from "../src/run-transitions.ts";
 
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
-
-import { AdvancedCommandDialog } from "./advanced-command.tsx";
 
 import {
   DEFAULT_MODEL,
@@ -65,13 +51,16 @@ import {
 } from "./bug-feed.tsx";
 import {
   Fragment,
+  Suspense,
   lazy,
+  use,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
+  type ComponentType,
   type ReactNode,
   type ReactElement,
   type Dispatch,
@@ -121,8 +110,6 @@ import {
   CopyIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
-import { VerificationTimeDefault } from "./verification-time-default.tsx";
-import { RunDiagnosticsView } from "./run-diagnostics.tsx";
 import {
   runLimits,
   hasCompleteRunCost,
@@ -185,6 +172,50 @@ import { QuickStart } from "./quickstart.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { leaveFor } from "./leave.ts";
+
+type DetailParts = typeof import("./detail-parts.ts");
+let loadedDetailParts: DetailParts | undefined;
+let detailPartsLoad: Promise<DetailParts> | undefined;
+const detailParts = () =>
+  (detailPartsLoad ??= import("./detail-parts.ts").then(
+    (parts) => (loadedDetailParts = parts),
+  ));
+// DetailPage waits for the chunk once; after that each part renders at once,
+// so opening a menu or panel never swaps the page back to its skeleton.
+function detailPart<P extends object>(
+  pick: (parts: DetailParts) => ComponentType<P>,
+) {
+  return function DetailPart(props: P) {
+    const Part = pick(loadedDetailParts ?? use(detailParts()));
+    return <Part {...props} />;
+  };
+}
+const AgentLatestResult = detailPart((m) => m.AgentLatestResult);
+const GeneratedFiles = detailPart((m) => m.GeneratedFiles);
+const PauseButton = detailPart((m) => m.PauseButton);
+const RunBudgetRecovery = detailPart((m) => m.RunBudgetRecovery);
+const RunDiagnosticsView = detailPart((m) => m.RunDiagnosticsView);
+const VerificationTimeDefault = detailPart((m) => m.VerificationTimeDefault);
+const VerifyFinding = detailPart((m) => m.VerifyFinding);
+const VerificationSettings = detailPart((m) => m.VerificationSettings);
+const AdvancedCommandDialog = lazy(() =>
+  import("./advanced-command.tsx").then((m) => ({
+    default: m.AdvancedCommandDialog,
+  })),
+);
+const FindingGithubIssueDialog = lazy(() =>
+  import("./finding-github-issue.tsx").then((m) => ({
+    default: m.FindingGithubIssueDialog,
+  })),
+);
+const FindingNoteDialog = lazy(() =>
+  import("./finding-note.tsx").then((m) => ({ default: m.FindingNoteDialog })),
+);
+const FindingSnoozeDialog = lazy(() =>
+  import("./finding-snooze.tsx").then((m) => ({
+    default: m.FindingSnoozeDialog,
+  })),
+);
 
 const WorkspacePolicyDialog = lazy(() =>
   import("./workspace-policy.tsx").then((module) => ({
@@ -354,6 +385,10 @@ export function Dashboard({
   const [route, setRoute] = useState<Route>({ name: "feed" });
   const routeRef = useRef(route);
   routeRef.current = route;
+  // Start the detail chunk with the page's data request, not after it.
+  useEffect(() => {
+    if (["run", "agent", "finding"].includes(route.name)) void detailParts();
+  }, [route.name]);
   const [notice, setNoticeState] = useState({
     message: initialError || "",
     variant: "error" as "error" | "default",
@@ -608,15 +643,15 @@ export function Dashboard({
             queueFindingUpdatedAt.current = 0;
             if (route.name === "run") {
               try {
-                const version = await request<{ revision: string }>(
-                  `/api/runs/${route.id}/revision`,
-                );
-                if (routeRef.current !== route) return;
                 const nextDetail = await request<Detail>(
                   `/api/runs/${route.id}`,
                 );
                 if (routeRef.current !== route) return;
-                runRevision.current = { id: route.id, value: version.revision };
+                // Without a revision the next poll reads the detail again.
+                runRevision.current = {
+                  id: route.id,
+                  value: nextDetail.revision || "",
+                };
                 setDetailError(undefined);
                 setDetail(nextDetail);
               } catch (cause) {
@@ -799,15 +834,12 @@ export function Dashboard({
   }, [refresh, route.name]);
 
   useEffect(() => {
-    if (
-      route.name !== "run" ||
-      detail?.run.id !== route.id ||
-      (terminalRun(detail.run.state) &&
-        !detail.evidence.length &&
-        !detail.resources.some((resource) => resource.state !== "complete") &&
-        (!detail.worker || detail.worker.state === "retired"))
-    )
-      return;
+    if (route.name !== "run" || detail?.run.id !== route.id) return;
+    const settled =
+      terminalRun(detail.run.state) &&
+      !detail.resources.some((resource) => resource.state !== "complete") &&
+      (!detail.worker || detail.worker.state === "retired");
+    if (settled && !detail.evidence.length) return;
     let cancelled = false;
     let polling = false;
     const poll = async () => {
@@ -827,7 +859,10 @@ export function Dashboard({
         if (version.revision !== runRevision.current.value) {
           const updated = await request<Detail>(`/api/runs/${route.id}`);
           if (cancelled) return;
-          runRevision.current = { id: route.id, value: version.revision };
+          runRevision.current = {
+            id: route.id,
+            value: updated.revision || version.revision,
+          };
           setDetail(updated);
         }
       } catch (cause) {
@@ -841,7 +876,9 @@ export function Dashboard({
     };
     const interval = window.setInterval(
       () => void poll(),
-      terminalRun(detail.run.state) ? 15000 : 5000,
+      // A settled run changes only when its saved evidence expires, after a
+      // day or more, so check it rarely.
+      settled ? 300000 : terminalRun(detail.run.state) ? 15000 : 5000,
     );
     const visible = () => {
       if (document.visibilityState === "visible") void poll();
@@ -1336,11 +1373,13 @@ export function Dashboard({
           </DeferredContent>
         ) : null}
         {dialog === "command" ? (
-          <AdvancedCommandDialog
-            request={request}
-            refresh={refresh}
-            close={() => setDialog(undefined)}
-          />
+          <DeferredContent close={() => setDialog(undefined)}>
+            <AdvancedCommandDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
         ) : null}
         {dialog === "workspace" ? (
           <DeferredContent close={() => setDialog(undefined)}>
@@ -1922,7 +1961,9 @@ function WorkspaceView(props: {
     );
   if (props.route.name === "run")
     return props.detail ? (
-      <RunView key={props.detail.run.id} {...props} detail={props.detail} />
+      <DetailPage>
+        <RunView key={props.detail.run.id} {...props} detail={props.detail} />
+      </DetailPage>
     ) : props.detailError?.id === props.route.id ? (
       <RunUnavailable
         error={props.detailError}
@@ -1935,15 +1976,21 @@ function WorkspaceView(props: {
       <SkeletonView />
     );
   if (props.route.name === "agent")
-    return <AgentView key={props.route.id} {...props} id={props.route.id} />;
+    return (
+      <DetailPage>
+        <AgentView key={props.route.id} {...props} id={props.route.id} />
+      </DetailPage>
+    );
   if (props.route.name === "finding")
     return props.queueFinding?.finding.id === props.route.id ? (
-      <FindingView
-        key={props.route.id}
-        {...props}
-        queueFinding={props.queueFinding}
-        id={props.route.id}
-      />
+      <DetailPage>
+        <FindingView
+          key={props.route.id}
+          {...props}
+          queueFinding={props.queueFinding}
+          id={props.route.id}
+        />
+      </DetailPage>
     ) : (
       <SkeletonView />
     );
@@ -2000,6 +2047,21 @@ function RunUnavailable({
             : "This run isn't in the account you're signed in to."}
     </EmptyState>
   );
+}
+
+// Run, agent and finding pages show the skeleton until their chunk is ready.
+function DetailPage({ children }: { children: ReactNode }) {
+  return (
+    <DeferredContent>
+      <Suspense fallback={<SkeletonView />}>
+        <DetailPartsReady>{children}</DetailPartsReady>
+      </Suspense>
+    </DeferredContent>
+  );
+}
+function DetailPartsReady({ children }: { children: ReactNode }) {
+  if (!loadedDetailParts) use(detailParts());
+  return children;
 }
 
 function SkeletonView() {
@@ -3851,27 +3913,31 @@ function FindingView({
           />
         ) : null}
         {githubIssueOpen ? (
-          <FindingGithubIssueDialog
-            key={finding.id}
-            id={finding.id}
-            request={request}
-            close={() => {
-              setGithubIssueOpen(false);
-              requestAnimationFrame(() => actionsTrigger.current?.focus());
-            }}
-          />
+          <DeferredContent close={() => setGithubIssueOpen(false)}>
+            <FindingGithubIssueDialog
+              key={finding.id}
+              id={finding.id}
+              request={request}
+              close={() => {
+                setGithubIssueOpen(false);
+                requestAnimationFrame(() => actionsTrigger.current?.focus());
+              }}
+            />
+          </DeferredContent>
         ) : null}
         {noteOpen ? (
-          <FindingNoteDialog
-            id={finding.id}
-            note={finding.note}
-            request={request}
-            saved={() => refresh(true)}
-            close={() => {
-              setNoteOpen(false);
-              focusActions();
-            }}
-          />
+          <DeferredContent close={() => setNoteOpen(false)}>
+            <FindingNoteDialog
+              id={finding.id}
+              note={finding.note}
+              request={request}
+              saved={() => refresh(true)}
+              close={() => {
+                setNoteOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
         ) : null}
         {jiraOpen ? (
           <DeferredContent close={() => setJiraOpen(false)}>
@@ -3886,15 +3952,17 @@ function FindingView({
           </DeferredContent>
         ) : null}
         {snoozeOpen ? (
-          <FindingSnoozeDialog
-            finding={finding}
-            request={request}
-            saved={() => refresh(true)}
-            close={() => {
-              setSnoozeOpen(false);
-              requestAnimationFrame(() => actionsTrigger.current?.focus());
-            }}
-          />
+          <DeferredContent close={() => setSnoozeOpen(false)}>
+            <FindingSnoozeDialog
+              finding={finding}
+              request={request}
+              saved={() => refresh(true)}
+              close={() => {
+                setSnoozeOpen(false);
+                requestAnimationFrame(() => actionsTrigger.current?.focus());
+              }}
+            />
+          </DeferredContent>
         ) : null}
 
         <Collapsible.Root>

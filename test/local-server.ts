@@ -75,6 +75,7 @@ import {
   validationError,
 } from "../src/domain.ts";
 import { preflight } from "../src/preflight.ts";
+import { themeScript } from "../web/theme-script.ts";
 import { guardLuxTestSchedule } from "../src/self-test.ts";
 import {
   initialScheduleTime,
@@ -876,17 +877,28 @@ export async function createLux(
         if (runMatch) {
           const id = runMatch[1]!,
             run = store.get("run", id);
-          if (request.method === "GET" && runMatch[2] === "revision") {
-            const related = (
-              ["event", "evidence", "finding", "coverage", "resource"] as const
-            ).map((kind) => store.forRun(kind, id));
+          const revision = () =>
+            createHash("sha256")
+              .update(
+                JSON.stringify([
+                  run,
+                  (
+                    [
+                      "event",
+                      "evidence",
+                      "finding",
+                      "coverage",
+                      "resource",
+                    ] as const
+                  ).map((kind) => store.forRun(kind, id)),
+                ]),
+              )
+              .digest("hex");
+          if (request.method === "GET" && runMatch[2] === "revision")
             return send(response, 200, {
               state: run.state,
-              revision: createHash("sha256")
-                .update(JSON.stringify([run, related]))
-                .digest("hex"),
+              revision: revision(),
             });
-          }
           if (request.method === "POST" && runMatch[2] === "control") {
             const data = z
               .object({
@@ -916,6 +928,7 @@ export async function createLux(
               );
             const evidence = store.forRun("evidence", id);
             return send(response, 200, {
+              ...(runMatch[2] === "export" ? {} : { revision: revision() }),
               run,
               events: displayActivity(store.forRun("event", id), evidence),
               evidence:
@@ -1002,8 +1015,15 @@ export async function createLux(
           "public/integrations/linear/logo-light.svg",
           "image/svg+xml",
         ],
-        "/theme.js": ["public/theme.js", "text/javascript"],
       };
+      if (path === "/theme.js") {
+        response.writeHead(200, {
+          "Content-Type": "text/javascript",
+          "Cache-Control": "no-cache",
+        });
+        response.end(themeScript);
+        return;
+      }
       const file = /^\/chunks\/[a-zA-Z0-9_-]+\.js$/.test(path)
         ? ([`dist/web${path}`, "text/javascript"] as [string, string])
         : files[reviewLocation(path) ? "/" : path];

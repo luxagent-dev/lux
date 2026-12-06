@@ -81,7 +81,13 @@ try {
         if (new URL(request.url()).pathname === "/api/state")
           stateUrls.push(request.url());
       });
+      // A hash change keeps the document, so networkidle can resolve before
+      // the route's state read starts. Wait for that read itself.
+      const routeState = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === "/api/state",
+      );
       await page.goto(`${app.origin}/#agents`);
+      await routeState;
       await page.getByText(agent.name, { exact: true }).first().waitFor();
       await page.waitForLoadState("networkidle");
       stateUrls.length = 0;

@@ -34,7 +34,7 @@ try {
         .getByRole("button", { name: "Create token", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Token created", exact: true })
+        .getByRole("heading", { name: "CI reader is ready", exact: true })
         .waitFor();
       await page.getByRole("button", { name: "Done", exact: true }).click();
       await page
@@ -46,7 +46,7 @@ try {
         .getByRole("button", { name: "Create token", exact: true })
         .click();
       await page
-        .getByRole("heading", { name: "Token created", exact: true })
+        .getByRole("heading", { name: "CI reader is ready", exact: true })
         .waitFor();
       await page.getByRole("button", { name: "Done", exact: true }).click();
       await page

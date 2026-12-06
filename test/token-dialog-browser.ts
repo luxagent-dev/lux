@@ -44,6 +44,13 @@ const seed: TokenRecord[] = [
     expires_at: expires(-80),
   },
   {
+    id: "ci",
+    name: "GitHub Actions",
+    scopes: ["run", "read", "write"],
+    revoked_at: null,
+    expires_at: expires(30),
+  },
+  {
     id: "discord",
     name: "Discord bot",
     scopes: ["read", "write", "run", "cleanup"],
@@ -52,8 +59,8 @@ const seed: TokenRecord[] = [
   },
 ];
 try {
-  for (const width of [1440])
-    for (const theme of ["dark"] as const) {
+  for (const width of [1440, 390])
+    for (const theme of [width === 1440 ? "dark" : "light"] as const) {
       const context = await browser.newContext({
         viewport: { width, height: width === 390 ? 672 : 900 },
         deviceScaleFactor: 2,
@@ -107,7 +114,7 @@ try {
           assert.deepEqual(data, {
             name: "Phone automation",
             expiresInDays: 7,
-            scopes: ["read", "run"],
+            scopes: ["read", "write", "run"],
           });
           const token = {
             id: "new",
@@ -152,7 +159,7 @@ try {
           .getByRole("heading", { name: "Lux API tokens", exact: true })
           .waitFor();
         await page
-          .getByText("Let scripts and agents access Lux.", {
+          .getByText("Let scripts and agents use Lux.", {
             exact: true,
           })
           .waitFor();
@@ -187,6 +194,36 @@ try {
         await page.getByLabel("Token name", { exact: true }).count(),
         0,
       );
+      // Tokens that match an access level show its name; others list scopes.
+      const ci = page
+        .locator(".token-row")
+        .filter({ hasText: "GitHub Actions" });
+      await ci.getByText("Run tests", { exact: true }).waitFor();
+      const custom = page
+        .locator(".token-row")
+        .filter({ hasText: "Discord bot" });
+      await custom
+        .getByText("Read, write, run, cleanup", { exact: true })
+        .waitFor();
+      assert.equal(
+        await custom.getByRole("button", { name: "Revoke" }).count(),
+        1,
+      );
+      // Tokens that no longer work fold away, so active tokens read first.
+      const ended = page.getByRole("button", {
+        name: "Expired and revoked 2",
+        exact: true,
+      });
+      assert.equal(await ended.getAttribute("aria-expanded"), "false");
+      assert.equal(
+        await page.getByText("Agent setup", { exact: true }).isVisible(),
+        false,
+      );
+      const list = page.locator("#token-list");
+      const bounds = await list.boundingBox();
+      assert(bounds && bounds.y + bounds.height <= page.viewportSize()!.height);
+      await inspect("list");
+      await activate(ended);
       // An expired token cannot be used, so it must not look active.
       const expired = page
         .locator(".token-row")
@@ -194,27 +231,53 @@ try {
       await expired.getByText("Expired", { exact: true }).waitFor();
       assert.equal(await expired.getByRole("button").count(), 0);
       assert.equal(await expired.getByText(/^Expires /).count(), 0);
-      const active = page
-        .locator(".token-row")
-        .filter({ hasText: "Discord bot" });
-      assert.equal(
-        await active.getByRole("button", { name: "Revoke" }).count(),
-        1,
-      );
-      const list = page.locator("#token-list");
-      const bounds = await list.boundingBox();
-      assert(bounds && bounds.y + bounds.height <= page.viewportSize()!.height);
-      await inspect("list");
+      await page.screenshot({ path: `${output}/${width}-${theme}-ended.png` });
+      await activate(ended);
       await activate(
         page.getByRole("button", { name: "New token", exact: true }),
       );
       await page
+        .getByRole("heading", { name: "New token", exact: true })
+        .waitFor();
+      await page
         .getByLabel("Token name", { exact: true })
         .fill("Phone automation");
-      await page
-        .getByRole("checkbox", { name: "Start and control runs", exact: true })
-        .check();
-      assert.equal(await page.getByRole("checkbox").count(), 7);
+      // People pick an access level, not raw scopes. Read only is the default.
+      const level = (name: string) =>
+        page.getByRole("radio", { name: new RegExp(`^${name}`) });
+      assert.equal(await level("Read only").isChecked(), true);
+      assert.equal(await page.getByRole("checkbox").count(), 0);
+      await activate(level("Run tests"));
+      assert.equal(
+        await page
+          .getByRole("radio", { name: "7 days", exact: true })
+          .isChecked(),
+        true,
+      );
+      await page.getByText(/^Stops working /).waitFor();
+      // Single permissions stay one click away and start from the chosen level.
+      await activate(
+        page.getByRole("button", {
+          name: "Choose permissions one by one",
+          exact: true,
+        }),
+      );
+      assert.equal(await page.getByRole("checkbox").count(), 9);
+      for (const scope of [
+        "Read records and evidence",
+        "Create and edit projects and agents",
+        "Start and control runs",
+      ])
+        assert.equal(
+          await page
+            .getByRole("checkbox", { name: scope, exact: true })
+            .getAttribute("aria-checked"),
+          "true",
+        );
+      await activate(
+        page.getByRole("button", { name: "Use an access level", exact: true }),
+      );
+      assert.equal(await level("Run tests").isChecked(), true);
       await activate(page.getByRole("button", { name: "Cancel", exact: true }));
       assert.equal(
         await page
@@ -229,15 +292,7 @@ try {
         await page.getByLabel("Token name", { exact: true }).inputValue(),
         "Phone automation",
       );
-      assert.equal(
-        await page
-          .getByRole("checkbox", {
-            name: "Start and control runs",
-            exact: true,
-          })
-          .getAttribute("aria-checked"),
-        "true",
-      );
+      assert.equal(await level("Run tests").isChecked(), true);
       await inspect("create");
       await activate(
         page.getByRole("button", { name: "Create token", exact: true }),
@@ -259,7 +314,7 @@ try {
       assert.equal(await page.getByRole("dialog").count(), 1);
       assert.equal(
         await page
-          .getByRole("button", { name: "Close Create token", exact: true })
+          .getByRole("button", { name: "Close New token", exact: true })
           .isDisabled(),
         false,
       );
@@ -269,8 +324,20 @@ try {
       assert.equal(posts, 2, "Repeated submit must not issue another POST.");
       releaseCreate();
       await page
-        .getByRole("heading", { name: "Token created", exact: true })
+        .getByRole("heading", {
+          name: "Phone automation is ready",
+          exact: true,
+        })
         .waitFor();
+      await page
+        .getByText("Copy it now. Lux won’t show it again.", { exact: true })
+        .waitFor();
+      // The result says how to use the token against this Lux.
+      assert.equal(
+        await page.locator("#token-usage").textContent(),
+        `curl -H "Authorization: Bearer $LUX_TOKEN" ${app.origin}/api/v1/account`,
+      );
+      await page.getByText(/^Run tests · Expires /).waitFor();
       assert.equal(
         await page
           .getByRole("button", { name: "Create token", exact: true })
@@ -336,14 +403,28 @@ try {
       await activate(
         cursor.getByRole("button", { name: "Revoke", exact: true }),
       );
+      // A row revoked now stays in place, so the list does not jump.
       await cursor.getByText("Revoked", { exact: true }).waitFor();
       assert.equal(await cursor.getByRole("button").count(), 0);
+      assert.equal(await cursor.isVisible(), true);
       assert.equal(deletes, 2);
       await page.keyboard.press("Escape");
       await page.locator("#token-editor").waitFor({ state: "hidden" });
       tokens = [];
       await open();
-      await page.getByText("No tokens.", { exact: true }).waitFor();
+      await page.getByText("No tokens yet", { exact: true }).waitFor();
+      await page
+        .getByText(
+          "Create one for each script or agent. Lux shows each token once.",
+          { exact: true },
+        )
+        .waitFor();
+      assert.equal(
+        await page
+          .getByRole("button", { name: "New token", exact: true })
+          .count(),
+        1,
+      );
       await inspect("empty");
       await page
         .getByRole("button", { name: "Close Lux API tokens", exact: true })
@@ -360,9 +441,7 @@ try {
       await page
         .getByLabel("Token name", { exact: true })
         .fill("Phone automation");
-      await page
-        .getByRole("checkbox", { name: "Start and control runs", exact: true })
-        .check();
+      await activate(page.getByRole("radio", { name: /^Run tests/ }));
       await activate(
         page.getByRole("button", { name: "Create token", exact: true }),
       );
@@ -387,7 +466,8 @@ try {
         posts,
         deletes,
         listBounds: bounds,
-        permissions: 7,
+        accessLevels: 3,
+        permissions: 9,
         resultCopied: true,
         keyboardContained: true,
       });
