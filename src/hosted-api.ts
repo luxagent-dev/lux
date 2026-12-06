@@ -2676,23 +2676,26 @@ async function handleHostedAPI(
       const sessionsStarted = diagnostics.sessions.total;
       if (runMatch[2] === "export") {
         async function* parts() {
-          yield JSON.stringify({
-            run,
-            events,
-            findings: resolvedFindings,
-            coverage,
-            resources,
-            worker,
-            sessionsStarted,
-            cost,
-            diagnostics,
-          }).slice(0, -1) + ',"evidence":[';
+          yield (
+            JSON.stringify({
+              run,
+              events,
+              findings: resolvedFindings,
+              coverage,
+              resources,
+              worker,
+              sessionsStarted,
+              cost,
+              diagnostics,
+            }).slice(0, -1) + ',"evidence":['
+          );
           for (let i = 0; i < evidence.length; i += 20) {
             const chunk = await Promise.all(
               evidence.slice(i, i + 20).map((e) => store.get("evidence", e.id)),
             );
-            yield (i ? "," : "") +
-              chunk.map((e) => JSON.stringify(e)).join(",");
+            yield (
+              (i ? "," : "") + chunk.map((e) => JSON.stringify(e)).join(",")
+            );
           }
           yield "]}";
         }
