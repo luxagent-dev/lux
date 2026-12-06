@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { FilterTabs } from "../web/ui.tsx";
+import { FilterTabs } from "../web/filter-tabs.tsx";
 import { PROVIDERS, type ProviderId } from "../src/models.ts";
 import styles from "./pricing.module.css";
 

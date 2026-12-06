@@ -1,0 +1,46 @@
+import type { ReactNode } from "react";
+
+// Kept apart from ui.tsx so public pages such as /pricing can use it without
+// loading the workspace's Kumo components and icons.
+/**
+ * Mutually exclusive filter buttons. "tabs" underlines the active choice;
+ * "pills" fills it. Children render after the options, such as a page action.
+ */
+export function FilterTabs<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  variant = "tabs",
+  className,
+  children,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, ReactNode])[];
+  onChange: (value: T) => void;
+  variant?: "tabs" | "pills";
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      className={`lux-filter-${variant}${className ? ` ${className}` : ""}`}
+      role="group"
+      aria-label={label}
+    >
+      {options.map(([option, text]) => (
+        // design-system: native button: the shared filter primitive, re-exported from web/ui.tsx.
+        <button
+          key={option}
+          type="button"
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+        >
+          {text}
+        </button>
+      ))}
+      {children}
+    </div>
+  );
+}
