@@ -6,6 +6,7 @@ import type { PostgresStore } from "../src/postgres.ts";
 import type { Run } from "../src/domain.ts";
 import { digest, seal } from "../src/secrets.ts";
 import { enqueue } from "../src/hosted-runs.ts";
+import { defaultScope } from "../src/scope.ts";
 
 // Legacy workers enforced path rules, strict browser scope and required
 // cleanup, but new hosted admission refuses them. Admit the run without them,
@@ -17,7 +18,7 @@ export async function enqueueHistorical(...args: Parameters<typeof enqueue>) {
     agentId,
   );
   await store.update("agent", agentId, {
-    rules: [],
+    rules: defaultScope(),
     requireCleanup: false,
     strictBrowserScope: false,
   });
