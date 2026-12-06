@@ -1070,6 +1070,7 @@ export function Dashboard({
                   <Input
                     ref={searchInput}
                     aria-label="Search"
+                    maxLength={200}
                     type="search"
                     value={search}
                     onValueChange={(value) => {
