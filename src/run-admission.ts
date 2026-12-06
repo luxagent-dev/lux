@@ -81,6 +81,7 @@ type Admission = {
   next_attempt_at: Date | string;
   failures: number;
 };
+const LEGACY_AGENT_REVISION = "legacy";
 const QUEUE_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60000;
 function view(row: Admission): QueuedStart {
   const reason = reasonInput.parse(row.reason);
@@ -370,7 +371,10 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       const agent = await store.get("agent", agentId),
         project = await store.get("project", agent.projectId);
       ensure(
-        agentSettingsRevision(agent, project.origin) === row.agent_revision,
+        // Starts queued before durable admission have no saved settings to
+        // compare; they run with the current settings, as they did before.
+        row.agent_revision === LEGACY_AGENT_REVISION ||
+          agentSettingsRevision(agent, project.origin) === row.agent_revision,
         "Agent settings changed. Review them and request this start again.",
         409,
       );

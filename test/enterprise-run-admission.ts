@@ -12,6 +12,7 @@ import { settleReservation } from "../src/account-allowances.ts";
 import { seal } from "../src/secrets.ts";
 import { authenticateCustomer } from "../src/customer-access.ts";
 import { dispatch } from "../src/dispatch.ts";
+import { migrate } from "../scripts/migrate.ts";
 import type { WorkerMachine } from "../src/worker-host.ts";
 const f = await enterpriseFixture("run-admission"),
   storage = await enterpriseStorage();
@@ -342,8 +343,63 @@ try {
   assert.equal(retired.state, "retired");
   assert.equal(retired.token_hash, "");
   assert.equal(destroys, 1);
+  // A personal queued start saved before durable admission keeps waiting and
+  // starts under its owner's own authority.
+  const personal = `user_queue_personal_${randomUUID().replaceAll("-", "")}`;
+  const personalOwner = `clerk:${personal}`;
+  const personalCall = (path: string, method = "GET", body?: unknown) =>
+    f.call(personal, path, method, body);
+  await personalCall("/account", "PUT", {
+    monthlyMinutes: 200,
+    concurrentRuns: 1,
+  });
+  await f.pool.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [personalOwner, seal(`offline-${randomUUID()}`, `${personalOwner}:openai`)],
+  );
+  const personalProject = (
+    await personalCall("/projects", "POST", {
+      name: "Personal",
+      origin: "https://personal.example.test",
+    })
+  ).data;
+  const personalAgent = (
+    await personalCall("/agents", "POST", {
+      projectId: personalProject.id,
+      name: "Personal",
+      maxMinutes: 1,
+      maxCostCents: 100,
+      model: "gpt-6.2-sol",
+    })
+  ).data;
+  await f.pool.query("DELETE FROM lux_migrations WHERE version=61");
+  await f.pool.query("DROP TABLE lux_run_admissions");
+  await f.pool.query(
+    `UPDATE lux_records SET data=data||jsonb_build_object('queuedStart',jsonb_build_object(
+      'requestedAt',to_jsonb(now()),'source','web','waitingForAgentName','Earlier run'))
+     WHERE owner=$1 AND kind='agent' AND id=$2`,
+    [personalOwner, personalAgent.id],
+  );
+  await migrate(f.pool);
+  const legacy = (await personalCall(`/agents/${personalAgent.id}`)).data;
+  assert.equal(legacy.queuedStart?.waitingForAgentName, "Earlier run");
+  assert.equal(legacy.queuedStartError, undefined);
+  await processRunAdmissions(5);
+  await processRunAdmissions(5);
+  const personalStore = new PostgresStore(personalOwner, f.pool);
+  assert.equal(
+    (await personalStore.list("run")).filter(
+      (run) => run.agentId === personalAgent.id,
+    ).length,
+    1,
+    "The legacy personal start must run once.",
+  );
+  assert.equal(
+    (await personalStore.get("agent", personalAgent.id)).queuedStart,
+    undefined,
+  );
   console.log(
-    "Capacity admission, tenant fairness, concurrent sweeps, original authority, cancellation, changed settings, expiry, bounded retries and stale-worker cleanup passed.",
+    "Capacity admission, tenant fairness, concurrent sweeps, original authority, cancellation, changed settings, expiry, bounded retries, stale-worker cleanup and legacy personal starts passed.",
   );
 } finally {
   await storage.close();
