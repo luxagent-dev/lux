@@ -147,7 +147,7 @@ export async function updateRegression(
       ...input,
       cronExpression: undefined,
       scheduleDisabledReason: undefined,
-      nextRunAt: initialScheduleTime(merged),
+      nextRunAt: agent.archivedAt ? undefined : initialScheduleTime(merged),
     });
   });
 }

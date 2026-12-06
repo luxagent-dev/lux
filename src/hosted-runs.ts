@@ -103,12 +103,12 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
 export async function enqueueScheduled(store: PostgresStore, agentId: string) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
-    if (
-      !scheduleEnabled(agent) ||
-      !agent.nextRunAt ||
-      agent.nextRunAt > Date.now()
-    )
+    if (!scheduleEnabled(agent)) {
+      if (agent.nextRunAt)
+        await store.update("agent", agentId, { nextRunAt: undefined });
       return;
+    }
+    if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
     try {
       await workspaceAutomationAccess(store, agent);
     } catch (error) {

@@ -178,6 +178,98 @@ try {
     if (receipt.case === "abandoned agent")
       assert.deepEqual(receipt.obsolete, []);
   }
+  // Direct navigation from one finding to another must reset FindingView and attachment state.
+  const evA = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: run.id,
+    action: { method: "GET", url: "https://example.test/a" },
+    observation: { status: 500, body: "boom-a" },
+  });
+  const evB = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: run.id,
+    action: { method: "GET", url: "https://example.test/b" },
+    observation: { status: 500, body: "boom-b" },
+  });
+  const findingA = app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Attachment isolation alpha",
+    status: "confirmed",
+    severity: "high",
+    surface: "https://example.test/a",
+    expected: "200",
+    actual: "500",
+    steps: "GET /a",
+    basis: "Must return 200",
+    verification: "Verified",
+    evidenceIds: [evA.id],
+    fingerprint: "attach-isolation-a",
+  });
+  const findingB = app.store.insert("finding", {
+    projectId: project.id,
+    runId: run.id,
+    title: "Attachment isolation beta",
+    status: "confirmed",
+    severity: "medium",
+    surface: "https://example.test/b",
+    expected: "200",
+    actual: "500",
+    steps: "GET /b",
+    basis: "Must return 200",
+    verification: "Verified",
+    evidenceIds: [evB.id],
+    fingerprint: "attach-isolation-b",
+  });
+  const isolationPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await isolationPage.goto(`${app.origin}/#finding/${findingA.id}`);
+    await isolationPage.getByText("Attachment isolation alpha").waitFor();
+    await isolationPage
+      .getByRole("button", { name: "Report attachments" })
+      .click();
+    await isolationPage
+      .locator(".attachment-options [role=checkbox]")
+      .first()
+      .click();
+    await isolationPage
+      .getByRole("button", { name: "Save attachments" })
+      .click();
+    await isolationPage.getByText("Attachments saved.").waitFor();
+
+    await isolationPage.evaluate((id) => {
+      window.location.hash = `finding/${id}`;
+    }, findingB.id);
+    await isolationPage.getByText("Attachment isolation beta").waitFor();
+    assert.equal(
+      await isolationPage.getByText("Attachments saved.").isVisible(),
+      false,
+    );
+    await isolationPage
+      .getByRole("button", { name: "Report attachments" })
+      .click();
+    const putReq = isolationPage.waitForRequest(
+      (req) =>
+        req.url().includes(`/api/findings/${findingB.id}/attachments`) &&
+        req.method() === "PUT",
+    );
+    await isolationPage
+      .getByRole("button", { name: "Save attachments" })
+      .click();
+    const sent = JSON.parse((await putReq).postData() || "{}") as {
+      attachments?: unknown[];
+    };
+    assert.deepEqual(sent.attachments, []);
+  } finally {
+    await isolationPage.close();
+  }
 } finally {
   await browser.close();
   await app.close();
