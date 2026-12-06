@@ -4,7 +4,8 @@ import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
-import type { RepairGithub } from "./repair-github.ts";
+import { gh } from "./github-deployments.ts";
+import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
@@ -12,7 +13,7 @@ export type RepairRequest = RepairRequestInput & { findingId: string };
 export async function prepareRepair(
   store: PostgresStore,
   input: RepairRequest,
-  injected?: RepairGithub,
+  injected?: GithubRequest,
 ): Promise<RepairPreparation> {
   const finding = await store.get("finding", input.findingId);
   const source = await store.get("run", finding.runId);
@@ -91,7 +92,9 @@ export async function prepareRepair(
   const baseBranch =
     (previous?.repairResult && previous.repair!.baseBranch) ||
     repo.default_branch;
-  const base = await api(`/repos/${repository}/git/ref/heads/${baseBranch}`);
+  const base = gh.ref.parse(
+    await api(`/repos/${repository}/git/ref/heads/${baseBranch}`),
+  );
   if (previous?.repairResult)
     ensure(
       previous.repair!.baseSha === base.object.sha,
@@ -99,8 +102,8 @@ export async function prepareRepair(
       409,
     );
   if (previous?.repairResult) {
-    const pr = await api(
-      `/repos/${repository}/pulls/${previous.repairResult.number}`,
+    const pr = gh.pull.parse(
+      await api(`/repos/${repository}/pulls/${previous.repairResult.number}`),
     );
     ensure(
       pr.state === "open" &&

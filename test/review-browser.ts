@@ -37,6 +37,7 @@ let pulls: any[] = [];
 const reset = () => {
   pulls = Array.from({ length: 20 }, (_, i) => ({
     number: i + 1,
+    html_url: `https://github.com/${headingRepository}/pull/${i + 1}`,
     created_at: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(),
     title: i
       ? "Keep the latest selected palette " + (i + 1)

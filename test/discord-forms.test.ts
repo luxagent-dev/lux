@@ -2,7 +2,7 @@ import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentSchema, inScope, projectSchema } from "../src/domain.ts";
-import type { Agent, Snapshot } from "../src/domain.ts";
+import type { Agent } from "../src/domain.ts";
 import {
   agentForm,
   agentFormCommand,
@@ -265,7 +265,7 @@ test("Create chooses exact, prefix, or all paths and explicit methods without st
         () => ["GET", "HEAD"],
       ),
     );
-    const snapshot = { project: s.project, agent: s.agent } as Snapshot;
+    const snapshot = { project: s.project, agent: s.agent };
     assert(inScope(new URL(allowed!, s.project.origin).href, "GET", snapshot));
     assert(!inScope(new URL(denied!, s.project.origin).href, "GET", snapshot));
     assert(!inScope(s.project.origin + "/login", "POST", snapshot));
@@ -474,7 +474,16 @@ test("Every editable agent field has a native form and preserves other fields", 
     assert(rendered.includes(label));
   const editable = Object.keys(agentSchema.shape).filter(
     // Contract files use the dashboard import preview; Discord forms retain them.
-    (k) => !["projectId", "software", "expectations"].includes(k),
+    // Workspace automation identity and private connectors are company
+    // settings managed in the dashboard and API; Discord forms retain them.
+    (k) =>
+      ![
+        "projectId",
+        "software",
+        "expectations",
+        "automationId",
+        "connectorId",
+      ].includes(k),
   );
   assert.deepEqual(
     editable.sort(),

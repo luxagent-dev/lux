@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { Telemetry } from "../src/observability.ts";
 import { UserError } from "../src/domain.ts";
 import { failure } from "../src/hosted-api.ts";

@@ -156,7 +156,7 @@ test(
         (req, account, token) => hostedAPI(req, account, token, store),
       );
       assert.equal(tool.isError, false);
-      const mcp = JSON.parse(tool.content[0]!.text as string).result;
+      const mcp = JSON.parse(tool.content[0]!.text).result;
       assert.equal(mcp.cleanup.state, diagnostic.cleanup.state);
       assert.deepEqual(
         mcp.issues.map((issue: any) => issue.code),
@@ -265,3 +265,43 @@ test(
     }
   },
 );
+
+test("standing cost caveats do not mark fully metered usage incomplete", () => {
+  const run = {
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    state: "completed",
+    phase: "explore",
+    snapshot: { agent: { mode: "vanilla" } },
+  } as any;
+  const caveats = [
+    "Provider bills do not identify individual Lux runs.",
+    "Model prices can differ for cache writes and long-context calls.",
+  ];
+  const cost = (status: string, meteringUnknown: boolean) =>
+    ({
+      currency: "USD",
+      status,
+      totalEstimatedMicros: 0,
+      budgetMicros: null,
+      tokens: { input: 0, cachedInput: 0, output: 0 },
+      workerAttempts: [],
+      unknown: meteringUnknown
+        ? ["Some model usage is unavailable.", ...caveats]
+        : caveats,
+      meteringUnknown,
+    }) as any;
+  const issues = (value: any) =>
+    buildRunDiagnostics({
+      run,
+      evidence: [],
+      resources: [],
+      findings: [],
+      sessions: [],
+      worker: null,
+      cost: value,
+    }).issues.map((issue) => issue.code);
+  assert(!issues(cost("estimated", false)).includes("cost_unknown"));
+  assert(issues(cost("incomplete", true)).includes("cost_unknown"));
+  assert(issues(cost("pending", true)).includes("cost_unknown"));
+});

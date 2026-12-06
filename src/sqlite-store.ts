@@ -167,6 +167,7 @@ export class Store {
         .get(evidence.runId, evidence.trace!.source);
       if (existing) return this.get(kind, String(existing.id));
     }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- TypeScript cannot relate a spread generic record to Records[K].
     const row = {
       ...data,
       id: randomUUID(),
@@ -195,6 +196,7 @@ export class Store {
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Records[K] {
     if (kind === "run" && "state" in changes) {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- `kind === "run"` does not narrow the generic K.
       const patch = { ...changes } as Partial<Run>;
       if (
         !canTransitionRun(this.get("run", id), patch.state!, patch.continuation)

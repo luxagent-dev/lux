@@ -90,9 +90,14 @@ test(
         else if (path.endsWith("/comments")) data = comments;
         else if (path.endsWith("/pulls/123"))
           data = {
+            number: 123,
+            title: "Repair checkout",
+            html_url: "https://github.com/acme/shop/pull/123",
+            created_at: "2026-10-27T00:00:00Z",
+            user: { login: "lux" },
             state: "open",
             head: { sha: commit, ref: "lux/fix-" + finding.id },
-            base: { ref: "main" },
+            base: { ref: "main", repo: { full_name: "acme/shop" } },
           };
         return Response.json(data);
       }

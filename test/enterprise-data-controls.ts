@@ -1,0 +1,286 @@
+import { processRunDataDeletions } from "../src/run-data-deletions.ts";
+import { seal } from "../src/secrets.ts";
+// Failures: a privacy setting corrupts IDs or live image delivery, retained
+// binary bytes or email text bypass redaction, an export crosses ownership,
+// deletion reports success without storage/provider confirmation, or a late
+// writer recreates purged records. Unknown deletion outcomes must stay visible.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { enterpriseStorage } from "./enterprise-storage.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { Runner } from "../src/runner.ts";
+import { AgentsAPI } from "../src/provider.ts";
+const f = await enterpriseFixture("data-controls");
+const storage = await enterpriseStorage();
+const user = `user_data_${randomUUID().replaceAll("-", "")}`;
+try {
+  const owner = (
+    await f.call(user, "/workspaces", "POST", { name: "Data controls" })
+  ).data.owner;
+  const call = (path: string, method = "GET", body?: unknown) =>
+    f.call(user, path, method, body, owner);
+  const settings = await call("/workspace/data");
+  assert.equal(settings.status, 200);
+  const { revision, ...initial } = settings.data;
+  assert.equal(
+    (
+      await call("/workspace/data", "PUT", {
+        ...initial,
+        evidenceDays: 7,
+        retainScreenshots: false,
+        retainRecordings: false,
+        retainGeneratedFiles: false,
+        redactEmails: true,
+        expectedRevision: revision,
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await call("/account")).data.evidenceRetention.days, 7);
+  const project = (
+    await call("/projects", "POST", {
+      name: "Staging",
+      origin: "https://example.test",
+    })
+  ).data;
+  const agent = (
+    await call("/agents", "POST", {
+      projectId: project.id,
+      model: "gpt-6.2-sol",
+    })
+  ).data;
+  const store = new PostgresStore(owner, f.pool);
+  const run = await new Runner(store).startRun(agent.id);
+  const outsider = `user_outside_${randomUUID().replaceAll("-", "")}`;
+  const otherOwner = (
+    await f.call(outsider, "/workspaces", "POST", { name: "Other company" })
+  ).data.owner;
+  assert.equal(
+    (
+      await f.call(
+        outsider,
+        `/runs/${run.id}/export?format=ndjson`,
+        "GET",
+        undefined,
+        otherOwner,
+      )
+    ).status,
+    404,
+  );
+  assert.equal(
+    (
+      await f.call(
+        outsider,
+        "/workspace/data/deletions",
+        "POST",
+        { runId: run.id },
+        otherOwner,
+      )
+    ).status,
+    404,
+  );
+  const capture = await store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "browser",
+    action: { method: "GET" },
+    observation: {
+      body: "Contact someone@example.test for help",
+      screenshot: {
+        mediaType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P8z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+      },
+    },
+    contextId: "offline",
+  });
+  const saved = (await call(`/evidence/${capture.id}`)).data;
+  assert(!JSON.stringify(saved).includes("someone@example.test"));
+  assert(!JSON.stringify(saved).includes("iVBORw0KGgo"));
+  assert(saved.attachmentsOmitted.includes("screenshot"));
+  const api = new Runner(store).api;
+  await api.result(
+    "sess_offline",
+    {
+      type: "function_call",
+      call_id: "call_offline",
+      name: "browser",
+      arguments: "{}",
+    } as Parameters<AgentsAPI["result"]>[1],
+    {
+      success: true,
+      output: "Saved textual observation",
+      imageEvidenceIds: [capture.id],
+    },
+  );
+  assert(
+    storage.state.providerEvents.length > 0,
+    "The waiting model receives its text result without a withheld image.",
+  );
+  const broken = new AgentsAPI("offline");
+  broken.readImage = async () => undefined;
+  await assert.rejects(() =>
+    broken.result(
+      "sess_offline",
+      {
+        type: "function_call",
+        call_id: "broken",
+        name: "browser",
+        arguments: "{}",
+      } as Parameters<AgentsAPI["result"]>[1],
+      {
+        success: true,
+        output: "invalid evidence",
+        imageEvidenceIds: [randomUUID()],
+      },
+    ),
+  );
+
+  let cursor: string | undefined;
+  const exported: string[] = [];
+  for (let page = 0; page < 10; page++) {
+    const response = await call(
+      `/runs/${run.id}/export?format=ndjson&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+    );
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+    const body =
+      typeof response.data === "string"
+        ? response.data
+        : JSON.stringify(response.data);
+    for (const line of body.trim().split("\n").filter(Boolean))
+      exported.push(JSON.parse(line).data.id);
+    cursor = response.response.headers.get("x-lux-next-cursor") || undefined;
+    if (!cursor) break;
+  }
+  assert(exported.includes(run.id) && exported.includes(capture.id));
+  assert.equal(new Set(exported).size, exported.length);
+  // The deletion journey uses a finished run and an offline provider session.
+  await store.update("run", run.id, { state: "stopping" });
+  await store.update("run", run.id, {
+    state: "stopped",
+    completedAt: new Date().toISOString(),
+  });
+  await f.pool.query(
+    "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+    [owner, seal("offline-" + randomUUID(), `${owner}:openai`)],
+  );
+  await f.pool.query(
+    "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES('sess_data_deletion',$1,$2,true)",
+    [run.id, owner],
+  );
+  await store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    action: { method: "GET" },
+    observation: { body: "Second saved observation" },
+    contextId: "offline",
+  });
+  const created = await call("/workspace/data/deletions", "POST", {
+    runId: run.id,
+    reason: "Disposable end-to-end erasure",
+  });
+  assert.equal(created.status, 202, JSON.stringify(created.data));
+  const id = created.data.id;
+  assert.equal(
+    (await call("/workspace/data/deletions", "POST", { runId: run.id })).data
+      .id,
+    id,
+  );
+  const job = async () => (await call(`/workspace/data/deletions/${id}`)).data;
+  const retry = () => call(`/workspace/data/deletions/${id}/retry`, "POST", {});
+  storage.state.rejectDelete = true;
+  for (let step = 0; step < 5; step++) {
+    await processRunDataDeletions(1, Date.now() + 3000);
+    const current = await job();
+    if (current.lastError) break;
+  }
+  const partial = await job();
+  assert.notEqual(partial.state, "complete");
+  assert.equal(
+    partial.artifactsDeleted,
+    1,
+    "Confirmed partial storage progress must survive a rejected object.",
+  );
+  storage.state.rejectDelete = false;
+  storage.state.providerStatus = 503;
+  await retry();
+  for (let step = 0; step < 8; step++) {
+    await processRunDataDeletions(1, Date.now() + 3000);
+    if ((await job()).lastError) break;
+  }
+  assert.notEqual(
+    (await job()).state,
+    "complete",
+    "A provider failure cannot become successful deletion.",
+  );
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await f.pool.query(
+      "UPDATE lux_run_data_deletions SET next_attempt_at=now() WHERE id=$1",
+      [id],
+    );
+    await processRunDataDeletions(1, Date.now() + 3000);
+    if ((await job()).state === "blocked") break;
+  }
+  assert.equal(
+    (await job()).state,
+    "blocked",
+    "Five failures pause automatic retries.",
+  );
+  assert.equal(storage.objects.size, 0);
+  await assert.rejects(
+    () =>
+      store.insert("evidence", {
+        runId: run.id,
+        phase: "explore",
+        kind: "late",
+        action: {},
+        observation: { body: "Too late" },
+        contextId: "offline",
+      }),
+    /being deleted/,
+  );
+  storage.state.providerStatus = 200;
+  await retry();
+  for (let step = 0; step < 100; step++) {
+    await processRunDataDeletions(1, Date.now() + 3000);
+    const current = await job();
+    f.receipts.push({
+      stage: "data-deletion",
+      step,
+      state: current.state,
+      phase: current.phase,
+      artifactsDeleted: current.artifactsDeleted,
+      providerConfirmed: current.providerConfirmed,
+    });
+    if (current.state === "complete") break;
+    assert.notEqual(current.state, "blocked", JSON.stringify(current));
+  }
+  const complete = await job();
+  assert.equal(complete.state, "complete", JSON.stringify(complete));
+  assert.equal(complete.providerConfirmed, 1);
+  assert.equal((await call(`/runs/${run.id}`)).status, 404);
+  assert.equal(
+    storage.state.providerDeletes,
+    6,
+    "Five failed and one confirmed provider delete; no duplicate resource creation.",
+  );
+  assert.equal(
+    (
+      await f.pool.query(
+        "SELECT count(*)::int AS n FROM lux_records WHERE owner=$1 AND (id=$2 OR data->>'runId'=$2::text)",
+        [owner, run.id],
+      )
+    ).rows[0].n,
+    0,
+  );
+  console.log(
+    "Confirmed storage and provider erasure, visible partial failures, retry, and late-write protection passed.",
+  );
+  console.log(
+    "Workspace retention, text redaction, omitted media, and live tool delivery passed.",
+  );
+} finally {
+  await storage.close();
+  await f.close();
+}

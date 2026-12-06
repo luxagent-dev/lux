@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
-import Page from "../../page";
+import WorkspacePage from "../../workspace-page";
 import { authUrl } from "../../auth-redirect";
 import { reviewLocation } from "../../../src/review-route.ts";
 
@@ -18,5 +18,5 @@ export default async function ReviewsPage({
   if (!reviewLocation(pathname)) notFound();
   const { userId } = await auth();
   if (!userId) redirect(authUrl("/sign-in", pathname));
-  return <Page />;
+  return <WorkspacePage feed={false} />;
 }

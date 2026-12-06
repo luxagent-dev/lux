@@ -69,6 +69,7 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
 }
 
 import { repairGithub } from "./repair-github.ts";
+import { gh } from "./github-deployments.ts";
 export async function enqueueRepairFeedback(
   store: PostgresStore,
   deadline = Date.now() + 5000,
@@ -102,27 +103,34 @@ export async function enqueueRepairFeedback(
     const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
     const api = await repairGithub(store, project.repairSettings, signal);
     const prefix = `/repos/${run.repair.repository}`;
-    const pr = await api(prefix + `/pulls/${run.repairResult.number}`);
+    const pr = gh.pull.parse(
+      await api(prefix + `/pulls/${run.repairResult.number}`),
+    );
     if (pr.state !== "open" || pr.head.sha !== run.repairResult.commit)
       continue;
-    const comments = await api(
-      prefix +
-        `/issues/${run.repairResult.number}/comments?per_page=100&page=${Math.max(1, Math.ceil((pr.comments || 0) / 100))}`,
+    const comments = gh.comments.parse(
+      await api(
+        prefix +
+          `/issues/${run.repairResult.number}/comments?per_page=100&page=${Math.max(1, Math.ceil((pr.comments || 0) / 100))}`,
+      ),
     );
     const comment = comments
       .reverse()
       .find(
-        (c: any) =>
+        (c): c is typeof c & { body: string; id: number } =>
           typeof c.body === "string" &&
+          c.id !== undefined &&
           c.body.startsWith(
             `Changes requested for commit ${run.repairResult!.commit}:\n\n`,
           ) &&
           c.id !== run.repairFeedbackAttemptedId,
       );
     if (!comment) continue;
-    const permission = await api(
-      prefix +
-        `/collaborators/${encodeURIComponent(comment.user.login)}/permission`,
+    const permission = gh.permission.parse(
+      await api(
+        prefix +
+          `/collaborators/${encodeURIComponent(comment.user.login)}/permission`,
+      ),
     );
     if (!["admin", "maintain", "write"].includes(permission.permission))
       continue;
@@ -134,7 +142,7 @@ export async function enqueueRepairFeedback(
     });
     try {
       await enqueue(store, run.agentId, false, undefined, "api", undefined, {
-        findingId: run.repair!.findingId,
+        findingId: run.repair.findingId,
         feedback,
         sha: run.repairResult.commit,
       });

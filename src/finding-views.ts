@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { findingViewInputSchema } from "./finding-view-inputs.ts";

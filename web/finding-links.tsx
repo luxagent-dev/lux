@@ -51,7 +51,7 @@ export function FindingText({ text }: { text: string }) {
       <code key={index}>{part.value}</code>
     ) : part.kind === "link" && webUrl(part.value) ? (
       <ExternalLink key={index} href={part.value}>
-        {part.value}
+        {part.value.replace(/^https?:\/\//i, "")}
       </ExternalLink>
     ) : (
       part.value

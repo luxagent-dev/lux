@@ -19,7 +19,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, ruleSchema, scheduleWindowSchema } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 import { HTTP_METHODS } from "./scope.ts";
@@ -311,7 +311,7 @@ export function agentForm(
           ["false", "Optional"],
           ["true", "Required"],
         ],
-        [String(agent.requireCleanup !== false)],
+        [String(agent.requireCleanup)],
       ),
     );
   } else if (section === "budget") {

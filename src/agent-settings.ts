@@ -1,7 +1,7 @@
 import { CLI_IDS } from "./cli-catalog.ts";
 import { selectClis, isCatalogPlan } from "./software-plan.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { agentSchema, ensure, ruleSchema } from "./domain.ts";
 import type { Agent } from "./domain.ts";
 

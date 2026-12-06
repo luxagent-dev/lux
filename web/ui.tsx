@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+export { FilterTabs } from "./filter-tabs.tsx";
 import { date } from "./model.ts";
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -134,48 +135,6 @@ export function NativeSelect({
       {...props}
       className={className ? `lux-select ${className}` : "lux-select"}
     />
-  );
-}
-
-/**
- * Mutually exclusive filter buttons. "tabs" underlines the active choice;
- * "pills" fills it. Children render after the options, such as a page action.
- */
-export function FilterTabs<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  variant = "tabs",
-  className,
-  children,
-}: {
-  label: string;
-  value: T;
-  options: readonly (readonly [T, ReactNode])[];
-  onChange: (value: T) => void;
-  variant?: "tabs" | "pills";
-  className?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div
-      className={`lux-filter-${variant}${className ? ` ${className}` : ""}`}
-      role="group"
-      aria-label={label}
-    >
-      {options.map(([option, text]) => (
-        <button
-          key={option}
-          type="button"
-          aria-pressed={value === option}
-          onClick={() => onChange(option)}
-        >
-          {text}
-        </button>
-      ))}
-      {children}
-    </div>
   );
 }
 

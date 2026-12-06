@@ -1360,7 +1360,7 @@ test(
         });
         await assert.rejects(() => fakeAPI.readImage!(randomUUID()));
         imageDelivered = true;
-        return undefined as Awaited<ReturnType<AgentsAPI["result"]>>;
+        return undefined;
       };
       const pendingCall = {
         type: "function_call",
@@ -2484,8 +2484,8 @@ test(
         );
       }
       await hostedAPI(webhookRequest("DELETE"), owner);
-      await hostedAPI(webhookRequest("PUT", providerCases[0]!.input), owner);
-      await hostedAPI(webhookRequest("PUT", providerCases[1]!.input), owner);
+      await hostedAPI(webhookRequest("PUT", providerCases[0].input), owner);
+      await hostedAPI(webhookRequest("PUT", providerCases[1].input), owner);
       const both = await (
         await hostedAPI(
           new Request(`${origin}/api/account/webhooks`, { method: "GET" }),

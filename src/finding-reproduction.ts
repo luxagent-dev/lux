@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { Storage } from "./storage.ts";
 import { ensure, evidenceSummary } from "./domain.ts";
 import type { Evidence } from "./domain.ts";
@@ -37,9 +37,16 @@ export async function findingRecording(store: Storage, id: string) {
 }
 export async function findingReproduction(store: Storage, id: string) {
   const { finding, available } = await linkedFindingEvidence(store, id);
+  // Each item can read from the evidence bucket, so load a few at a time.
   const evidence: Evidence[] = [];
-  for (const item of available)
-    evidence.push(await store.get("evidence", item.id));
+  for (let offset = 0; offset < available.length; offset += 8)
+    evidence.push(
+      ...(await Promise.all(
+        available
+          .slice(offset, offset + 8)
+          .map((item) => store.get("evidence", item.id)),
+      )),
+    );
   const recording = evidence.find((e) => e.observation.recording)?.observation
     .recording;
   return {

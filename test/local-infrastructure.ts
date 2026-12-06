@@ -499,7 +499,6 @@ class ScriptedAPI extends AgentsAPI {
     if (!result.success) errors.push(result.error);
     assert(result.success, JSON.stringify(result));
     sessions.get(id)!.step++;
-    return;
   }
   override async latestTurn(_id: string) {
     return null as Awaited<ReturnType<AgentsAPI["latestTurn"]>>;

@@ -1,6 +1,7 @@
+import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { chatAgentOption, chatAgentRevision } from "./chat-agent.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { ensure, UserError } from "./domain.ts";
@@ -169,7 +170,9 @@ export async function startChatRun(
     input,
     discordTokenOwner,
   );
+  const automation = await workspaceAutomationAccess(new PostgresStore(owner));
   const access = {
+    ...automation,
     id: `chat:${input.kind}:${connectionId}`,
     owner,
     scopes: ["run"],

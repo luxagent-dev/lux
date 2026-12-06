@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { safeText } from "./discord-text.ts";
 import type { LuxDiscordAPI } from "./discord-commands.ts";
 

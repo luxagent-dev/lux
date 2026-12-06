@@ -94,7 +94,7 @@ export async function selectedProviderKey(
     "This billing key changed. Review the current key and start a new run.",
     409,
   );
-  return { ...key, apiKey: unseal(key.value!, `${store.owner}:${provider}`) };
+  return { ...key, apiKey: unseal(key.value, `${store.owner}:${provider}`) };
 }
 export async function providerKeyCatalog(store: PostgresStore) {
   const rows = await store.query(
@@ -115,6 +115,18 @@ export async function providerKeyCatalog(store: PostgresStore) {
     isDefault: row.is_default,
   }));
   return { keys };
+}
+// Status of the key a provider uses by default, read from the catalog.
+export function defaultKeyStatus(
+  keys: SavedProviderKey[],
+  provider: ProviderId,
+) {
+  const key = keys.find((item) => item.provider === provider && item.isDefault);
+  return {
+    configured: !!key,
+    validated: !!key?.validated,
+    updatedAt: key?.updatedAt ?? null,
+  };
 }
 // Caller holds the account transaction. The built-in slot preserves pre-migration
 // records and runs; all additional identities use the same encrypted key contract.

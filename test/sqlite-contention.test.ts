@@ -33,7 +33,7 @@ test("local event writes wait for another process and bound persistent contentio
       );
       const exited = once(child, "exit");
       try {
-        await once(child.stdout!, "data");
+        await once(child.stdout, "data");
         const start = Date.now();
         if (persistent) {
           assert.throws(() => store.event("run", "lock-check"), /locked/);

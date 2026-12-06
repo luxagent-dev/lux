@@ -178,17 +178,59 @@ try {
   await page.getByLabel("Agent name").fill("Business hours checkout");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  const kept = app.store.get("agent", saved.id)!;
+  const kept = app.store.get("agent", saved.id);
   assert.equal(kept.name, "Business hours checkout");
   assert.equal(kept.cronExpression, "*/15 9-17 * * 1-5");
   assert.equal(kept.scheduleWindow.maxRunsPerMonth, 200);
+
+  // Schedule end dates preserve their exact instant across reopen/save in non-UTC timezones.
+  const pacific = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    reducedMotion: "reduce",
+    timezoneId: "America/Los_Angeles",
+  });
+  try {
+    const pacificPage = await pacific.newPage();
+    pacificPage.on("pageerror", (error) => errors.push(error.message));
+    await openSettings(pacificPage, saved.id);
+    await frequency(pacificPage).getByRole("button", { name: "Daily" }).click();
+    await pacificPage
+      .getByRole("button", { name: "End date and limits" })
+      .click();
+    await pacificPage.getByLabel("End date and time").fill("2026-12-20T14:00");
+    await pacificPage.locator("#save-editor").click();
+    await pacificPage
+      .getByRole("button", { name: "Schedule agent", exact: true })
+      .click();
+    await pacificPage.locator("#editor").waitFor({ state: "hidden" });
+    const firstSavedEnd = app.store.get("agent", saved.id).scheduleEndAt;
+    assert.equal(firstSavedEnd, "2026-12-20T22:00:00.000Z");
+
+    await openSettings(pacificPage, saved.id);
+    await pacificPage
+      .getByRole("button", { name: "End date and limits" })
+      .click();
+    assert.equal(
+      await pacificPage.getByLabel("End date and time").inputValue(),
+      "2026-12-20T14:00",
+    );
+    await pacificPage.getByLabel("Agent name").fill("Pacific schedule check");
+    await pacificPage.locator("#save-editor").click();
+    await pacificPage.locator("#editor").waitFor({ state: "hidden" });
+    assert.equal(
+      app.store.get("agent", saved.id).scheduleEndAt,
+      "2026-12-20T22:00:00.000Z",
+    );
+  } finally {
+    await pacific.close();
+  }
 
   // Turning the schedule off saves a manual agent.
   await openSettings(page, saved.id);
   await frequency(page).getByRole("button", { name: "Off" }).click();
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  const off = app.store.get("agent", saved.id)!;
+  const off = app.store.get("agent", saved.id);
   assert.equal(off.cronExpression, undefined);
   assert.equal(off.intervalMinutes, 0);
 

@@ -1,5 +1,5 @@
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { agentSchema, ensure } from "./domain.ts";
 import type { Agent, AgentInput } from "./domain.ts";
@@ -147,7 +147,7 @@ export async function updateRegression(
       ...input,
       cronExpression: undefined,
       scheduleDisabledReason: undefined,
-      nextRunAt: initialScheduleTime(merged),
+      nextRunAt: agent.archivedAt ? undefined : initialScheduleTime(merged),
     });
   });
 }

@@ -149,11 +149,8 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
   const sdk = new Client({ name: "Lux test client", version: "1" });
   const transport = new StreamableHTTPClientTransport(new URL(resource), {
     fetch: async (input, init) =>
-      customerMCP(
-        new Request(input as string, init as RequestInit),
-        access,
-        async (request, owner) =>
-          Response.json({ path: new URL(request.url).pathname, owner }),
+      customerMCP(new Request(input, init), access, async (request, owner) =>
+        Response.json({ path: new URL(request.url).pathname, owner }),
       ),
   });
   try {
@@ -609,8 +606,8 @@ test(
         JSON.stringify(results),
       );
       assert.deepEqual(
-        JSON.parse((results[0]!.content[0] as { text: string }).text),
-        JSON.parse((results[1]!.content[0] as { text: string }).text),
+        JSON.parse((results[0].content[0] as { text: string }).text),
+        JSON.parse((results[1].content[0] as { text: string }).text),
       );
       assert.equal((await alice.list("project")).length, 1);
       assert.equal((await bob.list("project")).length, 0);

@@ -749,6 +749,13 @@ export function createServer(db: Db, onChange: () => void) {
     };
   }
 
+  function runRevision(item: Run) {
+    return JSON.stringify({
+      state: item.state,
+      updated: item.updatedAt,
+      revision: db.revision,
+    });
+  }
   function runDetail(item: Run) {
     const evidence = evidenceFor(item.id);
     const finished = runFinished(item);
@@ -1604,14 +1611,7 @@ export function createServer(db: Db, onChange: () => void) {
     // Runs
     if ((m = is(/^\/api\/runs\/([a-f0-9-]{36})\/revision$/))) {
       const item = run(m[1]!);
-      return json({
-        state: item.state,
-        revision: JSON.stringify({
-          state: item.state,
-          updated: item.updatedAt,
-          revision: db.revision,
-        }),
-      });
+      return json({ state: item.state, revision: runRevision(item) });
     }
     if (
       (m = is(
@@ -1674,7 +1674,10 @@ export function createServer(db: Db, onChange: () => void) {
       };
     }
     if ((m = is(/^\/api\/runs\/([a-f0-9-]{36})$/)) && method === "GET")
-      return json(runDetail(run(m[1]!)));
+      return json({
+        revision: runRevision(run(m[1]!)),
+        ...runDetail(run(m[1]!)),
+      });
 
     // Evidence
     if ((m = is(/^\/api\/evidence\/([a-f0-9-]{36})\/screenshot$/))) {
@@ -1759,9 +1762,7 @@ export function createServer(db: Db, onChange: () => void) {
       const invite = {
         id: randomId(),
         email,
-        role: (input.role === "admin" ? "admin" : "member") as
-          | "admin"
-          | "member",
+        role: input.role === "admin" ? ("admin" as const) : ("member" as const),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
       };

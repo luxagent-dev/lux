@@ -89,6 +89,31 @@ try {
     assert.equal(result.items[0].id, expected!.id);
     assert.equal(result.total, 4);
   }
+  // Search text is literal: % and _ are not SQL wildcards.
+  const literal = {
+    ...base,
+    id: randomUUID(),
+    title: "Progress shows 100%_done",
+    createdAt: "2026-03-01T12:00:00.000Z",
+  };
+  await app.pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+    [app.owner, literal.id, literal],
+  );
+  for (const text of ["%", "_", "100%_done"]) {
+    const result = await search({ search: text });
+    assert.deepEqual(
+      result.items.map((f: any) => f.id),
+      [literal.id],
+      `search ${text}`,
+    );
+  }
+  for (const text of ["calendar%day", "c_lendar day"])
+    assert.equal((await search({ search: text })).total, 0, text);
+  await app.pool.query(
+    "DELETE FROM lux_records WHERE kind='finding' AND id=$1",
+    [literal.id],
+  );
   assert.equal(
     (
       await api("POST", "/findings/search", {
@@ -168,6 +193,18 @@ try {
       records[2]!.id,
     );
     await page.screenshot({ path: `${output}/custom-range.png` });
+    // Pasting >200 characters into the shared #agents search must not crash #findings.
+    await page.goto(`${app.origin}/#agents`);
+    const sharedSearch = page.getByLabel("Search", { exact: true });
+    await sharedSearch.waitFor({ state: "visible" });
+    await sharedSearch.fill("x".repeat(250));
+    assert.equal((await sharedSearch.inputValue()).length, 200);
+    await page.locator("#findings-nav").click();
+    await page.getByLabel("Search findings").waitFor({ state: "visible" });
+    assert.equal(
+      await page.getByText("Could not load this view.").isVisible(),
+      false,
+    );
     await page.close();
   } finally {
     await browser.close();

@@ -26,7 +26,7 @@ test("Google interaction chains survive adapter restart, tools, steering, and cl
       if (path === "/environments" && req.method === "POST")
         return Response.json({ id: "env-test" });
       if (path === "/interactions" && req.method === "POST") {
-        const body = (await req.json()) as any;
+        const body = await req.json();
         assert.equal(body.agent_config.model, "gemini-4-hydrogen");
         assert(Number(body.agent_config.max_total_tokens) > 0);
         const id = "int-" + ++serial;
@@ -115,7 +115,7 @@ test("Google interaction chains survive adapter restart, tools, steering, and cl
   assert.equal(finished.usage?.input_tokens_details.cached_tokens, 40);
   const turn = await api.latestTurn(session.id);
   assert.equal(turn?.status, "completed");
-  assert.equal(await api.finalAnswer(session.id, turn!.id), "done");
+  assert.equal(await api.finalAnswer(session.id, turn.id), "done");
   await api.message(session.id, "continue");
   assert.equal(serial, 3);
   await api.cancel(session.id);

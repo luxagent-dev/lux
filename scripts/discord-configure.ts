@@ -1,6 +1,6 @@
 import { providerKeyCatalog } from "../src/provider-key-storage.ts";
 import { readFileSync, writeFileSync, chmodSync } from "node:fs";
-import { z } from "zod";
+import * as z from "zod";
 import { createToken } from "../src/customer-access.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { discordConfigSchema } from "../src/discord-bot.ts";

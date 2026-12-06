@@ -1,0 +1,85 @@
+{
+  "identity": "Fixture identity; built dashboard and real PostgreSQL handlers",
+  "reports": [
+    {
+      "label": "1440-light-create",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-light-create.png",
+      "findings": []
+    },
+    {
+      "label": "1440-light-list",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-light-list.png",
+      "findings": []
+    },
+    {
+      "label": "1440-light-editor",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-light-editor.png",
+      "findings": []
+    },
+    {
+      "label": "1440-light-revoked",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-light-revoked.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark-create",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-dark-create.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark-list",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-dark-list.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark-editor",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-dark-editor.png",
+      "findings": []
+    },
+    {
+      "label": "1440-dark-revoked",
+      "screenshot": "test-results/enterprise/private-connectors-browser/1440-dark-revoked.png",
+      "findings": []
+    },
+    {
+      "label": "390-light-create",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-light-create.png",
+      "findings": []
+    },
+    {
+      "label": "390-light-list",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-light-list.png",
+      "findings": []
+    },
+    {
+      "label": "390-light-editor",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-light-editor.png",
+      "findings": []
+    },
+    {
+      "label": "390-light-revoked",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-light-revoked.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark-create",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-dark-create.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark-list",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-dark-list.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark-editor",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-dark-editor.png",
+      "findings": []
+    },
+    {
+      "label": "390-dark-revoked",
+      "screenshot": "test-results/enterprise/private-connectors-browser/390-dark-revoked.png",
+      "findings": []
+    }
+  ]
+}

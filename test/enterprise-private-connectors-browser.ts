@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { enterpriseBrowser } from "./enterprise-browser.ts";
+const f = await enterpriseFixture("private-connectors-browser");
+const user = `user_private_browser_${randomUUID().replaceAll("-", "")}`;
+const owner = (await f.call(user, "/workspaces", "POST", { name: "Acme" })).data
+  .owner;
+const project = (
+  await f.call(
+    user,
+    "/projects",
+    "POST",
+    { name: "Staging", origin: "https://staging.example.test" },
+    owner,
+  )
+).data;
+const agent = (
+  await f.call(
+    user,
+    "/agents",
+    "POST",
+    { projectId: project.id, model: "gpt-6.2-sol" },
+    owner,
+  )
+).data;
+const app = await enterpriseBrowser(f, "private-connectors");
+try {
+  for (const width of [1440, 390])
+    for (const theme of ["light", "dark"] as const) {
+      const { page, context } = await app.page(user, owner, width, theme);
+      const name = `Staging ${width} ${theme}`;
+      await app.openSettings(page, width, "Private connectors");
+      await page
+        .getByRole("button", { name: "Add connector", exact: true })
+        .click();
+      await page.getByLabel("Connector name", { exact: true }).fill(name);
+      await page
+        .getByLabel("Approved target origins", { exact: true })
+        .fill("https://staging.example.test");
+      await page
+        .getByLabel("Worker image ID", { exact: true })
+        .fill(`sha256:${"a".repeat(64)}`);
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-create`)).findings,
+        [],
+      );
+      await page
+        .getByRole("button", { name: "Create connector", exact: true })
+        .click();
+      await page
+        .getByLabel("Connector token (shown once)", { exact: true })
+        .waitFor();
+      assert(
+        (
+          await page
+            .getByLabel("Connector token (shown once)", { exact: true })
+            .inputValue()
+        ).length >= 40,
+      );
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      const row = page
+        .locator(".record-row")
+        .filter({ has: page.getByText(name, { exact: true }) });
+      await row.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByLabel("Concurrent workers", { exact: true }).fill("2");
+      await page
+        .getByRole("button", { name: "Save connector", exact: true })
+        .click();
+      await row
+        .getByRole("button", { name: "Rotate token", exact: true })
+        .click();
+      await page
+        .getByLabel("Connector token (shown once)", { exact: true })
+        .waitFor();
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-list`)).findings,
+        [],
+      );
+      const connector = (
+        await f.call(user, "/workspace/connectors", "GET", undefined, owner)
+      ).data.find((item: { name: string }) => item.name === name);
+      assert.equal(connector.capacity, 2);
+      await page
+        .getByRole("button", { name: "Close Private connectors", exact: true })
+        .click();
+      await page.goto(new URL(`#agent/${agent.id}`, page.url()).toString());
+      await page
+        .getByRole("button", { name: "Edit agent settings", exact: true })
+        .click();
+      const more = page.getByRole("button", {
+        name: "More options",
+        exact: true,
+      });
+      if ((await more.getAttribute("aria-expanded")) !== "true")
+        await more.click();
+      await page
+        .getByLabel("Execution", { exact: true })
+        .selectOption("local_worker");
+      await page
+        .getByLabel("Private connector", { exact: true })
+        .selectOption(connector.id);
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-editor`)).findings,
+        [],
+      );
+      await page
+        .getByRole("button", { name: "Save settings", exact: true })
+        .click();
+      await page.locator("#editor").waitFor({ state: "hidden" });
+      assert.equal(
+        (await f.call(user, `/agents/${agent.id}`, "GET", undefined, owner))
+          .data.connectorId,
+        connector.id,
+      );
+      await app.openSettings(page, width, "Private connectors");
+      page.once("dialog", (dialog) => dialog.accept());
+      await row.getByRole("button", { name: "Revoke", exact: true }).click();
+      await row.getByText("Revoked", { exact: true }).waitFor();
+      assert.deepEqual(
+        (await app.audit(page, `${width}-${theme}-revoked`)).findings,
+        [],
+      );
+      await f.call(
+        user,
+        `/agents/${agent.id}`,
+        "PATCH",
+        { execution: "openai_hosted", connectorId: null },
+        owner,
+      );
+      await context.close();
+    }
+} finally {
+  await app.close();
+  await f.close();
+}

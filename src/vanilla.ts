@@ -21,7 +21,7 @@ import {
 import { retainNativeArtifacts } from "./native-artifacts.ts";
 import { repairPayloadSchema } from "./repair-plan.ts";
 import { softwareSecretName } from "./software-plan.ts";
-import { z } from "zod";
+import * as z from "zod";
 import {
   runLimits,
   runCostLimit,

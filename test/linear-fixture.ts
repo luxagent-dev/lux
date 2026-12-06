@@ -48,7 +48,7 @@ export async function installLinearFixture(
     if (url.pathname !== "/graphql")
       throw new Error("Unexpected mock Linear operation.");
     const request = new Request(input, init);
-    const { query, variables = {} } = (await request.json()) as any;
+    const { query, variables = {} } = await request.json();
     let data;
     if (query.includes("issueCreate")) {
       const value = {

@@ -11,10 +11,10 @@ import type {
   TokenUsage,
 } from "openai/resources/beta/agents/agents";
 import { AgentsAPI } from "./provider.ts";
+import type { ManagedTurn } from "./managed-session.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import type { Run } from "./domain.ts";
 import { MODEL, ensure, canSendRunInput } from "./domain.ts";
-import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { recordModelUsage, workerEstimate } from "./costs.ts";
@@ -26,7 +26,7 @@ type SavedSession = {
   tools: FunctionTool[];
   input: ResponseInput;
   session: AgentSession;
-  turn: NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>> | null;
+  turn: ManagedTurn | null;
 };
 
 // Prepaid requests use explicit input/output bounds. An uncertain request keeps
@@ -50,6 +50,7 @@ export class FundedAPI extends AgentsAPI {
       )
     ).rows[0];
     ensure(row, "Session is outside this run.", 403);
+    ensure(row.value, "Session data has been deleted.", 410);
     return JSON.parse(unseal(row.value, this.context(id)));
   }
   private async save(id: string, value: SavedSession) {
@@ -279,24 +280,26 @@ export class FundedAPI extends AgentsAPI {
         arguments: JSON.parse(call.arguments),
       })),
     };
-    saved.turn = {
+    const turn: SavedSession["turn"] = {
       id: response.id,
       status:
         response.status === "failed" || response.status === "incomplete"
           ? "failed"
           : "completed",
-      ...(response.status === "incomplete"
-        ? {
-            error: {
+      error:
+        response.status === "incomplete"
+          ? {
               code: "max_output_tokens",
               message: "The bounded model output limit was reached.",
-            },
-          }
-        : {}),
+            }
+          : null,
       usage,
       created_at: Date.now() / 1000,
+      started_at: null,
+      completed_at: null,
       inactiveToolTurn: false,
-    } as SavedSession["turn"];
+    };
+    saved.turn = turn;
     saved.input.push(
       ...(response.output.filter((item) =>
         ["function_call", "message", "reasoning"].includes(item.type),
@@ -446,20 +449,7 @@ export class FundedAPI extends AgentsAPI {
       "Tool call is not pending.",
       409,
     );
-    const images =
-      result.success && result.imageEvidenceIds?.length
-        ? await Promise.all(
-            toolImageIdsSchema
-              .parse(result.imageEvidenceIds)
-              .map(async (evidenceId) => {
-                ensure(
-                  this.readImage,
-                  "Private image evidence is unavailable.",
-                );
-                return screenshotSchema.parse(await this.readImage(evidenceId));
-              }),
-          )
-        : [];
+    const images = await this.toolImages(result);
     saved.input.push({
       type: "function_call_output",
       call_id: action.call_id,
@@ -530,6 +520,5 @@ export class FundedAPI extends AgentsAPI {
     saved.session.status = "idle";
     saved.session.required_actions = [];
     await this.save(id, saved);
-    return { id, deleted: true } as Awaited<ReturnType<AgentsAPI["delete"]>>;
   }
 }

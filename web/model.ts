@@ -79,6 +79,8 @@ export type FindingSummary = Pick<
   };
 
 export interface State {
+  permissions?: string[];
+  role?: string;
   bounded?: boolean;
   history?: Record<string, { nextCursor: string | null }>;
   revision?: string;
@@ -88,6 +90,8 @@ export interface State {
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];
+  connectors?: import("../src/connector-inputs.ts").ConnectorView[];
+  allowedModels?: import("../src/models.ts").ModelId[];
   ready?: boolean;
   csrf: string;
   model: string;
@@ -106,6 +110,8 @@ export interface State {
 }
 
 export interface Detail {
+  // Matches GET /api/runs/:id/revision when the detail was read.
+  revision?: string;
   diagnostics?: RunDiagnostics;
   evidenceExpired?: boolean;
   cost?: CostReport;
@@ -125,6 +131,7 @@ export interface Detail {
 }
 
 export interface CostReport {
+  externalWorker?: boolean;
   prepaid?: {
     reservedMicros: number;
     chargedMicros: number | null;
@@ -516,4 +523,15 @@ export function dollars(micros: number) {
 // Cost breakdowns keep the estimate's precision.
 export function exactDollars(micros: number) {
   return `$${(micros / 1000000).toFixed(micros < 1000000 ? 4 : 2)}`;
+}
+
+// Formats an ISO timestamp for <input type="datetime-local"> in browser local time.
+export function localDateTimeInput(value?: string) {
+  if (!value) return "";
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime())
+    ? new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 16)
+    : "";
 }

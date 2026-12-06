@@ -3,7 +3,7 @@ import {
   executeChatCommand,
 } from "../../../../../src/chat-commands";
 import { suggestionRequestSchema } from "../../../../../src/discord-suggestions";
-import { z } from "zod";
+import * as z from "zod";
 import { verifyDiscordRequest } from "../../../../../src/discord-action-request";
 import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
 import { failure } from "../../../../../src/hosted-api";

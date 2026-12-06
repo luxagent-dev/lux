@@ -3,7 +3,7 @@ import { plannedScheduleStop } from "./agent-status.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
@@ -584,6 +584,7 @@ export async function queueCostAlert(
   month: string,
   thresholdCents: number,
   estimatedMicros: number,
+  project?: { id: string; name: string },
 ) {
   await store.query(
     `INSERT INTO lux_webhook_deliveries
@@ -592,9 +593,10 @@ export async function queueCostAlert(
      FROM lux_webhooks WHERE owner=$1 ON CONFLICT DO NOTHING`,
     [
       store.owner,
-      month,
+      project ? `${month}:${project.id}` : month,
       JSON.stringify({
-        summary: `Estimated ${month} use reached $${(estimatedMicros / 1000000).toFixed(2)}, above your $${(thresholdCents / 100).toFixed(2)} alert threshold.`,
+        ...(project ? { project } : {}),
+        summary: `Estimated ${project ? `${project.name} ` : ""}${month} use reached $${(estimatedMicros / 1000000).toFixed(2)}, above your $${(thresholdCents / 100).toFixed(2)} alert threshold.`,
         cost: { month, thresholdCents, estimatedMicros },
       }),
     ],
@@ -793,7 +795,7 @@ export function chatAlert(
             type: "button",
             action_id: "lux_verify_fix",
             text: { type: "plain_text", text: "Verify fix" },
-            value: `${row.id}:${finding!.id}`,
+            value: `${row.id}:${finding.id}`,
             visible_to_user_ids: [row.connected_user_id],
             confirm: {
               title: { type: "plain_text", text: "Start a fix check?" },
@@ -860,7 +862,7 @@ export function chatAlert(
       type: 2,
       style: 1,
       label: "Verify fix",
-      custom_id: `lux:alert-verify:${row.id}:${finding!.id}`,
+      custom_id: `lux:alert-verify:${row.id}:${finding.id}`,
     });
   if (buttons.length) components.push({ type: 1, components: buttons });
   return {
@@ -982,6 +984,9 @@ async function claimDelivery() {
     `WITH due AS (
        SELECT d.id FROM lux_webhook_deliveries d
        JOIN lux_webhooks w ON w.id=d.webhook_id
+       AND NOT EXISTS (SELECT 1 FROM lux_run_data_deletions x WHERE x.owner=d.owner AND
+         (x.run_id::text=d.event_payload#>>'{run,id}' OR EXISTS
+           (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND f.data->>'runId'=x.run_id::text)))
        WHERE (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<5 AND (
          (d.status='pending' AND d.next_attempt_at<=now())
          OR (d.status='sending' AND d.locked_at<now()-interval '2 minutes')

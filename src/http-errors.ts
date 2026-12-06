@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { UserError } from "./domain.ts";
 import { DatabaseMigrationError } from "./schema.ts";
 

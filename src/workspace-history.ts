@@ -6,7 +6,7 @@ import {
   runOutcomeSql,
 } from "./agent-status.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ACTIVE, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { regressionOutcome } from "./regression-result.ts";
@@ -121,7 +121,7 @@ export function historySelection(owner: string, raw: unknown) {
       ensure(false, "History cursor is invalid.");
     }
     ensure(
-      position!.query === query,
+      position.query === query,
       "History cursor belongs to a different query.",
     );
   }
@@ -231,14 +231,9 @@ export async function workspaceHistory(
 ) {
   const selection = historySelection(store.owner, raw),
     { input, position } = selection;
-  const ceiling =
-    position?.ceiling ||
-    (
-      await store.query(
-        "SELECT COALESCE(max(sequence),0)::text AS value FROM lux_records WHERE owner=$1 AND kind=$2",
-        [store.owner, input.kind],
-      )
-    ).rows[0].value;
+  // A first page reads its watermark in the same query; later pages reuse it.
+  const ceilingSql =
+    "COALESCE($3::bigint,(SELECT max(sequence) FROM lux_records WHERE owner=$1 AND kind=$2),0)";
   const agentOrders = {
     custom:
       "COALESCE((h.data->>'listOrder')::numeric,0) DESC,h.data->>'createdAt' ASC,h.id ASC",
@@ -259,9 +254,9 @@ export async function workspaceHistory(
         LEFT JOIN LATERAL (SELECT r.id,r.owner,r.data FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text ORDER BY r.sequence DESC LIMIT 1) lr ON true
         CROSS JOIN LATERAL (SELECT ${runOutcomeSql("lr", newBugSql("lr"))} AS outcome) o
         CROSS JOIN LATERAL (SELECT ${agentListGroupSql("h", "o.outcome")} AS grp) g
-        WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=$3::bigint) `
-      : `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=$3::bigint) `;
-  const where = `h.owner=$1 AND h.kind=$2 AND h.sequence<=$3::bigint
+        WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `
+      : `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `;
+  const where = `h.owner=$1 AND h.kind=$2 AND h.sequence<=${ceilingSql}
     AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
     AND ($5::text IS NULL OR CASE WHEN h.kind='run' THEN h.data#>>'{snapshot,project,id}' WHEN h.kind='project' THEN h.id::text ELSE h.data->>'projectId' END=$5)
     AND ($6::text IS NULL OR h.data->>'agentId'=$6)
@@ -275,7 +270,7 @@ export async function workspaceHistory(
   const parameters = (before: string | null) => [
     store.owner,
     input.kind,
-    ceiling,
+    position?.ceiling || null,
     before,
     input.projectId || null,
     input.agentId || null,
@@ -290,57 +285,62 @@ export async function workspaceHistory(
     position?.direction === "newer",
     input.agentStatus || null,
   ];
-  const rows = (
-    await store.query(
-      `${prefix}SELECT h.sequence::text AS position,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
+  const [page, groups] = await Promise.all([
+    store.query(
+      `${prefix}SELECT h.sequence::text AS position,${ceilingSql}::text AS ceiling,${input.kind === "run" ? runSummary : input.kind === "finding" ? findingSummary : "h.data"} AS data
     FROM ${source} h WHERE ${where}
     ORDER BY h.sequence ${position?.direction === "newer" ? "ASC" : "DESC"} LIMIT $7`,
       parameters(position?.before || null),
-    )
-  ).rows as HistoryRow[];
-  // Group sizes cover every matching agent, not only this page.
-  const groupCounts = grouped
-    ? Object.fromEntries(
-        (
-          await store.query(
-            `${prefix}SELECT h.data->>'listGroup' AS grp,count(*)::int AS size
+    ),
+    // Group sizes cover every matching agent, not only this page.
+    grouped
+      ? store.query(
+          `${prefix}SELECT h.data->>'listGroup' AS grp,count(*)::int AS size
         FROM ${source} h WHERE ${where} AND $7::int>0 GROUP BY 1`,
-            parameters(null),
-          )
-        ).rows.map((row) => [row.grp, row.size]),
-      )
+          parameters(null),
+        )
+      : undefined,
+  ]);
+  const rows = page.rows as (HistoryRow & { ceiling?: string })[];
+  // Cursors exist only for returned rows, so an empty page needs no watermark.
+  const ceiling = position?.ceiling || rows[0]?.ceiling || "0";
+  for (const row of rows) delete row.ceiling;
+  const groupCounts = groups
+    ? Object.fromEntries(groups.rows.map((row) => [row.grp, row.size]))
     : undefined;
   if (input.kind === "run")
     for (const row of rows) row.data = decorateRun(row.data);
+  // Only the paged Agents list shows run results, projects and reordering.
   if (
     input.kind === "agent" &&
     rows.length &&
     options.includeRelated !== false
   ) {
-    const latest = (
-      await store.query(
+    const agentIds = rows.map((row) => row.data.id);
+    const [latest, recent, projects] = await Promise.all([
+      store.query(
         `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
       CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id ORDER BY r.sequence DESC LIMIT 1) h`,
-        [store.owner, rows.map((row) => row.data.id)],
-      )
-    ).rows;
-    const byAgent = new Map(
-      latest.map((row) => [row.summary.agentId, decorateRun(row.summary)]),
-    );
-    // Outcomes of the last ten runs, oldest first.
-    const recent = (
-      await store.query(
+        [store.owner, agentIds],
+      ),
+      // Outcomes of the last ten runs, oldest first.
+      store.query(
         `SELECT a.agent_id,array_agg(o.outcome ORDER BY h.sequence) AS outcomes FROM unnest($2::text[]) a(agent_id)
       CROSS JOIN LATERAL (SELECT r.id,r.owner,r.data,r.sequence FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id ORDER BY r.sequence DESC LIMIT 10) h
       CROSS JOIN LATERAL (SELECT ${runOutcomeSql("h", newBugSql("h"))} AS outcome) o
       GROUP BY a.agent_id`,
-        [store.owner, rows.map((row) => row.data.id)],
-      )
-    ).rows;
-    const outcomes = new Map(recent.map((row) => [row.agent_id, row.outcomes]));
-    const projects = await store.query(
-      "SELECT id::text,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
-      [store.owner, [...new Set(rows.map((row) => row.data.projectId))]],
+        [store.owner, agentIds],
+      ),
+      store.query(
+        "SELECT id::text,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+        [store.owner, [...new Set(rows.map((row) => row.data.projectId))]],
+      ),
+    ]);
+    const byAgent = new Map(
+      latest.rows.map((row) => [row.summary.agentId, decorateRun(row.summary)]),
+    );
+    const outcomes = new Map(
+      recent.rows.map((row) => [row.agent_id, row.outcomes]),
     );
     const names = new Map(
       projects.rows.map((project) => [project.id, project.name]),
@@ -359,24 +359,23 @@ export async function workspaceHistory(
           : {}),
       };
   }
+  // Movement availability is part of both full and lightweight agent responses.
+  // Fetch only the saved order's two edges, before filtering or pagination.
   if (input.kind === "agent" && rows.length) {
-    // Availability follows the saved workspace order, before search, project
-    // filters or pagination. Fetch only its two edges, never the full list.
-    const bounds = (
-      await store.query(
-        `SELECT
+    const bounds = await store.query(
+      `SELECT
         (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
          ORDER BY COALESCE((data->>'listOrder')::numeric,0),data->>'createdAt' DESC,id DESC LIMIT 1) AS first,
         (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
          ORDER BY COALESCE((data->>'listOrder')::numeric,0) DESC,data->>'createdAt',id LIMIT 1) AS last`,
-        [store.owner],
-      )
-    ).rows[0];
+      [store.owner],
+    );
+    const edges = bounds.rows[0];
     for (const row of rows)
       row.data = {
         ...row.data,
-        canMoveUp: !row.data.archivedAt && row.data.id !== bounds.first,
-        canMoveDown: !row.data.archivedAt && row.data.id !== bounds.last,
+        canMoveUp: !row.data.archivedAt && row.data.id !== edges.first,
+        canMoveDown: !row.data.archivedAt && row.data.id !== edges.last,
       };
   }
   if (

@@ -1,4 +1,5 @@
 import { FindingReports, type BugFeedItem } from "./finding-reports.tsx";
+import { useTypingDelay } from "./typing-delay.ts";
 import { projectSite } from "../src/site.ts";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -76,6 +77,7 @@ export function BugFeed({
     response.key === key && response.state === "error" ? response.message : "";
   const projects = feedProjects(response);
   const [retry, setRetry] = useState(0);
+  const typingDelay = useTypingDelay(query, 200);
   useEffect(() => {
     // A matching server page stays ready through hydration and effect replay.
     // Any query, revision, request owner or retry change starts a normal read.
@@ -114,12 +116,12 @@ export function BugFeed({
                   : "Could not load fixes.",
             }));
         });
-    }, 200);
+    }, typingDelay());
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [request, query, site, status, revision, page, retry, key]);
+  }, [request, query, site, status, revision, page, retry, key, typingDelay]);
   function filter(change: Partial<FixFeedView>) {
     setView((current) => ({ ...current, ...change, page: 1 }));
   }

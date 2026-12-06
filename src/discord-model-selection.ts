@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
 import type { ProviderId } from "./models.ts";
 

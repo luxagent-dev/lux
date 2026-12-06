@@ -158,7 +158,7 @@ export class Queue {
         "The integration base changed. Submit this head again after review.",
       );
       const checked = await this.cloud.integration(entry);
-      if (!checked || checked.status !== "completed") return;
+      if (checked?.status !== "completed") return;
       entry.integrationRunId = checked.runId;
       entry.integrationConclusion = checked.conclusion;
       if (checked.integrationFailure)

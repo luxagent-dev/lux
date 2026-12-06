@@ -43,6 +43,10 @@ export function localInstance() {
   return instance;
 }
 export class Podman implements WorkerHost {
+  private connector?: { origin: string };
+  constructor(connector?: { origin: string }) {
+    this.connector = connector;
+  }
   async list(): Promise<WorkerMachine[]> {
     return this.inspectMatches();
   }
@@ -115,10 +119,9 @@ export class Podman implements WorkerHost {
       "Local Chromium security profile is missing.",
       503,
     );
-    const origin = localControlOrigin(
-      process.env.LUX_WORKER_ORIGIN || "",
-      true,
-    );
+    const origin =
+      this.connector?.origin ||
+      localControlOrigin(process.env.LUX_WORKER_ORIGIN || "", true);
     const instance = localInstance();
     const environment = {
       APP_ORIGIN: origin,
