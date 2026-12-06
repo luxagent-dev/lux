@@ -3,10 +3,7 @@
 // frame; a phone cannot open controls; unknown screens silently render another.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync, createWriteStream } from "node:fs";
-import { spawn } from "node:child_process";
-import { freePort } from "../scripts/local.ts";
-import { generateThumbnails } from "../scripts/design-thumbnails.ts";
+import { startDesignServer } from "./design-server.ts";
 import { chromium } from "playwright";
 import { screens, previewUrl } from "../app/design/screens.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -14,51 +11,12 @@ import { checkPage } from "./ui-audit.ts";
 const directory = "test-results/design-explorer";
 await mkdir(directory, { recursive: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
-let child: ReturnType<typeof spawn> | undefined;
-let origin = process.env.LUX_DESIGN_URL;
-if (!origin) {
-  await generateThumbnails();
-  origin = `http://127.0.0.1:${await freePort()}`;
-  const log = createWriteStream(`${directory}/server.log`);
-  child = spawn(
-    process.execPath,
-    [
-      "node_modules/next/dist/bin/next",
-      existsSync(".next/BUILD_ID") ? "start" : "dev",
-      "-H",
-      "127.0.0.1",
-      "-p",
-      new URL(origin).port,
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  child.stdout?.pipe(log);
-  child.stderr?.pipe(log);
-}
+const app = await startDesignServer(directory);
+const origin = app.origin;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const receipts: unknown[] = [];
 try {
   browser = await chromium.launch();
-  const deadline = Date.now() + 60_000;
-  while (true) {
-    try {
-      if (
-        (await fetch(`${origin}/design`, { signal: AbortSignal.timeout(1000) }))
-          .ok
-      )
-        break;
-    } catch {
-      /* Wait for the owned server. */
-    }
-    if (
-      Date.now() > deadline ||
-      (child?.exitCode !== null && child?.exitCode !== undefined)
-    )
-      throw new Error(
-        `Design server did not start. See ${directory}/server.log.`,
-      );
-    await new Promise((done) => setTimeout(done, 200));
-  }
   const manifest = await fetch(`${origin}/design/screens.json`).then((r) =>
     r.json(),
   );
@@ -355,12 +313,7 @@ try {
     ),
   );
   await browser?.close();
-  if (child?.exitCode === null) {
-    child.kill("SIGTERM");
-    const force = setTimeout(() => child?.kill("SIGKILL"), 5000);
-    await new Promise<void>((done) => child.once("close", () => done()));
-    clearTimeout(force);
-  }
+  await app.close();
 }
 function deviceOpposite(width: number) {
   return width === 390 ? "Desktop" : "Phone";

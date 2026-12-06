@@ -1,4 +1,5 @@
 "use client";
+import { setColorScheme, useColorScheme } from "./color-scheme.ts";
 import { admissionDescription, admissionWait } from "../src/admission-view.ts";
 import { selectWorkspace } from "./workspace-selection.ts";
 import { isNotABugState } from "../src/finding-decision.ts";
@@ -375,6 +376,7 @@ export function Dashboard({
   initialError?: string;
   initialFeed?: BugFeedResult;
 }) {
+  const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
   const [detail, setDetail] = useState<Detail>();
   // Why the current run route has no detail, so the page can say so and retry.
@@ -1053,6 +1055,14 @@ export function Dashboard({
     ["agents", "runs", "feed"].includes(route.name) &&
     (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
+  settings.push(
+    {
+      label: colorScheme === "dark" ? "Use light mode" : "Use dark mode",
+      separator: true,
+      select: () => setColorScheme(colorScheme === "dark" ? "light" : "dark"),
+    },
+    { label: "Use system theme", select: () => setColorScheme("system") },
+  );
   return (
     <HistoryProvider scope={state?.csrf || "loading"}>
       <Sidebar.Provider

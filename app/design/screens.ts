@@ -1,3 +1,4 @@
+import type { ColorScheme } from "../../web/theme-script.ts";
 // The gallery, isolated previews, screenshots, and agent manifest share this
 // inventory. Add a screen here once; changes to its real UI need no copies.
 export const devices = {
@@ -5,7 +6,7 @@ export const devices = {
   phone: { width: 390, height: 844 },
 } as const;
 export type Device = keyof typeof devices;
-export type Mode = "light" | "dark";
+export type Mode = ColorScheme;
 export type SampleState = "populated" | "empty" | "loading" | "error";
 export type Screen = {
   id: string;

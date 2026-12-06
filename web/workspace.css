@@ -267,6 +267,9 @@
 .mobile-menu-row span {
   overflow-wrap: anywhere;
 }
+.mobile-menu-row > span:only-child {
+  grid-column: 2;
+}
 .mobile-menu-row small {
   display: block;
   color: var(--color-kumo-subtle);

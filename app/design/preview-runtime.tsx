@@ -5,6 +5,8 @@ import { Dashboard } from "../../web/app.tsx";
 import { installDemo } from "../demo/demo-intercept.ts";
 import { readSelection } from "./screens.ts";
 import { prepareSample } from "./sample.ts";
+import { applyColorScheme } from "../../web/color-scheme.ts";
+import { THEME_CHANGE_EVENT } from "../../web/theme-script.ts";
 import "@cloudflare/kumo/styles/standalone";
 import "../../web/workspace.css";
 
@@ -24,6 +26,42 @@ export default function DesignPreview() {
   const [key, setKey] = useState(0);
   const [failure, setFailure] = useState("");
   remount = () => setKey((value) => value + 1);
+  useEffect(() => {
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== location.origin || event.source !== window.parent)
+        return;
+      const data = event.data as { type?: string; mode?: string } | null;
+      if (
+        data?.type === "lux-design-theme" &&
+        (data.mode === "light" || data.mode === "dark")
+      )
+        applyColorScheme(data.mode);
+    };
+    const changed = (event: Event) => {
+      const preference = (event as CustomEvent<{ preference?: string }>).detail
+        ?.preference;
+      if (
+        window.parent !== window &&
+        (preference === "light" ||
+          preference === "dark" ||
+          preference === "system")
+      )
+        window.parent.postMessage(
+          {
+            type: "lux-design-theme-choice",
+            screen: selection.screen?.id,
+            preference,
+          },
+          location.origin,
+        );
+    };
+    window.addEventListener("message", receive);
+    window.addEventListener(THEME_CHANGE_EVENT, changed);
+    return () => {
+      window.removeEventListener("message", receive);
+      window.removeEventListener(THEME_CHANGE_EVENT, changed);
+    };
+  }, []);
   useEffect(() => {
     if (!selection.screen) return;
     const screen = selection.screen;

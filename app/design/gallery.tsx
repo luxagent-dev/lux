@@ -6,10 +6,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { FilterTabs, NativeSelect } from "../../web/ui.tsx";
+import { setColorScheme, useColorScheme } from "../../web/color-scheme.ts";
 import {
   devices,
   screens,
@@ -17,6 +19,9 @@ import {
   previewUrl,
   thumbnailUrl,
   type Screen,
+  type Device,
+  type Mode,
+  type SampleState,
 } from "./screens.ts";
 import "@cloudflare/kumo/styles/standalone";
 import "../../web/workspace.css";
@@ -41,6 +46,7 @@ type FrameState =
 // loading | ready message       | current frame + origin | ready   | stop timeout
 // loading | failure/timeout     | current attempt        | failed  | offer retry
 // settled | duplicate/late data | same attempt           | same    | ignore
+// any     | theme choice        | current frame + origin | same    | restyle in place
 
 function Thumbnail({
   screen,
@@ -78,10 +84,51 @@ function Thumbnail({
   );
 }
 
+function PreviewFrame({
+  screen,
+  state,
+  device,
+  mode,
+  scale,
+  frameRef,
+}: {
+  screen: Screen;
+  state: SampleState;
+  device: Device;
+  mode: Mode;
+  scale: number;
+  frameRef: RefObject<HTMLIFrameElement | null>;
+}) {
+  // A theme change updates this document in place; only Reset or a different
+  // sample creates a new frame, so entered text and sample edits survive.
+  const [source] = useState(() => previewUrl(screen.id, mode, state));
+  const applyMode = () =>
+    frameRef.current?.contentWindow?.postMessage(
+      { type: "lux-design-theme", mode },
+      location.origin,
+    );
+  useEffect(applyMode, [mode, frameRef]);
+  return (
+    <iframe
+      ref={frameRef}
+      title={`${screen.title} preview`}
+      src={source}
+      width={devices[device].width}
+      height={devices[device].height}
+      style={{ transform: `scale(${scale})` }}
+      onLoad={applyMode}
+      sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+    />
+  );
+}
+
 export default function DesignGallery() {
   const search = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
   const selected = readSelection(search);
-  const { screen, mode, device, state, group } = selected;
+  const { screen, device, state, group } = selected;
+  const mode = useColorScheme();
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [revision, setRevision] = useState<string | null>();
   const [reset, setReset] = useState(0);
   const [frameState, setFrameState] = useState<FrameState>({ name: "loading" });
@@ -106,9 +153,6 @@ export default function DesignGallery() {
     else history.pushState(null, "", href);
     window.dispatchEvent(new PopStateEvent("popstate"));
   };
-  useEffect(() => {
-    document.documentElement.dataset.mode = readSelection(location.search).mode;
-  }, [mode]);
   useEffect(() => {
     if (!stage) return;
     const measure = () => {
@@ -186,10 +230,23 @@ export default function DesignGallery() {
         type?: string;
         screen?: string;
         error?: string;
+        preference?: string;
       } | null;
       if (!data || data.screen !== screen.id) return;
+      if (
+        data.type === "lux-design-theme-choice" &&
+        (data.preference === "light" ||
+          data.preference === "dark" ||
+          data.preference === "system")
+      ) {
+        setColorScheme(data.preference);
+      }
       if (data.type === "lux-design-ready") {
         finish({ name: "ready" });
+        frame.current?.contentWindow?.postMessage(
+          { type: "lux-design-theme", mode: modeRef.current },
+          location.origin,
+        );
       }
       if (data.type === "lux-design-failed") {
         finish({
@@ -215,7 +272,7 @@ export default function DesignGallery() {
       clearTimeout(timer);
       window.removeEventListener("message", receive);
     };
-  }, [screen, state, device, mode, reset]);
+  }, [screen, state, device, reset]);
   const visible = screens.filter(
     (item) =>
       (group === "All screens" || item.group === group) &&
@@ -276,7 +333,7 @@ export default function DesignGallery() {
               ["light", "Light"],
               ["dark", "Dark"],
             ]}
-            onChange={(value) => update({ mode: value }, true)}
+            onChange={setColorScheme}
             variant="pills"
           />
           <FilterTabs
@@ -373,15 +430,14 @@ export default function DesignGallery() {
                 height: devices[device].height * scale,
               }}
             >
-              <iframe
-                key={`${screen.id}-${state}-${device}-${mode}-${reset}`}
-                ref={frame}
-                title={`${screen.title} preview`}
-                src={previewUrl(screen.id, mode, state)}
-                width={devices[device].width}
-                height={devices[device].height}
-                style={{ transform: `scale(${scale})` }}
-                sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+              <PreviewFrame
+                key={`${screen.id}-${state}-${device}-${reset}`}
+                screen={screen}
+                state={state}
+                device={device}
+                mode={mode}
+                scale={scale}
+                frameRef={frame}
               />
             </div>
           </div>
