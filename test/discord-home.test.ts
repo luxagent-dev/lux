@@ -314,7 +314,9 @@ test("billing keys show each provider's default and save a new default", async (
   assert(none.some((part) => part.url === "https://lux.test"));
 });
 
-test("limits open a prefilled form that saves through the account limits API", async () => {
+// Risks: hidden monthly limits must survive concurrency edits; old open forms
+// must still submit; invalid concurrency must not write account settings.
+test("limits form edits concurrency and preserves the current monthly limit", async () => {
   const account = {
     limits: { concurrent_runs: 2, monthly_minutes: 600 },
     allowance: { concurrent_runs: 4, monthly_minutes: 1200 },
@@ -325,23 +327,27 @@ test("limits open a prefilled form that saves through the account limits API", a
     undefined,
     account,
   ).toJSON() as unknown as Component & { title: string };
-  assert.equal(modal.custom_id, "lux:form-limits");
-  assert(modal.components!.length <= 5);
+  assert.equal(modal.custom_id, "lux:form-concurrency");
+  assert.equal(modal.components!.length, 1);
   const json = JSON.stringify(modal);
   assert.match(json, /"value":"2"/);
-  assert.match(json, /"value":"600"/);
-  assert.match(json, /Up to 4 on your account/);
-  assert.match(json, /Up to 1200 on your account/);
-  const fields: Record<string, string> = { concurrent: "1", minutes: "300" };
-  const command = modalCommand("lux:form-limits", (id) => fields[id]!);
-  assert.equal(command, "limits 1 300");
+  assert.doesNotMatch(json, /minutes|on your account|description/);
+  const fields: Record<string, string> = { concurrent: "1" };
+  const get = (id: string) => {
+    assert.equal(id, "concurrent");
+    return fields[id]!;
+  };
+  const command = modalCommand("lux:form-concurrency", get);
+  assert.equal(command, "limits 1");
   fields.concurrent = "two";
-  assert.throws(() => modalCommand("lux:form-limits", (id) => fields[id]!));
+  assert.throws(() => modalCommand("lux:form-concurrency", get));
   fields.concurrent = "1";
-  assert.throws(() =>
-    modalCommand("lux:form-limits:extra", (id) => fields[id]!),
-  );
+  assert.throws(() => modalCommand("lux:form-concurrency:extra", get));
   const { api, calls } = luxAPI({
+    "GET /account": {
+      ...account,
+      limits: { ...account.limits, monthly_minutes: 300 },
+    },
     "PUT /account": { concurrent_runs: 1, monthly_minutes: 300 },
   });
   const saved = await run(api, command);
@@ -351,6 +357,23 @@ test("limits open a prefilled form that saves through the account limits API", a
     body: { concurrentRuns: 1, monthlyMinutes: 300 },
   });
   assert.match(saved.text, /Concurrent runs: 1/);
+});
+
+test("existing limits forms still save both explicit limits", async () => {
+  const fields: Record<string, string> = { concurrent: "1", minutes: "300" };
+  const command = modalCommand("lux:form-limits", (id) => fields[id]!);
+  assert.equal(command, "limits 1 300");
+  const { api, calls } = luxAPI({
+    "PUT /account": { concurrent_runs: 1, monthly_minutes: 300 },
+  });
+  await run(api, command);
+  assert.deepEqual(calls, [
+    {
+      path: "/account",
+      method: "PUT",
+      body: { concurrentRuns: 1, monthlyMinutes: 300 },
+    },
+  ]);
 });
 
 test("home and account controls answer privately; other controls keep the queue", async () => {
@@ -364,6 +387,7 @@ test("home and account controls answer privately; other controls keep the queue"
     "default-key openai work",
     "limits",
     "limits 1 300",
+    "limits 1",
   ])
     assert(directDiscordCommand(command), command);
   for (const command of ["agents", "feed", "runs 0", "help", "create"])

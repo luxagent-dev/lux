@@ -65,6 +65,18 @@ export const customerGuide = {
     "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
+      "POST",
+      "/connection-requests",
+      "write",
+      "Prepare a ten-minute device setup request. Retry with the same id and deviceName; this does not authorize access or start a run.",
+    ],
+    [
+      "GET",
+      "/connection-requests/{id}",
+      "read",
+      "Verify a device setup request through this live OAuth MCP connection. A read-only check records connection telemetry and returns readiness, device name and connection expiry. Browser and REST reads only inspect status. Never claim ready from configuration or OAuth alone.",
+    ],
+    [
       "GET",
       "/integrations/linear",
       "read",

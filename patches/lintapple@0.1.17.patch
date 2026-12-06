@@ -1,0 +1,29 @@
+diff --git a/src/accessibility.js b/src/accessibility.js
+index 8550d61b9bb4a07f09d7b77b33857257c080cb7a..e7fc9a9f92755d8c70ac18f9002a34a31cd669ba 100644
+--- a/src/accessibility.js
++++ b/src/accessibility.js
+@@ -74,6 +74,24 @@ export async function auditAccessibility({ elements, controls, visible, hasVisib
+       }
+     }
+     for (const el of controls.filter(el => !el.matches(':disabled') && !el.closest('[aria-disabled="true"]'))) {
++      // Axe's on-screen test only intersects overflow:hidden ancestors. A
++      // button can overlap that outer frame while lying entirely outside an
++      // inner scrolling region; its clipped label must not make it icon-only.
++      const bounds = el.getBoundingClientRect();
++      let left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
++      let top = Math.max(0, bounds.top), bottom = Math.min(innerHeight, bounds.bottom);
++      for (let parent = el.parentElement; parent; parent = parent.parentElement) {
++        const style = getComputedStyle(parent), box = parent.getBoundingClientRect();
++        if (style.overflowX !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
++          left = Math.max(left, box.left + parent.clientLeft);
++          right = Math.min(right, box.left + parent.clientLeft + parent.clientWidth);
++        }
++        if (style.overflowY !== 'visible' && style.display !== 'inline' && style.display !== 'contents') {
++          top = Math.max(top, box.top + parent.clientTop);
++          bottom = Math.min(bottom, box.top + parent.clientTop + parent.clientHeight);
++        }
++      }
++      if (right <= left || bottom <= top) continue;
+       if (!engine.commons.dom.isVisibleOnScreen(el) || /[\p{L}\p{N}]/u.test(engine.commons.text.visible(el)) || el.matches('input')) continue;
+       const ids = `${el.getAttribute('aria-describedby') || ''} ${el.getAttribute('data-ui-tooltip') || ''}`.trim().split(/\s+/).filter(Boolean);
+       const tooltip = ids.map(id => document.getElementById(id)).find(node => node?.getAttribute('role') === 'tooltip' && node.textContent.trim());
