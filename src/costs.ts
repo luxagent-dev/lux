@@ -528,13 +528,14 @@ async function attributedCosts(
   const month = new Date();
   month.setUTCDate(1);
   month.setUTCHours(0, 0, 0, 0);
-  const runRows = await store.query(
-    `SELECT id,data FROM ${billingRunRows} WHERE owner=$1 AND kind='run'
+  const [runRows, modelRows, workerRows, sessionRows] = await Promise.all([
+    store.query(
+      `SELECT id,data FROM ${billingRunRows} WHERE owner=$1 AND kind='run'
       AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3))`,
-    [store.owner, month, projectIds || null],
-  );
-  const modelRows = await store.query(
-    `WITH sessions AS (
+      [store.owner, month, projectIds || null],
+    ),
+    store.query(
+      `WITH sessions AS (
         SELECT u.run_id,u.session_id,
           max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
           coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,bool_or(state IN ('unknown','pending')) AS incomplete
@@ -546,19 +547,20 @@ async function attributedCosts(
             CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
         FROM sessions s JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
         LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id WHERE $3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3)`,
-    [store.owner, month, projectIds || null],
-  );
-  const workerRows = await store.query(
-    `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
+      [store.owner, month, projectIds || null],
+    ),
+    store.query(
+      `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
       machine_stopped_at,worker_nanos_per_second FROM lux_reservations w
       JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run'
       WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
-    [store.owner, month, projectIds || null],
-  );
-  const sessionRows = await store.query(
-    `SELECT r.id AS run_id,GREATEST((SELECT count(*)::int FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id),CASE WHEN r.data->>'hasNativeSession'='true' THEN 1 ELSE 0 END) AS count FROM ${billingRunRows} r WHERE r.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
-    [store.owner, month, projectIds || null],
-  );
+      [store.owner, month, projectIds || null],
+    ),
+    store.query(
+      `SELECT r.id AS run_id,GREATEST((SELECT count(*)::int FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id),CASE WHEN r.data->>'hasNativeSession'='true' THEN 1 ELSE 0 END) AS count FROM ${billingRunRows} r WHERE r.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
+      [store.owner, month, projectIds || null],
+    ),
+  ]);
   const runs = runRows.rows as {
     id: string;
     data: Run & { missingUsageSessions?: number };
