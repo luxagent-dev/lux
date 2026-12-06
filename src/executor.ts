@@ -185,7 +185,7 @@ export class Executor {
             name === run.snapshot.project.credentialEnv && process.env[name],
             "Target credential is unavailable for this project.",
           );
-          return process.env[name]!;
+          return process.env[name];
         }
         if (!identity.secrets.has(name))
           identity.secrets.set(name, randomBytes(20).toString("base64url"));
@@ -256,7 +256,7 @@ export class Executor {
     const login = this.loginRequest(run, u.href, method, body);
     if (
       !cleanup &&
-      run.snapshot.agent.requireCleanup !== false &&
+      run.snapshot.agent.requireCleanup &&
       !["GET", "HEAD", "OPTIONS"].includes(method)
     ) {
       const sessionWrite =
@@ -382,12 +382,14 @@ export class Executor {
       if (key === "authorization" || key === "cookie") {
         const values =
           key === "authorization"
-            ? [headers[key]!, headers[key]!.replace(/^\S+\s+/, "")]
+            ? [headers[key], headers[key].replace(/^\S+\s+/, "")]
             : [
-                headers[key]!,
-                ...headers[key]!.split(";").map((cookie) =>
-                  cookie.slice(cookie.indexOf("=") + 1).trim(),
-                ),
+                headers[key],
+                ...headers[key]
+                  .split(";")
+                  .map((cookie) =>
+                    cookie.slice(cookie.indexOf("=") + 1).trim(),
+                  ),
               ];
         values
           .filter(Boolean)
@@ -1161,7 +1163,7 @@ export class Executor {
         "MCP tool is outside this agent’s scope.",
       );
       ensure(
-        run.snapshot.agent.requireCleanup === false ||
+        !run.snapshot.agent.requireCleanup ||
           connection.readOnlyTools.includes(args.tool) ||
           (await this.store.forRun("resource", run.id)).some(
             (r) =>

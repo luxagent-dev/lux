@@ -89,10 +89,7 @@ test(
         (request, owner, token) => hostedAPI(request, owner, token, agentStore),
       );
       assert.equal(tool.isError, false, JSON.stringify(tool));
-      assert.equal(
-        JSON.parse(tool.content[0]!.text as string).result.accepted,
-        true,
-      );
+      assert.equal(JSON.parse(tool.content[0]!.text).result.accepted, true);
       logs.length = 0;
       await receiveBrowserDiagnostic(report, store);
       assert.equal(logs[0].service, "lux-browser");

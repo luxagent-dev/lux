@@ -200,7 +200,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     role: source?.role ?? "Customer",
     rules,
     strictBrowserScope: source?.strictBrowserScope ?? false,
-    requireCleanup: source ? source.requireCleanup !== false : false,
+    requireCleanup: source ? source.requireCleanup : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
     maxFindings: String(source?.maxFindings ?? 1),
@@ -1214,7 +1214,7 @@ export function EditorDialog({
                                     checked={selectedGoals.includes(index)}
                                     onCheckedChange={(checked) =>
                                       setSelectedGoals((current) =>
-                                        checked === true
+                                        checked
                                           ? [...current, index]
                                           : current.filter(
                                               (value) => value !== index,
@@ -1308,14 +1308,14 @@ export function EditorDialog({
                                 label="Apply these limits to images, scripts, and other page requests"
                                 checked={draft.strictBrowserScope}
                                 onCheckedChange={(value) =>
-                                  update("strictBrowserScope", value === true)
+                                  update("strictBrowserScope", value)
                                 }
                               />
                               <Checkbox
                                 label="Require a cleanup plan before changing app data"
                                 checked={draft.requireCleanup}
                                 onCheckedChange={(value) =>
-                                  update("requireCleanup", value === true)
+                                  update("requireCleanup", value)
                                 }
                               />
                               <p className="hint">

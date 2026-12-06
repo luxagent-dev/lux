@@ -73,7 +73,7 @@ async function main() {
     const connection = localDirectory
       ? undefined
       : remoteConnection(origin, runId, token);
-    const rpc: RPC = (operation, method, args = [], signal) => {
+    const rpc: RPC = (operation, method, args, signal) => {
       ensure(connection, "This local run has no hosted connection.");
       return connection("native-browser", method, args, signal);
     };
@@ -153,7 +153,7 @@ async function main() {
     const browserObservations = new BrowserObservationPresenter();
     let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
-      task: () => Promise<Evidence | unknown>,
+      task: () => Promise<unknown>,
       signal: AbortSignal,
       full = false,
     ) => {

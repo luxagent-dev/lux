@@ -255,7 +255,7 @@ async function webhookRelay() {
           done();
         } catch (error) {
           clearTimeout(timeout);
-          fail(error);
+          fail(error instanceof Error ? error : new Error(String(error)));
         }
       };
       child.stdout.on("data", onData);
@@ -619,7 +619,9 @@ export async function until(
     signal?.throwIfAborted();
     try {
       if (await check()) return;
-    } catch {}
+    } catch {
+      // Not ready yet; poll again.
+    }
     await new Promise((done) => setTimeout(done, 500));
   }
   throw new Error(message);
@@ -887,7 +889,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
     }
   } finally {
     shutdown();
-    if (action === "up" && child && child.exitCode === null) {
+    if (action === "up" && child?.exitCode === null) {
       // Keep the API available while workers perform registered target cleanup.
       const pool = new Pool({
         connectionString: process.env.DATABASE_URL,

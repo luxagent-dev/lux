@@ -316,14 +316,14 @@ async function renderedList(page: Page) {
   const headings = await page
     .locator(".agent-group-heading")
     .evaluateAll((items) =>
-      items.map((item) => item.textContent!.replace(/\s+/g, " ").trim()),
+      items.map((item) => item.textContent.replace(/\s+/g, " ").trim()),
     );
   const rows: Row[] = await page
     .locator("li.agent-list-row")
     .evaluateAll((items) =>
       items.map((item) => ({
-        name: item.querySelector(".name")!.textContent!,
-        label: item.querySelector(".agent-list-outcome")!.textContent!,
+        name: item.querySelector(".name")!.textContent,
+        label: item.querySelector(".agent-list-outcome")!.textContent,
         action:
           item.querySelector(".agent-list-action button")?.textContent ?? "",
         marks: item.querySelectorAll(".agent-run-marks i[data-outcome]").length,

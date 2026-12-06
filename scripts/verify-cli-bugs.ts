@@ -202,7 +202,7 @@ try {
         current.passed = true;
       } catch (error) {
         current.error = String(error).replaceAll(
-          process.env.OPENAI_API_KEY!,
+          process.env.OPENAI_API_KEY,
           "[redacted]",
         );
         throw error;

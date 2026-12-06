@@ -85,7 +85,7 @@ export async function retainGeneratedFiles(
       continue;
     }
     const bytes = await api.artifactFile(
-      run.sessionId!,
+      run.sessionId,
       turnId,
       artifact.path,
       MAX_FILE_BYTES,

@@ -566,7 +566,7 @@ try {
       .isVisible(),
   );
   await plainPage.close();
-  await app.store.remove("finding", plainFinding.id);
+  app.store.remove("finding", plainFinding.id);
   await screenshotPage.route(`**/api/runs/${run.id}`, (route) =>
     route.fulfill({
       status: 503,
@@ -791,9 +791,9 @@ try {
   }
   await seedRunState(app.store, run.id, "completed");
   app.store.update("run", run.id, { error: undefined });
-  await app.store.remove("finding", finding.id);
+  app.store.remove("finding", finding.id);
   for (const item of app.store.list("finding"))
-    await app.store.remove("finding", item.id);
+    app.store.remove("finding", item.id);
   const unconfirmed = app.store.insert("finding", {
     projectId: project.id,
     runId: run.id,
@@ -827,7 +827,7 @@ try {
     .filter({ hasText: unconfirmed.title })
     .getByRole("link", { name: "Review report", exact: true })
     .waitFor();
-  await app.store.remove("finding", unconfirmed.id);
+  app.store.remove("finding", unconfirmed.id);
   await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);
   await page

@@ -87,13 +87,14 @@ export async function safeRequest(
     connect: buildConnector(tls),
     requestTls: tls,
     factory(origin, options) {
-      const connector = (options as Pool.Options).connect;
+      const poolOptions = options as Pool.Options;
+      const connector = poolOptions.connect;
       ensure(
         typeof connector === "function",
         "Request connector is unavailable.",
       );
       return new Pool(origin, {
-        ...options,
+        ...poolOptions,
         connect: (connection, callback) =>
           connector(
             {

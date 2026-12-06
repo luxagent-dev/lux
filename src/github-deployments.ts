@@ -51,10 +51,89 @@ function githubJwt() {
   return `${body}.${signature}`;
 }
 
+const login = z.object({ login: z.string() });
+const sha = z.object({ sha: z.string() });
+const pull = z.object({
+  number: z.number(),
+  title: z.string(),
+  state: z.string(),
+  draft: z.boolean().optional(),
+  merged: z.boolean().optional(),
+  body: z.string().nullish(),
+  html_url: z.string(),
+  created_at: z.string(),
+  comments: z.number().optional(),
+  user: login,
+  head: z.object({ ref: z.string().optional(), sha: z.string() }),
+  base: z.object({
+    ref: z.string(),
+    repo: z.object({ full_name: z.string() }),
+  }),
+});
+/** GitHub REST responses Lux reads. Parse every response before use. */
+export const gh = {
+  account: z.object({ id: z.number() }),
+  user: login,
+  installations: z.object({
+    installations: z.array(
+      z.object({
+        id: z.number(),
+        permissions: z.record(z.string(), z.string()).optional(),
+      }),
+    ),
+  }),
+  installation: z.object({
+    account: login,
+    suspended_at: z.string().nullable(),
+  }),
+  installationRepositories: z.object({
+    total_count: z.number(),
+    repositories: z.array(z.object({ id: z.number(), full_name: z.string() })),
+  }),
+  repositoryId: z.object({ id: z.number(), full_name: z.string() }),
+  repository: z.object({
+    full_name: z.string().optional(),
+    default_branch: z.string(),
+    private: z.boolean().optional(),
+    archived: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+    allow_squash_merge: z.boolean().optional(),
+    permissions: z.object({ push: z.boolean().optional() }).optional(),
+  }),
+  pull,
+  pulls: z.array(pull),
+  publishedPull: z.object({
+    number: z.number(),
+    html_url: z.string(),
+    draft: z.boolean().optional(),
+    head: sha,
+  }),
+  ref: z.object({ object: sha }),
+  commit: z.object({ tree: sha }),
+  sha,
+  checkRuns: z.object({
+    total_count: z.number(),
+    check_runs: z.array(
+      z.object({ status: z.string(), conclusion: z.string().nullable() }),
+    ),
+  }),
+  status: z.object({ total_count: z.number(), state: z.string() }),
+  comments: z.array(
+    z.object({
+      id: z.number().optional(),
+      body: z.string().nullish(),
+      user: login,
+    }),
+  ),
+  permission: z.object({ permission: z.string() }),
+  merge: z.object({ merged: z.boolean() }),
+};
+
 export async function github<T>(
+  schema: z.ZodType<T>,
   path: string,
   token: string,
-  init?: RequestInit,
+  init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
 ): Promise<T> {
   const response = await fetch(`https://api.github.com${path}`, {
     ...init,
@@ -89,20 +168,22 @@ export async function github<T>(
         : "GitHub could not verify this connection.",
     response.status === 404 || response.status === 401 ? 409 : 502,
   );
-  return response.json() as Promise<T>;
+  const parsed = schema.safeParse(await response.json());
+  ensure(parsed.success, "GitHub returned an unexpected response.", 502);
+  return parsed.data;
 }
 
 export type GithubRequest = (
   path: string,
   method?: string,
   body?: unknown,
-) => Promise<any>;
+) => Promise<unknown>;
 export function githubClient(
   token: string,
   signal?: AbortSignal,
 ): GithubRequest {
   return (path, method = "GET", body) =>
-    github(path, token, {
+    github(z.unknown(), path, token, {
       method,
       signal,
       ...(body
@@ -296,7 +377,8 @@ export async function finishInstallation(
   });
   let authorized = false;
   for (let page = 1; page <= 10; page++) {
-    const result = await github<{ installations: { id: number }[] }>(
+    const result = await github(
+      gh.installations,
       `/user/installations?per_page=100&page=${page}`,
       token.access_token,
     );
@@ -309,11 +391,12 @@ export async function finishInstallation(
     if (result.installations.length < 100) break;
   }
   ensure(authorized, "Your GitHub account cannot use this installation.", 403);
-  const user = await github<{ id: number }>("/user", token.access_token);
-  const installation = await github<{
-    account: { login: string };
-    suspended_at: string | null;
-  }>(`/app/installations/${selected.installationId}`, githubJwt());
+  const user = await github(gh.account, "/user", token.access_token);
+  const installation = await github(
+    gh.installation,
+    `/app/installations/${selected.installationId}`,
+    githubJwt(),
+  );
   ensure(
     !installation.suspended_at,
     "This GitHub installation is suspended.",
@@ -387,10 +470,8 @@ export async function installationRepositoryPage(
   installationId: number,
   page: number,
 ) {
-  const result = await github<{
-    total_count: number;
-    repositories: { id: number; full_name: string }[];
-  }>(
+  const result = await github(
+    gh.installationRepositories,
     `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
     token,
   );
@@ -416,7 +497,8 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
     [store.owner, agent.projectId],
   );
   ensure(!test.rowCount, "Use a saved project agent for deployment runs.", 409);
-  const repository = await github<{ id: number; full_name: string }>(
+  const repository = await github(
+    gh.repositoryId,
     `/repos/${data.repositoryName}`,
     await userAccessToken(store, data.installationId),
   );
@@ -492,7 +574,8 @@ export async function changeDeploymentRule(
           "Set a cost limit on this agent first.",
           409,
         );
-        const repository = await github<{ id: number }>(
+        const repository = await github(
+          gh.repositoryId,
           `/repos/${current.rows[0].repository_name}`,
           await userAccessToken(store, current.rows[0].installation_id),
         );
@@ -623,7 +706,8 @@ export async function receiveGithubWebhook(
       }
       await account.query("SAVEPOINT deployment_admission");
       try {
-        const repository = await github<{ id: number }>(
+        const repository = await github(
+          gh.repositoryId,
           `/repos/${event.repository.full_name}`,
           await userAccessToken(account, current.installation_id),
         );

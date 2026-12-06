@@ -40,7 +40,7 @@ async function privileged(
       [name, schema],
     )
   ).rows[0];
-  return !row || row.unsafe !== false;
+  return row?.unsafe !== false;
 }
 
 export async function requireRestrictedDatabase(pool: Pool) {

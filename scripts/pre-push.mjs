@@ -65,7 +65,12 @@ try {
       ? [["bun", ["fmt", "--no-script", "--check", ...formatted]]]
       : []),
     ...(code.length
-      ? [[join("node_modules", ".bin", "oxlint"), ["--deny-warnings", ...code]]]
+      ? [
+          [
+            join("node_modules", ".bin", "oxlint"),
+            ["--type-aware", "--deny-warnings", ...code],
+          ],
+        ]
       : []),
   ];
   if (typed) checks.push(["bun", ["check", "--no-script"]]);

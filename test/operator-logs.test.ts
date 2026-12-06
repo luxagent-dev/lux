@@ -86,7 +86,7 @@ test(
       );
       assert.equal(mcp.isError, false);
       assert.equal(
-        JSON.parse(mcp.content[0]!.text as string).result.events[0].message,
+        JSON.parse(mcp.content[0]!.text).result.events[0].message,
         "Worker failed",
       );
       process.env.LUX_OPERATOR_USER_IDS = "";

@@ -315,30 +315,32 @@ export async function createLux(
               : {}),
             projects: options.boundedHistory
               ? historyResult({ kind: "project", pageSize: 100 }).items
-              : await store.list("project"),
+              : store.list("project"),
             agents: options.boundedHistory
               ? historyResult({ kind: "agent", pageSize: 100 }).items
-              : await store.list("agent"),
+              : store.list("agent"),
             runs: options.boundedHistory
               ? historyResult({ kind: "run", pageSize: 100 }).items
-              : (await store.list("run")).map(
-                  ({
-                    snapshot,
-                    prompts: _prompts,
-                    fixCheck: _fixCheck,
-                    ...run
-                  }) => ({
-                    ...run,
-                    projectId: snapshot.project.id,
-                    agentName: snapshot.agent.name,
-                    ...(snapshot.agent.regression
-                      ? { regressionResult: regressionOutcome(run) }
-                      : {}),
-                  }),
-                ),
+              : store
+                  .list("run")
+                  .map(
+                    ({
+                      snapshot,
+                      prompts: _prompts,
+                      fixCheck: _fixCheck,
+                      ...run
+                    }) => ({
+                      ...run,
+                      projectId: snapshot.project.id,
+                      agentName: snapshot.agent.name,
+                      ...(snapshot.agent.regression
+                        ? { regressionResult: regressionOutcome(run) }
+                        : {}),
+                    }),
+                  ),
             findings: findingResolutions(
-              await store.list("finding"),
-              await store.list("run"),
+              store.list("finding"),
+              store.list("run"),
             ).map((finding) => ({
               ...finding,
               newBug: newBugFinding(finding),
@@ -401,8 +403,8 @@ export async function createLux(
             })
             .passthrough()
             .parse(await body(request));
-          const findings = await store.list("finding");
-          const projects = await store.list("project");
+          const findings = store.list("finding");
+          const projects = store.list("project");
           const siteProjects = new Set(
             projects
               .filter(
@@ -485,19 +487,20 @@ export async function createLux(
           /^\/api\/findings\/([a-f0-9-]{36})\/queue$/,
         )?.[1];
         if (queueFindingId && request.method === "GET") {
-          const finding = await store.get("finding", queueFindingId);
-          const project = await store.get("project", finding.projectId);
+          const finding = store.get("finding", queueFindingId);
+          const project = store.get("project", finding.projectId);
           return send(response, 200, {
             workspaceOwner: "local-test",
             canVerify: true,
             finding: {
-              ...findingResolutions([finding], await store.list("run"))[0],
+              ...findingResolutions([finding], store.list("run"))[0],
               projectName: project.name,
               queueState: finding.queueState || "triage",
               priority: finding.priority || "normal",
               assigneeId: finding.assigneeId || null,
             },
-            groupingFindings: (await store.list("finding"))
+            groupingFindings: store
+              .list("finding")
               .filter(
                 (item) =>
                   item.projectId === finding.projectId &&
@@ -725,13 +728,13 @@ export async function createLux(
             !scheduleEnabled(input) || initialScheduleTime(input),
             "This schedule has no future run.",
           );
-          const project = await store.get("project", input.projectId);
+          const project = store.get("project", input.projectId);
           guardLuxTestSchedule(store.active(), input);
           validateAgentProject(input, project);
           return send(
             response,
             201,
-            await store.insert("agent", {
+            store.insert("agent", {
               ...input,
               nextRunAt: initialScheduleTime(input),
             }),
@@ -759,13 +762,9 @@ export async function createLux(
             const input = agentSchema.parse(await body(request));
             const future = futureModelSettings(store.get("agent", id), input);
             if (future)
-              return send(
-                response,
-                200,
-                await store.update("agent", id, future),
-              );
+              return send(response, 200, store.update("agent", id, future));
             ensure(
-              !(await store.active()).some((r) => r.agentId === id),
+              !store.active().some((r) => r.agentId === id),
               "Stop the current run before changing its assignment.",
               409,
             );
@@ -776,7 +775,7 @@ export async function createLux(
               !scheduleEnabled(input) || initialScheduleTime(input),
               "This schedule has no future run.",
             );
-            const project = await store.get("project", input.projectId);
+            const project = store.get("project", input.projectId);
             ensure(
               input.mcpTools.every((t) =>
                 project.mcps.some((c) =>
@@ -788,7 +787,7 @@ export async function createLux(
             return send(
               response,
               200,
-              await store.update("agent", id, {
+              store.update("agent", id, {
                 ...input,
                 software: input.software,
                 cronExpression: input.cronExpression,
@@ -860,7 +859,7 @@ export async function createLux(
         );
         if (screenshotMatch && request.method === "GET") {
           const image = evidenceScreenshot(
-            await store.get("evidence", screenshotMatch[1]!),
+            store.get("evidence", screenshotMatch[1]!),
           );
           response.writeHead(200, {
             "Content-Type": "image/jpeg",
@@ -870,29 +869,17 @@ export async function createLux(
         }
         const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
         if (evidenceMatch && request.method === "GET")
-          return send(
-            response,
-            200,
-            await store.get("evidence", evidenceMatch[1]!),
-          );
+          return send(response, 200, store.get("evidence", evidenceMatch[1]!));
         const runMatch = path.match(
           /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|revision|trace))?$/,
         );
         if (runMatch) {
           const id = runMatch[1]!,
-            run = await store.get("run", id);
+            run = store.get("run", id);
           if (request.method === "GET" && runMatch[2] === "revision") {
-            const related = await Promise.all(
-              (
-                [
-                  "event",
-                  "evidence",
-                  "finding",
-                  "coverage",
-                  "resource",
-                ] as const
-              ).map((kind) => store.forRun(kind, id)),
-            );
+            const related = (
+              ["event", "evidence", "finding", "coverage", "resource"] as const
+            ).map((kind) => store.forRun(kind, id));
             return send(response, 200, {
               state: run.state,
               revision: createHash("sha256")
@@ -919,7 +906,7 @@ export async function createLux(
               return send(
                 response,
                 200,
-                traceExport(run, await store.forRun("evidence", id)),
+                traceExport(run, store.forRun("evidence", id)),
               );
             }
             if (runMatch[2] === "export")
@@ -927,23 +914,20 @@ export async function createLux(
                 "Content-Disposition",
                 `attachment; filename="lux-${id}.json"`,
               );
-            const evidence = await store.forRun("evidence", id);
+            const evidence = store.forRun("evidence", id);
             return send(response, 200, {
               run,
-              events: displayActivity(
-                await store.forRun("event", id),
-                evidence,
-              ),
+              events: displayActivity(store.forRun("event", id), evidence),
               evidence:
                 runMatch[2] === "export"
                   ? evidence
                   : evidence.map(evidenceSummary),
               findings: findingResolutions(
-                await store.list("finding"),
-                await store.list("run"),
+                store.list("finding"),
+                store.list("run"),
               ).filter((f) => f.runId === id),
-              coverage: await store.forRun("coverage", id),
-              resources: await store.forRun("resource", id),
+              coverage: store.forRun("coverage", id),
+              resources: store.forRun("resource", id),
             });
           }
         }
@@ -1078,7 +1062,7 @@ export async function createLux(
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
-      await store.close();
+      store.close();
     },
   };
 }

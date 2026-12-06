@@ -11,6 +11,7 @@ import type {
   TokenUsage,
 } from "openai/resources/beta/agents/agents";
 import { AgentsAPI } from "./provider.ts";
+import type { ManagedTurn } from "./managed-session.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import type { Run } from "./domain.ts";
 import { MODEL, ensure, canSendRunInput } from "./domain.ts";
@@ -26,7 +27,7 @@ type SavedSession = {
   tools: FunctionTool[];
   input: ResponseInput;
   session: AgentSession;
-  turn: NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>> | null;
+  turn: ManagedTurn | null;
 };
 
 // Prepaid requests use explicit input/output bounds. An uncertain request keeps
@@ -279,24 +280,26 @@ export class FundedAPI extends AgentsAPI {
         arguments: JSON.parse(call.arguments),
       })),
     };
-    saved.turn = {
+    const turn: SavedSession["turn"] = {
       id: response.id,
       status:
         response.status === "failed" || response.status === "incomplete"
           ? "failed"
           : "completed",
-      ...(response.status === "incomplete"
-        ? {
-            error: {
+      error:
+        response.status === "incomplete"
+          ? {
               code: "max_output_tokens",
               message: "The bounded model output limit was reached.",
-            },
-          }
-        : {}),
+            }
+          : null,
       usage,
       created_at: Date.now() / 1000,
+      started_at: null,
+      completed_at: null,
       inactiveToolTurn: false,
-    } as SavedSession["turn"];
+    };
+    saved.turn = turn;
     saved.input.push(
       ...(response.output.filter((item) =>
         ["function_call", "message", "reasoning"].includes(item.type),
@@ -530,6 +533,5 @@ export class FundedAPI extends AgentsAPI {
     saved.session.status = "idle";
     saved.session.required_actions = [];
     await this.save(id, saved);
-    return { id, deleted: true } as Awaited<ReturnType<AgentsAPI["delete"]>>;
   }
 }

@@ -124,7 +124,7 @@ function fixedCheck(
   });
 }
 
-export function seed(db: Db, hooks: RunHooks) {
+export function seed(db: Db) {
   const quiet: RunHooks = { changed: () => {}, completed: () => {} };
   past(db, "Checkout", 60 * 24 * 3, quiet);
   past(db, "Account settings", 60 * 24 * 2 + 200, quiet);
@@ -257,6 +257,5 @@ export function seed(db: Db, hooks: RunHooks) {
     .map((item) => db.order.get(item.id)!)
     .sort((a, b) => a - b);
   runs.forEach((item, index) => db.order.set(item.id, slots[index]!));
-  void hooks;
   db.revision += 1;
 }

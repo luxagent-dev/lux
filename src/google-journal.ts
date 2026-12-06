@@ -22,7 +22,7 @@ export interface GoogleJournal {
 }
 export function postgresGoogleJournal(store: PostgresStore): GoogleJournal {
   const context = (id: string) => `${store.owner}:google:${id}`;
-  const decode = (row: any) =>
+  const decode = (row: { id: string; value: string }) =>
     JSON.parse(unseal(row.value, context(row.id))) as GoogleRecord;
   return {
     async get(id) {

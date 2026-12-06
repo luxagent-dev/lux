@@ -80,10 +80,10 @@ test("local regression and repair histories select only their matching runs", as
   try {
     const { project, agent, selected } = await seed(store);
     const list = store.list.bind(store);
-    store.list = ((kind) => {
+    store.list = (kind) => {
       assert.notEqual(kind, "run", "history must filter inside storage");
       return list(kind);
-    }) as typeof store.list;
+    };
     const detail = await regressionDetail(store, agent.id);
     assert.deepEqual(
       detail.runs.map((r) => r.id),

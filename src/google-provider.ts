@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { z } from "zod";
 import { artifactInventory } from "./artifact-inventory.ts";
 import {
   createManagedBrowser,
@@ -13,7 +14,11 @@ import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
 import { AgentsAPI, type PendingAction, type ToolResult } from "./provider.ts";
-import type { ManagedSession, ManagedUsage } from "./managed-session.ts";
+import type {
+  ManagedSession,
+  ManagedTurn,
+  ManagedUsage,
+} from "./managed-session.ts";
 import { ensure, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { executionSignal } from "./execution-scope.ts";
@@ -27,24 +32,57 @@ export { memoryGoogleJournal } from "./google-journal.ts";
 const googleSessionId = (attempt: string) =>
   GOOGLE_RECORD_PREFIX.session + digest(attempt).slice(0, 40);
 
-type Step = {
-  id?: string;
-  type: string;
-  name?: string;
-  arguments?: unknown;
-  call_id?: string;
-  content?: { type: string; text?: string }[];
-  [key: string]: unknown;
-};
-type Interaction = {
-  id: string;
-  status: string;
-  created?: string;
-  updated?: string;
-  steps?: Step[];
-  usage?: Record<string, number>;
-  error?: unknown;
-};
+const tokenCount = z.number().int().nonnegative().safe().optional();
+const stepSchema = z.looseObject({
+  id: z.string().optional(),
+  type: z.string(),
+  name: z.string().optional(),
+  arguments: z.unknown().optional(),
+  call_id: z.string().optional(),
+  content: z
+    .array(z.looseObject({ type: z.string(), text: z.string().optional() }))
+    .optional(),
+});
+const interactionSchema = z.looseObject({
+  id: z.string().min(1),
+  status: z.enum([
+    "in_progress",
+    "queued",
+    "completed",
+    "requires_action",
+    "incomplete",
+    "cancelled",
+    "failed",
+  ]),
+  created: z.string().optional(),
+  updated: z.string().optional(),
+  steps: z.array(stepSchema).optional(),
+  usage: z
+    .looseObject({
+      total_input_tokens: tokenCount,
+      total_cached_tokens: tokenCount,
+      total_output_tokens: tokenCount,
+      total_thought_tokens: tokenCount,
+    })
+    .optional(),
+  error: z.unknown().optional(),
+});
+type Interaction = z.infer<typeof interactionSchema>;
+const environmentSchema = z.object({ id: z.string() });
+const outputFilesSchema = z.object({
+  next_page_token: z.string().optional(),
+  files: z
+    .array(
+      z.object({
+        type: z.string(),
+        path: z.string(),
+        created: z.string().optional(),
+        modified: z.string().optional(),
+        size_bytes: z.union([z.number(), z.string()]).optional(),
+      }),
+    )
+    .optional(),
+});
 type SessionRecord = GoogleRecord & {
   kind: "session";
   phase:
@@ -138,56 +176,37 @@ export class GoogleAgentsAPI extends AgentsAPI {
     }
     return response;
   }
-  async request(path: string, method = "GET", body?: unknown): Promise<any> {
+  async request(
+    path: string,
+    method = "GET",
+    body?: unknown,
+  ): Promise<unknown> {
     const r = await this.response("/v1beta" + path, method, body);
     const text = await r.text();
-    return text ? JSON.parse(text) : {};
+    return text ? (JSON.parse(text) as unknown) : {};
   }
   private async session(id: string) {
     const r = await this.journal.get(id);
     ensure(r?.kind === "session", "Google session is unavailable.", 404);
     return r as SessionRecord;
   }
-  private valid(raw: Interaction): Interaction {
-    ensure(
-      typeof raw.id === "string" &&
-        raw.id.length > 0 &&
-        [
-          "in_progress",
-          "queued",
-          "completed",
-          "requires_action",
-          "incomplete",
-          "cancelled",
-          "failed",
-        ].includes(raw.status),
-      "Google returned an invalid interaction.",
-      502,
-    );
-    if (raw.usage)
-      for (const key of [
-        "total_input_tokens",
-        "total_cached_tokens",
-        "total_output_tokens",
-        "total_thought_tokens",
-      ])
-        ensure(
-          raw.usage[key] === undefined ||
-            (Number.isSafeInteger(raw.usage[key]) && raw.usage[key]! >= 0),
-          "Google returned invalid token usage.",
-          502,
-        );
-    if (raw.steps)
-      ensure(Array.isArray(raw.steps), "Google returned invalid steps.", 502);
-    return raw;
+  private valid(raw: unknown): Interaction {
+    const parsed = interactionSchema.safeParse(raw);
+    ensure(parsed.success, "Google returned an invalid interaction.", 502);
+    return parsed.data;
   }
   private active(raw?: Interaction) {
     return !!raw && ["in_progress", "queued"].includes(raw.status);
   }
   private usage(r: SessionRecord): ManagedUsage | null {
     if (!r.turns.some((t) => t.usage)) return null;
-    const total = (key: string) =>
-      r.turns.reduce((n, t) => n + (t.usage?.[key] || 0), 0);
+    const total = (
+      key:
+        | "total_input_tokens"
+        | "total_cached_tokens"
+        | "total_output_tokens"
+        | "total_thought_tokens",
+    ) => r.turns.reduce((n, t) => n + (t.usage?.[key] || 0), 0);
     const input = total("total_input_tokens"),
       thought = total("total_thought_tokens"),
       output = total("total_output_tokens") + thought;
@@ -357,7 +376,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
       await this.resources?.remember("interaction", raw.id);
       if (r.cancelRequested) {
         await this.cancel(r.id);
-        return this.session(r.id);
+        return await this.session(r.id);
       }
       return r;
     } catch (error) {
@@ -408,9 +427,11 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.journal.save(r);
     let environment;
     try {
-      environment = await this.request("/environments", "POST", {
-        env: { ...env, LUX_RUN_ID: runId, LUX_ATTEMPT: attempt },
-      });
+      environment = environmentSchema.safeParse(
+        await this.request("/environments", "POST", {
+          env: { ...env, LUX_RUN_ID: runId, LUX_ATTEMPT: attempt },
+        }),
+      );
     } catch (error) {
       if (
         error instanceof APIError &&
@@ -423,14 +444,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
       }
       throw error;
     }
-    ensure(
-      typeof environment.id === "string",
-      "Google returned no environment ID.",
-      502,
-    );
-    r.environment = environment.id;
+    ensure(environment.success, "Google returned no environment ID.", 502);
+    r.environment = environment.data.id;
     await this.journal.save(r);
-    await this.resources?.remember("environment", environment.id);
+    await this.resources?.remember("environment", environment.data.id);
     return r;
   }
   override async create(
@@ -533,7 +550,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
           "POST",
           {},
         );
-        const next = raw.id
+        const next = environmentSchema.safeParse(raw).success
           ? this.valid(raw)
           : this.valid(
               await this.request(
@@ -548,11 +565,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
   override async browserAccess() {
     return false;
   }
-  private turn(r: SessionRecord, t: Interaction) {
+  private turn(r: SessionRecord, t: Interaction): ManagedTurn {
     return {
       id: t.id,
-      object: "agent.session.turn",
-      session_id: r.id,
       status: this.active(t)
         ? "in_progress"
         : t.status === "requires_action"
@@ -576,7 +591,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
           }
         : null,
       inactiveToolTurn: false,
-    } as NonNullable<Awaited<ReturnType<AgentsAPI["latestTurn"]>>>;
+    };
   }
   override async latestTurn(id: string) {
     const r = await this.refresh(await this.session(id));
@@ -934,10 +949,12 @@ export class GoogleAgentsAPI extends AgentsAPI {
       "Google artifacts require a stopped turn.",
       409,
     );
-    const page = await this.request(
-      "/environments/" +
-        encodeURIComponent(r.environment!) +
-        "/files/workspace/outputs?recursive=true&page_size=1000",
+    const page = outputFilesSchema.parse(
+      await this.request(
+        "/environments/" +
+          encodeURIComponent(r.environment!) +
+          "/files/workspace/outputs?recursive=true&page_size=1000",
+      ),
     );
     ensure(
       !page.next_page_token,
@@ -961,13 +978,13 @@ export class GoogleAgentsAPI extends AgentsAPI {
           : []),
         ...(page.files || [])
           .filter(
-            (f: any) =>
+            (f) =>
               f.type === "file" &&
-              Date.parse(f.modified || f.created) / 1000 >= start,
+              Date.parse(f.modified || f.created || "") / 1000 >= start,
           )
-          .map((f: any) => ({
+          .map((f) => ({
             id: f.path,
-            created_at: Date.parse(f.modified || f.created) / 1000,
+            created_at: Date.parse(f.modified || f.created || "") / 1000,
             environment_id: r.environment!,
             object: "agent.session.artifact" as const,
             path: "/" + f.path.replace(/^\//, ""),
@@ -1026,10 +1043,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
   }
   override async delete(id: string) {
     const r = await this.refresh(await this.session(id));
-    if (r.phase === "closed")
-      return { id, object: "agent.session.deleted", deleted: true } as Awaited<
-        ReturnType<AgentsAPI["delete"]>
-      >;
+    if (r.phase === "closed") return;
     if (["starting", "uncertain"].includes(r.phase)) {
       if (r.environment)
         await this.remove("/environments/" + encodeURIComponent(r.environment));
@@ -1066,9 +1080,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.cleanupAttempt();
     r.phase = "closed";
     await this.journal.save(r);
-    return { id, object: "agent.session.deleted", deleted: true } as Awaited<
-      ReturnType<AgentsAPI["delete"]>
-    >;
   }
   override async cleanupAttempt() {
     for (const resource of (await this.resources?.pending()) || []) {

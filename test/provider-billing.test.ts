@@ -416,7 +416,7 @@ test(
         ),
       );
     } finally {
-      if (child && child.exitCode === null) {
+      if (child?.exitCode === null) {
         child.kill("SIGKILL");
         await new Promise((r) => child!.once("exit", r));
       }

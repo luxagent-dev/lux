@@ -60,7 +60,7 @@ test("native tasks preserve assignment, scope and saved procedures without deter
     const task = nativeTask(run);
     for (const text of [
       agent.task,
-      project.notes!,
+      project.notes,
       "/addresses",
       "https://login.example.com",
       "4B",
@@ -112,10 +112,10 @@ test("native tasks preserve assignment, scope and saved procedures without deter
       [],
     );
     assert.equal(result.status, "fixed");
-    assert.equal((await store.get("run", run.id)).fixResult?.status, "fixed");
-    assert.equal((await store.forRun("evidence", run.id)).length, 1);
+    assert.equal(store.get("run", run.id).fixResult?.status, "fixed");
+    assert.equal(store.forRun("evidence", run.id).length, 1);
     await saveNativeCheck(store, run, JSON.stringify(report), []);
-    assert.equal((await store.forRun("evidence", run.id)).length, 1);
+    assert.equal(store.forRun("evidence", run.id).length, 1);
     assert.throws(() =>
       nativeCheckReportSchema.parse({
         ...report,

@@ -150,7 +150,7 @@ export function startResult(
 export function createInput(argument: string) {
   const parts = argument.split("|");
   ensure(parts.length >= 3, "Use create <URL> | <agent name> | <task>.");
-  return createAgentInput(parts[0]!, parts[1]!, parts.slice(2).join("|"));
+  return createAgentInput(parts[0]!, parts[1], parts.slice(2).join("|"));
 }
 export function createAgentInput(
   rawUrl: string,

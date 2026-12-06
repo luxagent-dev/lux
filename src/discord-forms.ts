@@ -311,7 +311,7 @@ export function agentForm(
           ["false", "Optional"],
           ["true", "Required"],
         ],
-        [String(agent.requireCleanup !== false)],
+        [String(agent.requireCleanup)],
       ),
     );
   } else if (section === "budget") {

@@ -156,7 +156,7 @@ test(
         (req, account, token) => hostedAPI(req, account, token, store),
       );
       assert.equal(tool.isError, false);
-      const mcp = JSON.parse(tool.content[0]!.text as string).result;
+      const mcp = JSON.parse(tool.content[0]!.text).result;
       assert.equal(mcp.cleanup.state, diagnostic.cleanup.state);
       assert.deepEqual(
         mcp.issues.map((issue: any) => issue.code),

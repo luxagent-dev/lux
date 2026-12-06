@@ -47,7 +47,6 @@ export const findingQueueUpdateSchema = z
   .refine((value) => Object.keys(value).length > 0, "Choose a queue change.");
 
 type WorkflowState = z.infer<typeof workflowStateSchema>;
-type QueueQuery = z.infer<typeof findingQueueQuerySchema>;
 
 async function lockWorkspace(store: PostgresStore) {
   await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
@@ -97,7 +96,7 @@ export async function listFindingQueue(
   raw: unknown = {},
   reader = store.owner.replace(/^clerk:/, ""),
 ) {
-  const query = findingQueueQuerySchema.parse(raw) as QueueQuery;
+  const query = findingQueueQuerySchema.parse(raw);
   const actionable =
     query.feedStatus === "reviewed"
       ? ACTIONABLE_FINDING_SQL.replace(

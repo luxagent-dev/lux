@@ -186,8 +186,7 @@ export async function settleReservation(
       );
       const run = record.rows[0]?.data as Run | undefined;
       ensure(
-        run &&
-          run.sessionAttempt === attemptId &&
+        run?.sessionAttempt === attemptId &&
           run.snapshot.agent.mode === "vanilla" &&
           runFinished(run) &&
           !run.sessionCreating &&

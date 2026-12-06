@@ -969,7 +969,7 @@ test("first-finding completion records verified coverage and preserves the negat
       turn_id: "explore-turn",
       name: "candidate",
       arguments: candidate(failure),
-    } as PendingAction);
+    });
     assert.equal(s.run.phase, "verify");
     s.store.update("run", s.run.id, { sessionId: "verifier" });
     const fresh = await s.runner.executor.http(s.run, {
@@ -992,7 +992,7 @@ test("first-finding completion records verified coverage and preserves the negat
         steps: "Send invalid credentials from a fresh identity.",
         evidenceIds: [fresh.id, control.id],
       },
-    } as PendingAction);
+    });
     assert.equal(s.run.completionRequested, true);
     await s.runner.step(s.run.id);
     await s.runner.step(s.run.id);
