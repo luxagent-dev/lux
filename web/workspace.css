@@ -6870,54 +6870,99 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 
 /* Token management, creation, and the one-time secret are separate tasks. */
 #token-editor .dialog-heading {
-  padding: var(--space-5) var(--space-6);
-  align-items: center;
+  padding: var(--space-5) var(--space-6) var(--space-4);
+  align-items: flex-start;
 }
 #token-editor .dialog-body {
   padding-top: 0;
-  padding-bottom: var(--space-4);
+  padding-bottom: var(--space-5);
 }
-.token-toolbar {
-  display: flex;
-  justify-content: flex-end;
+#token-editor .dialog-footer {
+  align-items: center;
+}
+.token-footer-note {
+  margin-right: auto;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-color-kumo-subtle);
+}
+.token-status {
+  margin: 0;
   padding: var(--space-4) 0;
+  color: var(--text-color-kumo-subtle);
+}
+.token-empty {
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+}
+.token-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 .token-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--color-kumo-line);
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-kumo-line);
 }
-.token-row:last-child {
-  border-bottom: 0;
+.token-rows > .token-row:first-child {
+  border-top: 0;
 }
 .token-identity {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .token-row strong {
+  font-weight: var(--font-weight-medium);
   color: var(--text-color-kumo-default);
 }
-.token-row button {
-  align-self: start;
-}
 .token-row p {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
   margin: var(--space-1) 0 0;
   font-size: var(--text-xs);
   color: var(--text-color-kumo-subtle);
 }
-.token-row .token-scopes,
-.token-revoke-error {
+.token-row .token-expiry {
+  display: flex;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+.token-row .token-expiring {
+  color: var(--text-color-kumo-warning);
+}
+.token-row .actions {
+  display: flex;
+  gap: var(--space-1);
+}
+.token-ended {
+  font-size: var(--text-xs);
+  color: var(--text-color-kumo-subtle);
+}
+.token-row .token-revoke-error {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
+  color: var(--color-kumo-danger);
 }
-.token-scopes::first-letter {
-  text-transform: uppercase;
+.token-ended-group {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--color-kumo-line);
+  padding-top: var(--space-3);
 }
-.token-revoked {
+.token-ended-group .lux-disclosure-trigger {
+  color: var(--text-color-kumo-subtle);
+}
+.token-count {
+  font-variant-numeric: tabular-nums;
+}
+.token-ended-group .token-rows {
   padding-top: var(--space-2);
-  font-size: var(--text-xs);
+}
+.token-ended-group .token-row strong {
   color: var(--text-color-kumo-subtle);
 }
 .token-load-error {
@@ -6929,59 +6974,107 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .token-load-error p {
   margin: 0;
 }
-#token-editor #token-form {
-  padding-top: var(--space-5);
-}
 .token-fields {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-5);
   border: 0;
   padding: 0;
   margin: 0;
   min-width: 0;
 }
+.token-fields .token-access-switch {
+  justify-self: start;
+  padding-inline: 0;
+  margin-top: calc(var(--space-3) * -1);
+  color: var(--text-color-kumo-subtle);
+}
+.token-fields fieldset fieldset > div:last-child,
+.token-fields fieldset > div:last-child {
+  gap: var(--space-2);
+}
 #token-editor [data-kumo-part="item-label"] {
-  min-height: 36px;
+  min-height: 32px;
   align-items: center;
 }
-#token-editor fieldset fieldset > div:last-child {
-  gap: 0;
+.token-expiry > div:last-child {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
 }
 .token-result {
   display: grid;
   gap: var(--space-4);
-  padding-top: var(--space-6);
 }
-.token-result h3,
+#token-editor .token-result,
+#token-editor #token-form,
+#token-editor .token-empty {
+  margin-top: var(--space-5);
+}
 .token-result p {
   margin: 0;
 }
-.token-result button {
-  justify-self: start;
-}
 .token-secret {
-  margin: 0;
-  padding: var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
   border: 1px solid var(--color-kumo-line);
   border-radius: var(--radius-lg);
   background: var(--color-kumo-base);
   color: var(--text-color-kumo-default);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: all;
-  font-size: var(--text-base);
-  line-height: 1.7;
 }
-.token-secret:focus-within {
+.token-secret:has(textarea:focus-visible) {
   outline: 2px solid var(--color-kumo-focus);
   outline-offset: 2px;
 }
-.token-result-meta {
-  display: grid;
-  gap: var(--space-1);
-  color: var(--text-color-kumo-subtle);
+.token-secret pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-mono);
+}
+.token-secret textarea {
+  width: 100%;
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
   font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.token-secret button {
+  flex: none;
+}
+.token-usage {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-color-kumo-subtle);
+}
+.token-usage pre {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-kumo-recessed, var(--color-kumo-base));
+  border: 1px solid var(--color-kumo-line);
+  color: var(--text-color-kumo-default);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.token-usage code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 @media (max-width: 600px) {
   .lux-dialog:has(#token-editor) {
@@ -6992,14 +7085,18 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
     max-height: calc(100dvh - 32px);
   }
   #token-editor .dialog-heading {
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-4) var(--space-4) var(--space-3);
   }
   #token-editor .dialog-body {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
   }
   #token-editor .dialog-footer {
+    flex-wrap: wrap;
     padding: var(--space-3) var(--space-4);
+  }
+  #token-editor .token-footer-note {
+    flex-basis: 100%;
   }
   #token-editor button {
     min-height: 44px;
@@ -7007,28 +7104,15 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   #token-editor [data-kumo-part="item-label"] {
     min-height: 40px;
   }
-  #token-editor #token-form {
-    padding-top: var(--space-4);
-  }
-  .token-toolbar > button {
+  .token-empty button {
     width: 100%;
   }
-}
-.token-secret textarea {
-  display: block;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  resize: none;
-  box-shadow: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: inherit;
-}
-.token-row .token-revoke-error {
-  color: var(--color-kumo-danger);
+  .token-row p {
+    flex-direction: column;
+  }
+  .token-separator {
+    display: none;
+  }
 }
 
 .finding-view-controls {
