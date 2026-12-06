@@ -11181,6 +11181,15 @@
         ]
       },
       "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47669752351 and bun run release:diagnose before retrying."
+    },
+    {
+      "number": 896,
+      "head": "5a96528917b5a07b4b111af8e36a9fe8fbbe936a",
+      "devSha": "5a96528917b5a07b4b111af8e36a9fe8fbbe936a",
+      "phase": "queued",
+      "queuedAt": "2026-12-06T16:07:26.471Z",
+      "requestedAt": "2026-12-06T16:07:14.000Z",
+      "separateRelease": true
     }
   ],
   "release": null,
