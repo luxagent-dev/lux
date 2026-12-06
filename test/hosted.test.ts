@@ -365,12 +365,15 @@ test(
         assert.equal(created.status, 201);
         const saved = await created.json();
         assert(isDefaultScope(saved.rules));
-        const restricted = await request(`/agents/${saved.id}`, "PUT", {
-          ...saved,
-          rules: [{ path: "/login", methods: ["GET"] }],
-        });
-        assert.equal(restricted.status, 200);
-        assert.equal((await restricted.json()).rules[0].path, "/login");
+        // The hosted sandbox cannot enforce custom rules, so they never save.
+        await assert.rejects(
+          request(`/agents/${saved.id}`, "PUT", {
+            ...saved,
+            rules: [{ path: "/login", methods: ["GET"] }],
+          }),
+          /can't enforce custom path rules/,
+        );
+        assert(isDefaultScope((await alice.get("agent", saved.id)).rules));
         const reset = await request(`/agents/${saved.id}`, "PUT", {
           ...saved,
           rules: [],
@@ -441,32 +444,16 @@ test(
         () => approve({ ...quickstart, credentials: [] }),
         /exactly the credentials/,
       );
-      const approved = await (await approve(quickstart)).json();
-      assert.equal(approved.project.origin, quickstart.project.origin);
-      assert.equal(
-        (await (await approve(quickstart)).json()).agent.id,
-        approved.agent.id,
+      // Hosted runs cannot enforce a custom software plan or its custom rules.
+      await assert.rejects(
+        () => approve(quickstart),
+        /custom path rules or a custom software plan/,
       );
-      const secret = (
-        await alice.query(
-          "SELECT value FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
-          [owner, approved.project.id, quickstart.credentials[0]!.name],
-        )
-      ).rows[0]!.value;
       assert.equal(
-        unseal(
-          secret,
-          `${owner}:${approved.project.id}:${quickstart.credentials[0]!.name}`,
+        (await alice.list("project")).some(
+          (item) => item.origin === quickstart.project.origin,
         ),
-        quickstart.credentials[0]!.value,
-      );
-      await alice.query(
-        "DELETE FROM lux_secrets WHERE owner=$1 AND project_id=$2",
-        [owner, approved.project.id],
-      );
-      await alice.query(
-        "DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2)",
-        [owner, [approved.agent.id, approved.project.id]],
+        false,
       );
       const runCheck = () =>
         hostedAPI(
