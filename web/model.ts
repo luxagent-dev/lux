@@ -34,7 +34,8 @@ export type RunSummary = Pick<
   | "actions"
 > & {
   projectId: string;
-  confirmedFindings?: number;
+  // New bugs the run found: see newBugFinding.
+  newBugs?: number;
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
   // Set on runs that check or draft a fix instead of testing the site.
@@ -72,7 +73,10 @@ export type FindingSummary = Pick<
     | "occurrenceCount"
     | "lastObservedAt"
     | "latestOccurrenceId"
-  >;
+  > & {
+    // Whether its run counts it as a new bug: see newBugFinding.
+    newBug?: boolean;
+  };
 
 export interface State {
   bounded?: boolean;
@@ -333,12 +337,12 @@ export interface WebhookStatus {
   lastError?: string;
 }
 
-export function confirmedFindingCounts(
-  findings: Pick<Finding, "runId" | "status">[],
+export function newBugCounts(
+  findings: Pick<FindingSummary, "runId" | "newBug">[],
 ) {
   const counts = new Map<string, number>();
   for (const finding of findings)
-    if (finding.status === "confirmed")
+    if (finding.newBug)
       counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
   return counts;
 }

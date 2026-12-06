@@ -59,6 +59,7 @@ import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { findingResolutions } from "../src/fix-check.ts";
+import { newBugFinding } from "../src/bug-suggestions.ts";
 import { defaultWorkflow } from "../src/finding-queue.ts";
 import {
   agentSchema,
@@ -338,7 +339,10 @@ export async function createLux(
             findings: findingResolutions(
               await store.list("finding"),
               await store.list("run"),
-            ),
+            ).map((finding) => ({
+              ...finding,
+              newBug: newBugFinding(finding),
+            })),
           });
         }
         if (
