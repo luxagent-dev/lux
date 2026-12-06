@@ -295,17 +295,25 @@ type DialogName =
 
 export function Dashboard({
   accountAction,
+  accountEmail,
+  signOut,
   initialState,
   initialError,
   initialFeed,
 }: {
   accountAction?: ReactElement;
+  accountEmail?: string;
+  signOut?: () => void;
   initialState?: State;
   initialError?: string;
   initialFeed?: BugFeedResult;
 }) {
   const [state, setState] = useState<State | undefined>(initialState);
   const [detail, setDetail] = useState<Detail>();
+  // Why the current run route has no detail, so the page can say so and retry.
+  const [detailError, setDetailError] = useState<RunLoadError>();
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
   const [route, setRoute] = useState<Route>({ name: "feed" });
   const routeRef = useRef(route);
@@ -480,8 +488,11 @@ export function Dashboard({
       }
       requireSession();
       if (!response.ok)
-        throw new Error(
-          `${result.error || "Request failed."}${response.status >= 500 && reference ? ` Reference: ${reference}.` : ""}`,
+        throw Object.assign(
+          new Error(
+            `${result.error || "Request failed."}${response.status >= 500 && reference ? ` Reference: ${reference}.` : ""}`,
+          ),
+          { status: response.status },
         );
       return result;
     },
@@ -553,17 +564,39 @@ export function Dashboard({
             setQueueFinding(undefined);
             queueFindingUpdatedAt.current = 0;
             if (route.name === "run") {
-              const version = await request<{ revision: string }>(
-                `/api/runs/${route.id}/revision`,
-              );
-              if (routeRef.current !== route) return;
-              const nextDetail = await request<Detail>(`/api/runs/${route.id}`);
-              if (routeRef.current !== route) return;
-              runRevision.current = { id: route.id, value: version.revision };
-              setDetail(nextDetail);
+              try {
+                const version = await request<{ revision: string }>(
+                  `/api/runs/${route.id}/revision`,
+                );
+                if (routeRef.current !== route) return;
+                const nextDetail = await request<Detail>(
+                  `/api/runs/${route.id}`,
+                );
+                if (routeRef.current !== route) return;
+                runRevision.current = { id: route.id, value: version.revision };
+                setDetailError(undefined);
+                setDetail(nextDetail);
+              } catch (cause) {
+                // A loaded run stays on screen with a notice. A first load that
+                // fails replaces the skeleton with the reason and a retry.
+                if (
+                  routeRef.current !== route ||
+                  detailRef.current?.run.id === route.id
+                )
+                  throw cause;
+                setDetailError({
+                  id: route.id,
+                  notFound: (cause as { status?: number }).status === 404,
+                  message:
+                    cause instanceof Error
+                      ? cause.message
+                      : "Cannot reach Lux.",
+                });
+              }
             } else {
               runRevision.current = undefined;
               setDetail(undefined);
+              setDetailError(undefined);
             }
           }
         } catch (cause) {
@@ -702,7 +735,13 @@ export function Dashboard({
   useEffect(() => {
     const poll = () => {
       if (document.visibilityState === "visible" && !loading.current)
-        void refresh(false, route.name !== "finding", true);
+        void refresh(
+          false,
+          // Keep retrying a run that has not loaded.
+          route.name !== "finding" &&
+            !(route.name === "run" && detailRef.current?.run.id !== route.id),
+          true,
+        );
     };
     const interval = window.setInterval(poll, 30000);
     const visible = () => {
@@ -1118,6 +1157,9 @@ export function Dashboard({
                         : undefined
                     }
                     detail={detail}
+                    detailError={detailError}
+                    accountEmail={accountEmail}
+                    signOut={signOut}
                     queueFinding={queueFinding}
                     search={search}
                     setSearch={setSearch}
@@ -1693,6 +1735,9 @@ function WorkspaceSettings({
 
 function WorkspaceView(props: {
   route: Route;
+  detailError?: RunLoadError;
+  accountEmail?: string;
+  signOut?: () => void;
   returnFindingId?: string;
   returnDisclosures?: Record<string, boolean>;
   state: State;
@@ -1749,6 +1794,14 @@ function WorkspaceView(props: {
   if (props.route.name === "run")
     return props.detail ? (
       <RunView key={props.detail.run.id} {...props} detail={props.detail} />
+    ) : props.detailError?.id === props.route.id ? (
+      <RunUnavailable
+        error={props.detailError}
+        retry={() => props.refresh()}
+        hosted={Boolean(props.state.hosted)}
+        accountEmail={props.accountEmail}
+        signOut={props.signOut}
+      />
     ) : (
       <SkeletonView />
     );
@@ -1767,6 +1820,56 @@ function WorkspaceView(props: {
   if (props.route.name === "findings") return <FindingsView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
   return <AgentsView {...props} />;
+}
+
+type RunLoadError = { id: string; notFound: boolean; message: string };
+
+function RunUnavailable({
+  error,
+  retry,
+  hosted,
+  accountEmail,
+  signOut,
+}: {
+  error: RunLoadError;
+  retry: () => Promise<void>;
+  hosted: boolean;
+  accountEmail?: string;
+  signOut?: () => void;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <EmptyState
+      title={error.notFound ? "Run not found" : "Can't load this run"}
+      action={
+        <div className="empty-actions">
+          <Button
+            variant="secondary"
+            loading={retrying}
+            onClick={() => {
+              setRetrying(true);
+              void retry().finally(() => setRetrying(false));
+            }}
+          >
+            Try again
+          </Button>
+          {error.notFound && hosted && signOut ? (
+            <Button variant="ghost" onClick={signOut}>
+              Sign out
+            </Button>
+          ) : null}
+        </div>
+      }
+    >
+      {!error.notFound
+        ? error.message
+        : !hosted
+          ? "This Lux workspace has no run with this ID."
+          : accountEmail
+            ? `You're signed in as ${accountEmail}, and this run isn't in that account.`
+            : "This run isn't in the account you're signed in to."}
+    </EmptyState>
+  );
 }
 
 function SkeletonView() {
