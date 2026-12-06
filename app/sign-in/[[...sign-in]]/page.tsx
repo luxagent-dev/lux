@@ -1,4 +1,5 @@
-import { SignIn } from "@clerk/nextjs";
+import { ClerkFailed, ClerkLoading, SignIn } from "@clerk/nextjs";
+import { AuthCardFailed, AuthCardPending } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
 import styles from "../../auth-page.module.css";
 import {
@@ -19,6 +20,7 @@ export default async function Page({
 }) {
   const params = await searchParams;
   const redirectUrl = safeAuthRedirect(params.redirect_url);
+  const switchUrl = authUrl("/sign-up", redirectUrl);
   return (
     <AuthPage>
       {params.reason === SESSION_ENDED_REASON ? (
@@ -27,11 +29,17 @@ export default async function Page({
           <p>Sign in again to go back to where you were.</p>
         </div>
       ) : null}
+      <ClerkLoading>
+        <AuthCardPending flow="sign-in" switchUrl={switchUrl} />
+      </ClerkLoading>
+      <ClerkFailed>
+        <AuthCardFailed flow="sign-in" switchUrl={switchUrl} />
+      </ClerkFailed>
       <SignIn
         appearance={authAppearance}
         forceRedirectUrl={redirectUrl}
         signUpForceRedirectUrl={redirectUrl}
-        signUpUrl={authUrl("/sign-up", redirectUrl)}
+        signUpUrl={switchUrl}
       />
     </AuthPage>
   );
