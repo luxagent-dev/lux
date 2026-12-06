@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { emptyState } from "./queue-core.mjs";
+import { batchSource } from "./batch-release.mjs";
 
 export const repository = "gholtzap/lux";
 const root = `/repos/${repository}`;
@@ -207,18 +208,27 @@ export class GithubQueue {
   async pull(number) {
     assert(Number.isSafeInteger(number) && number > 0);
     const pr = await this.api(`/pulls/${number}`);
+    const limit = batchSource({ head: pr.head.sha, headRef: pr.head.ref })
+      ? 3000
+      : 300;
+    assert(
+      Number.isInteger(pr.changed_files) &&
+        pr.changed_files >= 0 &&
+        pr.changed_files <= limit,
+      "This pull request is too large for automatic admission.",
+    );
     const files = [];
-    for (let page = 1; page <= 4; page++) {
+    for (let page = 1; page <= Math.ceil(pr.changed_files / 100); page++) {
       const batch = await this.api(
         `/pulls/${number}/files?per_page=100&page=${page}`,
       );
-      assert(
-        page < 4 || batch.length === 0,
-        "This pull request is too large for automatic admission.",
-      );
       files.push(...batch.map((f) => f.filename));
-      if (batch.length < 100) break;
     }
+    assert.equal(
+      files.length,
+      pr.changed_files,
+      "The pull request file list is incomplete. Read its current state again.",
+    );
     return {
       number,
       head: pr.head.sha,

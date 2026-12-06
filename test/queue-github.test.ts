@@ -5,6 +5,53 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { GithubQueue } from "../scripts/queue-github.mjs";
 
+// Failure cases: a pinned release exceeds 300 files; a truncated list hides
+// sensitive paths; a non-batch PR or forged batch name escapes its existing cap.
+test("pinned releases enumerate every file within a bounded API limit", async () => {
+  const sha = "a".repeat(40);
+  for (const scenario of [
+    { count: 425, total: 425, batch: true, pass: true },
+    { count: 3000, total: 3000, batch: true, pass: true },
+    { count: 3001, total: 3001, batch: true, pass: false },
+    { count: 425, total: 400, batch: true, pass: false },
+    { count: 301, total: 301, batch: false, pass: false },
+    { count: 301, total: 301, batch: true, forged: true, pass: false },
+  ]) {
+    const cloud = new GithubQueue();
+    let pages = 0;
+    cloud.api = async (path) => {
+      if (path === "/pulls/1")
+        return {
+          head: {
+            sha,
+            ref: scenario.batch
+              ? `lux-queue/batch/${scenario.forged ? "b".repeat(40) : sha}`
+              : "fix/example",
+            repo: { full_name: "gholtzap/lux" },
+          },
+          base: { ref: "main" },
+          changed_files: scenario.count,
+          labels: [],
+        };
+      pages++;
+      const page = Number(
+        new URL(`https://api.test${path}`).searchParams.get("page"),
+      );
+      const start = (page - 1) * 100;
+      return Array.from(
+        { length: Math.max(0, Math.min(100, scenario.total - start)) },
+        (_, i) => ({ filename: `src/file-${start + i}.ts` }),
+      );
+    };
+    if (scenario.pass) {
+      const pr = await cloud.pull(1);
+      assert.equal(pr.files.length, scenario.count);
+      assert.equal(pr.files.at(-1), `src/file-${scenario.count - 1}.ts`);
+    } else await assert.rejects(cloud.pull(1));
+    assert(pages <= 30, "GitHub file pagination must stay bounded");
+  }
+});
+
 // Status updates must not add a second failure point after job admission;
 // unchanged saves still reject concurrent writers, and real writes stay guarded.
 test("unchanged queue state avoids writes while retaining the commit guard", async () => {
