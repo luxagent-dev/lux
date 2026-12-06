@@ -98,7 +98,11 @@ const clientSchema = z.object({
 function permissions(value: string | undefined) {
   const selected =
     value === undefined
-      ? oauthScopes.filter((scope) => scope !== "lux:observe")
+      ? // Workspace administration and billing are granted only on request.
+        oauthScopes.filter(
+          (scope) =>
+            !["lux:observe", "lux:admin", "lux:billing"].includes(scope),
+        )
       : value.split(" ").filter(Boolean);
   requireOAuth(
     selected.length && selected.every((scope) => oauthScopes.includes(scope)),

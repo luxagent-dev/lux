@@ -168,10 +168,15 @@ export async function requireWorkspaceGrant(
   context.scopes = allowed.filter((scope) =>
     context.delegatedScopes.includes(scope),
   );
+  // A change that is not a published operation needs an administrator, so a
+  // new route is never open to other roles by default.
+  const { customerOperation } = await import("./customer-operations.ts");
+  const permission =
+    context.method !== "GET" && !customerOperation(context.method, context.path)
+      ? "admin"
+      : workspacePermission(context.method, context.path, role);
   ensure(
-    context.scopes.includes(
-      workspacePermission(context.method, context.path, role),
-    ),
+    context.scopes.includes(permission),
     "Your workspace role does not permit this operation.",
     403,
   );

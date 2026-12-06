@@ -184,7 +184,11 @@ export async function callCustomerTool(
         );
       ensure(
         access.scopes.includes(
-          workspacePermission(operation.method, operation.path, access.role),
+          // Workspace roles have their own mapping; personal tokens use the
+          // operation's published permission.
+          access.role
+            ? workspacePermission(operation.method, operation.path, access.role)
+            : operation.permission,
         ),
         "This connection does not permit this operation.",
         403,

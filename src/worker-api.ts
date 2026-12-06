@@ -1023,22 +1023,25 @@ async function handleWorkerOperation(
       service: "lux-worker",
     });
   } else if (operation === "bootstrap") {
+    // Block an outdated image outside the bootstrap transaction, so the
+    // rejection does not roll back the block.
+    if (!input.args.includes(WORKER_PROTOCOL)) {
+      await authorizeAttempt();
+      const error = "The configured worker image is out of date.";
+      await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
+        run.id,
+        error,
+      ]);
+      await store.update("run", run.id, {
+        state: "blocked",
+        error,
+        remainingMs: Math.max(0, run.deadline - Date.now()),
+      });
+      await store.event(run.id, error);
+      throw new UserError(error, 409);
+    }
     value = await store.transaction(async () => {
       await authorizeAttempt();
-      if (!input.args.includes(WORKER_PROTOCOL)) {
-        const error = "The configured worker image is out of date.";
-        await store.query("UPDATE lux_jobs SET error=$2 WHERE run_id=$1", [
-          run.id,
-          error,
-        ]);
-        await store.update("run", run.id, {
-          state: "blocked",
-          error,
-          remainingMs: Math.max(0, run.deadline - Date.now()),
-        });
-        await store.event(run.id, error);
-        throw new UserError(error, 409);
-      }
       ensure(
         !run.repair || input.args.includes("repair-v1"),
         "This worker image does not support repository fixes.",
