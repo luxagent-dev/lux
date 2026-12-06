@@ -1009,9 +1009,10 @@ export async function createLux(
         : files[reviewLocation(path) ? "/" : path];
       ensure(file, "Not found.", 404);
       const source = await readFile(resolve(root, file[0]));
-      const contents = file[1] === "text/css" && path !== "/kumo.css"
-        ? productionCss(source)
-        : source;
+      const contents =
+        file[1] === "text/css" && path !== "/kumo.css"
+          ? productionCss(source)
+          : source;
       response.writeHead(200, {
         "Content-Type": file[1],
         "Cache-Control": "no-cache",
