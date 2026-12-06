@@ -76,21 +76,26 @@ export async function directoryRole(
   const remembered = check
     ? await rememberedIdentityCheck(store, check)
     : undefined;
-  if (remembered !== undefined) {
+  if (remembered?.value !== undefined) {
     ensure(
-      remembered,
+      remembered.value,
       "Your directory does not grant access to this workspace.",
       403,
     );
-    return remembered as WorkspaceRole;
+    return remembered.value as WorkspaceRole;
   }
   const membership = await nativeMember(current.organization_id, context.actor);
   const role =
     (membership &&
       directoryInput.shape.roles.parse(current.roles)[membership.role]) ||
     "";
-  if (check)
-    await rememberIdentityCheck(store, check, role, Date.now() + 60000);
+  if (check && remembered)
+    await rememberIdentityCheck(
+      store,
+      { ...check, generation: remembered.generation },
+      role,
+      Date.now() + 60000,
+    );
   ensure(role, "Your directory does not grant access to this workspace.", 403);
   return role;
 }
@@ -106,9 +111,9 @@ async function syncMember(
   actor: string,
   eventId?: string,
 ) {
+  // A directory event for this person makes earlier checks stale.
+  await forgetIdentityChecks(store.owner, actor);
   return store.transaction(async () => {
-    // A directory event for this person makes earlier checks stale.
-    await forgetIdentityChecks(store, actor);
     const current = await policy(store);
     if (!current?.enabled) return;
     if (eventId) {

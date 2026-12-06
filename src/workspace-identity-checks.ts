@@ -13,10 +13,16 @@ type Check = {
   revision: string;
 };
 
+// Returns the saved value, if any, and the generation a new check must save.
 export async function rememberedIdentityCheck(store: Store, check: Check) {
   const row = (
     await store.query(
-      "SELECT value FROM lux_workspace_identity_checks WHERE owner=$1 AND actor=$2 AND session_id=$3 AND kind=$4 AND revision=$5 AND checked_until>$6",
+      `SELECT COALESCE(g.generation,0)::text AS generation,c.value
+       FROM (SELECT 1) one
+       LEFT JOIN lux_workspace_identity_generations g ON g.owner=$1 AND g.actor=$2
+       LEFT JOIN lux_workspace_identity_checks c ON c.owner=$1 AND c.actor=$2
+         AND c.session_id=$3 AND c.kind=$4 AND c.revision=$5
+         AND c.generation=COALESCE(g.generation,0) AND c.checked_until>$6`,
       [
         store.owner,
         check.actor,
@@ -27,35 +33,41 @@ export async function rememberedIdentityCheck(store: Store, check: Check) {
       ],
     )
   ).rows[0];
-  return row?.value as string | undefined;
+  return {
+    value: (row.value ?? undefined) as string | undefined,
+    generation: row.generation as string,
+  };
 }
 
 export async function rememberIdentityCheck(
   store: Store,
-  check: Check,
+  check: Check & { generation: string },
   value: string,
   sessionExpiresAt: number,
 ) {
   await store.query(
-    `INSERT INTO lux_workspace_identity_checks(owner,actor,session_id,kind,revision,value,checked_until)
-     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner,actor,session_id,kind)
-     DO UPDATE SET revision=EXCLUDED.revision,value=EXCLUDED.value,checked_until=EXCLUDED.checked_until`,
+    `INSERT INTO lux_workspace_identity_checks(owner,actor,session_id,kind,revision,generation,value,checked_until)
+     VALUES($1,$2,$3,$4,$5,$6::bigint,$7,$8) ON CONFLICT(owner,actor,session_id,kind)
+     DO UPDATE SET revision=EXCLUDED.revision,generation=EXCLUDED.generation,value=EXCLUDED.value,checked_until=EXCLUDED.checked_until`,
     [
       store.owner,
       check.actor,
       check.sessionId,
       check.kind,
       check.revision,
+      check.generation,
       value,
       new Date(Math.min(Date.now() + IDENTITY_CHECK_MS, sessionExpiresAt)),
     ],
   );
 }
 
-export async function forgetIdentityChecks(store: Store, actor: string) {
-  await store.query(
-    "DELETE FROM lux_workspace_identity_checks WHERE owner=$1 AND actor=$2",
-    [store.owner, actor],
+// Commits on its own connection so a later rollback cannot undo it.
+export async function forgetIdentityChecks(owner: string, actor: string) {
+  await database().query(
+    `INSERT INTO lux_workspace_identity_generations(owner,actor,generation) VALUES($1,$2,1)
+     ON CONFLICT(owner,actor) DO UPDATE SET generation=lux_workspace_identity_generations.generation+1`,
+    [owner, actor],
   );
 }
 

@@ -1,4 +1,5 @@
 import { requiredScope } from "./customer-access.ts";
+import { customerOperation } from "./customer-operations.ts";
 export function workspacePermission(
   method: string,
   rawPath: string,
@@ -43,5 +44,9 @@ export function workspacePermission(
     return "credentials";
   if (/^\/integrations\/.*\/(?:start|callback|setup)$/.test(path))
     return "credentials";
+  // In a company workspace, a change that is not a published operation needs
+  // an administrator, so new routes are never open to other roles by default.
+  if (role && method !== "GET" && !customerOperation(method, path))
+    return "admin";
   return requiredScope(method, path);
 }

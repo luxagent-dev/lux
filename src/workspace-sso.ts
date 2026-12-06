@@ -65,7 +65,8 @@ export async function requireWorkspaceSso(
     kind: "sso" as const,
     revision: row.revision,
   };
-  if ((await rememberedIdentityCheck(store, check)) !== undefined) {
+  const remembered = await rememberedIdentityCheck(store, check);
+  if (remembered.value !== undefined) {
     context.ssoRevision = row.revision;
     return;
   }
@@ -111,7 +112,12 @@ export async function requireWorkspaceSso(
     "Your company SSO identity is unavailable.",
     403,
   );
-  await rememberIdentityCheck(store, check, "verified", session.expireAt);
+  await rememberIdentityCheck(
+    store,
+    { ...check, generation: remembered.generation },
+    "verified",
+    session.expireAt,
+  );
   context.ssoRevision = row.revision;
 }
 export async function workspaceSsoAPI(

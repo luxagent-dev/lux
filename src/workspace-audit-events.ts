@@ -27,29 +27,9 @@ export async function recordWorkspaceAudit(
     ],
   );
 }
-let patterns: { method: string; path: string; pattern: RegExp }[] | undefined;
 async function requestAction(context: WorkspaceRequest) {
-  if (!patterns) {
-    const { customerGuide } = await import("./customer-guide.ts");
-    patterns = customerGuide.operations.map(([method, path]) => ({
-      method: method!,
-      path: path!,
-      pattern: new RegExp(
-        "^" +
-          path!
-            .split("/")
-            .map((segment) =>
-              /^\{\w+\}$/.test(segment)
-                ? "[^/]+"
-                : segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-            )
-            .join("/") +
-          "$",
-      ),
-    }));
-  }
-  const path = context.path.replace(/^\/api(?:\/v1)?/, "");
-  return `${context.method} ${patterns.find((route) => route.method === context.method && route.pattern.test(path))?.path || "/unknown"}`;
+  const { customerOperation } = await import("./customer-operations.ts");
+  return `${context.method} ${customerOperation(context.method, context.path)?.[1] || "/unknown"}`;
 }
 
 export async function auditWorkspaceMutation(

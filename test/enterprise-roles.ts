@@ -90,6 +90,20 @@ try {
     ).status,
     403,
   );
+  // A change outside the published operation list needs an administrator,
+  // so a new route never becomes available to operators by default.
+  assert.equal(
+    (
+      await f.call(
+        operator,
+        `/projects/${project.data.id}/unpublished-change`,
+        "POST",
+        {},
+        workspace,
+      )
+    ).status,
+    403,
+  );
   assert.equal(
     (
       await f.call(
