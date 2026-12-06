@@ -2061,10 +2061,12 @@ async function handleHostedAPI(
         if (id) {
           const current = await store.get("agent", id);
           const expected = request.headers.get("if-match");
+          const currentOrigin = expected
+            ? (await store.get("project", current.projectId)).origin
+            : "";
           ensure(
             !expected ||
-              expected ===
-                `"${agentSettingsRevision(current, (await store.get("project", input.projectId)).origin)}"`,
+              expected === `"${agentSettingsRevision(current, currentOrigin)}"`,
             "These settings changed. Review the target and limits again.",
             412,
           );
@@ -2103,10 +2105,14 @@ async function handleHostedAPI(
         if (id) {
           const current = await store.get("agent", id);
           const expected = request.headers.get("if-match");
+          const currentOrigin = !expected
+            ? ""
+            : current.projectId === input.projectId
+              ? project.origin
+              : (await store.get("project", current.projectId)).origin;
           ensure(
             !expected ||
-              expected ===
-                `"${agentSettingsRevision(current, project.origin)}"`,
+              expected === `"${agentSettingsRevision(current, currentOrigin)}"`,
             "These settings changed. Review the target and limits again.",
             412,
           );
