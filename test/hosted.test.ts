@@ -1,4 +1,8 @@
-import { historicalWorker } from "./historical-worker.ts";
+import {
+  enqueueHistorical,
+  historicalWorker,
+  withoutHostedLimits,
+} from "./historical-worker.ts";
 import { test } from "node:test";
 import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
@@ -365,12 +369,15 @@ test(
         assert.equal(created.status, 201);
         const saved = await created.json();
         assert(isDefaultScope(saved.rules));
-        const restricted = await request(`/agents/${saved.id}`, "PUT", {
-          ...saved,
-          rules: [{ path: "/login", methods: ["GET"] }],
-        });
-        assert.equal(restricted.status, 200);
-        assert.equal((await restricted.json()).rules[0].path, "/login");
+        // The hosted sandbox cannot enforce custom rules, so they never save.
+        await assert.rejects(
+          request(`/agents/${saved.id}`, "PUT", {
+            ...saved,
+            rules: [{ path: "/login", methods: ["GET"] }],
+          }),
+          /can't enforce custom path rules/,
+        );
+        assert(isDefaultScope((await alice.get("agent", saved.id)).rules));
         const reset = await request(`/agents/${saved.id}`, "PUT", {
           ...saved,
           rules: [],
@@ -441,32 +448,16 @@ test(
         () => approve({ ...quickstart, credentials: [] }),
         /exactly the credentials/,
       );
-      const approved = await (await approve(quickstart)).json();
-      assert.equal(approved.project.origin, quickstart.project.origin);
-      assert.equal(
-        (await (await approve(quickstart)).json()).agent.id,
-        approved.agent.id,
+      // Hosted runs cannot enforce a custom software plan or its custom rules.
+      await assert.rejects(
+        () => approve(quickstart),
+        /custom path rules or a custom software plan/,
       );
-      const secret = (
-        await alice.query(
-          "SELECT value FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
-          [owner, approved.project.id, quickstart.credentials[0]!.name],
-        )
-      ).rows[0]!.value;
       assert.equal(
-        unseal(
-          secret,
-          `${owner}:${approved.project.id}:${quickstart.credentials[0]!.name}`,
+        (await alice.list("project")).some(
+          (item) => item.origin === quickstart.project.origin,
         ),
-        quickstart.credentials[0]!.value,
-      );
-      await alice.query(
-        "DELETE FROM lux_secrets WHERE owner=$1 AND project_id=$2",
-        [owner, approved.project.id],
-      );
-      await alice.query(
-        "DELETE FROM lux_records WHERE owner=$1 AND id=ANY($2)",
-        [owner, [approved.agent.id, approved.project.id]],
+        false,
       );
       const runCheck = () =>
         hostedAPI(
@@ -794,6 +785,18 @@ test(
           "INSERT INTO lux_rpc(run_id,request_id,state,response) VALUES($1,$2,'done','private response')",
           [source.id, randomUUID()],
         );
+        // A delivered message and one the finished run never read.
+        await alice.query(
+          "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$3,$4,'message','private message','done'),($2,$3,$4,'message','unread message','pending')",
+          [randomUUID(), randomUUID(), owner, source.id],
+        );
+        const commands = async () =>
+          (
+            await alice.query(
+              "SELECT count(*)::int AS n FROM lux_commands WHERE run_id=$1",
+              [source.id],
+            )
+          ).rows[0].n;
         assert.deepEqual(await alice.forRun("evidence", source.id, false), []);
         await assert.rejects(() => alice.get("evidence", saved.id), /expired/);
         const readsBeforeExpiry = objectReads;
@@ -855,11 +858,17 @@ test(
           ).rows[0].n,
           0,
         );
+        assert.equal(await commands(), 0, "Expired runs keep no messages");
         await alice.query(
           "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','late-copy','done','private result')",
           [owner, source.id],
         );
+        await alice.query(
+          "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$2,$3,'message','late message','done')",
+          [randomUUID(), owner, source.id],
+        );
         assert.equal(await deleteExpiredEvidence(5), 0);
+        assert.equal(await commands(), 0, "A late message is purged too");
         assert.equal(
           (
             await alice.query(
@@ -884,6 +893,7 @@ test(
               expiredEvidenceStatus: 410,
               evidenceObjectsRemoved: true,
               replayDataRemoved: true,
+              messagesRemoved: true,
               findingSummaryRetained: true,
             },
             null,
@@ -3087,7 +3097,9 @@ test(
           "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
       ).rows[0]!.minutes;
-      await enqueueScheduled(alice, agent.id);
+      await withoutHostedLimits(alice, agent.id, () =>
+        enqueueScheduled(alice, agent.id),
+      );
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
       assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
       assert.match(
@@ -3106,7 +3118,9 @@ test(
         ).rows[0]!.minutes,
         platformBefore,
       );
-      await enqueueScheduled(alice, agent.id);
+      await withoutHostedLimits(alice, agent.id, () =>
+        enqueueScheduled(alice, agent.id),
+      );
       assert.equal((await alice.list("run")).length, 5);
 
       // A full final reservation also disables the schedule immediately.
@@ -3125,10 +3139,12 @@ test(
           maxRunsPerMonth: 100,
         },
       });
-      await Promise.all([
-        enqueueScheduled(alice, agent.id),
-        enqueueScheduled(new PostgresStore(owner), agent.id),
-      ]);
+      await withoutHostedLimits(alice, agent.id, () =>
+        Promise.all([
+          enqueueScheduled(alice, agent.id),
+          enqueueScheduled(new PostgresStore(owner), agent.id),
+        ]),
+      );
       assert.equal((await alice.list("run")).length, 6);
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
       assert.equal((await usageLedger(alice)).remainingMinutes, 0);
@@ -3176,7 +3192,9 @@ test(
         intervalMinutes: 60,
         nextRunAt: Date.now() - 1,
       });
-      await enqueueScheduled(alice, agent.id);
+      await withoutHostedLimits(alice, agent.id, () =>
+        enqueueScheduled(alice, agent.id),
+      );
       assert.equal(
         (await alice.get("agent", agent.id)).intervalMinutes,
         60,
@@ -3192,7 +3210,9 @@ test(
           nextRunAt: Date.now() - 1,
           lastScheduledRunAt: 1,
         });
-        await enqueueScheduled(alice, agent.id);
+        await withoutHostedLimits(alice, agent.id, () =>
+          enqueueScheduled(alice, agent.id),
+        );
         assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
         assert.match(
           (await alice.get("agent", agent.id)).scheduleDisabledReason!,
@@ -3278,5 +3298,5 @@ test(
 type RecordsFinding = import("../src/domain.ts").Finding;
 
 async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
-  return historicalWorker(args[0], await nativeEnqueue(...args));
+  return historicalWorker(args[0], await enqueueHistorical(...args));
 }

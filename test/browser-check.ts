@@ -6,6 +6,7 @@ import { chromium, devices } from "playwright";
 import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
+import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import { modelRates } from "../src/models.ts";
 
 // The core workspace journey owns browser wiring and client state. Domain/API
@@ -287,6 +288,31 @@ try {
   await phone.screenshot({ path: `${output}/phone-agent-actions.png` });
   await phone.close();
   receipts.push({ state: "phone-agent-actions-tap", target });
+
+  // With classic scrollbars, the row menu's tooltip must not push the list
+  // into overflow and flicker the page.
+  const scrollbars = await launchWithScrollbars();
+  try {
+    const desktop = await scrollbars.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await desktop.goto(`${app.origin}/#agents`);
+    const frames = await assertSteadyHover(
+      desktop.getByRole("button", {
+        name: "Actions for Checkout journey",
+        exact: true,
+      }),
+    );
+    await desktop
+      .getByRole("tooltip", { name: "Agent actions" })
+      .waitFor({ state: "visible" });
+    await desktop.screenshot({
+      path: `${output}/desktop-agent-actions-hover.png`,
+    });
+    receipts.push({ state: "desktop-agent-actions-hover", frames });
+  } finally {
+    await scrollbars.close();
+  }
   assert.deepEqual(errors, []);
   await writeFile(
     `${output}/receipt.json`,

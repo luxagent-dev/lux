@@ -131,7 +131,6 @@ test(
           task: "Test the saved scope.",
           maxActions: 1000,
           maxMinutes: 2,
-          rules: [{ path: "/*", methods: ["GET"] }],
         }),
       );
       const run = await enqueue(store, agent.id);

@@ -610,7 +610,6 @@ export function FindingInbox({
                       variant="ghost"
                       className="finding-workspace-trigger"
                       disabled={busy}
-                      aria-label={`Workspace: ${workspaceLabel(selectedWorkspace)}`}
                     >
                       <WorkspaceMark workspace={selectedWorkspace} />
                       <span className="finding-workspace-name">

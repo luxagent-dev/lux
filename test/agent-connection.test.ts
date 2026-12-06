@@ -62,7 +62,10 @@ test("OAuth discovery, public registration, callback binding, PKCE, resource and
     authorizationMetadata().registration_endpoint,
     "https://lux.example.test/oauth/register",
   );
-  assert.deepEqual(resourceMetadata().scopes_supported, oauthScopes);
+  assert.deepEqual(
+    resourceMetadata().scopes_supported,
+    oauthScopes.filter((scope) => scope !== "lux:observe"),
+  );
   assert.equal(registeredClient(client.client_id).client_name, "Test agent");
   assert.throws(() => registeredClient(client.client_id + "a"));
   assert.throws(
@@ -253,14 +256,21 @@ test(
       );
     const request = (token: string, endpoint = resource) =>
       new Request(endpoint, { headers: { authorization: `Bearer ${token}` } });
-    const browser = (owner: string, path: string, method = "GET") =>
+    const browser = (
+      owner: string,
+      path: string,
+      method = "GET",
+      body?: unknown,
+    ) =>
       hostedAPI(
         new Request(`https://lux.example.test/api${path}`, {
           method,
           headers: {
             origin: process.env.APP_ORIGIN!,
             "x-lux-csrf": csrf(owner),
+            "content-type": "application/json",
           },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         }),
         owner,
       );
@@ -424,6 +434,124 @@ test(
       );
       const third = await exchange(await code());
       const active = await authenticateOAuth(request(third.access_token));
+      // An authorization from a laptop must never verify a fresh Mac setup.
+      const setupId = randomUUID();
+      const setup = { id: setupId, deviceName: "Mac mini" };
+      const setupPath = `/connection-requests/${setupId}`;
+      assert.equal(
+        (await browser(alice.owner, "/connection-requests", "POST", setup))
+          .status,
+        201,
+      );
+      assert.equal(
+        (await browser(alice.owner, "/connection-requests", "POST", setup))
+          .status,
+        201,
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM lux_connection_requests WHERE owner=$1",
+            [alice.owner],
+          )
+        ).rows[0].n,
+        1,
+      );
+      assert.equal(
+        (await (await browser(alice.owner, setupPath)).json()).status,
+        "waiting",
+      );
+      await assert.rejects(browser(bob.owner, setupPath), /not found/i);
+      assert.equal(
+        (
+          await callCustomerTool(
+            "lux_get_connection_requests_by_id",
+            { id: setupId },
+            { ...active, id: randomUUID() },
+          )
+        ).isError,
+        true,
+      );
+      assert.equal(
+        (await (await browser(alice.owner, setupPath)).json()).status,
+        "waiting",
+      );
+      const proof = await callCustomerTool(
+        "lux_get_connection_requests_by_id",
+        { id: setupId },
+        active,
+      );
+      assert(!proof.isError, JSON.stringify(proof));
+      const proofData = JSON.parse(
+        (proof.content[0] as { text: string }).text,
+      ).result;
+      assert.equal(proofData.status, "ready");
+      assert.equal(proofData.connection.id, active.id);
+      assert.equal(proofData.deviceName, "Mac mini");
+      assert.equal(
+        (await (await browser(alice.owner, setupPath)).json()).status,
+        "ready",
+      );
+      const again = await callCustomerTool(
+        "lux_get_connection_requests_by_id",
+        { id: setupId },
+        active,
+      );
+      assert.equal(
+        JSON.parse((again.content[0] as { text: string }).text).result
+          .verifiedAt,
+        proofData.verifiedAt,
+      );
+      const competing = await exchange(await code());
+      const competingAccess = await authenticateOAuth(
+        request(competing.access_token),
+      );
+      assert.equal(
+        (
+          await callCustomerTool(
+            "lux_get_connection_requests_by_id",
+            { id: setupId },
+            competingAccess,
+          )
+        ).isError,
+        true,
+      );
+      const named = (
+        await (await browser(alice.owner, "/connections")).json()
+      ).find((item: { id: string }) => item.id === active.id);
+      assert.equal(named.device_name, "Mac mini");
+      assert(named.mcp_verified_at);
+      assert.equal(
+        (await pool.query("SELECT count(*)::int AS n FROM lux_jobs")).rows[0].n,
+        0,
+      );
+      const expiredSetupId = randomUUID();
+      await browser(alice.owner, "/connection-requests", "POST", {
+        id: expiredSetupId,
+        deviceName: "Laptop",
+      });
+      await pool.query(
+        "UPDATE lux_connection_requests SET expires_at=now()-interval '1 second' WHERE id=$1",
+        [expiredSetupId],
+      );
+      assert.equal(
+        (
+          await callCustomerTool(
+            "lux_get_connection_requests_by_id",
+            { id: expiredSetupId },
+            active,
+          )
+        ).isError,
+        true,
+      );
+      assert.equal(
+        (
+          await (
+            await browser(alice.owner, `/connection-requests/${expiredSetupId}`)
+          ).json()
+        ).status,
+        "expired",
+      );
       const rows = (await pool.query("SELECT * FROM lux_agent_connections"))
         .rows;
       assert(!JSON.stringify(rows).includes(third.access_token));
@@ -445,6 +573,10 @@ test(
         200,
       );
       await assert.rejects(authenticateOAuth(request(third.access_token)));
+      assert.equal(
+        (await (await browser(alice.owner, setupPath)).json()).status,
+        "disconnected",
+      );
       await assert.rejects(refresh(third.refresh_token));
       const expiredConnection = await exchange(await code());
       const expiredAccess = await authenticateOAuth(

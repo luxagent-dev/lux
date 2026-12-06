@@ -15,7 +15,12 @@ import { requireSelectedApiCredentials } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
-import { nativeExecution, NATIVE_RUN_SQL } from "./native-execution.ts";
+import {
+  nativeExecution,
+  NATIVE_RUN_SQL,
+  requireHostedPolicy,
+  UnsupportedExecutionPolicy,
+} from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
@@ -61,6 +66,7 @@ import {
 import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { queueLocalWorker } from "./local-worker.ts";
+import { reconcileSoon } from "./vanilla.ts";
 
 class AllowanceError extends UserError {
   constructor(message: string) {
@@ -209,7 +215,11 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
-      if (error instanceof AllowanceError)
+      // Retrying cannot succeed until someone changes the agent or account.
+      if (
+        error instanceof AllowanceError ||
+        error instanceof UnsupportedExecutionPolicy
+      )
         await store.update("agent", agentId, {
           intervalMinutes: 0,
           cronExpression: undefined,
@@ -399,6 +409,8 @@ export async function enqueue(
     );
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const local = agent.execution === "local_worker";
+    // Fix checks and repairs prepare their own execution; this guards agent runs.
+    if (!fix) requireHostedPolicy(agent, 409);
     await requireAgentExecution(store, agent, fix?.snapshot.project, true);
     if (agent.nativeRegression)
       ensure(
@@ -525,6 +537,7 @@ export async function enqueue(
         reservedMinutes,
         "hosted",
       );
+      reconcileSoon(store.owner, run.id);
     }
     if (
       scheduleEnabled(agent) &&
@@ -626,6 +639,8 @@ export async function command(
         );
         await store.event(runId, "Instruction queued.");
       }
+      // Apply stop, pause, resume, or the instruction without a scheduler wait.
+      reconcileSoon(store.owner, runId);
       return store.get("run", runId);
     });
   }
@@ -956,7 +971,7 @@ export async function continueRun(
         await store.get("run", runId),
         reservedMinutes,
       );
-    else
+    else {
       await recordReservation(
         store,
         runId,
@@ -964,6 +979,8 @@ export async function continueRun(
         reservedMinutes,
         "hosted",
       );
+      reconcileSoon(store.owner, runId);
+    }
     const result = await store.get("run", runId);
     await store.event(
       runId,

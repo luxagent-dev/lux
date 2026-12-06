@@ -1,4 +1,5 @@
 import { log, withLogContext, flushLogs } from "./operational-logs.ts";
+import { httpFailure } from "./http-errors.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
@@ -20,7 +21,9 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 
 export type Operation =
+  | "http.request"
   | "api.request"
+  | "mcp.tool"
   | "dispatch"
   | "worker.rpc"
   | "worker.create"
@@ -253,19 +256,27 @@ export class Telemetry {
     work: () => Promise<T>,
   ): Promise<T> {
     const started = performance.now();
+    const requestOperation = [
+      "http.request",
+      "api.request",
+      "mcp.tool",
+      "worker.rpc",
+    ].includes(name);
     const execute = async () => {
       try {
         const result = await work();
         const failed =
-          (result instanceof Response && result.status >= 400) ||
+          (result instanceof Response && result.status >= 500) ||
           (name === "run.state" &&
             ["failed", "blocked"].includes(attributes.state || ""));
         const level = failed
           ? "error"
-          : ["db.query", "worker.inspect", "run.cost"].includes(name) ||
-              (name === "worker.rpc" && attributes.operation === "heartbeat")
-            ? "debug"
-            : "info";
+          : result instanceof Response && result.status >= 400
+            ? "warn"
+            : ["db.query", "worker.inspect", "run.cost"].includes(name) ||
+                (name === "worker.rpc" && attributes.operation === "heartbeat")
+              ? "debug"
+              : "info";
         log[level](name, {
           ...safeAttributes(attributes),
           durationMs: Math.round(performance.now() - started),
@@ -273,7 +284,13 @@ export class Telemetry {
         });
         return result;
       } catch (error) {
-        log.error(name, error);
+        const status = requestOperation ? httpFailure(error).status : undefined;
+        log[status !== undefined && status < 500 ? "warn" : "error"](name, {
+          ...safeAttributes(attributes),
+          durationMs: Math.round(performance.now() - started),
+          ...(status === undefined ? {} : { status }),
+          error,
+        });
         throw error;
       }
     };
@@ -325,14 +342,21 @@ export class Telemetry {
           const result = await execute();
           if (result instanceof Response) {
             span.setAttribute("http.response.status_code", result.status);
-            if (result.status >= 400)
+            if (result.status >= 500)
               span.setStatus({ code: SpanStatusCode.ERROR });
           }
           return result;
         } catch (error) {
           // Exception messages, stack traces and customer content are never exported.
-          span.setStatus({ code: SpanStatusCode.ERROR });
-          span.setAttribute("error.type", "operation_failed");
+          const status = requestOperation
+            ? httpFailure(error).status
+            : undefined;
+          if (status !== undefined)
+            span.setAttribute("http.response.status_code", status);
+          if (status === undefined || status >= 500) {
+            span.setStatus({ code: SpanStatusCode.ERROR });
+            span.setAttribute("error.type", "operation_failed");
+          }
           throw error;
         } finally {
           span.end();

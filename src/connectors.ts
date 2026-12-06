@@ -70,7 +70,7 @@ export async function requireAgentExecution(
 ) {
   if (!agent.connectorId) {
     const ready = executionCheck(agent.execution);
-    ensure(ready.status === "pass", ready.detail, 409);
+    ensure(ready.status === "pass", ready.detail, 503);
     return;
   }
   ensure(

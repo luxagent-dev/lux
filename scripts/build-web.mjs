@@ -62,4 +62,25 @@ if (watching) {
 } else {
   const result = await build(options);
   await writeFile("dist/web/meta.json", JSON.stringify(result.metafile));
+  // Zod loads with the screens that validate input, not with the first
+  // workspace load, where it adds about 30 KB gzipped.
+  const outputs = result.metafile.outputs;
+  const initial = new Set();
+  const visit = (file) => {
+    if (initial.has(file) || !outputs[file]) return;
+    initial.add(file);
+    for (const item of outputs[file].imports)
+      if (item.kind === "import-statement") visit(item.path);
+  };
+  visit("dist/web/app.js");
+  if (
+    [...initial].some((file) =>
+      Object.keys(outputs[file].inputs).some((input) =>
+        input.includes("node_modules/zod/"),
+      ),
+    )
+  )
+    throw new Error(
+      "The first workspace load imports zod. Move browser helpers out of schema modules.",
+    );
 }

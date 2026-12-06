@@ -18,6 +18,7 @@ export type CustomerAccess = {
   actor?: string;
   serviceAccountId?: string;
   role?: string;
+  transport?: "mcp";
 };
 export function requireSchedulePermission(
   access: CustomerAccess | undefined,

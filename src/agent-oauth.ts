@@ -41,11 +41,12 @@ export function appOrigin() {
   return url.origin;
 }
 export const oauthScopes = scopes.map((scope) => `lux:${scope}`);
+export const OAUTH_CONNECTION_DAYS = 90;
 export function resourceMetadata(path = "/mcp") {
   return {
     resource: `${appOrigin()}${path}`,
     authorization_servers: [appOrigin()],
-    scopes_supported: oauthScopes,
+    scopes_supported: oauthScopes.filter((scope) => scope !== "lux:observe"),
     bearer_methods_supported: ["header"],
     resource_name: "Lux",
   };
@@ -285,7 +286,7 @@ export async function approveConnection(store: PostgresStore, ticket: string) {
     const result = await store.query(
       `INSERT INTO lux_agent_connections
       (id,owner,name,client_hash,redirect_uri,resource,scopes,consent_hash,code_hash,challenge,code_expires_at,expires_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '5 minutes',now()+interval '90 days')
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+interval '5 minutes',now()+$11*interval '1 day')
       ON CONFLICT(consent_hash) DO NOTHING RETURNING id`,
       [
         randomUUID(),
@@ -298,6 +299,7 @@ export async function approveConnection(store: PostgresStore, ticket: string) {
         digest(ticket),
         digest(code),
         authorization.challenge,
+        OAUTH_CONNECTION_DAYS,
       ],
     );
     requireOAuth(
@@ -321,7 +323,7 @@ function refreshConnection(token: string) {
 }
 export async function exchangeToken(
   input: Record<string, string>,
-  verifyAccount: (owner: string) => Promise<void>,
+  verifyAccount: (owner: string) => Promise<unknown>,
 ) {
   const client = registeredClient(input.client_id || "");
   requireOAuth(

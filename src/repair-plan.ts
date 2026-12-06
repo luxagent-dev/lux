@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { ensure } from "./domain.ts";
+import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "./repair-defaults.ts";
 import type { AgentToolParam } from "openai/resources/beta/agents/agents";
 
 const repositoryName = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -17,9 +18,16 @@ const sourcePath = z
 export const repairWorkspaceSchema = z
   .object({
     buildScript: scriptName.optional(),
-    startScript: scriptName.default("dev"),
-    checkScripts: z.array(scriptName).max(6).default(["test"]),
-    sourcePaths: z.array(sourcePath).min(1).max(10).default(["src"]),
+    startScript: scriptName.default(DEFAULTS.startScript),
+    checkScripts: z
+      .array(scriptName)
+      .max(6)
+      .default(() => [...DEFAULTS.checkScripts]),
+    sourcePaths: z
+      .array(sourcePath)
+      .min(1)
+      .max(10)
+      .default(() => [...DEFAULTS.sourcePaths]),
   })
   .strict();
 export type RepairWorkspaceConfig = z.infer<typeof repairWorkspaceSchema>;

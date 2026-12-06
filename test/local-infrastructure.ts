@@ -1,7 +1,11 @@
 import { caseValues } from "../scripts/test-cases.mjs";
 import { workerCases } from "../scripts/ci-partitions.mjs";
 import { checkedSourceSha } from "../scripts/checked-source.mjs";
-import { historicalWorker } from "./historical-worker.ts";
+import {
+  enqueueHistorical,
+  historicalWorker,
+  withoutHostedLimits,
+} from "./historical-worker.ts";
 import { runLimits } from "../src/run-limits.ts";
 import "./offline-openai.ts";
 import assert from "node:assert/strict";
@@ -69,7 +73,7 @@ const workers = new Podman();
 // Legacy allocations still need compatible cleanup. The final report case
 // separately exercises explicit local execution through public admission.
 async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
-  const run = await nativeEnqueue(...args);
+  const run = await enqueueHistorical(...args);
   assert.equal(run.execution, "openai_hosted");
   assert.equal(
     (await store.query("SELECT 1 FROM lux_jobs WHERE run_id=$1", [run.id]))
@@ -982,7 +986,9 @@ try {
         throw new Error("Simulated lost creation response.");
       }
     }
-    await enqueueScheduled(store, agent.id);
+    await withoutHostedLimits(store, agent.id, () =>
+      enqueueScheduled(store, agent.id),
+    );
     const scheduled = (await store.list("run"))[0]!;
     assert.equal(scheduled.execution, "openai_hosted");
     assert.equal((await store.list("run")).length, beforeSchedule + 1);

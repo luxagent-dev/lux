@@ -209,7 +209,6 @@ test(
           projectId: project.id,
           name: "Test",
           task: "Test login",
-          rules: [{ path: "/login", methods: ["GET"] }],
         }),
       );
       await assert.rejects(() => enqueue(alice, agent.id), {

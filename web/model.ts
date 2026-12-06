@@ -34,7 +34,8 @@ export type RunSummary = Pick<
   | "actions"
 > & {
   projectId: string;
-  confirmedFindings?: number;
+  // New bugs the run found: see newBugFinding.
+  newBugs?: number;
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
   // Set on runs that check or draft a fix instead of testing the site.
@@ -72,7 +73,10 @@ export type FindingSummary = Pick<
     | "occurrenceCount"
     | "lastObservedAt"
     | "latestOccurrenceId"
-  >;
+  > & {
+    // Whether its run counts it as a new bug: see newBugFinding.
+    newBug?: boolean;
+  };
 
 export interface State {
   permissions?: string[];
@@ -338,12 +342,12 @@ export interface WebhookStatus {
   lastError?: string;
 }
 
-export function confirmedFindingCounts(
-  findings: Pick<Finding, "runId" | "status">[],
+export function newBugCounts(
+  findings: Pick<FindingSummary, "runId" | "newBug">[],
 ) {
   const counts = new Map<string, number>();
   for (const finding of findings)
-    if (finding.status === "confirmed")
+    if (finding.newBug)
       counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
   return counts;
 }
@@ -407,6 +411,30 @@ export const date = (value: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
+
+// "Today, 8:51 AM", "Yesterday, 6:02 PM", "Dec 3, 2:10 PM", or with the year
+// when it differs from this one.
+export const relativeDate = (value: string, now = new Date()) => {
+  const when = new Date(value);
+  const time = when.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const day = (offset: number) => {
+    const other = new Date(now);
+    other.setDate(other.getDate() - offset);
+    return other.toDateString() === when.toDateString();
+  };
+  if (day(0)) return `Today, ${time}`;
+  if (day(1)) return `Yesterday, ${time}`;
+  return when.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
 
 export { terminalRun } from "../src/run-transitions.ts";
 

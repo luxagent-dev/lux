@@ -1,5 +1,6 @@
 import { copyMediaFixture } from "./media-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
+import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -261,6 +262,83 @@ try {
     await page.getByRole("tab", { name: "Both", exact: true }).click();
     assert.equal(await page.locator(".image-surface img").count(), 2);
     await capture("image-review");
+    // With classic scrollbars, the header menu's tooltip must not push the
+    // page into overflow and flicker it.
+    const scrollbars = await launchWithScrollbars();
+    try {
+      const desktop = await scrollbars.newPage({
+        viewport: { width: 1440, height: 900 },
+      });
+      await desktop.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
+      await desktop.locator('[data-recording-ready="true"]').waitFor();
+      const frames = await assertSteadyHover(
+        desktop.getByRole("button", {
+          name: "More review actions",
+          exact: true,
+        }),
+      );
+      await desktop
+        .getByRole("tooltip", { name: "More review actions" })
+        .waitFor({ state: "visible" });
+      await desktop.screenshot({ path: `${output}/more-actions-hover.png` });
+      receipts.push({ state: "more-actions-hover", frames });
+    } finally {
+      await scrollbars.close();
+    }
+    // Wipe overlays the screenshots in one frame with a divider to drag.
+    await page.getByRole("tab", { name: "Wipe", exact: true }).click();
+    const wipe = page.getByRole("slider", { name: "Wipe position" });
+    await wipe.waitFor();
+    assert.equal(await wipe.getAttribute("aria-valuenow"), "50");
+    const frames = await page
+      .locator(".recordings .recording-surface")
+      .evaluateAll((items) =>
+        items.map((item) => JSON.stringify(item.getBoundingClientRect())),
+      );
+    assert.equal(frames.length, 2);
+    assert.equal(frames[0], frames[1], "Wipe stacks both screenshots");
+    const box = (await wipe.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 4, box.y + box.height / 2, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    assert.equal(await wipe.getAttribute("aria-valuenow"), "25");
+    // The after screenshot is cut where the divider sits.
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(
+          document.querySelector(
+            ".recording-panel:nth-child(2) .image-evidence",
+          )!,
+        ).clipPath === "inset(0px 0px 0px 25%)",
+    );
+    await wipe.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await wipe.getAttribute("aria-valuenow"), "30");
+    assert.equal(
+      new URL(page.url()).pathname,
+      `/reviews/${headingRepository}/pull/1`,
+      "Arrow keys move the divider, not the review queue",
+    );
+    await capture("image-wipe");
+    const phone = await browser!.newPage({
+      viewport: { width: 430, height: 740 },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: "reduce",
+    });
+    phone.on("pageerror", (error) => errors.push(error.message));
+    await phone.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
+    await phone.locator('[data-recording-ready="true"]').waitFor();
+    await phone.getByRole("tab", { name: "Wipe", exact: true }).click();
+    await phone.getByRole("slider", { name: "Wipe position" }).waitFor();
+    const phoneReport = await checkPage(phone, policy);
+    assert.deepEqual(phoneReport.findings, [], "image-wipe-phone");
+    await phone.screenshot({ path: `${output}/image-wipe-phone.png` });
+    receipts.push({ state: "image-wipe-phone", report: phoneReport });
+    await phone.close();
     if (
       await page
         .getByRole("button", { name: "Close description", exact: true })
@@ -272,6 +350,18 @@ try {
     await action("Close description");
     await action("Next review");
     await page.waitForURL(`**/reviews/${headingRepository}/pull/2`);
+    // Recordings have no Wipe view, so a chosen Wipe shows Both.
+    await page.locator('[data-recording-ready="true"]').waitFor();
+    assert.equal(
+      await page.getByRole("tab", { name: "Wipe", exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page
+        .getByRole("tab", { name: "Both", exact: true })
+        .getAttribute("aria-selected"),
+      "true",
+    );
     await page.getByRole("tab", { name: "After", exact: true }).click();
     await action("Play video");
     await page.waitForFunction(() =>

@@ -328,6 +328,16 @@ export function EditorDialog({
   const executions = state.availableExecutions ?? ["openai_hosted"];
   const selectedExecution = draft.execution || "openai_hosted";
   const executionUnavailable = !executions.includes(selectedExecution);
+  // The hosted sandbox can't enforce path rules, strict browser scope or
+  // required cleanup, so hosted Lux offers them only for local workers. An
+  // agent saved with them still shows them so they can be removed.
+  const hostedSandbox =
+    Boolean(state.hosted) && selectedExecution !== "local_worker";
+  const showLimits =
+    !hostedSandbox ||
+    draft.rules.length > 0 ||
+    draft.strictBrowserScope ||
+    draft.requireCleanup;
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -1328,7 +1338,10 @@ export function EditorDialog({
                         onOpenChange={setScopeOpen}
                       >
                         <Collapsible.DefaultTrigger>
-                          Limit test scope <small>Optional</small>
+                          {showLimits
+                            ? "Limit test scope"
+                            : "Other approved sites"}{" "}
+                          <small>Optional</small>
                         </Collapsible.DefaultTrigger>
                         <Collapsible.DefaultPanel
                           className="options-panel"
@@ -1343,40 +1356,46 @@ export function EditorDialog({
                             }
                             description="One URL per line. These sites can receive the test credentials."
                           />
-                          <Checkbox
-                            label="Apply these limits to images, scripts, and other page requests"
-                            checked={draft.strictBrowserScope}
-                            onCheckedChange={(value) =>
-                              update("strictBrowserScope", value === true)
-                            }
-                          />
-                          <Checkbox
-                            label="Require a cleanup plan before changing app data"
-                            checked={draft.requireCleanup}
-                            onCheckedChange={(value) =>
-                              update("requireCleanup", value === true)
-                            }
-                          />
-                          <p className="hint">
-                            Public images and scripts can load outside these
-                            limits by default.
-                          </p>
-                          <ScopeEditor
-                            rules={draft.rules}
-                            error={scopeError}
-                            updateRule={updateRule}
-                            add={() => {
-                              setScopeError("");
-                              update("rules", [...draft.rules, newRule()]);
-                            }}
-                            remove={(id) => {
-                              setScopeError("");
-                              update(
-                                "rules",
-                                draft.rules.filter((rule) => rule.id !== id),
-                              );
-                            }}
-                          />
+                          {showLimits ? (
+                            <>
+                              <Checkbox
+                                label="Apply these limits to images, scripts, and other page requests"
+                                checked={draft.strictBrowserScope}
+                                onCheckedChange={(value) =>
+                                  update("strictBrowserScope", value === true)
+                                }
+                              />
+                              <Checkbox
+                                label="Require a cleanup plan before changing app data"
+                                checked={draft.requireCleanup}
+                                onCheckedChange={(value) =>
+                                  update("requireCleanup", value === true)
+                                }
+                              />
+                              <p className="hint">
+                                Public images and scripts can load outside these
+                                limits by default.
+                              </p>
+                              <ScopeEditor
+                                rules={draft.rules}
+                                error={scopeError}
+                                updateRule={updateRule}
+                                add={() => {
+                                  setScopeError("");
+                                  update("rules", [...draft.rules, newRule()]);
+                                }}
+                                remove={(id) => {
+                                  setScopeError("");
+                                  update(
+                                    "rules",
+                                    draft.rules.filter(
+                                      (rule) => rule.id !== id,
+                                    ),
+                                  );
+                                }}
+                              />
+                            </>
+                          ) : null}
                         </Collapsible.DefaultPanel>
                       </Collapsible.Root>
                     </>

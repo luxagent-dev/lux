@@ -210,7 +210,6 @@ test(
           projectId: first.project.id,
           name: "Test agent",
           task: "Verify the response",
-          rules: [{ path: "/login", methods: ["GET"] }],
           maxMinutes: 10,
           maxActions: 40,
           intervalMinutes: 0,
@@ -396,7 +395,6 @@ test(
         projectId: scheduledProject.id,
         name: "Scheduled permission check",
         task: "Check login",
-        rules: [{ path: "/login", methods: ["GET"] }],
         intervalMinutes: 5,
       });
       await assert.rejects(
@@ -513,7 +511,6 @@ test(
           agent: {
             name: "Copy source",
             task: "Keep this task",
-            rules: [{ path: "/checkout", methods: ["GET"] }],
             model: "gpt-6-luna",
           },
         })

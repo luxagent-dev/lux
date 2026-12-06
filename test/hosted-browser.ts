@@ -19,6 +19,7 @@ import { chromium, type Locator } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { defaultScope } from "../src/scope.ts";
 import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 
@@ -65,6 +66,9 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
 }
 const encryptionKey = randomBytes(32).toString("base64");
 process.env.LUX_ENCRYPTION_KEY = encryptionKey;
+// The API token journey serves a synthetic provider on this port. The server's
+// own hosted run checks reach it through test/openai-fixture.ts.
+const providerPort = await freePort();
 const child = spawn(
   process.execPath,
   [
@@ -84,6 +88,7 @@ const child = spawn(
       LUX_RUNTIME_DATABASE_URL: "",
       LUX_MIGRATION_DATABASE_URL: "",
       OPENAI_API_KEY: "local-test-not-real",
+      LUX_TEST_PROVIDER_ORIGIN: `http://127.0.0.1:${providerPort}`,
       FLY_APP: "lux-test",
       FLY_API_TOKEN: "local-test",
       FLY_IMAGE: "registry.fly.io/lux-test@sha256:" + "a".repeat(64),
@@ -177,7 +182,12 @@ async function verify() {
   // The full hosted workflow runs in the first pass. Local mode repeats only
   // its distinct private-network contract, with the same real app and verifier.
   if (process.env.LUX_TOKEN_JOURNEY_ONLY === "1" || journey === "token")
-    return verifyApiTokenJourney({ origin, pool, context: signedInContext });
+    return verifyApiTokenJourney({
+      origin,
+      pool,
+      context: signedInContext,
+      providerPort,
+    });
   if (process.env.LUX_BROWSER_LOCAL === "1") {
     const context = await signedInContext();
     const page = await context.newPage();
@@ -764,16 +774,19 @@ async function verify() {
     .fill("Invalid credentials must return 401.");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Maximum findings").fill("1");
-  await page.getByRole("button", { name: /^Limit test scope/ }).click();
-  // The opening panel moves this button; use the same motion barrier as the
-  // standalone browser workflow before clicking it.
+  // The hosted sandbox can't enforce path rules, strict browser scope or
+  // required cleanup, so the hosted editor doesn't offer them.
+  await page.getByRole("button", { name: /^Other approved sites/ }).click();
   await waitForMotion();
-  await page.getByRole("button", { name: "Add scope rule" }).click();
-  const rule = page.locator(".scope-row").first();
-  await choose(rule.getByLabel("Request method"), "POST");
-  await rule.getByLabel("Request path").fill("/api/login");
-  await rule.getByRole("button", { name: "Options", exact: true }).click();
-  await choose(rule.getByLabel("Write effect"), "Session");
+  await page.getByLabel("Additional approved origins").waitFor();
+  for (const name of [/^Limit test scope/, /^Add scope rule/])
+    assert.equal(await page.getByRole("button", { name }).count(), 0);
+  assert.equal(
+    await page
+      .getByLabel("Require a cleanup plan before changing app data")
+      .count(),
+    0,
+  );
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");
@@ -859,6 +872,13 @@ async function verify() {
   await pool.query("UPDATE lux_limits SET monthly_minutes=25 WHERE owner=$1", [
     owner,
   ]);
+  // Hosted runs reject the scope rule saved above, and Lux now checks a run as
+  // soon as it starts. Clear the rule so the run below stays active.
+  await new PostgresStore(owner, pool).update(
+    "agent",
+    new URL(page.url()).hash.slice("#agent/".length),
+    { rules: defaultScope() },
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
@@ -1099,7 +1119,12 @@ async function verify() {
     journey !== "all"
       ? []
       : [
-          verifyApiTokenJourney({ origin, pool, context: signedInContext }),
+          verifyApiTokenJourney({
+            origin,
+            pool,
+            context: signedInContext,
+            providerPort,
+          }),
           verifyNamedKeys({ origin, pool, context: signedInContext }),
         ],
   );
