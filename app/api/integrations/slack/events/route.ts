@@ -16,6 +16,10 @@ import { safeRequest } from "../../../../../src/network";
 import { failure } from "../../../../../src/hosted-api";
 import { secretInput } from "../../../../../src/chat-secret-input";
 import { UserError } from "../../../../../src/domain";
+import { useAfterResponse } from "../../../../../src/after-response";
+
+// Let shared code finish work after this route responds.
+useAfterResponse(after);
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

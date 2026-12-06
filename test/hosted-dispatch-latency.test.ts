@@ -1,4 +1,6 @@
-// Failure cases: a run past its time limit keeps its provider session running
+// Failure cases: a run started through the API waits for the next dispatch
+// tick before its session starts; an immediate check and a dispatch tick that
+// overlap start two paid sessions for one run; a run past its time limit keeps its provider session running
 // for an extra dispatch tick before cancellation; a run whose agent finished
 // waits an extra dispatch tick before its sandbox is removed and it completes;
 // a cleanup failure after the report is saved loses the report or skips the
@@ -14,6 +16,8 @@ import { database, PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { Runner } from "../src/runner.ts";
 import { dispatchVanilla } from "../src/vanilla.ts";
+import { csrf, hostedAPI } from "../src/hosted-api.ts";
+import { useAfterResponse } from "../src/after-response.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
 import { nativeBrowserToken } from "../src/native-browser-access.ts";
@@ -53,11 +57,25 @@ test(
     isolated.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = isolated.toString();
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    // The API start path needs the same services as a hosted deployment.
+    Object.assign(process.env, {
+      APP_ORIGIN: "https://lux.test",
+      LUX_RUNTIME: "hosted",
+      LUX_CSRF_SECRET: "test-only",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
+      CLERK_SECRET_KEY: "test",
+      CLERK_WEBHOOK_SIGNING_SECRET: "test",
+      CRON_SECRET: "test",
+      FLY_APP: "",
+      FLY_API_TOKEN: "",
+      FLY_IMAGE: "",
+    });
     process.env.LUX_BILLING_MODE = "";
     const pool = database();
     const calls: string[] = [];
     let status = "running";
     let finished = false;
+    let creates = 0;
     let sessionId = "session-latency";
     let failDelete = false;
     const usage = {
@@ -82,6 +100,8 @@ test(
           return Response.json({});
         }
         calls.push(`${request.method} ${path}`);
+        if (request.method === "POST" && path === "/v1/agents/sessions")
+          creates++;
         if (path.endsWith("/turns"))
           return Response.json({
             data: finished
@@ -145,8 +165,70 @@ test(
       );
       return { owner, store, run };
     };
+    // Start a run through the API and return the work it left for after the
+    // response.
+    const startThroughAPI = async (
+      owned: Awaited<ReturnType<typeof account>>,
+    ) => {
+      const later: (() => Promise<void>)[] = [];
+      useAfterResponse((work) => later.push(work));
+      try {
+        const response = await hostedAPI(
+          new Request(`https://lux.test/api/agents/${owned.agent.id}/runs`, {
+            method: "POST",
+            headers: {
+              origin: "https://lux.test",
+              "x-lux-csrf": csrf(owned.store.owner),
+              "content-type": "application/json",
+            },
+            body: "{}",
+          }),
+          owned.store.owner,
+          undefined,
+          owned.store,
+        );
+        assert.equal(response.status, 201);
+        return {
+          run: (await response.json()) as { id: string; state: string },
+          later,
+        };
+      } finally {
+        useAfterResponse(undefined);
+      }
+    };
     try {
       await migrate(pool);
+
+      // A run started through the API is checked right after the response,
+      // so its session starts without waiting for a dispatch tick.
+      sessionId = "session-immediate";
+      const immediate = await account(`clerk:latency_${randomUUID()}`);
+      const { run: queued, later: scheduled } =
+        await startThroughAPI(immediate);
+      assert.equal(queued.state, "queued");
+      assert.equal(scheduled.length, 1);
+      await Promise.all(scheduled.map((work) => work()));
+      const startedRun = await immediate.store.get("run", queued.id);
+      assert.equal(startedRun.state, "running");
+      assert.equal(startedRun.sessionId, "session-immediate");
+      const dispatchTicksToStart = 0;
+
+      // An immediate check that overlaps a dispatch tick starts one session.
+      sessionId = "session-overlap";
+      const overlap = await account(`clerk:latency_${randomUUID()}`);
+      const { run: overlapRun, later: overlapping } =
+        await startThroughAPI(overlap);
+      creates = 0;
+      await Promise.all([
+        ...overlapping.map((work) => work()),
+        dispatchVanilla(5, true, api),
+      ]);
+      assert.equal(creates, 1);
+      assert.equal(
+        (await overlap.store.get("run", overlapRun.id)).state,
+        "running",
+      );
+      sessionId = "session-latency";
 
       // An expired run is cancelled in the same tick that notices the limit.
       const { store, run } = await running();
@@ -233,6 +315,7 @@ test(
           {
             passed: true,
             cancelledInExpiryTick,
+            dispatchTicksToStart,
             ticksToStopped,
             ticksToCompleted,
             activeRuns: paused.length,
