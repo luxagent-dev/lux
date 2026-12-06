@@ -1,27 +1,38 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-// Run the real synthetic check script against a local app and heartbeat
-// receiver, and prove what reaches the monitor when the app is healthy, when
-// it fails, and when the account could start paid runs.
+// Run the real synthetic check script against a local app and Axiom ingest
+// endpoint, and prove what reaches Axiom when the app is healthy, when it
+// fails, and when the account could start paid runs.
 const run = promisify(execFile);
 let healthStatus = 200;
 let tokenScopes = ["read", "write", "cleanup"];
-const pings: { path: string; body: string }[] = [];
+type Event = {
+  tier: string;
+  passed: boolean;
+  failed: string;
+  skipped: string;
+  reason: string;
+};
+const events: Event[] = [];
+let authorization = "";
 const server = createServer((req, res) => {
   const path = new URL(req.url!, "http://fixture").pathname;
   let body = "";
   req.on("data", (chunk) => (body += chunk));
   req.on("end", () => {
-    if (path.startsWith("/ping/")) {
-      pings.push({ path, body });
-      return res.writeHead(200).end("OK");
+    if (path === "/v1/ingest/lux-synthetics") {
+      authorization = req.headers.authorization || "";
+      events.push(...(JSON.parse(body) as Event[]));
+      return res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ ingested: 1, failed: 0 }));
     }
     if (path === "/api/health")
       return res
@@ -58,8 +69,8 @@ async function check(tier: "quick" | "full") {
     LUX_SYNTHETIC_DIR: dir,
     LUX_SYNTHETIC_ORIGIN: origin,
     LUX_SYNTHETIC_API_TOKEN: "lux_fixture_token",
-    LUX_SYNTHETIC_QUICK_PING_URL: `${origin}/ping/quick`,
-    LUX_SYNTHETIC_FULL_PING_URL: `${origin}/ping/full`,
+    LUX_SYNTHETIC_INGEST_ENDPOINT: `${origin}/v1/ingest/lux-synthetics`,
+    LUX_SYNTHETIC_INGEST_TOKEN: "xaat-fixture",
     LUX_SYNTHETIC_CLERK_SECRET_KEY: "",
   };
   const exit = await run(process.execPath, ["scripts/synthetics.ts", tier], {
@@ -76,77 +87,64 @@ async function check(tier: "quick" | "full") {
 
 const receipts = [];
 
-pings.length = 0;
+events.length = 0;
 const healthy = await check("quick");
 assert.equal(healthy.exit, 0);
-assert.equal(healthy.latest.passed, true);
-assert.deepEqual(
-  pings.map((ping) => ping.path),
-  ["/ping/quick"],
-);
-receipts.push({ case: "healthy quick check", pings: [...pings] });
+assert.equal(authorization, "Bearer xaat-fixture");
+assert.equal(events.length, 1);
+assert.equal(events[0]!.tier, "quick");
+assert.equal(events[0]!.passed, true);
+assert.equal(healthy.latest.reported, "sent");
+receipts.push({ case: "healthy quick check", events: [...events] });
 
-pings.length = 0;
+events.length = 0;
 healthStatus = 500;
 const down = await check("quick");
 assert.equal(down.exit, 1);
-assert.deepEqual(
-  pings.map((ping) => ping.path),
-  ["/ping/quick/fail"],
-);
-assert.match(pings[0]!.body, /failed health: GET \/api\/health returned 500/);
-const failureResult = JSON.parse(
+assert.equal(events.length, 1);
+assert.equal(events[0]!.passed, false);
+assert.equal(events[0]!.failed, "health");
+assert.match(events[0]!.reason, /^health: GET \/api\/health returned 500/);
+const [failureDir] = await readdir(join(down.dir, "failures"));
+const saved = JSON.parse(
   await readFile(
-    join(
-      down.dir,
-      "failures",
-      (
-        await import("node:fs/promises").then((fs) =>
-          fs.readdir(join(down.dir, "failures")),
-        )
-      )[0]!,
-      "result.json",
-    ),
+    join(down.dir, "failures", failureDir!, "result.json"),
     "utf8",
   ),
 );
-assert.equal(failureResult.passed, false);
-receipts.push({ case: "health returns 500", pings: [...pings] });
+assert.equal(saved.passed, false);
+receipts.push({ case: "health returns 500", events: [...events] });
 healthStatus = 200;
 
-pings.length = 0;
+events.length = 0;
 tokenScopes = ["read", "write", "run", "cleanup"];
 const risky = await check("full");
 assert.equal(risky.exit, 1);
-assert.deepEqual(
-  pings.map((ping) => ping.path),
-  ["/ping/full/fail"],
-);
+assert.equal(events.length, 1);
+assert.equal(events[0]!.failed, "token cannot start runs");
 assert.match(
-  pings[0]!.body,
-  /failed token cannot start runs: Revoke run access on this account's tokens: Synthetic checks\./,
+  events[0]!.reason,
+  /Revoke run access on this account's tokens: Synthetic checks\./,
 );
-assert.deepEqual(
-  risky.latest.outcomes
-    .filter((o: { status: string }) => o.status === "skipped")
-    .map((o: { name: string }) => o.name),
-  ["API reads", "project create and delete", "MCP tools", "signed-in app"],
+assert.equal(
+  events[0]!.skipped,
+  "API reads, project create and delete, MCP tools, signed-in app",
 );
-receipts.push({ case: "account token can start runs", pings: [...pings] });
+receipts.push({ case: "account token can start runs", events: [...events] });
 
 server.close();
 await mkdir("test-results", { recursive: true });
 await writeFile(
-  "test-results/synthetics-heartbeat.json",
+  "test-results/synthetics-report.json",
   JSON.stringify(
     {
-      command: "node test/synthetics-heartbeat-http.ts",
+      command: "node test/synthetics-report-http.ts",
       expected:
-        "Healthy pass pings the monitor; a failure posts the failed step to /fail; a run-capable token fails the full check before any write.",
+        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write.",
       receipts,
     },
     null,
     2,
   ),
 );
-console.log("Synthetic heartbeat checks passed.");
+console.log("Synthetic report checks passed.");

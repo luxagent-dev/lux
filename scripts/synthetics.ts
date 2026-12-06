@@ -8,9 +8,8 @@
 //
 // The checks never start runs. The API token must not hold the run scope, and
 // the full check refuses to continue if any active token on the account does.
-// Each pass reports to an external heartbeat monitor (Healthchecks.io style):
-// success pings the URL, failure posts the reason to URL/fail, and a missing
-// ping means this host stopped checking.
+// Each pass sends one event to Axiom. Axiom monitors alert when an event
+// reports a failure, and when events stop arriving because this host stopped.
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
@@ -304,25 +303,50 @@ async function attempt(
   };
 }
 
-function pingURL(tier: Tier) {
-  return tier === "quick"
-    ? process.env.LUX_SYNTHETIC_QUICK_PING_URL
-    : process.env.LUX_SYNTHETIC_FULL_PING_URL;
-}
-
-async function ping(tier: Tier, failed: boolean, body: string) {
-  const url = pingURL(tier);
-  if (!url) return "not configured";
+// Same contract as the operational log exporter: an Axiom ingest URL for the
+// lux-synthetics dataset and an ingest-only token scoped to it.
+async function report(event: Record<string, unknown>) {
+  const endpoint = process.env.LUX_SYNTHETIC_INGEST_ENDPOINT;
+  const ingestToken = process.env.LUX_SYNTHETIC_INGEST_TOKEN;
+  if (!endpoint || !ingestToken) return "not configured";
   try {
-    const response = await fetch(failed ? `${url}/fail` : url, {
+    const response = await fetch(endpoint, {
       method: "POST",
-      body,
+      redirect: "error",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${ingestToken}`,
+      },
+      body: JSON.stringify([event]),
       signal: AbortSignal.timeout(10_000),
     });
-    return response.ok ? "sent" : `failed with ${response.status}`;
+    if (!response.ok) return `failed with ${response.status}`;
+    const result = (await response.json()) as { failed?: number };
+    return result.failed ? "rejected" : "sent";
   } catch (error) {
     return `failed: ${error instanceof Error ? error.message : error}`;
   }
+}
+
+function event(tier: Tier, startedAt: string, outcomes: Outcome[]) {
+  const failed = outcomes.filter((outcome) => outcome.status === "failed");
+  return {
+    _time: startedAt,
+    tier,
+    origin,
+    passed: failed.length === 0,
+    failed: failed.map((outcome) => outcome.name).join(", "),
+    skipped: outcomes
+      .filter((outcome) => outcome.status === "skipped")
+      .map((outcome) => outcome.name)
+      .join(", "),
+    reason: failed
+      .map((outcome) => `${outcome.name}: ${outcome.detail}`)
+      .join("; ")
+      .slice(0, 2000),
+    durationMs: outcomes.reduce((total, outcome) => total + outcome.ms, 0),
+    outcomes,
+  };
 }
 
 async function keepRecent(directory: string, count: number) {
@@ -352,9 +376,14 @@ async function runTier(tier: Tier) {
   const steps = tier === "quick" ? quickSteps : fullSteps;
   const outcomes: Outcome[] = [];
   const deadline = setTimeout(async () => {
-    const body = `${tier} check did not finish within ${limits[tier].passMs / 1000} seconds.`;
-    await ping(tier, true, body);
-    console.error(body);
+    const detail = `The ${tier} check did not finish within ${limits[tier].passMs / 1000} seconds.`;
+    await report(
+      event(tier, startedAt, [
+        ...outcomes,
+        { name: "time limit", status: "failed", ms: 0, detail },
+      ]),
+    );
+    console.error(detail);
     process.exit(1);
   }, limits[tier].passMs);
   for (const [name, step] of Object.entries(steps)) {
@@ -378,19 +407,9 @@ async function runTier(tier: Tier) {
         (outcome.detail ? `: ${outcome.detail}` : ""),
     )
     .join("\n");
-  const pinged = await ping(
-    tier,
-    failures.length > 0,
-    `${origin} ${tier} check\n${summary}`,
-  );
-  const result = {
-    tier,
-    origin,
-    startedAt,
-    passed: failures.length === 0,
-    outcomes,
-    ping: pinged,
-  };
+  const result = event(tier, startedAt, outcomes);
+  const reported = await report(result);
+  Object.assign(result, { reported });
   await writeFile(
     join(home, `latest-${tier}.json`),
     JSON.stringify(result, null, 2),
@@ -404,7 +423,7 @@ async function runTier(tier: Tier) {
     );
   }
   await keepRecent(failureRoot, limits.failureDirs);
-  console.log(`${summary}\nheartbeat: ${pinged}`);
+  console.log(`${summary}\nAxiom: ${reported}`);
   return failures.length ? 1 : 0;
 }
 
