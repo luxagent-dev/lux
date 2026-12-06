@@ -144,7 +144,7 @@ export async function listFindingQueue(
        WHERE owner=$1 AND kind='finding'
          AND coalesce(data->>'status','') <> 'duplicate'
          AND ($2='' OR data->>'projectId'=$2)
-         AND ($3='' OR lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')) LIKE '%' || lower($3) || '%')
+         AND ($3='' OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
          AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
          AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
          AND ($6::text IS NULL OR data->>'severity'=$6)
@@ -177,7 +177,7 @@ export async function listFindingQueue(
      WHERE owner=$1 AND kind='finding'
        AND coalesce(data->>'status','') <> 'duplicate'
        AND ($2='' OR data->>'projectId'=$2)
-       AND ($3::text IS NULL OR lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')) LIKE '%' || lower($3) || '%')
+       AND ($3::text IS NULL OR strpos(lower(coalesce(data->>'title','') || ' ' || coalesce(data->>'surface','') || ' ' || coalesce(data->>'actual','')), lower($3)) > 0)
        AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
        AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
        AND ($6::text IS NULL OR data->>'severity'=$6)
