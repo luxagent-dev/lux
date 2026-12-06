@@ -116,6 +116,18 @@ export async function providerKeyCatalog(store: PostgresStore) {
   }));
   return { keys };
 }
+// Status of the key a provider uses by default, read from the catalog.
+export function defaultKeyStatus(
+  keys: SavedProviderKey[],
+  provider: ProviderId,
+) {
+  const key = keys.find((item) => item.provider === provider && item.isDefault);
+  return {
+    configured: !!key,
+    validated: !!key?.validated,
+    updatedAt: key?.updatedAt ?? null,
+  };
+}
 // Caller holds the account transaction. The built-in slot preserves pre-migration
 // records and runs; all additional identities use the same encrypted key contract.
 export async function writeProviderKey(
