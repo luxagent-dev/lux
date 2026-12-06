@@ -75,6 +75,12 @@ try {
         .getByRole("button", { name: "Delete run data", exact: true })
         .click();
       await page.getByText("run not found.", { exact: true }).waitFor();
+      // Audit the settled page, after the request re-enables the controls.
+      await page
+        .locator(
+          '#workspace-data-dialog button:has-text("Refresh deletion status"):enabled',
+        )
+        .waitFor();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-error`)).findings,
         [],
@@ -85,6 +91,12 @@ try {
         .getByRole("button", { name: "Delete run data", exact: true })
         .click();
       await page.getByText("Waiting for cleanup", { exact: true }).waitFor();
+      // Audit the settled page, after the request re-enables the controls.
+      await page
+        .locator(
+          '#workspace-data-dialog button:has-text("Refresh deletion status"):enabled',
+        )
+        .waitFor();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-deletion`)).findings,
         [],
