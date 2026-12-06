@@ -57,7 +57,12 @@ export async function execute(
     child.once("close", (code) => {
       signal?.removeEventListener("abort", stop);
       clearTimeout(timer);
-      if (signal?.aborted) reject(signal.reason);
+      if (signal?.aborted)
+        reject(
+          signal.reason instanceof Error
+            ? signal.reason
+            : new Error("Command was cancelled."),
+        );
       else if (stopped)
         reject(
           new Error("Command exceeded its output limit or explicit deadline."),

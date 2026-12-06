@@ -1,4 +1,4 @@
-import { nativePolicyError } from "./native-execution.ts";
+import { hostedPolicyError, nativePolicyError } from "./native-execution.ts";
 import type { Storage } from "./storage.ts";
 import { scopeOverlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
@@ -19,6 +19,9 @@ export async function preflight(
   store: Storage,
   agentId: string,
   credentialPresent: (project: Project, names: string[]) => Promise<boolean>,
+  // Hosted Lux runs every agent that is not on a local worker in the hosted
+  // sandbox; the local runner decides by the agent's mode.
+  { hostedServer = false }: { hostedServer?: boolean } = {},
 ) {
   const savedAgent = await store.get("agent", agentId);
   const agent = {
@@ -65,11 +68,12 @@ export async function preflight(
             .map((connection) => connection.credentialEnv),
         ].filter((name): name is string => Boolean(name))),
   ];
-  const policyError =
-    agent.execution === "openai_hosted" ||
-    (agent.execution !== "local_worker" &&
-      agent.mode === "vanilla" &&
-      !agent.regression)
+  const policyError = hostedServer
+    ? hostedPolicyError(agent)
+    : agent.execution === "openai_hosted" ||
+        (agent.execution !== "local_worker" &&
+          agent.mode === "vanilla" &&
+          !agent.regression)
       ? nativePolicyError(agent)
       : undefined;
   const checks: PreflightCheck[] = [
@@ -91,7 +95,15 @@ export async function preflight(
           },
         ]
       : []),
-    executionCheck(agent.execution),
+    ...(agent.connectorId
+      ? [
+          {
+            label: "Execution",
+            status: "pass" as const,
+            detail: "Private connector selected.",
+          },
+        ]
+      : [executionCheck(agent.execution)]),
     ...(usesLogin(agent.task) && agent.mode !== "vanilla"
       ? [
           {
@@ -165,24 +177,32 @@ export async function preflight(
         : "This project does not require a stored credential.",
     },
   ];
-  try {
-    const response = await safeRequest(project.origin, {
-      method: "HEAD",
-      allowLocal: project.allowLocal,
-    });
-    checks.push({
-      label: "Target access",
-      status: "pass",
-      detail: `The target answered with HTTP ${response.status}. Browser controls have not been tested.`,
-    });
-  } catch {
+  if (agent.connectorId) {
     checks.push({
       label: "Target access",
       status: "warning",
       detail:
-        "Lux could not reach the target with a HEAD request. The target can still permit browser or GET access.",
+        "Target access will be checked from the private connector when the run starts.",
     });
-  }
+  } else
+    try {
+      const response = await safeRequest(project.origin, {
+        method: "HEAD",
+        allowLocal: project.allowLocal,
+      });
+      checks.push({
+        label: "Target access",
+        status: "pass",
+        detail: `The target answered with HTTP ${response.status}. Browser controls have not been tested.`,
+      });
+    } catch {
+      checks.push({
+        label: "Target access",
+        status: "warning",
+        detail:
+          "Lux could not reach the target with a HEAD request. The target can still permit browser or GET access.",
+      });
+    }
   return {
     agent,
     project,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { z } from "zod";
+import * as z from "zod";
 import {
   allowanceChangeSchema,
   costReconciliationSchema,
@@ -235,13 +235,19 @@ const routes: Route[] = [
   },
   {
     method: "DELETE",
-    pattern: /^\/deployments\/github\/installations\/(\d{1,15})$/,
+    pattern: /^\/deployments\/github\/installations\/(\d+)$/,
     action: "github.disconnect",
     async prepare({ store, access, match }) {
+      const installationId = Number(match[1]);
+      ensure(
+        Number.isSafeInteger(installationId) && installationId > 0,
+        "GitHub installation not found.",
+        404,
+      );
       const installation = (
         await store.query(
           "SELECT account_login FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
-          [access.owner, Number(match[1])],
+          [access.owner, installationId],
         )
       ).rows[0];
       ensure(installation, "GitHub installation not found.", 404);
@@ -462,7 +468,9 @@ export async function gateAgentAction(
       await recordUse();
       return {
         kind: "approved" as const,
-        release: async () => void (await removeUse()),
+        release: async () => {
+          await removeUse();
+        },
       };
     }
     const approved = (

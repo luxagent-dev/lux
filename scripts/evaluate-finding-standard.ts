@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
+import * as z from "zod";
 import { LUX_TESTING_INSTRUCTIONS } from "../src/agent-instructions.ts";
 
 assert.equal(

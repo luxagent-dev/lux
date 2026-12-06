@@ -3,7 +3,7 @@ import { verificationLimits } from "./verification-settings.ts";
 import { isCatalogPlan } from "./software-plan.ts";
 import { isDefaultScope } from "./scope.ts";
 import { repairWorkspaceConfig } from "./repair-plan.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, redact, UserError } from "./domain.ts";
 import type { Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
@@ -164,17 +164,41 @@ export async function saveNativeCheck(
 // Hosted shells can access the target outside the browser adapter. Do not claim
 // browser-only checks enforce a method/path policy across that environment.
 export class UnsupportedExecutionPolicy extends UserError {}
-export function nativePolicyError(
-  agent: Pick<
-    Snapshot["agent"],
-    "rules" | "requireCleanup" | "strictBrowserScope" | "software"
-  >,
+type PolicyFields = Pick<
+  Snapshot["agent"],
+  "rules" | "requireCleanup" | "strictBrowserScope" | "software"
+>;
+export function nativePolicyError(agent: PolicyFields) {
+  const unsupported = [
+    !isDefaultScope(agent.rules) && "custom path rules",
+    agent.requireCleanup && "required cleanup",
+    agent.strictBrowserScope && "strict browser scope",
+    agent.software &&
+      !isCatalogPlan(agent.software) &&
+      "a custom software plan",
+  ].filter((item): item is string => Boolean(item));
+  if (!unsupported.length) return;
+  const list =
+    unsupported.length === 1
+      ? unsupported[0]
+      : `${unsupported.slice(0, -1).join(", ")} or ${unsupported.at(-1)}`;
+  return `The hosted sandbox can't enforce ${list}. Remove ${unsupported.length === 1 ? "it" : "them"}, or run this agent with the local Lux CLI or a local worker.`;
+}
+
+// Hosted Lux starts every agent run that is not on a local worker in the
+// hosted sandbox (see enqueue), whatever the agent's legacy mode says. A saved
+// procedure regression replays as a fix check instead.
+export function hostedPolicyError(
+  agent: PolicyFields & Pick<Snapshot["agent"], "execution" | "regression">,
 ) {
-  if (
-    !isDefaultScope(agent.rules) ||
-    agent.requireCleanup ||
-    agent.strictBrowserScope ||
-    (agent.software && !isCatalogPlan(agent.software))
-  )
-    return "These access restrictions require the local Lux CLI or a local worker. The hosted sandbox cannot enforce them across shell and browser tools.";
+  return agent.execution === "local_worker" || agent.regression
+    ? undefined
+    : nativePolicyError(agent);
+}
+export function requireHostedPolicy(
+  agent: Parameters<typeof hostedPolicyError>[0],
+  status = 400,
+) {
+  const error = hostedPolicyError(agent);
+  if (error) throw new UnsupportedExecutionPolicy(error, status);
 }

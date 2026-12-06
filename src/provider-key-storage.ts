@@ -94,7 +94,7 @@ export async function selectedProviderKey(
     "This billing key changed. Review the current key and start a new run.",
     409,
   );
-  return { ...key, apiKey: unseal(key.value!, `${store.owner}:${provider}`) };
+  return { ...key, apiKey: unseal(key.value, `${store.owner}:${provider}`) };
 }
 export async function providerKeyCatalog(store: PostgresStore) {
   const rows = await store.query(

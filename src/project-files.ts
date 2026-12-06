@@ -1,6 +1,6 @@
 import { requireProjectAccessIdle } from "./project-access.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { openRecord, sealRecord } from "./secrets.ts";
 import type { PostgresStore } from "./postgres.ts";

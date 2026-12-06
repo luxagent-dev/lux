@@ -17,7 +17,6 @@ import { AgentsAPI } from "../src/provider.ts";
 import { Runner } from "../src/runner.ts";
 import { enforceCostBudget } from "../src/worker-api.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import type { Run } from "../src/domain.ts";
 import { recordModelUsage } from "../src/costs.ts";
 import { reservePrepaid, settlePrepaid } from "../src/prepaid.ts";
 import { seal } from "../src/secrets.ts";
@@ -134,7 +133,7 @@ test(
             ...(mode === "prepaid" ? { usageVersion: 3 } : {}),
             modelPrice: MODEL_PRICE,
           },
-        } as Omit<Run, "id" | "updatedAt">);
+        });
         if (mode === "prepaid") run = await reservePrepaid(store, run);
         run = await store.get("run", run.id);
         await store.query(

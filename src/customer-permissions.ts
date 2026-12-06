@@ -1,4 +1,6 @@
 export const permissionLabels = {
+  admin: "Manage workspace members and security",
+  billing: "Manage workspace billing and usage",
   observe: "Read platform logs (operators only)",
   read: "Read records and evidence",
   write: "Create and edit projects and agents",
@@ -9,6 +11,8 @@ export const permissionLabels = {
     "Clean up tests, delete projects and agents, and set evidence retention",
 } as const;
 export const scopes = [
+  "admin",
+  "billing",
   "observe",
   "read",
   "write",

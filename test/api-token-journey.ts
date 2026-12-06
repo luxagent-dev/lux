@@ -490,7 +490,7 @@ export async function verifyApiTokenJourney({
         page.waitForEvent("download"),
         downloadButton.click(),
       ]);
-      assert.deepEqual(await readFile((await download.path())!), csv);
+      assert.deepEqual(await readFile(await download.path()), csv);
       const audit = await checkPage(
         page,
         JSON.parse(await readFile("ui-policy.json", "utf8")),

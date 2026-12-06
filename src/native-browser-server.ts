@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { z } from "zod";
+import * as z from "zod";
 import * as Effect from "effect/Effect";
 import { Executor } from "./executor.ts";
 import { executionTask } from "./execution-scope.ts";
@@ -73,7 +73,7 @@ async function main() {
     const connection = localDirectory
       ? undefined
       : remoteConnection(origin, runId, token);
-    const rpc: RPC = (operation, method, args = [], signal) => {
+    const rpc: RPC = (operation, method, args, signal) => {
       ensure(connection, "This local run has no hosted connection.");
       return connection("native-browser", method, args, signal);
     };
@@ -153,7 +153,7 @@ async function main() {
     const browserObservations = new BrowserObservationPresenter();
     let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
-      task: () => Promise<Evidence | unknown>,
+      task: () => Promise<unknown>,
       signal: AbortSignal,
       full = false,
     ) => {

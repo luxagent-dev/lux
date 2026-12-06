@@ -969,7 +969,7 @@ test("first-finding completion records verified coverage and preserves the negat
       turn_id: "explore-turn",
       name: "candidate",
       arguments: candidate(failure),
-    } as PendingAction);
+    });
     assert.equal(s.run.phase, "verify");
     s.store.update("run", s.run.id, { sessionId: "verifier" });
     const fresh = await s.runner.executor.http(s.run, {
@@ -992,7 +992,7 @@ test("first-finding completion records verified coverage and preserves the negat
         steps: "Send invalid credentials from a fresh identity.",
         evidenceIds: [fresh.id, control.id],
       },
-    } as PendingAction);
+    });
     assert.equal(s.run.completionRequested, true);
     await s.runner.step(s.run.id);
     await s.runner.step(s.run.id);
@@ -2149,6 +2149,98 @@ test("public dependency headers omit credentials and private referrer paths", ()
     referer: "https://docs.example/",
     accept: "text/html",
   });
+});
+
+test("same-origin out-of-scope background browser requests omit cookies and ignore Set-Cookie", async () => {
+  const s = await setup();
+  let secretRequestCookie: string | undefined = "sentinel";
+  let nextPublicCookie: string | undefined;
+  const server = createServer((req, res) => {
+    if (req.url === "/public/login") {
+      res.setHeader(
+        "Set-Cookie",
+        "session=top-secret-cookie; Path=/; HttpOnly",
+      );
+      res.setHeader("Content-Type", "text/html");
+      res.end("<h1>Logged in</h1>");
+    } else if (req.url === "/public/index") {
+      nextPublicCookie = req.headers.cookie;
+      res.setHeader("Content-Type", "text/html");
+      res.end(
+        `<!doctype html><html><body><div id="out">loading</div><script>
+          fetch('/admin/secrets', { credentials: 'include' })
+            .then(r => r.text())
+            .then(t => {
+              document.getElementById('out').textContent = t;
+              const d = document.createElement('div'); d.id = 'done'; d.textContent = 'done'; document.body.appendChild(d);
+            });
+        </script></body></html>`,
+      );
+    } else if (req.url === "/admin/secrets") {
+      secretRequestCookie = req.headers.cookie;
+      res.setHeader("Set-Cookie", "injected=bad; Path=/");
+      if (req.headers.cookie) {
+        res.statusCode = 200;
+        res.end("TOP_SECRET_DATA");
+      } else {
+        res.statusCode = 401;
+        res.end("unauthorized");
+      }
+    } else {
+      res.statusCode = 404;
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  try {
+    s.store.update("run", s.run.id, {
+      snapshot: {
+        project: { ...s.project, origin: `http://127.0.0.1:${address.port}` },
+        agent: {
+          ...s.agent,
+          rules: [
+            {
+              path: "/public/*",
+              methods: ["GET"],
+              effect: "resource",
+              purpose: "test",
+            },
+          ],
+        },
+      },
+    });
+    const executor = s.runner.executor;
+    await executor.browserAction(s.run, {
+      identity: "customer",
+      action: "navigate",
+      url: "/public/login",
+    });
+    await executor.browserAction(s.run, {
+      identity: "customer",
+      action: "navigate",
+      url: "/public/index",
+    });
+    const waited = await executor.browserAction(s.run, {
+      identity: "customer",
+      action: "wait",
+      selector: "#done",
+    });
+    assert.equal(secretRequestCookie, undefined);
+    assert.match(String(waited.observation.body), /unauthorized/);
+    assert.doesNotMatch(String(waited.observation.body), /TOP_SECRET_DATA/);
+    // Verify injected Set-Cookie from out-of-scope response was not applied.
+    await executor.browserAction(s.run, {
+      identity: "customer",
+      action: "navigate",
+      url: "/public/index",
+    });
+    assert.equal(nextPublicCookie, "session=top-secret-cookie");
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+    await s.close();
+  }
 });
 
 test("findings retain complete evidence without coverage bookkeeping", async () => {

@@ -367,12 +367,16 @@ export class Telemetry {
   async flush() {
     try {
       await this.provider?.forceFlush();
-    } catch {}
+    } catch {
+      // Telemetry export must never fail the request it describes.
+    }
   }
   async shutdown() {
     try {
       await this.provider?.shutdown();
-    } catch {}
+    } catch {
+      // Telemetry export must never fail the request it describes.
+    }
   }
 }
 let telemetry: Telemetry | undefined;

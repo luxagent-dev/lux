@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { findingDateFields, validFindingDates } from "./finding-dates.ts";
 
 export const findingQueueQueryBaseSchema = z

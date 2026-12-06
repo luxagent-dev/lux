@@ -68,12 +68,20 @@ type Revocation =
 
 export function TokenDialog({
   operator = false,
+  tokenPath = "/api/tokens",
+  allowedScopes,
+  supportsRotation = false,
+  title: baseTitle = "Lux API tokens",
   request,
   close,
 }: {
   request: RequestFn;
   close: () => void;
   operator?: boolean;
+  tokenPath?: string;
+  allowedScopes?: readonly string[];
+  supportsRotation?: boolean;
+  title?: string;
 }) {
   const [flow, dispatch] = useReducer(transition, { step: "list" });
   const [tokens, setTokens] = useState<TokenRecord[]>([]);
@@ -81,7 +89,11 @@ export function TokenDialog({
   const [revocation, setRevocation] = useState<Revocation>({ status: "idle" });
   const [name, setName] = useState("");
   const [days, setDays] = useState("7");
-  const [scopes, setScopes] = useState<string[]>(["read"]);
+  const [scopes, setScopes] = useState<string[]>([
+    allowedScopes?.includes("read") === false ? allowedScopes[0]! : "read",
+  ]);
+  const [replacement, setReplacement] = useState<string>();
+  const issuanceKey = useRef(crypto.randomUUID());
   const active = useRef(true);
   const loadAttempt = useRef(0);
   // Synchronous locks reject repeated events before React commits disabled UI.
@@ -93,7 +105,7 @@ export function TokenDialog({
     const attempt = ++loadAttempt.current;
     setListLoad({ status: "loading" });
     try {
-      const records = await request<TokenRecord[]>("/api/tokens");
+      const records = await request<TokenRecord[]>(tokenPath);
       if (active.current && attempt === loadAttempt.current) {
         setTokens(records);
         setListLoad({ status: "ready" });
@@ -106,7 +118,7 @@ export function TokenDialog({
             cause instanceof Error ? cause.message : "Could not load tokens.",
         });
     }
-  }, [request]);
+  }, [request, tokenPath]);
   useEffect(() => {
     active.current = true;
     void load();
@@ -132,11 +144,17 @@ export function TokenDialog({
     pendingCreate.current = true;
     dispatch({ type: "submit" });
     try {
-      const result = await request<CreatedToken>("/api/tokens", "POST", {
-        name,
-        expiresInDays: Number(days),
-        scopes,
-      });
+      const result = await request<CreatedToken>(
+        tokenPath,
+        "POST",
+        {
+          name,
+          expiresInDays: Number(days),
+          scopes,
+          ...(replacement ? { replaceTokenId: replacement } : {}),
+        },
+        { "Idempotency-Key": issuanceKey.current },
+      );
       if (!active.current) {
         await request(`/api/tokens/${result.id}`, "DELETE");
         return;
@@ -152,11 +170,18 @@ export function TokenDialog({
       };
       setTokens((rows) => [
         record,
-        ...rows.filter((row) => row.id !== record.id),
+        ...rows
+          .filter((row) => row.id !== record.id)
+          .map((row) =>
+            row.id === replacement
+              ? { ...row, revoked_at: new Date().toISOString() }
+              : row,
+          ),
       ]);
       setListLoad({ status: "ready" });
       dispatch({ type: "created", result });
     } catch (cause) {
+      if (supportsRotation) void load();
       if (active.current)
         dispatch({
           type: "failed",
@@ -219,7 +244,7 @@ export function TokenDialog({
   const creating = flow.step === "creating";
   const title =
     flow.step === "list"
-      ? "Lux API tokens"
+      ? baseTitle
       : flow.step === "result"
         ? "Token created"
         : "Create token";
@@ -276,7 +301,11 @@ export function TokenDialog({
                 id="new-token-button"
                 variant="secondary"
                 className="primary-action"
-                onClick={() => dispatch({ type: "edit" })}
+                onClick={() => {
+                  setReplacement(undefined);
+                  issuanceKey.current = crypto.randomUUID();
+                  dispatch({ type: "edit" });
+                }}
               >
                 New token
               </Button>
@@ -295,37 +324,57 @@ export function TokenDialog({
               </div>
             ) : null}
             <div id="token-list">
-              {tokens.map((token) => (
-                <div key={token.id} className="token-row">
-                  <div className="token-identity">
-                    <strong>{token.name}</strong>
-                    {!token.revoked_at ? (
-                      <p>Expires {date(token.expires_at)}</p>
+              {tokens.map((token) => {
+                const ended = token.revoked_at
+                  ? "Revoked"
+                  : Date.parse(token.expires_at) <= Date.now()
+                    ? "Expired"
+                    : "";
+                return (
+                  <div key={token.id} className="token-row">
+                    <div className="token-identity">
+                      <strong>{token.name}</strong>
+                      {!ended ? <p>Expires {date(token.expires_at)}</p> : null}
+                    </div>
+                    {ended ? (
+                      <span className="token-revoked">{ended}</span>
+                    ) : (
+                      <div className="actions">
+                        {supportsRotation ? (
+                          <Button
+                            onClick={() => {
+                              setReplacement(token.id);
+                              setName(token.name);
+                              setScopes(token.scopes);
+                              issuanceKey.current = crypto.randomUUID();
+                              dispatch({ type: "edit" });
+                            }}
+                          >
+                            Rotate
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="secondary"
+                          disabled={revocation.status === "pending"}
+                          onClick={() => void revoke(token.id)}
+                        >
+                          {revocation.status === "pending" &&
+                          revocation.id === token.id
+                            ? "Revoking…"
+                            : "Revoke"}
+                        </Button>
+                      </div>
+                    )}
+                    <p className="token-scopes">{token.scopes.join(", ")}</p>
+                    {revocation.status === "error" &&
+                    revocation.id === token.id ? (
+                      <p role="alert" className="form-error token-revoke-error">
+                        {revocation.message}
+                      </p>
                     ) : null}
                   </div>
-                  {token.revoked_at ? (
-                    <span className="token-revoked">Revoked</span>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      disabled={revocation.status === "pending"}
-                      onClick={() => void revoke(token.id)}
-                    >
-                      {revocation.status === "pending" &&
-                      revocation.id === token.id
-                        ? "Revoking…"
-                        : "Revoke"}
-                    </Button>
-                  )}
-                  <p className="token-scopes">{token.scopes.join(", ")}</p>
-                  {revocation.status === "error" &&
-                  revocation.id === token.id ? (
-                    <p role="alert" className="form-error token-revoke-error">
-                      {revocation.message}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
+                );
+              })}
               {listLoad.status === "ready" && !tokens.length ? (
                 <p>No tokens.</p>
               ) : null}
@@ -361,7 +410,11 @@ export function TokenDialog({
                 onValueChange={setScopes}
               >
                 {Object.entries(permissionLabels)
-                  .filter(([scope]) => scope !== "observe" || operator)
+                  .filter(
+                    ([scope]) =>
+                      (!allowedScopes || allowedScopes.includes(scope)) &&
+                      (scope !== "observe" || operator),
+                  )
                   .map(([value, label]) => (
                     <Checkbox.Item
                       key={value}

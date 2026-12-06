@@ -422,3 +422,53 @@ test("repository connection returns to the review queue without changing agent s
   const id = randomUUID();
   assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);
 });
+
+test("zero-padded GitHub installation IDs still require owner approval to disconnect", async () => {
+  const { gateAgentAction } = await import("../src/action-approvals.ts");
+  const access = {
+    id: randomUUID(),
+    owner: "clerk:alice",
+    scopes: ["read", "write", "cleanup"],
+  };
+  const store = {
+    owner: "clerk:alice",
+    transaction: async <T>(run: () => Promise<T>) => run(),
+    query: async (sql: string, values: unknown[]) => {
+      if (sql.includes("FROM lux_github_installations")) {
+        return values[1] === 12345678
+          ? { rows: [{ account_login: "example" }], rowCount: 1 }
+          : { rows: [], rowCount: 0 };
+      }
+      if (sql.includes("count(*)")) return { rows: [{ n: 0 }], rowCount: 1 };
+      if (sql.includes("INSERT INTO lux_action_approvals")) {
+        return {
+          rows: [
+            {
+              id: values[0],
+              action: "github.disconnect",
+              expires_at: new Date(Date.now() + 600_000).toISOString(),
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as PostgresStore;
+
+  const paddedRequest = new Request(
+    "https://luxagent.dev/api/v1/deployments/github/installations/0000000012345678",
+    { method: "DELETE" },
+  );
+  const gate = await gateAgentAction(store, access, paddedRequest);
+  assert.equal(gate.kind, "approval");
+
+  const overflowRequest = new Request(
+    "https://luxagent.dev/api/v1/deployments/github/installations/99999999999999999999",
+    { method: "DELETE" },
+  );
+  await assert.rejects(
+    () => gateAgentAction(store, access, overflowRequest),
+    /GitHub installation not found\./,
+  );
+});

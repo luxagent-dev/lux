@@ -1,3 +1,5 @@
+import { PostgresStore } from "./postgres.ts";
+import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { secretInput } from "./chat-secret-input.ts";
 import { createHash } from "node:crypto";
 import { chatAccount } from "./chat-run.ts";
@@ -19,7 +21,9 @@ import type { SuggestionRequest } from "./discord-suggestions.ts";
 // The scoped API of the Lux account linked to this chat user and channel.
 async function chatAPI(input: ChatRunInput) {
   const { owner, connectionId } = await chatAccount(input);
+  const automation = await workspaceAutomationAccess(new PostgresStore(owner));
   const access = {
+    ...automation,
     id: `chat:${input.kind}:${connectionId}`,
     owner,
     scopes: ["read", "write", "run", "cleanup"],

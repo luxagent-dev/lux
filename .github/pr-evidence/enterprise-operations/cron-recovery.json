@@ -1,0 +1,138 @@
+{
+  "passed": true,
+  "runId": "114b19c8-8281-4ebf-af59-4b9728a7dcca",
+  "stalled": {
+    "status": "degraded",
+    "reconciliation": {
+      "lastStartedAt": "2026-12-06T03:13:24.139Z",
+      "lastCompletedAt": "2026-12-06T03:13:24.165Z",
+      "failures": 0
+    },
+    "backlogs": [
+      {
+        "stage": "queued",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": []
+      },
+      {
+        "stage": "run_reconciliation",
+        "pending": 1,
+        "overdue": 1,
+        "oldestAgeSeconds": 0,
+        "samples": [
+          {
+            "id": "114b19c8-8281-4ebf-af59-4b9728a7dcca",
+            "runId": "114b19c8-8281-4ebf-af59-4b9728a7dcca",
+            "failures": 3,
+            "attemptId": "05ab62f8-2b09-40b8-aad0-775264b14067"
+          }
+        ]
+      },
+      {
+        "stage": "stop_cleanup",
+        "pending": 1,
+        "overdue": 1,
+        "oldestAgeSeconds": 3600,
+        "samples": [
+          {
+            "id": "114b19c8-8281-4ebf-af59-4b9728a7dcca",
+            "runId": "114b19c8-8281-4ebf-af59-4b9728a7dcca",
+            "failures": 3,
+            "attemptId": "05ab62f8-2b09-40b8-aad0-775264b14067"
+          }
+        ]
+      },
+      {
+        "stage": "schedule",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": []
+      },
+      {
+        "stage": "notification",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": []
+      },
+      {
+        "stage": "retention",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": []
+      },
+      {
+        "stage": "evidence_sweep",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": []
+      },
+      {
+        "stage": "deleted_account",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": []
+      },
+      {
+        "stage": "run_admission",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": [],
+        "recovery": {
+          "action": "Inspect the queued agent and capacity. Cancel an unwanted start; request a new start after correcting its error.",
+          "command": "lux api DELETE /agents/{id}/queued-start"
+        }
+      },
+      {
+        "stage": "audit_stream",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": [],
+        "recovery": {
+          "action": "Check the receiver, then save its destination and secret again to resume delivery. Receivers must deduplicate audit IDs.",
+          "command": "lux api GET /workspace/audit/stream"
+        }
+      },
+      {
+        "stage": "data_erasure",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": [],
+        "recovery": {
+          "action": "Inspect cleanup and provider access before retrying a blocked deletion. Retrying preserves confirmed progress.",
+          "command": "lux api POST /workspace/data/deletions/{id}/retry --data '{}'"
+        }
+      },
+      {
+        "stage": "private_connector",
+        "pending": 0,
+        "overdue": 0,
+        "oldestAgeSeconds": 0,
+        "samples": [],
+        "recovery": {
+          "action": "Restore the original customer host and run one reconciliation. An offline host cannot confirm removal. Stop the affected run or revoke the connector if it must not execute.",
+          "command": "node scripts/connector.ts run --config /private/path/connector.json --once"
+        }
+      }
+    ],
+    "monitoring": {
+      "heartbeat": "configured",
+      "failureAlerts": "configured"
+    }
+  },
+  "providerDeletes": 1,
+  "healthyPings": 2,
+  "failureSignals": 1,
+  "sessionReused": true,
+  "parentDispatcherLocked": true,
+  "scope": "Production Next HTTP, Clerk JWT and cron authentication, PostgreSQL, local private evidence and synthetic provider HTTP"
+}

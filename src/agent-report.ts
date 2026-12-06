@@ -12,5 +12,5 @@ export function agentReportJSON(answer: string) {
     close![1]!.trim()
   )
     throw new SyntaxError("The report must contain one JSON block.");
-  return trimmed.slice(open!.index! + open![0].length, close!.index);
+  return trimmed.slice(open!.index + open![0].length, close!.index);
 }

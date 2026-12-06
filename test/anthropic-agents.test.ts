@@ -184,7 +184,7 @@ test("Anthropic sessions preserve native lifecycle, usage, events, and cleanup",
   assert.equal((await api.retrieve("sesn_test", false)).status, "idle");
   const turn = await api.latestTurn("sesn_test");
   assert.equal(turn?.status, "completed");
-  assert.match(await api.finalAnswer("sesn_test", turn!.id), /findings/);
+  assert.match(await api.finalAnswer("sesn_test", turn.id), /findings/);
   await api.delete("sesn_test");
   assert(
     requests.some(

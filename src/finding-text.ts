@@ -15,6 +15,22 @@ const IDENTIFIER =
 const looksLikeCode = (name: string) =>
   name.endsWith("()") || /[A-Za-z0-9]_[A-Za-z0-9]/.test(name);
 
+// A site-relative path: /api/skus, /docs/index.html. It must start a word, so
+// and/or, 1/2, dates, e-mail suffixes and ~/home paths stay prose.
+const PATH = /(?<![\w./@$:~-])(?:\/[\w~%-]+(?:\.[\w~%-]+)*)+\/?(?![\w/@])/g;
+
+function paths(text: string): FindingTextPart[] {
+  const parts: FindingTextPart[] = [];
+  let last = 0;
+  for (const match of text.matchAll(PATH)) {
+    parts.push(...identifiers(text.slice(last, match.index)));
+    parts.push({ kind: "code", value: match[0] });
+    last = match.index + match[0].length;
+  }
+  parts.push(...identifiers(text.slice(last)));
+  return parts;
+}
+
 function identifiers(text: string): FindingTextPart[] {
   const parts: FindingTextPart[] = [];
   let last = 0;
@@ -33,16 +49,16 @@ function links(text: string): FindingTextPart[] {
   let last = 0;
   for (const match of text.matchAll(URL_PATTERN)) {
     const address = match[0].replace(URL_TRAILING, "");
-    parts.push(...identifiers(text.slice(last, match.index)));
+    parts.push(...paths(text.slice(last, match.index)));
     parts.push({ kind: "link", value: address });
     last = match.index + address.length;
   }
-  parts.push(...identifiers(text.slice(last)));
+  parts.push(...paths(text.slice(last)));
   return parts;
 }
 
 // Splits agent-written text into prose, code and links. Backticked spans are
-// code as written; bare identifiers are code only when they clearly are.
+// code as written; bare paths and identifiers are code only when they clearly are.
 export function findingTextParts(text: string): FindingTextPart[] {
   return text
     .split(/(`[^`\n]+`)/)

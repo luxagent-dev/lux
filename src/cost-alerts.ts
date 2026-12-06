@@ -1,5 +1,5 @@
 import { log } from "./operational-logs.ts";
-import { z } from "zod";
+import * as z from "zod";
 import type { Pool } from "pg";
 import { database, PostgresStore } from "./postgres.ts";
 import { queueCostAlert } from "./outgoing-webhook.ts";

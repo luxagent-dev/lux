@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { PostgresStore } from "../src/postgres.ts";
 import { ACTIVE, agentSchema, projectSchema } from "../src/domain.ts";
 import { Runner } from "../src/runner.ts";
+import { migrate } from "../scripts/migrate.ts";
 
 test(
   "active runs are filtered in PostgreSQL without changing records or order",
@@ -21,12 +21,7 @@ test(
     });
     try {
       await admin.query(`CREATE SCHEMA ${schema}`);
-      await pool.query(
-        await readFile(
-          new URL("../migrations/001_hosted.sql", import.meta.url),
-          "utf8",
-        ),
-      );
+      await migrate(pool);
       const store = new PostgresStore("alice", pool);
       assert.deepEqual(await store.active(), []);
       const project = await store.insert(

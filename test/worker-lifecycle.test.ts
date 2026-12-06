@@ -95,7 +95,7 @@ function initialRun(state: Run["state"] = "queued"): Run {
     discoveryVersion: 0,
     verifierSessionIds: [],
     completionRequested: true,
-  } as Run;
+  };
 }
 
 // Separate HTTP servers and child processes permit two scenarios at a time.
@@ -325,7 +325,7 @@ test("real worker lifecycle over HTTP", lifecycleLimits, async (t) => {
       child.stderr!.on("data", (data) => {
         output += data;
       });
-      const watchdog = setTimeout(() => child!.kill("SIGKILL"), 9000);
+      const watchdog = setTimeout(() => child.kill("SIGKILL"), 9000);
       try {
         const [code, signal] = await once(child, "exit");
         assert.equal(signal, null, output);

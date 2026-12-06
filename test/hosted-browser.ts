@@ -140,7 +140,9 @@ async function verify() {
         ready = true;
         break;
       }
-    } catch {}
+    } catch {
+      // Not ready yet; poll again.
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
   assert(ready, "Next server did not start.");
@@ -439,10 +441,7 @@ async function verify() {
   await page
     .getByRole("heading", { name: "Usage and billing", exact: true })
     .waitFor();
-  assert.match(
-    await page.locator("#usage-ledger").innerText(),
-    /Active workers/,
-  );
+  assert.match(await page.locator("#usage-ledger").innerText(), /Active runs/);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
   await page.waitForFunction(() =>
@@ -774,16 +773,19 @@ async function verify() {
     .fill("Invalid credentials must return 401.");
   await page.getByRole("button", { name: /^Agent options/ }).click();
   await page.getByLabel("Maximum findings").fill("1");
-  await page.getByRole("button", { name: /^Limit test scope/ }).click();
-  // The opening panel moves this button; use the same motion barrier as the
-  // standalone browser workflow before clicking it.
+  // The hosted sandbox can't enforce path rules, strict browser scope or
+  // required cleanup, so the hosted editor doesn't offer them.
+  await page.getByRole("button", { name: /^Other approved sites/ }).click();
   await waitForMotion();
-  await page.getByRole("button", { name: "Add scope rule" }).click();
-  const rule = page.locator(".scope-row").first();
-  await choose(rule.getByLabel("Request method"), "POST");
-  await rule.getByLabel("Request path").fill("/api/login");
-  await rule.getByRole("button", { name: "Options", exact: true }).click();
-  await choose(rule.getByLabel("Write effect"), "Session");
+  await page.getByLabel("Additional approved origins").waitFor();
+  for (const name of [/^Limit test scope/, /^Add scope rule/])
+    assert.equal(await page.getByRole("button", { name }).count(), 0);
+  assert.equal(
+    await page
+      .getByLabel("Require a cleanup plan before changing app data")
+      .count(),
+    0,
+  );
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
   await page.getByLabel("Action limit").fill("");

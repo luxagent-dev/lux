@@ -10,7 +10,7 @@ import {
 test("CLI selection preserves existing configuration and clears an empty catalog plan", () => {
   const selected = selectClis(undefined, ["gh@2.106.0", "jq@1.8.2"]);
   assert.deepEqual(selected?.clis, ["gh@2.106.0", "jq@1.8.2"]);
-  assert.deepEqual(softwareSurfaces(selected!), [
+  assert.deepEqual(softwareSurfaces(selected), [
     "command://gh/",
     "command://jq/",
   ]);

@@ -34,7 +34,8 @@ export type RunSummary = Pick<
   | "actions"
 > & {
   projectId: string;
-  confirmedFindings?: number;
+  // New bugs the run found: see newBugFinding.
+  newBugs?: number;
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
   // Set on runs that check or draft a fix instead of testing the site.
@@ -72,9 +73,14 @@ export type FindingSummary = Pick<
     | "occurrenceCount"
     | "lastObservedAt"
     | "latestOccurrenceId"
-  >;
+  > & {
+    // Whether its run counts it as a new bug: see newBugFinding.
+    newBug?: boolean;
+  };
 
 export interface State {
+  permissions?: string[];
+  role?: string;
   bounded?: boolean;
   history?: Record<string, { nextCursor: string | null }>;
   revision?: string;
@@ -84,6 +90,8 @@ export interface State {
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];
+  connectors?: import("../src/connector-inputs.ts").ConnectorView[];
+  allowedModels?: import("../src/models.ts").ModelId[];
   ready?: boolean;
   csrf: string;
   model: string;
@@ -121,6 +129,7 @@ export interface Detail {
 }
 
 export interface CostReport {
+  externalWorker?: boolean;
   prepaid?: {
     reservedMicros: number;
     chargedMicros: number | null;
@@ -333,12 +342,12 @@ export interface WebhookStatus {
   lastError?: string;
 }
 
-export function confirmedFindingCounts(
-  findings: Pick<Finding, "runId" | "status">[],
+export function newBugCounts(
+  findings: Pick<FindingSummary, "runId" | "newBug">[],
 ) {
   const counts = new Map<string, number>();
   for (const finding of findings)
-    if (finding.status === "confirmed")
+    if (finding.newBug)
       counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
   return counts;
 }
@@ -512,4 +521,15 @@ export function dollars(micros: number) {
 // Cost breakdowns keep the estimate's precision.
 export function exactDollars(micros: number) {
   return `$${(micros / 1000000).toFixed(micros < 1000000 ? 4 : 2)}`;
+}
+
+// Formats an ISO timestamp for <input type="datetime-local"> in browser local time.
+export function localDateTimeInput(value?: string) {
+  if (!value) return "";
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime())
+    ? new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 16)
+    : "";
 }

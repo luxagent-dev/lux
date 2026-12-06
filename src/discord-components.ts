@@ -39,7 +39,7 @@ import {
   StringSelectMenuBuilder,
   TextDisplayBuilder,
 } from "discord.js";
-import { z } from "zod";
+import * as z from "zod";
 import {
   createAgentModal,
   agentForm,
@@ -923,17 +923,17 @@ export function renderDiscord(
       if (closable)
         card.addTextDisplayComponents(text("Closing does not verify cleanup."));
     } else if (compactComplete) {
-      const actionable = report!.findings.filter(
+      const actionable = report.findings.filter(
         (f) =>
           f.status === "suspected" &&
           f.impact &&
           f.suggestedFix &&
           f.evidenceIds?.length,
       );
-      const untested = report!.coverage.filter(
+      const untested = report.coverage.filter(
         (c) => c.status === "planned",
       ).length;
-      const outstanding = report!.resources.filter(
+      const outstanding = report.resources.filter(
         (r) => r.state !== "complete",
       ).length;
       const resultContext = [
@@ -1059,7 +1059,7 @@ export function renderDiscord(
     const actions = [
       button("Refresh", `status:${run.id}`),
       compactComplete && discordThreadChannel(report?.threadUrl)
-        ? link("Open run thread", report!.threadUrl!)
+        ? link("Open run thread", report.threadUrl!)
         : link("View report", `${origin}/#run/${run.id}`),
     ];
     if (ended && !failure && !verification)

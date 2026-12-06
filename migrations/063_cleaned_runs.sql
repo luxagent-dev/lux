@@ -18,5 +18,5 @@ CREATE TRIGGER lux_state_record_update AFTER UPDATE ON lux_records
         IS DISTINCT FROM
       (OLD.data - ARRAY['vanillaCheckedAt','nativeLastReconciledAt','nativeReconciliationFailures','repairFeedbackCheckedAt','updatedAt','evidenceSweptFor']))
   ) EXECUTE FUNCTION lux_bump_state_revision();
-INSERT INTO lux_migrations(version) VALUES(51) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations(version) VALUES(63) ON CONFLICT DO NOTHING;
 COMMIT;

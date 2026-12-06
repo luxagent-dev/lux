@@ -3,7 +3,13 @@ import { ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { github, githubClient, userAccessToken } from "./github-deployments.ts";
+import {
+  gh,
+  github,
+  githubClient,
+  userAccessToken,
+} from "./github-deployments.ts";
+import type { GithubRequest } from "./github-deployments.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   regressionPath,
@@ -13,24 +19,22 @@ import {
   repairWorkspaceConfig,
 } from "./repair-plan.ts";
 import type { RepairSettings, RepairResult } from "./repair-plan.ts";
-export type RepairGithub = (
-  path: string,
-  method?: string,
-  body?: unknown,
-) => Promise<any>;
 export async function repairGithub(
   store: PostgresStore,
   settings: RepairSettings,
   signal?: AbortSignal,
-): Promise<RepairGithub> {
+): Promise<GithubRequest> {
   signal?.throwIfAborted();
   if (settings.installationId) {
     const token = await userAccessToken(store, settings.installationId, signal);
     let permitted = false;
     for (let page = 1; page <= 10; page++) {
-      const value = await github<{
-        installations: { id: number; permissions?: Record<string, string> }[];
-      }>(`/user/installations?per_page=100&page=${page}`, token, { signal });
+      const value = await github(
+        gh.installations,
+        `/user/installations?per_page=100&page=${page}`,
+        token,
+        { signal },
+      );
       const installation = value.installations.find(
         (item) => item.id === settings.installationId,
       );
@@ -57,7 +61,7 @@ export async function repairGithub(
   return async (path, method = "GET", body) => {
     const args = ["api", path, "--method", method];
     if (body) args.push("--input", "-");
-    return new Promise((accept, reject) => {
+    return new Promise<unknown>((accept, reject) => {
       const child = execFile(
         "gh",
         args,
@@ -72,11 +76,11 @@ export async function repairGithub(
   };
 }
 export async function validateRepairRepository(
-  api: RepairGithub,
+  api: GithubRequest,
   repository: string | undefined,
 ): Promise<{ full_name: string; default_branch: string }> {
   ensure(repository, "Choose a GitHub repository before enabling fixes.", 409);
-  const repo = await api(`/repos/${repository}`);
+  const repo = gh.repository.parse(await api(`/repos/${repository}`));
   ensure(
     repo.full_name?.toLowerCase() === repository.toLowerCase() &&
       typeof repo.default_branch === "string" &&
@@ -89,13 +93,13 @@ export async function validateRepairRepository(
     `${repository} is private. Draft fixes currently support public repositories only.`,
     409,
   );
-  return repo;
+  return { full_name: repository, default_branch: repo.default_branch };
 }
 export async function publishRepair(
   store: Storage,
   run: Run,
   raw: unknown,
-  api: RepairGithub,
+  api: GithubRequest,
 ): Promise<RepairResult> {
   ensure(
     Buffer.byteLength(JSON.stringify(raw)) < 3_500_000,
@@ -185,14 +189,14 @@ export async function publishRepair(
   });
   if (claimed) return claimed;
   const prefix = `/repos/${plan.repository}`;
-  const base = await api(prefix + `/git/ref/heads/${baseBranch}`);
+  const base = gh.ref.parse(await api(prefix + `/git/ref/heads/${baseBranch}`));
   ensure(
     base.object.sha === plan.baseSha,
     `${baseBranch} changed. Review and restart this fix on the latest base.`,
     409,
   );
   if (plan.pullNumber) {
-    const pr = await api(prefix + `/pulls/${plan.pullNumber}`);
+    const pr = gh.pull.parse(await api(prefix + `/pulls/${plan.pullNumber}`));
     ensure(
       pr.state === "open" &&
         pr.head.ref === plan.branch &&
@@ -202,17 +206,21 @@ export async function publishRepair(
       409,
     );
   }
-  const parent = await api(prefix + `/git/commits/${plan.startSha}`);
+  const parent = gh.commit.parse(
+    await api(prefix + `/git/commits/${plan.startSha}`),
+  );
   const entries = [];
   for (const file of [
     ...payload.files,
     payload.media.before,
     payload.media.after,
   ]) {
-    const blob = await api(prefix + "/git/blobs", "POST", {
-      content: file.content,
-      encoding: "base64",
-    });
+    const blob = gh.sha.parse(
+      await api(prefix + "/git/blobs", "POST", {
+        content: file.content,
+        encoding: "base64",
+      }),
+    );
     entries.push({
       path: file.path,
       mode: file.mode,
@@ -220,15 +228,19 @@ export async function publishRepair(
       sha: blob.sha,
     });
   }
-  const tree = await api(prefix + "/git/trees", "POST", {
-    base_tree: parent.tree.sha,
-    tree: entries,
-  });
-  const commit = await api(prefix + "/git/commits", "POST", {
-    message: plan.title,
-    tree: tree.sha,
-    parents: [plan.startSha],
-  });
+  const tree = gh.sha.parse(
+    await api(prefix + "/git/trees", "POST", {
+      base_tree: parent.tree.sha,
+      tree: entries,
+    }),
+  );
+  const commit = gh.sha.parse(
+    await api(prefix + "/git/commits", "POST", {
+      message: plan.title,
+      tree: tree.sha,
+      parents: [plan.startSha],
+    }),
+  );
   await api(
     prefix + (plan.pullNumber ? `/git/refs/heads/${plan.branch}` : "/git/refs"),
     plan.pullNumber ? "PATCH" : "POST",
@@ -248,16 +260,18 @@ export async function publishRepair(
     steps: [plan.steps],
   };
   const body = `${payload.description}\n\n${run.execution === "openai_hosted" ? "The native OpenAI agent reported a failing baseline, a passing regression after the fix, and passing repository tests, type checks, and UI checks. The supplied logs and media are available for review." : "The same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker."} These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
-  const pr = await api(
-    prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),
-    plan.pullNumber ? "PATCH" : "POST",
-    {
-      title: plan.title,
-      body,
-      ...(plan.pullNumber
-        ? {}
-        : { head: plan.branch, base: baseBranch, draft: true }),
-    },
+  const pr = gh.publishedPull.parse(
+    await api(
+      prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),
+      plan.pullNumber ? "PATCH" : "POST",
+      {
+        title: plan.title,
+        body,
+        ...(plan.pullNumber
+          ? {}
+          : { head: plan.branch, base: baseBranch, draft: true }),
+      },
+    ),
   );
   ensure(
     pr.head.sha === commit.sha,

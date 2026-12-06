@@ -55,7 +55,9 @@ export async function performanceNext(
             .ok
         )
           break;
-      } catch {}
+      } catch {
+        // Not ready yet; poll again.
+      }
       if (attempt === 99) throw new Error("The production app did not start.");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

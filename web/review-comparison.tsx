@@ -624,7 +624,7 @@ export function ComparisonViewer({
           className="recordings"
           data-view={view}
           ref={recordings}
-          style={{ "--wipe": wipePosition.current } as React.CSSProperties}
+          style={{ "--wipe": wipePosition.current }}
         >
           {(["before", "after"] as const).map((phase, index) => (
             <figure
@@ -639,10 +639,9 @@ export function ComparisonViewer({
                 className={`recording-surface${image ? " image-surface" : ""}`}
                 style={
                   image
-                    ? ({
-                        "--image-ratio":
-                          imageSizes[wipe ? 0 : index] || 0 || 1.6,
-                      } as React.CSSProperties)
+                    ? {
+                        "--image-ratio": imageSizes[wipe ? 0 : index] || 1.6,
+                      }
                     : undefined
                 }
               >
@@ -690,11 +689,9 @@ export function ComparisonViewer({
                       aria-label={`${phase === "before" ? "Before" : "After"} recording viewport`}
                       tabIndex={0}
                       data-pannable={focused || zoom > 1}
-                      style={
-                        {
-                          "--video-ratio": videoWindow(index, phase).ratio,
-                        } as React.CSSProperties
-                      }
+                      style={{
+                        "--video-ratio": videoWindow(index, phase).ratio,
+                      }}
                       onKeyDown={(event) => {
                         if (event.target !== event.currentTarget) return;
                         if (event.key === " " || event.key === "Enter") {
@@ -1107,7 +1104,7 @@ export function ComparisonViewer({
                       onCheckedChange={(value) =>
                         onPreferencesChange((current) => ({
                           ...current,
-                          muted: value === true,
+                          muted: value,
                         }))
                       }
                     />
@@ -1117,7 +1114,7 @@ export function ComparisonViewer({
                       onCheckedChange={(value) =>
                         onPreferencesChange((current) => ({
                           ...current,
-                          loop: value === true,
+                          loop: value,
                         }))
                       }
                     />

@@ -1,7 +1,7 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { isOperator } from "./account-allowances.ts";
 import { randomBytes, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import { ensure } from "./domain.ts";
@@ -12,8 +12,12 @@ import { authenticateOAuth } from "./agent-oauth.ts";
 export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = {
   id: string;
+  kind?: "token" | "oauth";
   owner: string;
   scopes: string[];
+  actor?: string;
+  serviceAccountId?: string;
+  role?: string;
   transport?: "mcp";
 };
 export function requireSchedulePermission(
@@ -52,13 +56,18 @@ export async function authenticateCustomer(
     401,
   );
   const result = await database().query(
-    `UPDATE lux_customer_tokens SET last_used_at=now()
-     WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()
-     RETURNING id,owner,scopes`,
+    `UPDATE lux_customer_tokens t SET last_used_at=now()
+     WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()
+       AND (t.service_account_id IS NULL OR EXISTS (
+         SELECT 1 FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)
+         WHERE s.owner=t.owner AND s.id=t.service_account_id AND s.revoked_at IS NULL AND w.deleted_at IS NULL))
+     RETURNING t.id,t.owner,t.scopes,t.service_account_id AS "serviceAccountId",
+       CASE WHEN t.service_account_id IS NOT NULL THEN 'service:' || t.service_account_id::text ELSE t.owner END AS actor,
+       (SELECT role FROM lux_workspace_service_accounts s WHERE s.id=t.service_account_id AND s.owner=t.owner) AS role`,
     [digest(header.slice(7))],
   );
   ensure(result.rows[0], "API token is invalid, expired, or revoked.", 401);
-  return result.rows[0];
+  return { ...result.rows[0], kind: "token" };
 }
 
 export function requiredScope(
@@ -66,9 +75,33 @@ export function requiredScope(
   path: string,
 ): (typeof scopes)[number] {
   path = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
+  if (
+    path.startsWith("/workspace/billing") ||
+    path.startsWith("/workspace/usage")
+  )
+    return "billing";
+  if (
+    path === "/operator/workspace-billing" ||
+    path === "/operator/workspace-allowance"
+  )
+    return "observe";
+  if (
+    path.startsWith("/workspace/audit") ||
+    path.startsWith("/workspace/data/deletions")
+  )
+    return "admin";
+  if (/^\/workspace\/service-accounts\/[^/]+\/tokens$/.test(path))
+    return "admin";
+  if (path === "/workspace/invitations/accept") return "write";
+  if (path === "/workspace" || path.startsWith("/workspace/"))
+    return method === "GET" ? "read" : "admin";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
-  if (/\/operator\/(?:logs(?:\/|$)|health$|accounts\/)/.test(path))
+  if (
+    /\/operator\/(?:logs(?:\/|$)|health$|accounts\/|workspace-sso(?:\/|$))/.test(
+      path,
+    )
+  )
     return "observe";
   if (
     method === "POST" &&
@@ -122,6 +155,11 @@ export function requiredScope(
 
 export async function createToken(store: PostgresStore, input: unknown) {
   const data = tokenSchema.parse(input);
+  ensure(
+    !store.owner.startsWith("workspace:"),
+    "Create workspace tokens under a service account.",
+    409,
+  );
   ensure(
     !data.scopes.includes("observe") || isOperator(store.owner),
     "Operator access is required for platform logs.",

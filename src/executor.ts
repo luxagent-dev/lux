@@ -185,7 +185,7 @@ export class Executor {
             name === run.snapshot.project.credentialEnv && process.env[name],
             "Target credential is unavailable for this project.",
           );
-          return process.env[name]!;
+          return process.env[name];
         }
         if (!identity.secrets.has(name))
           identity.secrets.set(name, randomBytes(20).toString("base64url"));
@@ -256,7 +256,7 @@ export class Executor {
     const login = this.loginRequest(run, u.href, method, body);
     if (
       !cleanup &&
-      run.snapshot.agent.requireCleanup !== false &&
+      run.snapshot.agent.requireCleanup &&
       !["GET", "HEAD", "OPTIONS"].includes(method)
     ) {
       const sessionWrite =
@@ -382,12 +382,14 @@ export class Executor {
       if (key === "authorization" || key === "cookie") {
         const values =
           key === "authorization"
-            ? [headers[key]!, headers[key]!.replace(/^\S+\s+/, "")]
+            ? [headers[key], headers[key].replace(/^\S+\s+/, "")]
             : [
-                headers[key]!,
-                ...headers[key]!.split(";").map((cookie) =>
-                  cookie.slice(cookie.indexOf("=") + 1).trim(),
-                ),
+                headers[key],
+                ...headers[key]
+                  .split(";")
+                  .map((cookie) =>
+                    cookie.slice(cookie.indexOf("=") + 1).trim(),
+                  ),
               ];
         values
           .filter(Boolean)
@@ -587,7 +589,8 @@ export class Executor {
           const external = !targetOrigins(run.snapshot).includes(
             new URL(url).origin,
           );
-          if (external) {
+          const dependency = !inScope(url, request.method(), run.snapshot);
+          if (dependency) {
             const outgoing = request.url() + (request.postData() || "");
             ensure(
               ![...this.loginSecrets(), ...identity.secrets.values()].some(
@@ -656,8 +659,8 @@ export class Executor {
             });
             identity.assetBytes += response.bytes.length;
           }
-          if (external) delete response.headers["set-cookie"];
-          if (!external && response.cookies.length)
+          if (dependency) delete response.headers["set-cookie"];
+          if (!dependency && response.cookies.length)
             response.headers["set-cookie"] = response.cookies.join("\n");
           if (!asset) {
             const body = response.bytes.toString("utf8");
@@ -1161,7 +1164,7 @@ export class Executor {
         "MCP tool is outside this agent’s scope.",
       );
       ensure(
-        run.snapshot.agent.requireCleanup === false ||
+        !run.snapshot.agent.requireCleanup ||
           connection.readOnlyTools.includes(args.tool) ||
           (await this.store.forRun("resource", run.id)).some(
             (r) =>

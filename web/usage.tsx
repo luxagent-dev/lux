@@ -1,3 +1,4 @@
+import { WorkspaceBilling } from "./workspace-billing.tsx";
 import {
   useCallback,
   useEffect,
@@ -154,6 +155,9 @@ export function UsagePage({
           )}
         </div>
       </div>
+      {state.permissions?.includes("billing") ? (
+        <WorkspaceBilling request={request} />
+      ) : null}
       {usage ? (
         <Grid variant="2up" className="usage-overview">
           <section>
@@ -172,9 +176,9 @@ export function UsagePage({
             )}
           </section>
           <section className="metric">
-            <h3 className="metric-label">Active workers</h3>
+            <h3 className="metric-label">Active runs</h3>
             <strong>
-              {usage.activeWorkers} / {usage.concurrentRuns}
+              {usage.activeRuns} / {usage.concurrentRuns}
             </strong>
           </section>
         </Grid>

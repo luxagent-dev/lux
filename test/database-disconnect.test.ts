@@ -18,7 +18,7 @@ test(
       for (const mode of ["idle", "transaction", "rollback"]) {
         const child = fork(
           new URL("./fixtures/database-disconnect.ts", import.meta.url),
-          [mode!],
+          [mode],
           {
             env: { ...process.env, DATABASE_URL: db.url },
             stdio: ["ignore", "pipe", "pipe", "ipc"],

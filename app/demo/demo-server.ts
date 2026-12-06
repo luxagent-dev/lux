@@ -11,6 +11,7 @@ import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
 import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
+import { newBugFinding } from "../../src/bug-suggestions.ts";
 import {
   agentRecord,
   ago,
@@ -133,10 +134,9 @@ export function createServer(db: Db, onChange: () => void) {
       ...(readBy?.[userId] ? { readAt: readBy[userId] } : {}),
     };
   };
-  const confirmedCount = (runId: string) =>
-    db.findings.filter(
-      (item) => item.runId === runId && item.status === "confirmed",
-    ).length;
+  const newBugCount = (runId: string) =>
+    db.findings.filter((item) => item.runId === runId && newBugFinding(item))
+      .length;
   const runSummary = (item: Run) => ({
     id: item.id,
     agentId: item.agentId,
@@ -152,7 +152,7 @@ export function createServer(db: Db, onChange: () => void) {
     fixResult: item.fixResult,
     repairFindingId: item.repair?.findingId,
     repairResult: item.repairResult,
-    confirmedFindings: confirmedCount(item.id),
+    newBugs: newBugCount(item.id),
   });
   const findingSummary = (item: Finding) => {
     const resolved = resolution(item);
@@ -172,6 +172,7 @@ export function createServer(db: Db, onChange: () => void) {
       resolution: resolved.resolution,
       fixRunId: resolved.fixRunId,
       fixedAt: resolved.fixedAt,
+      newBug: newBugFinding(item),
     };
   };
   const newest = <T extends { id: string }>(items: T[]) =>
@@ -1758,9 +1759,7 @@ export function createServer(db: Db, onChange: () => void) {
       const invite = {
         id: randomId(),
         email,
-        role: (input.role === "admin" ? "admin" : "member") as
-          | "admin"
-          | "member",
+        role: input.role === "admin" ? ("admin" as const) : ("member" as const),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
       };

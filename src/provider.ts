@@ -1,5 +1,5 @@
 import { artifactInventory } from "./artifact-inventory.ts";
-import type { ManagedSession } from "./managed-session.ts";
+import type { ManagedSession, ManagedTurn } from "./managed-session.ts";
 import { cliRuntime } from "./cli-runtime.ts";
 import type { CliId } from "./cli-catalog.ts";
 import {
@@ -10,7 +10,7 @@ import { executionSignal } from "./execution-scope.ts";
 import { observe } from "./observability.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { evidenceReportSchema } from "./autonomous-findings.ts";
 import { nativeBrowserRuntime } from "./native-browser-runtime.ts";
 import type { NativeBrowserAccess } from "./native-browser-runtime.ts";
@@ -211,11 +211,11 @@ export class AgentsAPI {
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
             const selected = connection.tools.filter((tool) =>
-              access!.mcpTools.includes(`${connection.name}/${tool}`),
+              access.mcpTools.includes(`${connection.name}/${tool}`),
             );
             if (!selected.length) return [];
             const credential = connection.credentialEnv
-              ? access!.credentials[connection.credentialEnv]
+              ? access.credentials[connection.credentialEnv]
               : undefined;
             return [
               {
@@ -338,7 +338,7 @@ export class AgentsAPI {
     id: string,
     params: { limit: number; order: "asc" | "desc"; after?: string },
     options: { timeout: number },
-  ) {
+  ): Promise<{ data: ManagedTurn[]; has_more: boolean }> {
     const page = await this.client.beta.agents.sessions.turns.list(
       id,
       params,
@@ -427,7 +427,7 @@ export class AgentsAPI {
     if (observe) await this.observe?.(session, false);
     return session;
   }
-  async latestTurn(id: string) {
+  async latestTurn(id: string): Promise<ManagedTurn | null> {
     const started = Date.now();
     const page = await this.read((options) =>
       this.client.beta.agents.sessions.turns.list(
@@ -488,19 +488,20 @@ export class AgentsAPI {
       ...(finalAnswer !== undefined ? { finalAnswer } : {}),
     };
   }
+  protected async toolImages(result: ToolResult) {
+    const images: z.infer<typeof screenshotSchema>[] = [];
+    if (!result.success || !result.imageEvidenceIds?.length) return images;
+    ensure(this.readImage, "Private image evidence is unavailable.", 502);
+    for (const id of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
+      const image = await this.readImage(id);
+      // null explicitly means the workspace omitted this saved screenshot.
+      // Undefined and malformed image references still fail validation.
+      if (image !== null) images.push(screenshotSchema.parse(image));
+    }
+    return images;
+  }
   async result(id: string, action: PendingAction, result: ToolResult) {
-    const images =
-      result.success && result.imageEvidenceIds?.length
-        ? await Promise.all(
-            toolImageIdsSchema
-              .parse(result.imageEvidenceIds)
-              .map(async (evidenceId) => {
-                if (!this.readImage)
-                  throw new Error("Private image evidence is unavailable.");
-                return screenshotSchema.parse(await this.readImage(evidenceId));
-              }),
-          )
-        : [];
+    const images = await this.toolImages(result);
     const events: AgentSessionInputParam[] = [];
     if (images.length) {
       // Add pixels before the tool result resumes the waiting model turn.
@@ -549,13 +550,13 @@ export class AgentsAPI {
       events: [{ type: "agent.session.input.cancel" }],
     });
   }
-  async delete(id: string) {
+  async delete(id: string): Promise<void> {
     if (this.observe)
       await this.observe(
         await this.client.beta.agents.sessions.retrieve(id),
         true,
       );
-    return this.client.beta.agents.sessions.delete(id);
+    await this.client.beta.agents.sessions.delete(id);
   }
   async closeSession(id: string) {
     await this.cancel(id);

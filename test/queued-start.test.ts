@@ -225,12 +225,10 @@ test(
       assert.equal(blocker.status, 201);
       const late = await api(`/agents/${a}/runs`, "POST", {});
       assert.equal(late.status, 202);
-      await store.update("agent", a, {
-        queuedStart: {
-          ...(await store.get("agent", a)).queuedStart!,
-          requestedAt: new Date(Date.now() - 26 * 3600_000).toISOString(),
-        },
-      });
+      await store.query(
+        "UPDATE lux_run_admissions SET requested_at=now()-interval '26 hours' WHERE owner=$1 AND agent_id=$2",
+        [store.owner, a],
+      );
       await startQueuedRun(store, a);
       const expired = await store.get("agent", a);
       assert.equal(expired.queuedStart, undefined);
