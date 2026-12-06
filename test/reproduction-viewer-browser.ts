@@ -1,7 +1,8 @@
 // Real browser -> hosted handlers -> isolated PostgreSQL. Failures: the dialog
 // is not named for the finding, a thumbnail does not change the large
 // screenshot, Expected is missing, Copy steps copies the wrong text, or the
-// layout overflows at phone width. Saves screenshots for review.
+// layout overflows at phone width, a URL in the steps is not an underlined
+// link, or a path in What happened is not shown as code. Saves screenshots for review.
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -99,7 +100,7 @@ try {
     );
   }
   const steps =
-    "1. Open the prices guide.\n2. Click “SKUs”.\n3. A page not found screen opens.";
+    "1. Open https://fieldwork.example/guides/prices.\n2. Click “SKUs”.\n3. A page not found screen opens.";
   const finding = app.store.insert("finding", {
     projectId: project.id,
     runId: run.id,
@@ -204,6 +205,28 @@ try {
         .getByRole("heading", { name: "Expected", exact: true })
         .waitFor();
       await dialog.getByText(finding.expected).waitFor();
+      const link = dialog.getByRole("list").getByRole("link", {
+        name: "fieldwork.example/guides/prices",
+        exact: true,
+      });
+      assert.equal(
+        await link.getAttribute("href"),
+        "https://fieldwork.example/guides/prices",
+      );
+      assert.match(
+        await link.evaluate((a) => getComputedStyle(a).textDecorationLine),
+        /underline/,
+      );
+      const path = dialog
+        .locator("section", {
+          has: page.getByRole("heading", { name: "What happened" }),
+        })
+        .locator("code", { hasText: "/api/skus" });
+      assert.equal(await path.count(), 1);
+      assert.notEqual(
+        await path.evaluate((c) => getComputedStyle(c).backgroundColor),
+        "rgba(0, 0, 0, 0)",
+      );
       const large = dialog.locator(".evidence-gallery > img");
       await large.waitFor();
       const thumbs = dialog.locator(".evidence-gallery-thumbs button");
