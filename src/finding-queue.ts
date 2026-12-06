@@ -249,7 +249,7 @@ export async function listFindingQueue(
       ? (
           await store.query(
             `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-         AND (id::text=ANY($2::text[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
+         AND (id=ANY($2::uuid[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
             [store.owner, runIds, rootIds],
           )
         ).rows.map(({ data }) => data as import("./domain.ts").Run)
