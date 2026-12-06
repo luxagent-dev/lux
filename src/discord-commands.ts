@@ -1061,12 +1061,12 @@ export async function executeDiscordCommand(
       monthlyMinutes?: number;
       remainingMinutes?: number;
       reservedMinutes?: number;
-      activeWorkers?: number;
+      activeRuns?: number;
       concurrent_runs?: number;
       monthly_minutes?: number;
     };
     return {
-      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive workers: ${usage.activeWorkers}`}\nUse limits <concurrent runs> <monthly minutes> to set limits within your account allowance. Manage account settings in Lux.`,
+      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive runs: ${usage.activeRuns}`}\nUse limits <concurrent runs> <monthly minutes> to set limits within your account allowance. Manage account settings in Lux.`,
     };
   }
   if (name === "delete-agent" || name === "delete-project") {

@@ -439,10 +439,7 @@ async function verify() {
   await page
     .getByRole("heading", { name: "Usage and billing", exact: true })
     .waitFor();
-  assert.match(
-    await page.locator("#usage-ledger").innerText(),
-    /Active workers/,
-  );
+  assert.match(await page.locator("#usage-ledger").innerText(), /Active runs/);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).waitFor();
   await page.waitForFunction(() =>
