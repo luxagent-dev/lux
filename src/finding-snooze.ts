@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ensure, type Finding } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { isFindingSnoozed } from "./finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "./finding-snooze-status.ts";
 
 // Active + future deadline/open original -> snoozed; snoozed + new future date
 // -> rescheduled; snoozed + null/closed queue state -> active/closed. Time passing

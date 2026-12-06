@@ -1,4 +1,4 @@
-import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { date } from "./model.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "@cloudflare/kumo/components/button";

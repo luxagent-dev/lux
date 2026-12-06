@@ -23,7 +23,6 @@ import {
 } from "./provider-key-inputs.ts";
 import { uploadSchema, deleteFileSchema } from "./project-files.ts";
 import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
-import { findingReadSchema } from "./finding-reading.ts";
 import {
   apiCredentialSchema,
   apiCredentialDeleteSchema,
@@ -82,6 +81,7 @@ import {
 } from "./finding-queue.ts";
 
 export const accountLimitsSchema = allowanceSchema;
+export const findingReadSchema = z.object({}).strict();
 export const customerTestSchema = z
   .object({ name: z.string().trim().min(1).max(100), project: projectSchema })
   .strict();

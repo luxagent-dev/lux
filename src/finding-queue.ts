@@ -1,10 +1,7 @@
 import { findingDateBounds } from "./finding-dates.ts";
 import { isNotABugState } from "./finding-decision.ts";
 import { findingQueueQuerySchema } from "./finding-query.ts";
-import {
-  snoozedUntilSchema,
-  isFindingSnoozed,
-} from "./finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "./finding-snooze-status.ts";
 import { snoozeDeadline, changeSnooze } from "./finding-snooze.ts";
 export { findingQueueQuerySchema } from "./finding-query.ts";
 import { siteOrigins } from "./site.ts";
@@ -31,6 +28,8 @@ export {
   workflowSchema,
   workflowStateSchema,
 } from "./finding-workflow.ts";
+
+const snoozedUntilSchema = z.iso.datetime({ offset: true }).nullable();
 
 export const findingQueueUpdateSchema = z
   .object({
