@@ -11,6 +11,7 @@
     "url": "https://claude.ai/favicon.svg"
   },
   "gemini.png": {
-    "url": "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png"
+    "url": "https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png",
+    "resizedTo": "48x48"
   }
 }
