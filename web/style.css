@@ -2942,6 +2942,14 @@ textarea,
   display: none;
 }
 
+/* Kumo wraps button children in a display:contents span. Rules below give
+   that span a box, which makes it the flex container for the icon and label.
+   Keep the button's own spacing and alignment inside it. */
+[data-kumo-component] > .contents {
+  gap: inherit;
+  align-items: inherit;
+}
+
 .review-workspace .primary-actions button > .contents,
 .review-workspace .review-header-controls button > .contents,
 .dialog-frame button > .contents,
