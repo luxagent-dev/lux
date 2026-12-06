@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { auth } from "@clerk/nextjs/server";
 import Homepage from "./homepage";
 import Workspace from "./workspace";
@@ -21,9 +22,13 @@ export default async function Page() {
   let initialFeed: BugFeedResult | undefined;
   const origin = process.env.APP_ORIGIN || "http://localhost";
   const owner = `clerk:${userId}`;
+  const selectedWorkspace = (await cookies()).get("lux_workspace")?.value;
+  const workspaceHeaders = selectedWorkspace
+    ? { "x-lux-workspace": selectedWorkspace }
+    : undefined;
   try {
     const response = await hostedAPI(
-      new Request(new URL("/api/state", origin)),
+      new Request(new URL("/api/state", origin), { headers: workspaceHeaders }),
       owner,
     );
     if (response.ok) {
@@ -33,6 +38,7 @@ export default async function Page() {
         new Request(new URL("/api/findings/search", origin), {
           method: "POST",
           headers: {
+            ...workspaceHeaders,
             origin,
             "content-type": "application/json",
             "x-lux-csrf": state.csrf,
