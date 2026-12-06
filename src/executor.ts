@@ -589,7 +589,8 @@ export class Executor {
           const external = !targetOrigins(run.snapshot).includes(
             new URL(url).origin,
           );
-          if (external) {
+          const dependency = !inScope(url, request.method(), run.snapshot);
+          if (dependency) {
             const outgoing = request.url() + (request.postData() || "");
             ensure(
               ![...this.loginSecrets(), ...identity.secrets.values()].some(
@@ -658,8 +659,8 @@ export class Executor {
             });
             identity.assetBytes += response.bytes.length;
           }
-          if (external) delete response.headers["set-cookie"];
-          if (!external && response.cookies.length)
+          if (dependency) delete response.headers["set-cookie"];
+          if (!dependency && response.cookies.length)
             response.headers["set-cookie"] = response.cookies.join("\n");
           if (!asset) {
             const body = response.bytes.toString("utf8");
