@@ -3,7 +3,7 @@ import { displayActivity } from "../../src/activity.ts";
 import { sortAgents } from "../../src/agent-order.ts";
 import { findingQueueQuerySchema } from "../../src/finding-query.ts";
 import { findingDateBounds } from "../../src/finding-dates.ts";
-import { isFindingSnoozed } from "../../src/finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "../../src/finding-snooze-status.ts";
 import { findingVerificationLabel } from "../../src/finding-reading.ts";
 import { workflowSchema } from "../../src/finding-workflow.ts";
 import { initialScheduleTime } from "../../src/schedule.ts";

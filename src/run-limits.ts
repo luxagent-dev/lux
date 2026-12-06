@@ -44,3 +44,20 @@ export function runLimits(run: Run) {
     maxCostCents: runCostLimit(run),
   };
 }
+
+export function nativeRunExpiresAt(run: Run) {
+  return (
+    Date.parse(run.continuation?.createdAt || run.createdAt) +
+    (runLimits(run).minutes + 10) * 60000
+  );
+}
+
+export function budgetSessionAvailable(run: Run, now = Date.now()) {
+  return (
+    run.state === "paused" &&
+    !!run.sessionId &&
+    !!run.budgetPause &&
+    Date.parse(run.budgetPause.expiresAt) > now &&
+    (run.remainingMs ?? 0) > 0
+  );
+}

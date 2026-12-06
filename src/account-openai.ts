@@ -157,7 +157,8 @@ export async function accountProvider(
           if (final)
             await captureProviderDiagnostics(
               store,
-              run,
+              // The report can add blockers after this provider was created.
+              await store.get("run", run.id),
               api,
               session.id,
               secrets,
@@ -410,6 +411,8 @@ export async function requestAccountDeletion(store: PostgresStore) {
     await store.query("DELETE FROM lux_webhook_deliveries WHERE owner=$1", [
       store.owner,
     ]);
+    // Runs are stopping, and deletion rejects new messages, so none remain.
+    await store.query("DELETE FROM lux_commands WHERE owner=$1", [store.owner]);
     await store.query("DELETE FROM lux_launch_defaults WHERE owner=$1", [
       store.owner,
     ]);

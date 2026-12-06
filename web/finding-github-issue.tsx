@@ -7,9 +7,9 @@ import { ReviewMarkdown } from "./review-markdown.tsx";
 import type { RequestFn } from "./model.ts";
 import {
   githubIssueDraft,
-  githubIssueRepositorySchema,
+  githubIssueRepository,
   type GithubIssueReport,
-} from "../src/github-issue-inputs.ts";
+} from "../src/github-issue-draft.ts";
 
 type ReportState =
   | { phase: "loading" }
@@ -55,10 +55,10 @@ export function FindingGithubIssueDialog({
       current = false;
     };
   }, [id, request, attempt]);
-  const parsed = githubIssueRepositorySchema.safeParse(repository);
+  const parsed = githubIssueRepository(repository);
   const draft =
-    state.phase === "ready" && parsed.success
-      ? githubIssueDraft(state.report, parsed.data)
+    state.phase === "ready" && parsed
+      ? githubIssueDraft(state.report, parsed)
       : undefined;
   const needsCopy =
     state.phase === "ready" &&
@@ -113,11 +113,9 @@ export function FindingGithubIssueDialog({
               autoFocus
               required
               maxLength={300}
-              aria-invalid={(touched && !parsed.success) || undefined}
+              aria-invalid={(touched && !parsed) || undefined}
               aria-describedby={
-                touched && !parsed.success
-                  ? "github-issue-repository-error"
-                  : undefined
+                touched && !parsed ? "github-issue-repository-error" : undefined
               }
               onBlur={() => setTouched(true)}
               onValueChange={(value) => {
@@ -125,7 +123,7 @@ export function FindingGithubIssueDialog({
                 setTouched(false);
               }}
             />
-            {touched && !parsed.success ? (
+            {touched && !parsed ? (
               <p
                 id="github-issue-repository-error"
                 role="alert"

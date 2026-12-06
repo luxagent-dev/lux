@@ -26,10 +26,12 @@ export async function verifyApiTokenJourney({
   origin,
   pool,
   context: signedInContext,
+  providerPort,
 }: {
   origin: string;
   pool: Pool;
   context: (id: string) => Promise<BrowserContext>;
+  providerPort: number;
 }) {
   const receipts = [];
   await mkdir("test-results/api-token-journey", { recursive: true });
@@ -101,6 +103,9 @@ export async function verifyApiTokenJourney({
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(value));
     };
+    // Key validation from the server, which forwards sk-test-operations here.
+    if (path.startsWith("/v1/models") && request.method === "GET")
+      return reply({ id: "gpt-6.2-sol", object: "model", owned_by: "test" });
     if (path === "/v1/vaults" && request.method === "POST") {
       const id = "vault_" + randomUUID();
       vaults.add(id);
@@ -127,6 +132,7 @@ export async function verifyApiTokenJourney({
         usage: null,
         metadata: body.metadata,
         environment: { type: "openai_hosted", id: "env_fixture" },
+        created_at: Math.floor(Date.now() / 1000),
       };
       sessions.set(session.id, session);
       return reply(session);
@@ -154,6 +160,10 @@ export async function verifyApiTokenJourney({
     }
     if (/\/(turns|items|artifacts|traces|files)$/.test(path))
       return reply({ data: [], has_more: false });
+    // Both the server and this test check runs, so either may need to find a
+    // session whose creation response it did not see.
+    if (path === "/v1/agents/sessions" && request.method === "GET")
+      return reply({ data: [...sessions.values()].reverse(), has_more: false });
     if (path.startsWith("/v1/agents/sessions/")) {
       const id = path.split("/")[4]!;
       if (request.method === "DELETE") {
@@ -166,10 +176,22 @@ export async function verifyApiTokenJourney({
     reply({ error: { message: "Unknown synthetic provider request" } });
   });
   await new Promise<void>((resolve) =>
-    provider.listen(0, "127.0.0.1", resolve),
+    provider.listen(providerPort, "127.0.0.1", resolve),
   );
   const api = new AgentsAPI("sk-test-browser-openai");
-  api.client.baseURL = `http://127.0.0.1:${(provider.address() as import("node:net").AddressInfo).port}/v1`;
+  api.client.baseURL = `http://127.0.0.1:${providerPort}/v1`;
+  // The server also checks a run right after start and control requests. Check
+  // it here too, and allow a bounded wait for whichever check is in progress.
+  const settle = async (id: string, state: string) => {
+    for (
+      let attempt = 0;
+      attempt < 50 && (await store.get("run", id)).state !== state;
+      attempt++
+    ) {
+      await reconcileVanillaRun(store, id, api);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  };
   const mcp = new Client({ name: "token-journey", version: "1.0.0" });
   try {
     const project = await json("POST", "/projects", {
@@ -186,7 +208,9 @@ export async function verifyApiTokenJourney({
     await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
     await settings("AI provider keys");
     await page.getByLabel("Key name", { exact: true }).fill("Personal");
-    await page.getByLabel(/OpenAI API key/).fill("sk-test-browser-openai");
+    // Lux checks a run as soon as it starts. This key sends those server-side
+    // provider calls to the synthetic provider above.
+    await page.getByLabel(/OpenAI API key/).fill("sk-test-operations");
     await page
       .getByRole("button", { name: "Validate and save", exact: true })
       .click();
@@ -370,7 +394,7 @@ export async function verifyApiTokenJourney({
     for (const value of [secret, replacement]) {
       const run = await json("POST", `/agents/${agent.id}/runs`, {});
       runs.push(run.id);
-      await reconcileVanillaRun(store, run.id, api);
+      await settle(run.id, "running");
       assert.equal((await store.get("run", run.id)).state, "running");
       assert.equal(delivered.at(-1), value);
       const cliConfig = configurations.at(-1) as any;
@@ -440,12 +464,7 @@ export async function verifyApiTokenJourney({
         409,
       );
       await json("POST", `/runs/${run.id}/control`, { command: "stop" });
-      for (
-        let attempt = 0;
-        attempt < 3 && (await store.get("run", run.id)).state !== "stopped";
-        attempt++
-      )
-        await reconcileVanillaRun(store, run.id, api);
+      await settle(run.id, "stopped");
       assert.equal((await store.get("run", run.id)).state, "stopped");
       assert.equal(vaults.size, 0);
       assert.equal(sessions.size, 0);
@@ -641,12 +660,7 @@ export async function verifyApiTokenJourney({
           !["completed", "stopped", "failed"].includes(run.state)
         ) {
           await command(store, run.id, "stop");
-          for (
-            let attempt = 0;
-            attempt < 3 && (await store.get("run", run.id)).state !== "stopped";
-            attempt++
-          )
-            await reconcileVanillaRun(store, run.id, api);
+          await settle(run.id, "stopped");
         }
       }
       assert.equal(vaults.size, 0);

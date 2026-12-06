@@ -63,6 +63,7 @@ import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { executionCheck } from "./execution-readiness.ts";
 import { queueLocalWorker } from "./local-worker.ts";
+import { reconcileSoon } from "./vanilla.ts";
 
 class AllowanceError extends UserError {
   constructor(message: string) {
@@ -488,6 +489,7 @@ export async function enqueue(
         reservedMinutes,
         "hosted",
       );
+      reconcileSoon(store.owner, run.id);
     }
     if (
       scheduleEnabled(agent) &&
@@ -715,6 +717,8 @@ export async function command(
         );
         await store.event(runId, "Instruction queued.");
       }
+      // Apply stop, pause, resume, or the instruction without a scheduler wait.
+      reconcileSoon(store.owner, runId);
       return store.get("run", runId);
     });
   }
@@ -1020,7 +1024,7 @@ export async function continueRun(
         await store.get("run", runId),
         reservedMinutes,
       );
-    else
+    else {
       await recordReservation(
         store,
         runId,
@@ -1028,6 +1032,8 @@ export async function continueRun(
         reservedMinutes,
         "hosted",
       );
+      reconcileSoon(store.owner, runId);
+    }
     const result = await store.get("run", runId);
     await store.event(
       runId,

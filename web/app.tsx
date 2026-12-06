@@ -8,7 +8,7 @@ import { renewSession } from "./session-renewal.ts";
 import { FindingGithubIssueDialog } from "./finding-github-issue.tsx";
 import { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 import { FindingSnoozeDialog } from "./finding-snooze.tsx";
-import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
 import {
   VerifyFinding,
@@ -202,6 +202,11 @@ const UsagePage = lazy(() =>
 );
 const Reviews = lazy(() =>
   import("./reviews.tsx").then((module) => ({ default: module.Reviews })),
+);
+const FixSettingsDialog = lazy(() =>
+  import("./fix-settings.tsx").then((module) => ({
+    default: module.FixSettingsDialog,
+  })),
 );
 const Repairs = lazy(() =>
   import("./repairs.tsx").then((module) => ({ default: module.Repairs })),
@@ -1302,27 +1307,18 @@ export function Dashboard({
           </DeferredContent>
         ) : null}
         {dialog === "fixes" && fixProjectId ? (
-          <Dialog.Root
-            open
-            onOpenChange={(open) => {
-              if (!open) setDialog(undefined);
-            }}
-          >
-            <DialogFrame
-              id="project-fix-settings"
-              title="Project fix settings"
-              description={`Applies to every agent in ${state.projects.find((project) => project.id === fixProjectId)?.name || "this project"}.`}
+          <DeferredContent close={() => setDialog(undefined)}>
+            <FixSettingsDialog
+              projectId={fixProjectId}
+              projectName={
+                state.projects.find((project) => project.id === fixProjectId)
+                  ?.name
+              }
+              request={request}
+              onSaved={() => setFixesRevision((value) => value + 1)}
               onClose={() => setDialog(undefined)}
-            >
-              <DeferredContent close={() => setDialog(undefined)}>
-                <Repairs
-                  projectId={fixProjectId}
-                  request={request}
-                  onChange={() => setFixesRevision((value) => value + 1)}
-                />
-              </DeferredContent>
-            </DialogFrame>
-          </Dialog.Root>
+            />
+          </DeferredContent>
         ) : null}
         {preflightAgent ? (
           <DeferredContent
@@ -2343,7 +2339,7 @@ function AgentRow({
             requestAnimationFrame(() => trigger.current?.focus());
         }}
       >
-        <ControlTooltip label="Agent actions">
+        <ControlTooltip label="Agent actions" portal>
           <DropdownMenu.Trigger
             render={
               <Button

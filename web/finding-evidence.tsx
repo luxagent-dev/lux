@@ -81,3 +81,76 @@ function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
     </figure>
   );
 }
+
+const hasScreenshot = (item: Evidence) =>
+  !!(item.observation.hasScreenshot || item.observation.screenshot);
+
+// Every saved screenshot of a reproduction: one large, the rest as thumbnails.
+export function EvidenceGallery({
+  evidence,
+  title,
+  expired = false,
+}: {
+  evidence: Evidence[];
+  title: string;
+  expired?: boolean;
+}) {
+  // Saved order is not capture order; number the frames as they happened.
+  const shots = evidence
+    .filter(hasScreenshot)
+    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const [index, setIndex] = useState(0);
+  const [failed, setFailed] = useState<string[]>([]);
+  if (expired || !shots.length)
+    return (
+      <FindingEvidence
+        finding={{ title, evidenceIds: evidence.map((item) => item.id) }}
+        evidence={evidence}
+        expired={expired}
+      />
+    );
+  const current = shots[Math.min(index, shots.length - 1)]!;
+  const src = (item: Evidence) => `/api/evidence/${item.id}/screenshot`;
+  const url =
+    typeof current.observation.url === "string" ? current.observation.url : "";
+  return (
+    <figure className="evidence-gallery">
+      <figcaption>
+        <span>{url ? <code>{url}</code> : "Saved screenshot"}</span>
+        <Link href={src(current)} target="_blank" rel="noopener">
+          Open full size
+        </Link>
+      </figcaption>
+      {failed.includes(current.id) ? (
+        <p role="status" className="evidence-gallery-missing">
+          Screenshot unavailable.
+        </p>
+      ) : (
+        <img
+          key={current.id}
+          src={src(current)}
+          alt={`Screenshot ${index + 1} of ${shots.length} for ${title}`}
+          onError={() => setFailed((ids) => [...ids, current.id])}
+        />
+      )}
+      {shots.length > 1 ? (
+        <div className="evidence-gallery-thumbs">
+          {shots.map((item, i) => (
+            // design-system: native button: each thumbnail stacks a screenshot over its label.
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={item.id === current.id}
+              onClick={() => setIndex(i)}
+            >
+              <img src={src(item)} alt="" loading="lazy" />
+              <span>
+                {i + 1}. {describeEvidence(item).action}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </figure>
+  );
+}

@@ -13,6 +13,7 @@ import { z } from "zod";
 import { customerGuide } from "./customer-guide.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { hostedAPI, failure, jsonBody } from "./hosted-api.ts";
+import { observe } from "./observability.ts";
 import { ensure } from "./domain.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
@@ -144,64 +145,70 @@ export async function callCustomerTool(
   execute: Execute = hostedAPI,
 ) {
   try {
-    const operation = mcpOperations.find((entry) => entry.tool.name === name);
-    ensure(operation, "Unknown Lux tool.", 404);
-    const args = argumentsSchema.parse(raw);
-    for (const key of Object.keys(args))
+    let resourceURL = "";
+    // Observe the operation before MCP wraps both success and failure in HTTP
+    // 200. This also covers input, permission, and rate checks before hostedAPI.
+    const response = await observe("mcp.tool", {}, async () => {
+      const operation = mcpOperations.find((entry) => entry.tool.name === name);
+      ensure(operation, "Unknown Lux tool.", 404);
+      const args = argumentsSchema.parse(raw);
+      for (const key of Object.keys(args))
+        ensure(
+          key in operation.tool.inputSchema.properties,
+          `This tool does not accept ${key}.`,
+        );
+      if (args.body !== undefined)
+        customerInputSchemas[`${operation.method} ${operation.path}`]!.parse(
+          args.body,
+        );
+      const query = new URLSearchParams();
+      if (args.query !== undefined)
+        for (const [key, value] of Object.entries(
+          customerQuerySchemas[`${operation.method} ${operation.path}`]!.parse(
+            args.query,
+          ),
+        ))
+          if (value !== undefined) query.set(key, String(value));
+      for (const required of operation.tool.inputSchema.required)
+        ensure(
+          args[required as keyof typeof args] !== undefined,
+          `Supply ${required}.`,
+        );
       ensure(
-        key in operation.tool.inputSchema.properties,
-        `This tool does not accept ${key}.`,
+        access.scopes.includes(operation.permission),
+        "This connection does not permit this operation.",
+        403,
       );
-    if (args.body !== undefined)
-      customerInputSchemas[`${operation.method} ${operation.path}`]!.parse(
-        args.body,
+      let path = operation.path;
+      for (const value of routeValues(operation.path))
+        path = path.replace(
+          `{${value}}`,
+          encodeURIComponent(pathValues[value].schema.parse(args[value])),
+        );
+      const search = query.size ? `?${query}` : "";
+      const request = new Request(`${appOrigin()}/api/v1${path}${search}`, {
+        method: operation.method,
+        headers: {
+          "Content-Type": "application/json",
+          ...(args.idempotencyKey
+            ? { "Idempotency-Key": args.idempotencyKey }
+            : {}),
+        },
+        body: args.body === undefined ? undefined : JSON.stringify(args.body),
+        signal,
+      });
+      resourceURL = request.url;
+      return customerRequest(request, access, (buffered, store) =>
+        execute(buffered, access.owner, { ...access, transport: "mcp" }, store),
       );
-    const query = new URLSearchParams();
-    if (args.query !== undefined)
-      for (const [key, value] of Object.entries(
-        customerQuerySchemas[`${operation.method} ${operation.path}`]!.parse(
-          args.query,
-        ),
-      ))
-        if (value !== undefined) query.set(key, String(value));
-    for (const required of operation.tool.inputSchema.required)
-      ensure(
-        args[required as keyof typeof args] !== undefined,
-        `Supply ${required}.`,
-      );
-    ensure(
-      access.scopes.includes(operation.permission),
-      "This connection does not permit this operation.",
-      403,
-    );
-    let path = operation.path;
-    for (const value of routeValues(operation.path))
-      path = path.replace(
-        `{${value}}`,
-        encodeURIComponent(pathValues[value].schema.parse(args[value])),
-      );
-    const search = query.size ? `?${query}` : "";
-    const request = new Request(`${appOrigin()}/api/v1${path}${search}`, {
-      method: operation.method,
-      headers: {
-        "Content-Type": "application/json",
-        ...(args.idempotencyKey
-          ? { "Idempotency-Key": args.idempotencyKey }
-          : {}),
-      },
-      body: args.body === undefined ? undefined : JSON.stringify(args.body),
-      signal,
     });
-    const response = await customerRequest(request, access, (buffered, store) =>
-      execute(buffered, access.owner, { ...access, transport: "mcp" }, store),
-    );
     const contentType = response.headers.get("content-type") || "";
     if (response.ok && contentType.startsWith("video/"))
       return {
         content: [
           {
             type: "resource_link" as const,
-            uri: request.url,
+            uri: resourceURL,
             name: "Reproduction recording",
             mimeType: contentType,
             description:
