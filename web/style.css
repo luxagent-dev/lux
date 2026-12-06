@@ -7534,8 +7534,20 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   gap: var(--space-4);
 }
 
-.workspace-data-form { display: grid; gap: var(--space-4); background: var(--color-kumo-elevated); }
-.workspace-data-form + .workspace-data-form { margin-top: var(--space-6); }
-.run-data-id { overflow-wrap: anywhere; }
-#workspace-data-dialog .record-row > div { min-width: 0; }
-#workspace-data-dialog .record-row { flex-wrap: wrap; }
+.workspace-data-form {
+  display: grid;
+  gap: var(--space-4);
+  background: var(--color-kumo-elevated);
+}
+.workspace-data-form + .workspace-data-form {
+  margin-top: var(--space-6);
+}
+.run-data-id {
+  overflow-wrap: anywhere;
+}
+#workspace-data-dialog .record-row > div {
+  min-width: 0;
+}
+#workspace-data-dialog .record-row {
+  flex-wrap: wrap;
+}

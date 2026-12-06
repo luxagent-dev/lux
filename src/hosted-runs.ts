@@ -554,7 +554,8 @@ export async function enqueue(
 // waiting --cancel-------------------------> none
 // The same agent's unfinished run is never queued behind; it stays a 409.
 export type ManualStart =
-  { kind: "started"; run: Run } | { kind: "queued"; queuedStart: QueuedStart };
+  | { kind: "started"; run: Run }
+  | { kind: "queued"; queuedStart: QueuedStart };
 const QUEUED_START_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60_000;
 export function queuedStartView(agentId: string, queuedStart: QueuedStart) {
   return {

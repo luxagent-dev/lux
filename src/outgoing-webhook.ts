@@ -654,7 +654,10 @@ type AlertEvent =
   | {
       id: string;
       type:
-        "webhook.test" | "run.failed" | "schedule.completed" | "cost.threshold";
+        | "webhook.test"
+        | "run.failed"
+        | "schedule.completed"
+        | "cost.threshold";
       createdAt: string;
       summary?: string;
       run?: { id: string };
