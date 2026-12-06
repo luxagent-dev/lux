@@ -88,7 +88,7 @@ export async function operationalHealth(store: PostgresStore) {
       FROM lux_records r WHERE r.kind='run' AND (r.data->>'uncertainWrite'='true' OR (r.data->'apiVault' IS NOT NULL AND r.data#>>'{apiVault,state}' IS DISTINCT FROM 'deleted') OR r.data->>'state' IN ('stopping','cleaning')
       OR EXISTS(SELECT 1 FROM lux_records x WHERE x.owner=r.owner AND x.kind='resource' AND x.data->>'runId'=r.id::text AND x.data->>'state'<>'complete'))
     UNION ALL SELECT 'schedule',r.id::text,NULL,NULL,to_timestamp((r.data->>'nextRunAt')::bigint/1000.0),NULL,0
-      FROM lux_records r WHERE r.kind='agent' AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
+      FROM lux_records r WHERE r.kind='agent' AND r.data->>'archivedAt' IS NULL AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
       AND (r.data->>'nextRunAt')::bigint<extract(epoch FROM now())*1000
     UNION ALL SELECT 'notification',d.id::text,d.event_payload#>>'{run,id}',NULL,d.created_at,NULL,d.attempts
       FROM lux_webhook_deliveries d WHERE d.status IN ('pending','sending','failed')
