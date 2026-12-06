@@ -10308,11 +10308,19 @@
       "number": 862,
       "head": "327f86a827763a27ebdc044185a69063263bbdd8",
       "devSha": "327f86a827763a27ebdc044185a69063263bbdd8",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-06T00:30:02.163Z",
       "requestedAt": "2026-12-06T00:29:48.000Z",
       "separateRelease": true,
-      "checkId": 145887718709
+      "checkId": 145887718709,
+      "base": "6df1cd585e209234be8213eb064e621b4b8c9934",
+      "candidate": {
+        "sha": "9f853e4e03aa3b11ae166c410a2063346cd1f070",
+        "tree": "60482113f622d04fe70f9b25fdc01cba447e7222",
+        "base": "6df1cd585e209234be8213eb064e621b4b8c9934",
+        "head": "327f86a827763a27ebdc044185a69063263bbdd8",
+        "branch": "lux-queue/candidate/862-327f86a82776-6df1cd585e20"
+      }
     }
   ],
   "release": null,
