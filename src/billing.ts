@@ -65,10 +65,11 @@ export async function stripe<T = StripeObject>(
   return response.json();
 }
 
-const metronomeId = z.object({ id: z.string() });
+const metronomeRecords = z.array(z.unknown()).optional();
+const metronomeId = z.object({ id: z.string().uuid() });
+const metronomeName = z.object({ name: z.string() });
 const metronomeCommit = z.object({
   id: z.string(),
-  name: z.string().optional(),
   product: z.object({ id: z.string() }).optional(),
   type: z.string().optional(),
   access_schedule: z
@@ -77,12 +78,13 @@ const metronomeCommit = z.object({
     })
     .optional(),
 });
-const metronomeContract = z.object({
-  commits: z.array(metronomeCommit).optional(),
-});
-const metronomeNamed = z.array(
-  z.object({ id: z.string(), name: z.string().optional() }),
-);
+const metronomeContract = z.object({ commits: metronomeRecords });
+
+function findNamed(records: unknown[] | undefined, name: string) {
+  return records?.find(
+    (item) => metronomeName.safeParse(item).data?.name === name,
+  );
+}
 
 async function metronome<T>(
   schema: z.ZodType<T>,
@@ -146,12 +148,12 @@ async function provision(store: PostgresStore) {
   }
   if (!account.metronome_customer_id) {
     const listed = await metronome(
-      z.array(metronomeId).optional(),
+      metronomeRecords,
       `/v1/customers?ingest_alias=${encodeURIComponent(store.owner)}`,
     );
-    const customer =
-      listed?.[0] ||
-      (await metronome(metronomeId, "/v1/customers", {
+    const foundCustomer =
+      listed?.[0] ??
+      (await metronome(z.unknown(), "/v1/customers", {
         name: `Lux ${store.owner}`,
         ingest_aliases: [store.owner],
         customer_billing_provider_configurations: [
@@ -165,29 +167,21 @@ async function provision(store: PostgresStore) {
           },
         ],
       }));
-    ensure(
-      z.string().uuid().safeParse(customer?.id).success,
-      "Metronome customer is invalid.",
-      503,
-    );
+    const customer = metronomeId.safeParse(foundCustomer);
+    ensure(customer.success, "Metronome customer is invalid.", 503);
     await store.query(
       "UPDATE lux_prepaid_accounts SET metronome_customer_id=$2 WHERE owner=$1",
-      [store.owner, customer.id],
+      [store.owner, customer.data.id],
     );
-    account.metronome_customer_id = customer.id;
+    account.metronome_customer_id = customer.data.id;
   }
   if (!account.metronome_contract_id) {
-    const contracts = await metronome(
-      metronomeNamed.optional(),
-      "/v2/contracts/list",
-      { customer_id: account.metronome_customer_id },
-    );
-    const existing = contracts?.find(
-      (item) => item.name === `Lux prepaid ${store.owner}`,
-    );
-    const contract =
-      existing ||
-      (await metronome(metronomeId, "/v1/contracts/create", {
+    const contracts = await metronome(metronomeRecords, "/v2/contracts/list", {
+      customer_id: account.metronome_customer_id,
+    });
+    const foundContract =
+      findNamed(contracts, `Lux prepaid ${store.owner}`) ??
+      (await metronome(z.unknown(), "/v1/contracts/create", {
         customer_id: account.metronome_customer_id,
         name: `Lux prepaid ${store.owner}`,
         starting_at: new Date(
@@ -199,16 +193,13 @@ async function provision(store: PostgresStore) {
           delivery_method: "direct_to_billing_provider",
         },
       }));
-    ensure(
-      z.string().uuid().safeParse(contract?.id).success,
-      "Metronome contract is invalid.",
-      503,
-    );
+    const contract = metronomeId.safeParse(foundContract);
+    ensure(contract.success, "Metronome contract is invalid.", 503);
     await store.query(
       "UPDATE lux_prepaid_accounts SET metronome_contract_id=$2 WHERE owner=$1",
-      [store.owner, contract.id],
+      [store.owner, contract.data.id],
     );
-    account.metronome_contract_id = contract.id;
+    account.metronome_contract_id = contract.data.id;
   }
   return account;
 }
@@ -483,12 +474,15 @@ async function grantCredits(
   uniquenessKey: string,
 ) {
   const findCommit = async () =>
-    (
-      await metronome(metronomeContract.optional(), "/v2/contracts/get", {
-        customer_id: account.metronome_customer_id,
-        contract_id: account.metronome_contract_id,
-      })
-    )?.commits?.find((item) => item.name === name);
+    findNamed(
+      (
+        await metronome(metronomeContract.optional(), "/v2/contracts/get", {
+          customer_id: account.metronome_customer_id,
+          contract_id: account.metronome_contract_id,
+        })
+      )?.commits,
+      name,
+    );
   let commit = await findCommit();
   if (!commit) {
     const now = new Date(
@@ -524,18 +518,20 @@ async function grantCredits(
     }
     commit ??= await findCommit();
   }
-  ensure(commit?.id, "Metronome did not confirm the credit grant.", 503);
+  const parsed = metronomeCommit.safeParse(commit);
+  ensure(parsed.success, "Metronome did not confirm the credit grant.", 503);
+  const granted = parsed.data;
   ensure(
-    commit.product?.id === process.env.LUX_METRONOME_CREDIT_PRODUCT_ID &&
-      commit.type?.toLowerCase() === "prepaid" &&
-      commit.access_schedule?.schedule_items?.reduce(
+    granted.product?.id === process.env.LUX_METRONOME_CREDIT_PRODUCT_ID &&
+      granted.type?.toLowerCase() === "prepaid" &&
+      granted.access_schedule?.schedule_items?.reduce(
         (total, item) => total + item.amount,
         0,
       ) === amountCents,
     "Metronome credit grant does not match this purchase.",
     503,
   );
-  return commit;
+  return granted;
 }
 
 export async function coverBudgetOverrun(
