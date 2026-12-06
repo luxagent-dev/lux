@@ -31,10 +31,12 @@ test("worker dependency reuse rejects changed recipes, manifests and archives", 
   try {
     git("init", "--quiet");
     await mkdir(join(root, "src"));
+    await mkdir(join(root, "patches"));
     for (const path of [
       "Dockerfile.worker",
       "package.json",
       "bun.lock",
+      "patches/checker.patch",
       "src/worker.ts",
       ".containerignore",
     ])
@@ -77,6 +79,7 @@ test("worker dependency reuse rejects changed recipes, manifests and archives", 
       "Dockerfile.worker",
       "package.json",
       "bun.lock",
+      "patches/checker.patch",
       ".containerignore",
     ]) {
       await writeFile(

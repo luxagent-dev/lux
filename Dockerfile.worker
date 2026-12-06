@@ -5,6 +5,7 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY package.json bun.lock ./
+COPY patches ./patches
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
 RUN --mount=type=cache,id=lux-bun-1.4.5-linux-amd64,target=/root/.bun/install/cache \
     bun install --frozen-lockfile --production --ignore-scripts \
