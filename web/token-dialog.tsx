@@ -493,9 +493,7 @@ export function TokenDialog({
                   appearance="card"
                   controlPosition="start"
                   value={access}
-                  onValueChange={(value) =>
-                    setAccess(value as AccessLevel["id"])
-                  }
+                  onValueChange={setAccess}
                   disabled={creating}
                 >
                   {levels.map((option) => (

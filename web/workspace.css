@@ -6916,14 +6916,14 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   overflow-wrap: anywhere;
 }
 .token-row strong {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--text-color-kumo-default);
 }
 .token-row p {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--space-2);
-  margin: 2px 0 0;
+  margin: var(--space-1) 0 0;
   font-size: var(--text-xs);
   color: var(--text-color-kumo-subtle);
 }
@@ -7033,6 +7033,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   padding: 0;
   border: 0;
   background: none;
+  font-family: var(--font-mono);
 }
 .token-secret textarea {
   width: 100%;
@@ -7045,7 +7046,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   box-shadow: none;
   background: transparent;
   color: inherit;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: inherit;
   font-size: var(--text-xs);
   line-height: 1.6;
   white-space: nowrap;
@@ -7072,7 +7073,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   overflow-wrap: anywhere;
 }
 .token-usage code {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 @media (max-width: 600px) {
