@@ -110,6 +110,8 @@ export interface State {
 }
 
 export interface Detail {
+  // Matches GET /api/runs/:id/revision when the detail was read.
+  revision?: string;
   diagnostics?: RunDiagnostics;
   evidenceExpired?: boolean;
   cost?: CostReport;

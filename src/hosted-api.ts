@@ -295,6 +295,42 @@ import {
   updateFindingQueue,
 } from "./finding-queue.ts";
 
+// A run changes when its record, related records, usage, worker, reservation
+// or evidence retention changes. Clients poll this instead of the full detail.
+async function runRevision(store: PostgresStore, owner: string, id: string) {
+  const result = await store.query(
+    `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
+      data->>'nativeLastReconciledAt' AS native_reconciled,
+      data->>'nativeReconciliationFailures' AS native_failures,
+      (SELECT max(sequence)::text FROM lux_records
+       WHERE owner=$1 AND ((kind='run' AND id=$2) OR
+         (kind IN ('event','evidence','finding','coverage','resource')
+           AND data->>'runId'=$2::text))) AS last_record,
+      (SELECT max(data->>'updatedAt') FROM lux_records
+       WHERE owner=$1 AND kind IN ('event','evidence','finding','coverage','resource')
+         AND data->>'runId'=$2::text) AS related_updated,
+      (SELECT max(updated_at)::text FROM lux_model_usage
+       WHERE owner=$1 AND run_id=$2) AS model_updated,
+      (SELECT concat_ws(':',state,error,expires_at::text,
+        heartbeat_at::text,compute_stopped_at::text)
+       FROM lux_jobs WHERE owner=$1 AND run_id=$2) AS worker,
+      (SELECT concat_ws(':',count(*)::text,max(settled_at)::text,
+        max(machine_stopped_at)::text) FROM lux_reservations
+       WHERE owner=$1 AND run_id=$2) AS reservation,
+      COALESCE(p.days,30) AS retention_days,
+      (${expiredRun}) AS evidence_expired
+     FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+     WHERE r.owner=$1 AND r.kind='run' AND r.id=$2`,
+    [owner, id],
+  );
+  ensure(result.rows[0], "Run not found.", 404);
+  const { state, ...version } = result.rows[0];
+  return {
+    state: state as string,
+    revision: JSON.stringify({ state, ...version }),
+  };
+}
+
 export function csrf(owner: string) {
   ensure(process.env.LUX_CSRF_SECRET, "LUX_CSRF_SECRET is required.", 503);
   return createHmac("sha256", process.env.LUX_CSRF_SECRET)
@@ -2593,36 +2629,14 @@ async function handleHostedAPI(
   );
   if (runMatch) {
     const id = runMatch[1]!;
-    if (runMatch[2] === "revision" && method === "GET") {
-      const result = await store.query(
-        `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
-          data->>'nativeLastReconciledAt' AS native_reconciled,
-          data->>'nativeReconciliationFailures' AS native_failures,
-          (SELECT max(sequence)::text FROM lux_records
-           WHERE owner=$1 AND ((kind='run' AND id=$2) OR
-             (kind IN ('event','evidence','finding','coverage','resource')
-               AND data->>'runId'=$2::text))) AS last_record,
-          (SELECT max(data->>'updatedAt') FROM lux_records
-           WHERE owner=$1 AND kind IN ('event','evidence','finding','coverage','resource')
-             AND data->>'runId'=$2::text) AS related_updated,
-          (SELECT max(updated_at)::text FROM lux_model_usage
-           WHERE owner=$1 AND run_id=$2) AS model_updated,
-          (SELECT concat_ws(':',state,error,expires_at::text,
-            heartbeat_at::text,compute_stopped_at::text)
-           FROM lux_jobs WHERE owner=$1 AND run_id=$2) AS worker,
-          (SELECT concat_ws(':',count(*)::text,max(settled_at)::text,
-            max(machine_stopped_at)::text) FROM lux_reservations
-           WHERE owner=$1 AND run_id=$2) AS reservation,
-          COALESCE(p.days,30) AS retention_days,
-          (${expiredRun}) AS evidence_expired
-         FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
-         WHERE r.owner=$1 AND r.kind='run' AND r.id=$2`,
-        [owner, id],
-      );
-      ensure(result.rows[0], "Run not found.", 404);
-      const { state, ...version } = result.rows[0];
-      return send({ state, revision: JSON.stringify({ state, ...version }) });
-    }
+    if (runMatch[2] === "revision" && method === "GET")
+      return send(await runRevision(store, owner, id));
+    // Detail carries the revision read before its records, so a change that
+    // lands during the read shows up as a newer revision on the next poll.
+    const detailRevision =
+      !runMatch[2] && method === "GET"
+        ? (await runRevision(store, owner, id)).revision
+        : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
       return send(await readRunDiagnostics(store, run));
@@ -2747,6 +2761,7 @@ async function handleHostedAPI(
         );
       }
       const response = send({
+        revision: detailRevision,
         worker,
         sessionsStarted,
         cost,

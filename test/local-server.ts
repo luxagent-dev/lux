@@ -877,17 +877,28 @@ export async function createLux(
         if (runMatch) {
           const id = runMatch[1]!,
             run = store.get("run", id);
-          if (request.method === "GET" && runMatch[2] === "revision") {
-            const related = (
-              ["event", "evidence", "finding", "coverage", "resource"] as const
-            ).map((kind) => store.forRun(kind, id));
+          const revision = () =>
+            createHash("sha256")
+              .update(
+                JSON.stringify([
+                  run,
+                  (
+                    [
+                      "event",
+                      "evidence",
+                      "finding",
+                      "coverage",
+                      "resource",
+                    ] as const
+                  ).map((kind) => store.forRun(kind, id)),
+                ]),
+              )
+              .digest("hex");
+          if (request.method === "GET" && runMatch[2] === "revision")
             return send(response, 200, {
               state: run.state,
-              revision: createHash("sha256")
-                .update(JSON.stringify([run, related]))
-                .digest("hex"),
+              revision: revision(),
             });
-          }
           if (request.method === "POST" && runMatch[2] === "control") {
             const data = z
               .object({
@@ -917,6 +928,7 @@ export async function createLux(
               );
             const evidence = store.forRun("evidence", id);
             return send(response, 200, {
+              ...(runMatch[2] === "export" ? {} : { revision: revision() }),
               run,
               events: displayActivity(store.forRun("event", id), evidence),
               evidence:
