@@ -373,6 +373,11 @@ try {
       .getByRole("heading", { name: finding.title, exact: true })
       .waitFor();
     await actionsPage.locator(".queue-detail-heading").waitFor();
+    // The deferred Linear action changes the header columns when it mounts.
+    // Wait for it before measuring controls or leaving the pointer over them.
+    await actionsPage
+      .getByRole("button", { name: "Create Linear issue", exact: true })
+      .waitFor();
     const exports = actionsPage.getByRole("group", {
       name: "Report actions",
       exact: true,
