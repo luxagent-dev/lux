@@ -864,7 +864,7 @@ test("PUT /api/agents/{id} clears omitted optional fields", async () => {
     const updated = (await putRes.json()) as Record<string, unknown>;
     assert.equal(updated.name, "Minimal agent");
     assert.equal(updated.systemPrompt, undefined);
-    assert.equal(updated.verificationMaxMinutes, undefined);
+    assert.equal(updated.verificationMaxMinutes, 15);
     assert.equal(updated.additionalOrigins, undefined);
     assert.equal(updated.model, undefined);
     assert.equal(updated.execution, undefined);

@@ -2121,7 +2121,8 @@ async function handleHostedAPI(
         } else requireHostedPolicy(input);
         const data = {
           ...input,
-          verificationMaxMinutes: input.verificationMaxMinutes,
+          // The verification time limit has its own endpoint, and the settings
+          // editor does not send it, so a PUT that omits it keeps it.
           providerKeyId: input.providerKeyId ?? undefined,
           inputFiles: input.inputFiles,
           apiCredentials: input.apiCredentials,
