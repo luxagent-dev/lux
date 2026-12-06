@@ -16,10 +16,12 @@ import type { RequestFn } from "./model.ts";
 import { RefreshIcon } from "./icons.tsx";
 import { ControlTooltip } from "./ui.tsx";
 
-type Page<T> = {
+export type Page<T> = {
   items: T[];
   nextCursor: string | null;
   previousCursor: string | null;
+  // Agent pages grouped by status report each group's size across all pages.
+  groupCounts?: Record<string, number>;
 };
 type Saved = {
   revision?: string;
@@ -97,7 +99,7 @@ export function PagedHistory<T>({
   kind: "agent" | "run" | "project" | "finding";
   request: RequestFn;
   query?: Record<string, unknown>;
-  children: (items: T[]) => ReactNode;
+  children: (items: T[], page: Page<T>) => ReactNode;
   empty?: ReactNode;
 }) {
   const { pages: cache } = useContext(HistoryContext);
@@ -220,7 +222,7 @@ export function PagedHistory<T>({
       ) : null}
       {result ? (
         result.items.length ? (
-          children(result.items)
+          children(result.items, result)
         ) : (
           empty
         )

@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Collapsible } from "./ui.tsx";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
-import { Input } from "@cloudflare/kumo/components/input";
-import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import type { RequestFn } from "./model.ts";
 import type {
@@ -10,7 +7,7 @@ import type {
   RepairPlan,
   RepairResult,
 } from "../src/repair-plan.ts";
-import { NativeSelect, SettingsRow, StatusBadge } from "./ui.tsx";
+import { SettingsRow, StatusBadge } from "./ui.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
@@ -65,12 +62,8 @@ export function Repairs({
   onChange?: () => void;
   configure?: () => void;
 }) {
-  const editingSettings = !findingId && !configure;
   const [status, setStatus] = useState<Status>();
   const [settings, setSettings] = useState<RepairSettings>();
-  const [installations, setInstallations] = useState<
-    { installation_id: number; account_login: string }[]
-  >([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pollError, setPollError] = useState("");
@@ -79,33 +72,6 @@ export function Repairs({
   const loadVersion = useRef(0);
   const loads = useRef(0);
   const mutating = useRef(false);
-  const [costDollars, setCostDollars] = useState<string>();
-  const [repositories, setRepositories] = useState<string[]>([]);
-  const installationId =
-    settings?.installationId || installations[0]?.installation_id;
-  useEffect(() => {
-    let current = true;
-    setRepositories([]);
-    if (!editingSettings || !installationId) return;
-    void request<{ repositories: { full_name: string }[] }>(
-      "/api/reviews/repositories",
-      "POST",
-      { installationId, page: 1 },
-    )
-      .then((value) => {
-        if (current)
-          setRepositories(value.repositories.map((r) => r.full_name));
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [installationId, request, editingSettings]);
-  const list = (value: string) =>
-    value
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
   const load = useCallback(async () => {
     const scope = generation.current;
     const version = ++loadVersion.current;
@@ -117,9 +83,6 @@ export function Repairs({
       setStatus(value);
       setObservedAt(Date.now());
       setSettings((current) => current || value.settings);
-      setCostDollars(
-        (current) => current ?? (value.settings.maxCostCents / 100).toFixed(2),
-      );
       setPollError("");
     } catch (cause) {
       if (scope === generation.current && version === loadVersion.current)
@@ -135,7 +98,6 @@ export function Repairs({
     setBusy(false);
     mutating.current = false;
     setSettings(undefined);
-    setCostDollars(undefined);
     setError("");
     setPollError("");
     void load().catch((cause) => {
@@ -146,19 +108,11 @@ export function Repairs({
             : "Could not load fix settings.",
         );
     });
-    if (editingSettings)
-      void request<{ installations: typeof installations }>(
-        "/api/deployments/github",
-      )
-        .then((value) => {
-          if (current) setInstallations(value.installations);
-        })
-        .catch(() => {});
     return () => {
       current = false;
       generation.current++;
     };
-  }, [projectId, request, load, editingSettings]);
+  }, [projectId, request, load]);
   const act = async (fn: () => Promise<unknown>) => {
     let reading = false;
     const scope = generation.current;
@@ -310,20 +264,7 @@ export function Repairs({
     <LayerCard
       className={`panel repair-panel${findingId ? " finding-fix-panel" : ""}`}
     >
-      {!findingId ? (
-        <h3>Automatic fixes</h3>
-      ) : !settings ? (
-        <h3>Fix this bug</h3>
-      ) : null}
-      {!findingId && status ? (
-        <Button
-          variant="secondary"
-          disabled={busy}
-          onClick={() => void act(async () => {})}
-        >
-          Refresh fixes
-        </Button>
-      ) : null}
+      {!settings ? <h3>Fix this bug</h3> : null}
       {settings ? (
         <div className="fix-settings-disclosure">
           {findingId ? (
@@ -419,184 +360,11 @@ export function Repairs({
               ) : null}
             </>
           ) : null}
-          {!findingId ? (
-            <form
-              className="repair-settings"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void act(() =>
-                  request(`/api/projects/${projectId}/repairs`, "PUT", {
-                    ...settings,
-                    maxCostCents: Math.round(Number(costDollars) * 100),
-                    installationId,
-                    buildScript: settings.buildScript || undefined,
-                  }),
-                );
-              }}
-            >
-              <Checkbox
-                label="Create draft PRs for new confirmed bugs"
-                checked={settings.enabled}
-                onCheckedChange={(value) =>
-                  setSettings({ ...settings, enabled: value === true })
-                }
-                disabled={busy}
-              />
-              {installations.length ? (
-                <label className="repair-account">
-                  GitHub account
-                  <NativeSelect
-                    value={String(
-                      settings.installationId ||
-                        installations[0]?.installation_id ||
-                        "",
-                    )}
-                    onChange={(event) =>
-                      setSettings({
-                        ...settings,
-                        installationId: Number(event.target.value),
-                      })
-                    }
-                  >
-                    {installations.map((item) => (
-                      <option
-                        key={item.installation_id}
-                        value={String(item.installation_id)}
-                      >
-                        {item.account_login}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </label>
-              ) : null}
-              <label className="repair-account">
-                Repository
-                <NativeSelect
-                  value={settings.repository || ""}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      repository: event.target.value || undefined,
-                    })
-                  }
-                >
-                  <option value="">Choose a repository</option>
-                  {[
-                    ...new Set([
-                      ...(settings.repository ? [settings.repository] : []),
-                      ...repositories,
-                    ]),
-                  ].map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <span className="hint">
-                  Public repositories only. Fixes run in a hosted sandbox
-                  without saved credentials. Up to 3 per day.
-                </span>
-              </label>
-              <Collapsible.Root>
-                <Collapsible.DefaultTrigger>
-                  Build and checks
-                </Collapsible.DefaultTrigger>
-                <Collapsible.DefaultPanel>
-                  <div className="repair-limits">
-                    <Input
-                      label="Start script"
-                      description="Serves the app on the PORT environment variable."
-                      value={settings.startScript}
-                      onChange={(event) =>
-                        setSettings({
-                          ...settings,
-                          startScript: event.target.value,
-                        })
-                      }
-                    />
-                    <Input
-                      label="Build script (optional)"
-                      value={settings.buildScript || ""}
-                      onChange={(event) =>
-                        setSettings({
-                          ...settings,
-                          buildScript: event.target.value,
-                        })
-                      }
-                    />
-                    <Input
-                      label="Check scripts"
-                      description="Comma-separated. Each must pass after the fix."
-                      value={settings.checkScripts.join(", ")}
-                      onChange={(event) =>
-                        setSettings({
-                          ...settings,
-                          checkScripts: list(event.target.value),
-                        })
-                      }
-                    />
-                    <Input
-                      label="Source folders"
-                      description="Comma-separated folders the fix may change."
-                      value={settings.sourcePaths.join(", ")}
-                      onChange={(event) =>
-                        setSettings({
-                          ...settings,
-                          sourcePaths: list(event.target.value),
-                        })
-                      }
-                    />
-                  </div>
-                </Collapsible.DefaultPanel>
-              </Collapsible.Root>
-              <div className="repair-limits">
-                <Input
-                  label="Minutes per fix"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={settings.maxMinutes}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      maxMinutes: Number(event.target.value),
-                    })
-                  }
-                />
-                <Input
-                  label="Projected cost limit per fix (USD)"
-                  type="number"
-                  min="0.01"
-                  max="5"
-                  step="0.01"
-                  required
-                  value={costDollars ?? ""}
-                  onChange={(event) => setCostDollars(event.target.value)}
-                />
-              </div>
-              <div className="actions">
-                <Button type="submit" variant="secondary" disabled={busy}>
-                  Save fix settings
-                </Button>
-                {!installations.length ? (
-                  <a href="/api/integrations/github/start">Connect GitHub</a>
-                ) : null}
-              </div>
-            </form>
-          ) : null}
         </div>
       ) : !error ? (
         <p>Loading fix settings…</p>
       ) : null}
-      {!findingId &&
-      status &&
-      ((!latest && findingId && status.settings.enabled) || canRetry) ? (
-        <p className="hint">
-          {status.settings.maxMinutes}-minute limit · $
-          {(status.settings.maxCostCents / 100).toFixed(2)} projected cost limit
-        </p>
-      ) : null}
-      {latest && (!findingId || phase === "ended") ? (
+      {latest && phase === "ended" ? (
         <div className="repair-result">
           <StatusBadge value={latest.result?.state || latest.state} />
           <a href={`#run/${latest.id}`}>View fix run</a>

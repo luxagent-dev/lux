@@ -35,7 +35,7 @@ import { safeText } from "./discord-text.ts";
 import { reportableFinding } from "./bug-suggestions.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export { safeText } from "./discord-text.ts";
-import type { DiscordCard } from "./discord-components.ts";
+import type { AccountLimits, DiscordCard } from "./discord-components.ts";
 import { discordSlashCommands } from "./chat-command-catalog.ts";
 import {
   agentSchema,
@@ -67,7 +67,7 @@ Or mention @Lux with a text command:
 @Lux agents · @Lux feed · @Lux keys · @Lux models
 @Lux model "agent" [model] · @Lux default-model [model or reset]
 @Lux key "agent" <key alias or reset> · @Lux default-key <provider> <key alias>
-@Lux limits [<concurrent runs> <monthly minutes>]
+@Lux limits [<concurrent runs> [<monthly minutes>]]
 @Lux api METHOD /path JSON
 Keep keys and passwords in Lux settings.`;
 
@@ -1034,15 +1034,23 @@ export async function executeDiscordCommand(
           "/account",
           "PUT",
           accountLimitsSchema.parse(
-            (() => {
+            await (async () => {
               const values = argument.split(/\s+/);
               ensure(
-                values.length === 2,
-                "Use limits <concurrent runs> <monthly minutes>.",
+                values.length === 1 || values.length === 2,
+                "Use limits <concurrent runs> [<monthly minutes>].",
               );
+              const concurrentRuns =
+                accountLimitsSchema.shape.concurrentRuns.parse(
+                  Number(values[0]),
+                );
               return {
-                concurrentRuns: Number(values[0]),
-                monthlyMinutes: Number(values[1]),
+                concurrentRuns,
+                monthlyMinutes:
+                  values.length === 2
+                    ? Number(values[1])
+                    : (await api.request<AccountLimits>("/account")).limits
+                        .monthly_minutes,
               };
             })(),
           ),

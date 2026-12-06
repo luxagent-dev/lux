@@ -1,9 +1,8 @@
-import { z } from "zod";
 import type { Agent } from "./domain.ts";
-export const agentSortSchema = z.enum(["custom", "newest", "oldest", "name"]);
-export const agentStatusSchema = z.enum(["active", "archived", "all"]);
-export type AgentSort = z.infer<typeof agentSortSchema>;
-export type AgentStatus = z.infer<typeof agentStatusSchema>;
+export const agentSorts = ["custom", "newest", "oldest", "name"] as const;
+export const agentStatuses = ["active", "archived", "all"] as const;
+export type AgentSort = (typeof agentSorts)[number];
+export type AgentStatus = (typeof agentStatuses)[number];
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export function sortAgents<
   T extends Pick<

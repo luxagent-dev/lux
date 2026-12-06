@@ -199,7 +199,7 @@ export async function callCustomerTool(
       });
       resourceURL = request.url;
       return customerRequest(request, access, (buffered, store) =>
-        execute(buffered, access.owner, access, store),
+        execute(buffered, access.owner, { ...access, transport: "mcp" }, store),
       );
     });
     const contentType = response.headers.get("content-type") || "";

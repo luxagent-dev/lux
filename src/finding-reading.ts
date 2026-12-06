@@ -1,8 +1,5 @@
-import { z } from "zod";
 import type { Finding } from "./domain.ts";
 import type { Storage } from "./storage.ts";
-
-export const findingReadSchema = z.object({}).strict();
 
 // unread + successfully displayed content -> read. Reopening is idempotent.
 // Reading never changes verification, queue state, or fix-review decisions.

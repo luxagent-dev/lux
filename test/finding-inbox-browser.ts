@@ -188,7 +188,7 @@ try {
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
   await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
   const switcher = page.getByRole("button", {
-    name: "Workspace: Personal workspace",
+    name: "Personal workspace",
     exact: true,
   });
   await switcher.click();
@@ -271,8 +271,16 @@ try {
   await first
     .getByRole("button", { name: "Watch reproduction", exact: true })
     .click();
-  await page
-    .getByRole("dialog", { name: "Reproduction", exact: true })
+  const firstDialog = page.getByRole("dialog", {
+    name: findings[0]!.title,
+    exact: true,
+  });
+  await firstDialog.waitFor();
+  await firstDialog
+    .getByRole("heading", { name: "Expected", exact: true })
+    .waitFor();
+  await firstDialog
+    .getByRole("button", { name: "Copy steps", exact: true })
     .waitFor();
   await page
     .getByLabel("Bug reproduction recording")
@@ -285,7 +293,7 @@ try {
   await page.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Close Reproduction", exact: true })
+    .getByRole("button", { name: `Close ${findings[0]!.title}`, exact: true })
     .click();
   await first
     .getByRole("button", { name: "Watch reproduction", exact: true })
@@ -328,20 +336,18 @@ try {
     .locator(`[data-finding-id="${findings[1]!.id}"]`)
     .getByRole("button", { name: "Watch reproduction", exact: true })
     .click();
-  await page
-    .getByRole("dialog", { name: "Reproduction", exact: true })
-    .waitFor();
+  const secondDialog = page.getByRole("dialog", {
+    name: findings[1]!.title,
+    exact: true,
+  });
+  await secondDialog.waitFor();
   await page.waitForFunction(
     () => document.querySelectorAll(".bug-feed-item").length === 1,
   );
-  assert(
-    await page
-      .getByRole("dialog", { name: "Reproduction", exact: true })
-      .isVisible(),
-  );
+  assert(await secondDialog.isVisible());
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Close Reproduction", exact: true })
+    .getByRole("button", { name: `Close ${findings[1]!.title}`, exact: true })
     .click();
   await page.waitForFunction(
     () =>
@@ -447,7 +453,7 @@ try {
   await phone.goto(app.origin + "/#findings");
   await phone.getByText(titles[0]!, { exact: true }).first().waitFor();
   for (const name of [
-    "Workspace: Personal workspace",
+    "Personal workspace",
     "Select",
     "Export CSV",
     "Notifications",

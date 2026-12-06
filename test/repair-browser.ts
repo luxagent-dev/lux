@@ -1,4 +1,5 @@
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -114,7 +115,10 @@ app.server.on("request", async (req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
-        installations: [{ installation_id: 42, account_login: "gholtzap" }],
+        installations: [
+          { installation_id: 42, account_login: "gholtzap" },
+          { installation_id: 43, account_login: "acme" },
+        ],
       }),
     );
     return;
@@ -130,7 +134,7 @@ const reports: any[] = [];
 // Lintapple is resolved from the installed CLI package without adding a dependency.
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 try {
-  for (const width of [1440])
+  for (const width of [390, 1440])
     for (const theme of ["dark"] as const) {
       const context = await browser.newContext({
         viewport: { width, height: 900 },
@@ -138,95 +142,145 @@ try {
       });
       const page = await context.newPage();
       await page.goto(app.origin + `/#agent/${agent.id}`);
-      await page.getByRole("button", { name: /^Automatic fixes/ }).click();
-      await page
-        .getByRole("heading", { name: "Project fix settings", exact: true })
-        .first()
-        .waitFor();
-      await page.getByRole("button", { name: "Refresh fixes" }).waitFor();
+      const dialog = page.getByRole("dialog");
+      const openSettings = async () => {
+        await page.getByRole("button", { name: /^Automatic fixes/ }).click();
+        await dialog
+          .getByRole("heading", { name: "Automatic fixes", exact: true })
+          .waitFor();
+        await dialog.getByRole("switch", { name: "Draft fixes" }).waitFor();
+      };
+      const save = async () => {
+        const saved = page.waitForResponse(
+          (response) =>
+            response.request().method() === "PUT" &&
+            new URL(response.url()).pathname ===
+              `/api/projects/${project.id}/repairs`,
+        );
+        await dialog.getByRole("button", { name: "Save", exact: true }).click();
+        return saved;
+      };
+      await openSettings();
       await page.waitForLoadState("networkidle");
       const audit = async (state: string) => {
         await page.mouse.move(0, 0);
         const report = await checkPage(page, policy);
-        reports.push({ width, theme, state, ...report });
+        // Text over a row divider cannot be measured automatically; measure it.
+        const contrastProof = await reviewUnmeasuredContrast(
+          page,
+          report.findings,
+        );
+        const measured = new Set(contrastProof.map((proof) => proof.selector));
+        reports.push({ width, theme, state, ...report, contrastProof });
         await writeFile(
           `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify(report, null, 2),
+          JSON.stringify({ ...report, contrastProof }, null, 2),
         );
         await page.screenshot({
           path: `${output}/${width}-${theme}-${state}.png`,
           fullPage: true,
         });
-        assert.deepEqual(report.findings, []);
+        if (await page.getByRole("dialog").isVisible())
+          await page.getByRole("dialog").screenshot({
+            path: `${output}/${width}-${theme}-${state}-dialog.png`,
+          });
+        assert.deepEqual(
+          report.findings.filter((finding) => !measured.has(finding.selector)),
+          [],
+        );
       };
       await audit("disabled");
-      await page
-        .getByRole("checkbox", {
-          name: "Create draft PRs for new confirmed bugs",
-        })
-        .check();
-      await page.getByLabel("Repository").selectOption("acme/shop");
-      await page.getByRole("button", { name: "Build and checks" }).click();
-      await page.getByLabel("Check scripts").fill("test, typecheck");
-      await page.getByLabel("Minutes per fix").fill("5");
-      await page.getByLabel("Projected cost limit per fix (USD)").fill("0.50");
-      const savedSettings = page.waitForResponse(
-        (response) =>
-          response.request().method() === "PUT" &&
-          new URL(response.url()).pathname ===
-            `/api/projects/${project.id}/repairs`,
+      assert.equal(
+        await dialog.getByRole("button", { name: "Refresh fixes" }).count(),
+        0,
       );
-      await page.getByRole("button", { name: "Save fix settings" }).click();
-      assert.equal((await savedSettings).status(), 200);
-      await page
-        .locator('.repair-settings button[type="submit"]:enabled')
-        .waitFor();
-      await page
-        .locator(".repair-settings")
-        .evaluate((form) => form.scrollIntoView({ block: "start" }));
+      await dialog.getByRole("switch", { name: "Draft fixes" }).click();
+      await dialog
+        .getByRole("combobox", { name: "Repository" })
+        .selectOption("acme/shop");
+      const buildRow = dialog.getByRole("button", {
+        name: /^Build and checks/,
+      });
+      assert.match(await buildRow.innerText(), /Defaults/);
+      await buildRow.click();
+      await dialog.getByRole("textbox", { name: "Start script" }).waitFor();
+      assert.equal(
+        await dialog.getByRole("textbox", { name: "Check 1" }).inputValue(),
+        "test",
+      );
+      assert.equal(
+        await dialog.getByRole("textbox", { name: "Folder 1" }).inputValue(),
+        "src",
+      );
+      await dialog.getByRole("button", { name: "Add check" }).click();
+      await dialog.getByRole("textbox", { name: "Check 2" }).fill("typecheck");
+      await audit("build-and-checks");
+      await dialog.getByRole("button", { name: "Back", exact: true }).click();
+      assert.match(await buildRow.innerText(), /Custom/);
+      // 10 min down to 5 min, and $1.00 down to $0.50.
+      for (let step = 0; step < 5; step++)
+        await dialog
+          .getByRole("button", { name: "Decrease time limit" })
+          .click();
+      for (let step = 0; step < 2; step++)
+        await dialog
+          .getByRole("button", { name: "Decrease cost limit" })
+          .click();
+      await dialog.getByText("5 min", { exact: true }).waitFor();
+      await dialog.getByText("$0.50", { exact: true }).waitFor();
+      assert.equal((await save()).status(), 200);
+      await dialog.waitFor({ state: "hidden" });
       assert.equal(settings.enabled, true);
       assert.equal(settings.repository, "acme/shop");
+      assert.equal(settings.installationId, 42);
       assert.deepEqual(settings.checkScripts, ["test", "typecheck"]);
+      assert.deepEqual(settings.sourcePaths, ["src"]);
       assert.equal(settings.maxMinutes, 5);
       assert.equal(settings.maxCostCents, 50);
-      await audit("enabled");
       await page
+        .getByRole("button", { name: /^Automatic fixes/ })
+        .filter({ hasText: "On · acme/shop" })
+        .waitFor();
+      await openSettings();
+      assert.equal(
+        await dialog
+          .getByRole("switch", { name: "Draft fixes" })
+          .getAttribute("aria-checked"),
+        "true",
+      );
+      await audit("enabled");
+      // Another account has other repositories, so the choice is cleared.
+      await dialog
+        .getByRole("combobox", { name: "GitHub account" })
+        .selectOption("43");
+      assert.equal(
+        await dialog.getByRole("combobox", { name: "Repository" }).inputValue(),
+        "",
+      );
+      await audit("account-selection");
+      await dialog
         .getByRole("combobox", { name: "GitHub account" })
         .selectOption("42");
-      await audit("account-selection");
+      await dialog
+        .getByRole("combobox", { name: "Repository" })
+        .selectOption("acme/shop");
       fail = true;
-      await page.getByRole("button", { name: "Save fix settings" }).click();
-      await page
+      assert.equal((await save()).status(), 409);
+      await dialog
         .getByRole("alert")
         .filter({ hasText: "Connect GitHub" })
         .waitFor();
+      await dialog
+        .getByRole("button", { name: "Save", exact: true })
+        .and(page.locator(":enabled"))
+        .waitFor();
       await audit("access-error");
       fail = false;
-      attempts = [
-        {
-          id: agent.id,
-          state: "completed",
-          repair: { findingId: project.id, repository: "acme/shop" },
-          result: {
-            number: 123,
-            url: "https://github.com/acme/shop/pull/123",
-            state: "draft",
-            commit: "a".repeat(40),
-          },
-        },
-      ];
-      await page.getByRole("button", { name: "Refresh fixes" }).click();
-      await page.getByRole("link", { name: "PR #123" }).waitFor();
-      assert.equal(
-        await page
-          .getByRole("link", { name: "Review fix" })
-          .getAttribute("href"),
-        "/reviews/acme/shop/pull/123",
-      );
-      await audit("draft");
-      attempts = [];
-      await page.keyboard.press("Escape");
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      // Cancel discards the unsaved change.
+      await dialog.getByRole("button", { name: "Increase time limit" }).click();
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(settings.maxMinutes, 5);
       await page.goto(app.origin + `/#finding/${finding.id}`);
       const panel = page.locator(".finding-fix-panel");
       await panel
@@ -242,24 +296,9 @@ try {
       await panel
         .getByRole("button", { name: "Project settings", exact: true })
         .click();
-      await page.getByLabel("Projected cost limit per fix (USD)").fill("0.75");
-      const savedCost = page.waitForResponse(
-        (response) =>
-          response.request().method() === "PUT" &&
-          response.url().endsWith(`/api/projects/${project.id}/repairs`),
-      );
-      await page
-        .getByRole("button", { name: "Save fix settings", exact: true })
-        .click();
-      await savedCost;
-      await page.waitForFunction(
-        () =>
-          !document.querySelector(
-            '#project-fix-settings button[type="submit"]:disabled',
-          ),
-      );
-      await page.keyboard.press("Escape");
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await dialog.getByRole("button", { name: "Increase cost limit" }).click();
+      assert.equal((await save()).status(), 200);
+      await dialog.waitFor({ state: "hidden" });
       await panel.getByText("$0.75", { exact: true }).waitFor();
       assert.equal(await panel.locator("form").count(), 0);
       await page.clock.install();
@@ -272,7 +311,7 @@ try {
         reports.filter((r) => r.state === "finding-ready").length,
       );
       assert.equal(
-        await page.getByLabel("Projected cost limit per fix (USD)").count(),
+        await page.getByRole("group", { name: "Cost limit" }).count(),
         0,
       );
       await panel.locator(".fix-live-indicator").waitFor();
@@ -467,7 +506,7 @@ try {
             command: "node test/repair-browser.ts",
             checks: [
               "create once with AI icon",
-              "unsaved settings preserved",
+              "cancel discards unsaved settings",
               "active polling",
               "hidden-page pause",
               "status failure and recovery",

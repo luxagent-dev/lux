@@ -48,6 +48,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "lintapple@0.1.17": "patches/lintapple@0.1.17.patch",
+  },
   "overrides": {
     "zod": "^4.6.7",
   },

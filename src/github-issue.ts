@@ -3,9 +3,9 @@ import { ensure, UserError, type Project } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
 import type { Storage } from "./storage.ts";
 import {
-  githubIssueRepositorySchema,
+  githubIssueRepository,
   type GithubIssueReport,
-} from "./github-issue-inputs.ts";
+} from "./github-issue-draft.ts";
 
 export async function githubIssueReport(
   store: Storage,
@@ -29,9 +29,8 @@ export async function githubIssueReport(
     project?.repairSettings?.repository,
     ...(project?.references || []),
   ].flatMap((value) => {
-    if (!value) return [];
-    const parsed = githubIssueRepositorySchema.safeParse(value);
-    return parsed.success ? [parsed.data] : [];
+    const parsed = value && githubIssueRepository(value);
+    return parsed ? [parsed] : [];
   })[0];
   const body = [
     `**${safe.title}**`,

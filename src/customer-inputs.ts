@@ -23,12 +23,12 @@ import {
 } from "./provider-key-inputs.ts";
 import { uploadSchema, deleteFileSchema } from "./project-files.ts";
 import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
-import { findingReadSchema } from "./finding-reading.ts";
 import {
   apiCredentialSchema,
   apiCredentialDeleteSchema,
 } from "./api-credentials.ts";
 import { historyQuerySchema } from "./workspace-history.ts";
+import { connectionRequestInput } from "./device-connection-inputs.ts";
 import { logSearchSchema } from "./operational-log-inputs.ts";
 import { browserDiagnosticSchema } from "./browser-diagnostic-inputs.ts";
 import {
@@ -81,6 +81,7 @@ import {
 } from "./finding-queue.ts";
 
 export const accountLimitsSchema = allowanceSchema;
+export const findingReadSchema = z.object({}).strict();
 export const customerTestSchema = z
   .object({ name: z.string().trim().min(1).max(100), project: projectSchema })
   .strict();
@@ -166,6 +167,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /findings/views/search": findingViewWorkspaceSchema,
   "PUT /findings/views/{id}": findingViewInputSchema,
   "DELETE /findings/views/{id}": findingViewWorkspaceSchema,
+  "POST /connection-requests": connectionRequestInput,
   "PUT /projects/{id}/files": uploadSchema,
   "DELETE /projects/{id}/files": deleteFileSchema,
   "POST /operator/logs/search": logSearchSchema,

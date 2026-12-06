@@ -1,4 +1,4 @@
-import { isFindingSnoozed } from "../src/finding-snooze-inputs.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { date } from "./model.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -22,7 +22,7 @@ import {
 } from "../src/finding-reading.ts";
 import type { FindingQueue, RequestFn } from "./model.ts";
 import { ControlTooltip, DialogFrame, StatusBadge } from "./ui.tsx";
-import { FindingEvidence } from "./finding-evidence.tsx";
+import { EvidenceGallery } from "./finding-evidence.tsx";
 import { ReproductionSteps } from "./finding-links.tsx";
 export type BugFeedItem = Pick<
   Finding,
@@ -138,6 +138,37 @@ export function FindingReports({
     });
   };
   const [viewer, setViewer] = useState<Viewer | null>(null);
+  const [copied, setCopied] = useState(false);
+  const viewed = viewer
+    ? items.find((item) => item.id === viewer.id)
+    : undefined;
+  const viewerTitle =
+    viewer?.state === "ready"
+      ? viewer.detail.finding.title
+      : viewed?.title || "Reproduction";
+  const viewerSurface = failureSurface(
+    viewer?.state === "ready"
+      ? viewer.detail.finding.surface
+      : viewed?.surface || "",
+  );
+  const viewerContext = viewerSurface.href ? (
+    <>
+      <a href={viewerSurface.href} target="_blank" rel="noopener noreferrer">
+        {viewerSurface.label}
+      </a>
+      {viewed ? ` · Found ${date(viewed.createdAt)}` : null}
+    </>
+  ) : viewed ? (
+    `Found ${date(viewed.createdAt)}`
+  ) : undefined;
+  const copySteps = (steps: string) =>
+    navigator.clipboard.writeText(steps).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => undefined,
+    );
   const [readError, setReadError] = useState<{
     id: string;
     message: string;
@@ -408,17 +439,29 @@ export function FindingReports({
         {viewer ? (
           <DialogFrame
             id="reproduction-viewer"
-            title="Reproduction"
+            title={viewerTitle}
+            description={viewerContext}
             wide
             onClose={closeViewer}
             footer={
-              <a
-                className="fix-review-link"
-                href={`#finding/${viewer.id}`}
-                onClick={() => setViewer(null)}
-              >
-                Review report
-              </a>
+              <>
+                {viewer.state === "ready" && viewer.detail.finding.steps ? (
+                  <Button
+                    variant="ghost"
+                    className="reproduction-copy"
+                    onClick={() => void copySteps(viewer.detail.finding.steps)}
+                  >
+                    {copied ? "Copied" : "Copy steps"}
+                  </Button>
+                ) : null}
+                <a
+                  className="fix-review-link"
+                  href={`#finding/${viewer.id}`}
+                  onClick={() => setViewer(null)}
+                >
+                  Review report
+                </a>
+              </>
             }
           >
             {viewer.state === "loading" ? (
@@ -446,35 +489,33 @@ export function FindingReports({
                     </Button>
                   </div>
                 ) : null}
-                <a
-                  className="fix-page-url"
-                  href={failureSurface(viewer.detail.finding.surface).href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {failureSurface(viewer.detail.finding.surface).label}
-                </a>
-                <h2>{viewer.detail.finding.title}</h2>
                 <div className="fix-reproduction-body">
                   <div className="fix-reproduction-media">
                     {viewer.detail.recordingUrl ? (
                       <Recording url={viewer.detail.recordingUrl} />
                     ) : (
-                      <FindingEvidence
-                        finding={{
-                          title: viewer.detail.finding.title,
-                          evidenceIds: viewer.detail.evidence.map((e) => e.id),
-                        }}
+                      <EvidenceGallery
+                        title={viewer.detail.finding.title}
                         evidence={viewer.detail.evidence}
                         expired={viewer.detail.expired}
                       />
                     )}
                   </div>
                   <div className="fix-reproduction-steps">
-                    <h3>Steps to reproduce</h3>
-                    <ReproductionSteps text={viewer.detail.finding.steps} />
-                    <h3>What happened</h3>
-                    <p>{viewer.detail.finding.actual}</p>
+                    <section>
+                      <h3>Steps</h3>
+                      <ReproductionSteps text={viewer.detail.finding.steps} />
+                    </section>
+                    {viewer.detail.finding.expected ? (
+                      <section>
+                        <h3>Expected</h3>
+                        <p>{viewer.detail.finding.expected}</p>
+                      </section>
+                    ) : null}
+                    <section>
+                      <h3>What happened</h3>
+                      <p>{viewer.detail.finding.actual}</p>
+                    </section>
                   </div>
                 </div>
               </>
