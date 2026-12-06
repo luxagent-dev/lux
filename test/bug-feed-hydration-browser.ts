@@ -79,11 +79,15 @@ const server = createServer(async (req, res) => {
     res.end(await readFile(join(directory, req.url.slice(1))));
     return;
   }
-  if (req.url === "/style.css" || req.url === "/kumo.css") {
+  if (
+    req.url === "/style.css" ||
+    req.url === "/workspace.css" ||
+    req.url === "/kumo.css"
+  ) {
     res.setHeader("Content-Type", "text/css");
     res.end(
       await readFile(
-        req.url === "/style.css" ? "web/style.css" : "dist/web/kumo.css",
+        req.url === "/kumo.css" ? "dist/web/kumo.css" : `web${req.url}`,
       ),
     );
     return;
@@ -93,7 +97,7 @@ const server = createServer(async (req, res) => {
   const mode = query.get("mode") || "production";
   res.setHeader("Content-Type", "text/html");
   res.end(
-    `<!doctype html><html lang="en" data-mode="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/kumo.css"><link rel="stylesheet" href="/style.css"></head><body><main class="app-main fix-feed-page"><div class="page-shell"><div id="root">${markup}</div></div></main><script type="module" src="/${mode}.js"></script></body></html>`,
+    `<!doctype html><html lang="en" data-mode="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/kumo.css"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/workspace.css"></head><body><main class="app-main fix-feed-page"><div class="page-shell"><div id="root">${markup}</div></div></main><script type="module" src="/${mode}.js"></script></body></html>`,
   );
 });
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

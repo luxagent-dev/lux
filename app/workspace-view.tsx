@@ -4,6 +4,7 @@ import { SignOutButton, useClerk, useUser } from "@clerk/nextjs";
 import { Dashboard } from "../web/app.tsx";
 import AuthProvider from "./auth-provider";
 import "@cloudflare/kumo/styles/standalone";
+import "../web/workspace.css";
 import type { State } from "../web/model";
 import type { BugFeedResult } from "../web/bug-feed.tsx";
 

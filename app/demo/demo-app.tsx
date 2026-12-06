@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Dashboard } from "../../web/app.tsx";
 import "@cloudflare/kumo/styles/standalone";
+import "../../web/workspace.css";
 import { installDemo } from "./demo-intercept.ts";
 
 // The real dashboard, answered by the in-memory demo server. Connecting an
