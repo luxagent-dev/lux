@@ -2659,28 +2659,29 @@ async function handleHostedAPI(
     if (runMatch[2] === "cost" && method === "GET")
       return send(await runCost(store, run));
     if (method === "GET") {
-      const cost = await runCost(store, run);
-      const [savedEvents, evidence, findings, coverage, resources, threadUrl] =
-        await Promise.all([
-          store.forRun("event", id),
-          store.forRun("evidence", id, false),
-          store.forRun("finding", id),
-          store.forRun("coverage", id),
-          store.forRun("resource", id),
-          discordRunThreadUrl(store, id),
-        ]);
-      const events = displayActivity(savedEvents, evidence);
-      const diagnostics = await readRunDiagnostics(store, run, {
-        evidence,
-        resources,
-        findings,
+      const [
         cost,
-      });
+        savedEvents,
+        evidence,
+        findings,
+        coverage,
+        resources,
+        threadUrl,
+      ] = await Promise.all([
+        runCost(store, run),
+        store.forRun("event", id),
+        store.forRun("evidence", id, false),
+        store.forRun("finding", id),
+        store.forRun("coverage", id),
+        store.forRun("resource", id),
+        discordRunThreadUrl(store, id),
+      ]);
+      const events = displayActivity(savedEvents, evidence);
       const roots = [...new Set(findings.map((f) => f.duplicateOf || f.id))];
-      const history = await store.findingHistory(
-        run.snapshot.project.id,
-        roots,
-      );
+      const [diagnostics, history] = await Promise.all([
+        readRunDiagnostics(store, run, { evidence, resources, findings, cost }),
+        store.findingHistory(run.snapshot.project.id, roots),
+      ]);
       const resolvedFindings = findingResolutions(
         history.findings,
         history.runs,
