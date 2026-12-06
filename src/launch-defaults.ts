@@ -1,5 +1,5 @@
 import { MAX_RUN_MINUTES } from "./run-limits.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { MODEL_IDS } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
 import type { PostgresStore } from "./postgres.ts";

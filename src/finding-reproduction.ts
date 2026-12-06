@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { Storage } from "./storage.ts";
 import { ensure, evidenceSummary } from "./domain.ts";
 import type { Evidence } from "./domain.ts";

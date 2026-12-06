@@ -6,7 +6,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError } from "./domain.ts";
 import { enqueue } from "./hosted-runs.ts";

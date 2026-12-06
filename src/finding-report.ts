@@ -1,6 +1,6 @@
 import { findingVerificationLabel } from "./finding-reading.ts";
 import { findingResolutions } from "./fix-check.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { compactBrowserEvidence } from "./browser-observation.ts";
 import {
   ensure,

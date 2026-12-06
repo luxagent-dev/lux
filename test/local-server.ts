@@ -53,7 +53,7 @@ import { gzipSync } from "node:zlib";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { reviewLocation } from "../src/review-route.ts";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";

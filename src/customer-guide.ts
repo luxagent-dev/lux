@@ -1,7 +1,7 @@
 import { CLI_IDS } from "./cli-catalog.ts";
 import { customerInputSchemas } from "./customer-inputs.ts";
 import { attachmentSelectionSchema } from "./finding-report.ts";
-import { z } from "zod";
+import * as z from "zod";
 import {
   agentSchema,
   projectSchema,

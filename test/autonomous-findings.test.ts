@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 // Reports must contain user impact, a concrete suggested fix and reproduction
 // evidence. Persistence must be atomic, private, repeatable, and target-bound.
 import test from "node:test";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { seal, unseal } from "./secrets.ts";

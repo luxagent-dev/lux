@@ -3,7 +3,7 @@ import { verificationLimits } from "./verification-settings.ts";
 import { isCatalogPlan } from "./software-plan.ts";
 import { isDefaultScope } from "./scope.ts";
 import { repairWorkspaceConfig } from "./repair-plan.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, redact, UserError } from "./domain.ts";
 import type { Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 export const providerKeyIdSchema = z
   .string()
   .regex(/^[a-z][a-z0-9_-]{0,39}$/)

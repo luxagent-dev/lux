@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { z } from "zod";
+import * as z from "zod";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "./runner.ts";
 import {

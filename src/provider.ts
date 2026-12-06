@@ -10,7 +10,7 @@ import { executionSignal } from "./execution-scope.ts";
 import { observe } from "./observability.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { evidenceReportSchema } from "./autonomous-findings.ts";
 import { nativeBrowserRuntime } from "./native-browser-runtime.ts";
 import type { NativeBrowserAccess } from "./native-browser-runtime.ts";

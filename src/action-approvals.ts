@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { z } from "zod";
+import * as z from "zod";
 import {
   allowanceChangeSchema,
   costReconciliationSchema,

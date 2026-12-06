@@ -1,7 +1,7 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { isOperator } from "./account-allowances.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { digest, seal, unseal } from "./secrets.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { scopes } from "./customer-permissions.ts";

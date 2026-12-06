@@ -6,7 +6,7 @@ import {
   runOutcomeSql,
 } from "./agent-status.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ACTIVE, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { regressionOutcome } from "./regression-result.ts";

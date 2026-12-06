@@ -39,7 +39,7 @@ import {
   StringSelectMenuBuilder,
   TextDisplayBuilder,
 } from "discord.js";
-import { z } from "zod";
+import * as z from "zod";
 import {
   createAgentModal,
   agentForm,
