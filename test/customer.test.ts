@@ -888,3 +888,97 @@ test("PUT /api/agents/{id} clears omitted optional fields", async () => {
     await db.close();
   }
 });
+
+test("conditional PATCH /api/agents/{id} with If-Match succeeds when changing projectId", async () => {
+  const { randomBytes } = await import("node:crypto");
+  const { performanceDatabase } = await import("./performance-database.ts");
+  const previousDb = process.env.DATABASE_URL;
+  const previousCsrf = process.env.LUX_CSRF_SECRET;
+  const previousOrigin = process.env.APP_ORIGIN;
+  const db = await performanceDatabase();
+  try {
+    process.env.DATABASE_URL = db.url;
+    process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
+    process.env.APP_ORIGIN = "https://lux.example.test";
+    const owner = `clerk:user_${randomUUID()}`;
+    const store = new PostgresStore(owner, db.pool);
+    const token = csrf(owner);
+    const send = (
+      path: string,
+      method: string,
+      body?: unknown,
+      extraHeaders: Record<string, string> = {},
+    ) =>
+      hostedAPI(
+        new Request(`https://lux.example.test${path}`, {
+          method,
+          headers: {
+            origin: "https://lux.example.test",
+            "x-lux-csrf": token,
+            ...(body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+            ...extraHeaders,
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        owner,
+        undefined,
+        store,
+      );
+
+    const projectA = (await (
+      await send("/api/projects", "POST", {
+        name: "Origin A",
+        origin: "https://move-a.example.test",
+      })
+    ).json()) as { id: string };
+    const projectB = (await (
+      await send("/api/projects", "POST", {
+        name: "Origin B",
+        origin: "https://move-b.example.test",
+      })
+    ).json()) as { id: string };
+    const created = (await (
+      await send("/api/agents", "POST", {
+        projectId: projectA.id,
+        name: "Movable agent",
+      })
+    ).json()) as { id: string };
+
+    const getRes = await send(`/api/agents/${created.id}`, "GET");
+    assert.equal(getRes.status, 200);
+    const etag = getRes.headers.get("etag");
+    assert(etag);
+
+    const moveRes = await send(
+      `/api/agents/${created.id}`,
+      "PATCH",
+      { projectId: projectB.id },
+      { "if-match": etag },
+    );
+    assert.equal(moveRes.status, 200);
+    const moved = (await moveRes.json()) as { projectId: string };
+    assert.equal(moved.projectId, projectB.id);
+
+    // Reusing the old ETag after moving must now fail with 412.
+    await assert.rejects(
+      () =>
+        send(
+          `/api/agents/${created.id}`,
+          "PATCH",
+          { name: "Stale rename" },
+          { "if-match": etag },
+        ),
+      { status: 412 },
+    );
+  } finally {
+    if (previousDb === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDb;
+    if (previousCsrf === undefined) delete process.env.LUX_CSRF_SECRET;
+    else process.env.LUX_CSRF_SECRET = previousCsrf;
+    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = previousOrigin;
+    await db.close();
+  }
+});
