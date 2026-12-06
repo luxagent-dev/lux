@@ -168,7 +168,7 @@ import {
   type RunStartProgress,
 } from "./ui.tsx";
 
-import { QuickStart } from "./quickstart.tsx";
+import { FirstTest, QuickStart } from "./quickstart.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
@@ -2102,7 +2102,18 @@ function WorkspaceView(props: {
         setView={props.setFeedView}
         revision={props.state.revision}
         initialFeed={props.initialFeed}
-        empty={<BugFeedEmpty {...props} />}
+        empty={
+          props.state.agents.length ||
+          props.state.runs.some((run) => !terminalRun(run.state)) ? (
+            <BugFeedEmpty {...props} />
+          ) : (
+            <FirstTest
+              request={props.request}
+              refresh={() => props.refresh()}
+              start={(id) => props.start(id)}
+            />
+          )
+        }
       />
     );
   if (props.route.name === "run")
