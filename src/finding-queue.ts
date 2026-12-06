@@ -20,7 +20,7 @@ import {
   findingTeamInviteSchema,
   findingTeamInviteAcceptSchema,
 } from "./finding-team-inputs.ts";
-import { findingResolutions } from "./fix-check.ts";
+import { findingResolutionSql, findingResolutions } from "./fix-check.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import {
   defaultWorkflow,
@@ -101,17 +101,25 @@ export async function listFindingQueue(
   reader = store.owner.replace(/^clerk:/, ""),
 ) {
   const query = findingQueueQuerySchema.parse(raw);
-  const actionable =
+  // Filter on the resolution the results show, derived from fix checks. The
+  // stored value is missing after saved-procedure checks and can go stale.
+  const resolution = findingResolutionSql("lux_records");
+  const storedResolution = "AND data->>'resolution' IS DISTINCT FROM 'fixed'";
+  ensure(
+    ACTIONABLE_FINDING_SQL.includes(storedResolution),
+    "The actionable finding filter changed.",
+    500,
+  );
+  const actionable = ACTIONABLE_FINDING_SQL.replace(
+    storedResolution,
     query.feedStatus === "reviewed"
-      ? ACTIONABLE_FINDING_SQL.replace(
-          "AND data->>'resolution' IS DISTINCT FROM 'fixed'",
-          "",
-        )
-      : ACTIONABLE_FINDING_SQL;
+      ? ""
+      : `AND ${resolution} IS DISTINCT FROM 'fixed'`,
+  );
   const feedFilter = !query.feedStatus
     ? ""
     : query.feedStatus === "reviewed"
-      ? "AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR data->>'resolution'='fixed')"
+      ? `AND (coalesce(data->>'queueState','triage')=ANY($9::text[]) OR ${resolution}='fixed')`
       : "AND NOT (coalesce(data->>'queueState','triage')=ANY($9::text[]))";
   const { states } = await getFindingWorkflow(store);
   const closedKeys = states
