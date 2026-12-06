@@ -7,6 +7,7 @@ import {
   cleanupPending,
   expiredRun,
   evidenceExpiresAt,
+  evidenceRun,
 } from "./evidence-retention.ts";
 import type { PostgresStore } from "./postgres.ts";
 
@@ -108,7 +109,7 @@ export async function operationalHealth(store: PostgresStore) {
     UNION ALL SELECT 'retention',e.id::text,r.id::text,NULL,
       ${evidenceExpiresAt},NULL,
       CASE WHEN e.evidence_cleanup_attempted_at IS NULL THEN 0 ELSE 1 END
-      FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+      FROM lux_records e JOIN lux_records r ON ${evidenceRun}
       LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${cleanupPending} AND ${expiredRun}
     UNION ALL SELECT 'evidence_sweep',r.id::text,r.id::text,NULL,
       ${evidenceExpiresAt},NULL,0

@@ -10,6 +10,10 @@ export const evidenceExpiresAt = `${expiryBasis}::timestamptz
 // Runs r that may still hold expired data. markCleanedRuns removes the others
 // by setting evidenceSweptFor; the lux_runs_cleanup_pending index matches this.
 export const cleanupPending = `r.data->>'evidenceSweptFor' IS DISTINCT FROM ${expiryBasis}`;
+// Joins evidence e to its run r. Compare text, not uuid: the text form lets
+// Postgres look up an expired run's evidence through lux_records_run instead
+// of reading all of the account's evidence for every run.
+export const evidenceRun = `r.owner=e.owner AND r.kind='run' AND e.data->>'runId'=r.id::text`;
 export const expiredRun = `(r.data->>'state' IN ('completed','stopped','failed')
     OR (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL))
   AND ${evidenceExpiresAt} <= now()`;
@@ -51,7 +55,7 @@ export async function evidenceMaintenanceStatus() {
   const result = await database().query(`WITH backlog AS (
     SELECT count(*)::int AS pending,
       min(COALESCE(r.data->>'completedAt',r.data->>'updatedAt',r.data->>'createdAt')::timestamptz+make_interval(days=>COALESCE(p.days,30))) AS oldest_expired_at
-    FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+    FROM lux_records e JOIN lux_records r ON ${evidenceRun}
     LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.kind='evidence' AND ${cleanupPending} AND ${expiredRun}
     ), maintenance AS (SELECT
     COALESCE(sum(attempted_objects),0)::text AS attempted_objects,
@@ -137,7 +141,7 @@ export async function deleteExpiredEvidence(
     SELECT e.owner,e.id,e.sequence,e.evidence_cleanup_attempted_at,
       m.attempted_at AS owner_attempted_at,
       row_number() OVER(PARTITION BY e.owner ORDER BY e.evidence_cleanup_attempted_at NULLS FIRST,e.sequence) AS rank
-    FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+    FROM lux_records e JOIN lux_records r ON ${evidenceRun}
     LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
     LEFT JOIN lux_evidence_maintenance m ON m.owner=e.owner
     WHERE e.kind='evidence' AND ${cleanupPending} AND ${expiredRun}
@@ -162,7 +166,7 @@ export async function deleteExpiredEvidence(
         const rows = (
           await store.query(
             `SELECT e.id,e.data->>'runId' AS "runId",e.data->'blob'->>'key' AS key
-          FROM lux_records e JOIN lux_records r ON r.owner=e.owner AND r.kind='run' AND r.id=(e.data->>'runId')::uuid
+          FROM lux_records e JOIN lux_records r ON ${evidenceRun}
           LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE e.owner=$1 AND e.kind='evidence' AND e.id=ANY($2::uuid[]) AND ${expiredRun} FOR UPDATE OF e`,
             [owner, ids],
           )

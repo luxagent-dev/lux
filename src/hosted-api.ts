@@ -287,6 +287,7 @@ import {
   listFindingQueue,
   findingQueueActivity,
   markFindingNotificationsRead,
+  REMOVED_PROJECT_NAME,
   removeFindingTeamMember,
   requireFindingTeamAdmin,
   requireFindingWorkspace,
@@ -856,12 +857,16 @@ async function handleHostedAPI(
     if (method === "DELETE") return send(await deleteOpenAIKey(store));
   }
   if (path === "/api/account/costs" && method === "GET") {
-    const bySource = await runSourceCosts(store);
+    const [bySource, account, alert] = await Promise.all([
+      runSourceCosts(store),
+      accountCost(store),
+      costAlertSettings(store),
+    ]);
     return send({
-      ...(await accountCost(store)),
+      ...account,
       monthly: await monthlyCost(store, bySource),
       bySource,
-      alert: await costAlertSettings(store),
+      alert,
     });
   }
   if (path === "/api/account/cost-alert") {
@@ -1245,8 +1250,14 @@ async function handleHostedAPI(
       );
     if (queueItem[2] === "queue" && method === "GET") {
       const finding = await workspace.get("finding", id);
+      // Deleting a project keeps its findings, so the project may be gone.
       const [project, projectFindings, activity, workflow] = await Promise.all([
-        workspace.get("project", finding.projectId),
+        workspace
+          .query(
+            "SELECT data->>'name' AS name FROM lux_records WHERE owner=$1 AND kind='project' AND id=$2",
+            [workspace.owner, finding.projectId],
+          )
+          .then((result) => result.rows[0] as { name: string } | undefined),
         workspace.query(
           `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
            AND data->>'projectId'=$2 AND data->>'status'=ANY($3::text[])
@@ -1283,7 +1294,7 @@ async function handleHostedAPI(
             resolved.find((item) => item.id === id),
             userId,
           ),
-          projectName: project.name,
+          projectName: project?.name || REMOVED_PROJECT_NAME,
         },
         groupingFindings: findings
           .filter(

@@ -235,8 +235,7 @@ export async function userAccessToken(
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
+  const read = async () => {
     const row = (
       await store.query(
         "SELECT access_box,refresh_box,expires_at FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
@@ -244,14 +243,31 @@ export async function userAccessToken(
       )
     ).rows[0];
     ensure(row, "Connect this GitHub installation first.", 403);
-    if (
+    const fresh =
       !row.expires_at ||
-      new Date(row.expires_at).getTime() > Date.now() + 60000
-    )
-      return unseal(
-        row.access_box,
-        `${store.owner}:${installationId}:github:access`,
-      );
+      new Date(row.expires_at).getTime() > Date.now() + 60000;
+    return {
+      row,
+      token: fresh
+        ? unseal(
+            row.access_box,
+            `${store.owner}:${installationId}:github:access`,
+          )
+        : undefined,
+    };
+  };
+  // Most reads find a current token. Take the account lock only to refresh,
+  // so concurrent media and review requests do not wait on each other.
+  const [, current] = await Promise.all([
+    requireAccountNotDeleted(store),
+    read(),
+  ]);
+  if (current.token) return current.token;
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    // Another request may have refreshed the token while this one waited.
+    const { row, token: refreshed } = await read();
+    if (refreshed) return refreshed;
     ensure(row.refresh_box, "Reconnect GitHub in Settings.", 409);
     let token;
     try {

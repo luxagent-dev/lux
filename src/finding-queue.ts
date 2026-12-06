@@ -95,6 +95,9 @@ function stateOf(finding: Finding, states: WorkflowState[]) {
   return states.find((state) => state.key === key) || states[0]!;
 }
 
+// Shown for a kept finding whose project was deleted.
+export const REMOVED_PROJECT_NAME = "Removed project";
+
 export async function listFindingQueue(
   store: PostgresStore,
   raw: unknown = {},
@@ -301,7 +304,8 @@ export async function listFindingQueue(
       return {
         ...presentFinding(finding, reader),
         hasRecording: finding.evidenceIds.some((id) => recorded.has(id)),
-        projectName: projectNames.get(finding.projectId) || "Removed project",
+        projectName:
+          projectNames.get(finding.projectId) || REMOVED_PROJECT_NAME,
         observationCount:
           observationCounts.get(finding.duplicateOf || finding.id) || 0,
         priority: finding.priority || "normal",
