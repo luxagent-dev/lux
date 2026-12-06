@@ -1,9 +1,13 @@
 {
-  "sourceCommit": "3d3c4539d218e684cd182c4122d04b2f6ea9d859",
+  "sourceCommit": "d332d3da0378833530f04725434260417f535ac4",
   "command": "bun run build && bun run test:theme && bun run test:design",
   "theme": {
     "command": "bun run build && bun run test:theme",
     "cases": [
+      {
+        "case": "first click after a cold load",
+        "result": "disabled until ready, then switches to dark"
+      },
       {
         "width": 390,
         "cases": "switch, reload, persisted choice, system override, gallery, standalone preview, preserved input",
@@ -55,5 +59,21 @@
     "portraitReason": "Shows the phone Settings sheet and its theme controls."
   },
   "checks": ["Production build", "Type check", "Lint", "Formatting"],
-  "platform": "macOS Chromium; full Linux integration was not run in this session."
+  "platform": "macOS Chromium; full Linux integration was not run in this session.",
+  "touch": {
+    "viewport": {
+      "width": 390,
+      "height": 960
+    },
+    "input": "Browser-emulated touch using tap()",
+    "steps": [
+      "Tap Settings",
+      "Tap Use dark mode",
+      "Verify dark mode",
+      "Tap Settings",
+      "Tap Use system theme",
+      "Verify the light system mode"
+    ],
+    "actual": "passed"
+  }
 }
