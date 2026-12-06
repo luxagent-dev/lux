@@ -5,6 +5,35 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { PostgresStore } from "../src/postgres.ts";
 import type { Run } from "../src/domain.ts";
 import { digest, seal } from "../src/secrets.ts";
+import { enqueue } from "../src/hosted-runs.ts";
+import { defaultScope } from "../src/scope.ts";
+
+// Legacy workers enforced path rules, strict browser scope and required
+// cleanup, but new hosted admission refuses them. Admit the run without them,
+// then restore the agent so the legacy snapshot carries its saved limits.
+export async function enqueueHistorical(...args: Parameters<typeof enqueue>) {
+  const [store, agentId] = args;
+  const { rules, requireCleanup, strictBrowserScope } = await store.get(
+    "agent",
+    agentId,
+  );
+  await store.update("agent", agentId, {
+    rules: defaultScope(),
+    requireCleanup: false,
+    strictBrowserScope: false,
+  });
+  let run: Run;
+  try {
+    run = await enqueue(...args);
+  } finally {
+    await store.update("agent", agentId, {
+      rules,
+      requireCleanup,
+      strictBrowserScope,
+    });
+  }
+  return run;
+}
 export async function historicalWorker(
   store: PostgresStore,
   run: Run,

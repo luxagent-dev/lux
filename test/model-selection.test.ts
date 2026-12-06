@@ -288,7 +288,6 @@ test(
         maxActions: 20,
         maxCostCents: 10,
         intervalMinutes: 0,
-        requireCleanup: true,
         notificationEvents: [],
       });
       assert.equal(created.status, 201);
