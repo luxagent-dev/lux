@@ -22,7 +22,14 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
 import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/collapsible";
-import { DownIcon, CloseIcon as XIcon, NextIcon, PlayIcon } from "./icons.tsx";
+import {
+  DownIcon,
+  CloseIcon as XIcon,
+  MinusIcon,
+  NextIcon,
+  PlayIcon,
+  PlusIcon,
+} from "./icons.tsx";
 
 const DisclosureTrigger = forwardRef<
   HTMLButtonElement,
@@ -671,6 +678,87 @@ export function RunButton({
     >
       <span aria-live="polite">{label}</span>
     </Button>
+  );
+}
+
+// A settings row that turns one option on or off. The whole row is the
+// control, so its label is visible text and the target spans the row.
+export function SettingsSwitch({
+  label,
+  checked,
+  onCheckedChange,
+  disabled = false,
+}: {
+  label: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      className="settings-row settings-row-action settings-switch"
+      disabled={disabled}
+      onClick={() => onCheckedChange(!checked)}
+    >
+      <span className="settings-row-label">{label}</span>
+      <span className="settings-switch-track" aria-hidden="true" />
+    </button>
+  );
+}
+
+// Steps a whole-number value between limits. A value off the step grid moves
+// to the nearest grid value in the chosen direction.
+export function Stepper({
+  label,
+  value,
+  min,
+  max,
+  step,
+  format,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+}) {
+  const lower = Math.max(min, Math.ceil(value / step) * step - step);
+  const higher = Math.min(max, Math.floor(value / step) * step + step);
+  const name = label.charAt(0).toLowerCase() + label.slice(1);
+  return (
+    <span className="stepper" role="group" aria-label={label}>
+      <ControlTooltip label={`Decrease ${name}`}>
+        <Button
+          type="button"
+          variant="ghost"
+          shape="square"
+          icon={<MinusIcon />}
+          aria-label={`Decrease ${name}`}
+          disabled={disabled || value <= min}
+          onClick={() => onChange(lower)}
+        />
+      </ControlTooltip>
+      <output aria-live="polite">{format(value)}</output>
+      <ControlTooltip label={`Increase ${name}`}>
+        <Button
+          type="button"
+          variant="ghost"
+          shape="square"
+          icon={<PlusIcon />}
+          aria-label={`Increase ${name}`}
+          disabled={disabled || value >= max}
+          onClick={() => onChange(higher)}
+        />
+      </ControlTooltip>
+    </span>
   );
 }
 
