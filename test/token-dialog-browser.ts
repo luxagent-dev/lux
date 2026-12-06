@@ -41,7 +41,7 @@ const seed: TokenRecord[] = [
     name: "Agent setup",
     scopes: ["read", "write", "credentials"],
     revoked_at: null,
-    expires_at: expires(15),
+    expires_at: expires(-80),
   },
   {
     id: "discord",
@@ -186,6 +186,20 @@ try {
       assert.equal(
         await page.getByLabel("Token name", { exact: true }).count(),
         0,
+      );
+      // An expired token cannot be used, so it must not look active.
+      const expired = page
+        .locator(".token-row")
+        .filter({ hasText: "Agent setup" });
+      await expired.getByText("Expired", { exact: true }).waitFor();
+      assert.equal(await expired.getByRole("button").count(), 0);
+      assert.equal(await expired.getByText(/^Expires /).count(), 0);
+      const active = page
+        .locator(".token-row")
+        .filter({ hasText: "Discord bot" });
+      assert.equal(
+        await active.getByRole("button", { name: "Revoke" }).count(),
+        1,
       );
       const list = page.locator("#token-list");
       const bounds = await list.boundingBox();
