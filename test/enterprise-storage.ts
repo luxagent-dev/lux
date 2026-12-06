@@ -8,12 +8,14 @@ export async function enterpriseStorage() {
     rejectDelete: false,
     providerStatus: 200,
     providerDeletes: 0,
+    modelReads: 0,
     providerEvents: [] as unknown[],
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture");
     if (url.pathname.startsWith("/provider/")) {
-      if (req.method === "GET" && /\/models\/[^/]+$/.test(url.pathname))
+      if (req.method === "GET" && /\/models\/[^/]+$/.test(url.pathname)) {
+        state.modelReads++;
         return res.writeHead(200, { "content-type": "application/json" }).end(
           JSON.stringify({
             id: url.pathname.split("/").at(-1),
@@ -22,6 +24,7 @@ export async function enterpriseStorage() {
             owned_by: "offline",
           }),
         );
+      }
       if (req.method === "DELETE" && /\/sessions\/[^/]+$/.test(url.pathname)) {
         state.providerDeletes++;
         return res

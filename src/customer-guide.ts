@@ -1071,13 +1071,13 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/runs",
       "run",
-      "Start one run; body may be empty. 201 returns the run. 202 means another agent's unfinished run overlaps this scope: the start waits as agent.queuedStart and begins automatically after that run ends",
+      "Start one run; body may be empty. 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts. Existing waiting starts from before migration 58 require confirmation again.",
     ],
     [
       "DELETE",
       "/agents/{id}/queued-start",
       "run",
-      "Cancel a start that is waiting for an overlapping run",
+      "Cancel a waiting start before it allocates resources",
     ],
     [
       "POST",

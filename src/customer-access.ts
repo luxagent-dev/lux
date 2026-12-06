@@ -12,6 +12,7 @@ import { authenticateOAuth } from "./agent-oauth.ts";
 export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = {
   id: string;
+  kind?: "token" | "oauth";
   owner: string;
   scopes: string[];
   actor?: string;
@@ -65,7 +66,7 @@ export async function authenticateCustomer(
     [digest(header.slice(7))],
   );
   ensure(result.rows[0], "API token is invalid, expired, or revoked.", 401);
-  return result.rows[0];
+  return { ...result.rows[0], kind: "token" };
 }
 
 export function requiredScope(

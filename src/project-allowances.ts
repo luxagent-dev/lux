@@ -1,3 +1,4 @@
+import { AdmissionCapacityError } from "./admission-errors.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { database } from "./postgres.ts";
 import { ensure } from "./domain.ts";
@@ -38,11 +39,11 @@ export async function requireProjectAllowance(
       [store.owner, projectId],
     )
   ).rows[0];
-  ensure(
-    limits.concurrentRuns === null || row.active < limits.concurrentRuns,
-    "This project's concurrent run limit is reached.",
-    429,
-  );
+  if (limits.concurrentRuns !== null && row.active >= limits.concurrentRuns)
+    throw new AdmissionCapacityError(
+      "project_capacity",
+      "This project's concurrent run limit is reached.",
+    );
   ensure(
     limits.monthlyMinutes === null ||
       row.minutes + minutes <= limits.monthlyMinutes,

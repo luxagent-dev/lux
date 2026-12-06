@@ -1,3 +1,5 @@
+import { AdmissionCapacityError } from "./admission-errors.ts";
+import { requireProjectAllowance } from "./project-allowances.ts";
 import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { workspaceConnectorAPI } from "./connector-api.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
@@ -2311,6 +2313,7 @@ async function handleHostedAPI(
     const paymentMethod = selectedPaymentMethod(input.paymentMethod);
     const policyAgent = await store.get("agent", preflightMatch[1]!);
     const policyProject = await store.get("project", policyAgent.projectId);
+    let projectCapacity: string | undefined;
     try {
       await requireWorkspaceRunPolicy(
         store,
@@ -2318,16 +2321,29 @@ async function handleHostedAPI(
         policyProject,
         currentWorkspaceRequest()?.role,
       );
+      await requireProjectAllowance(
+        store,
+        policyAgent.projectId,
+        policyAgent.maxMinutes + 10,
+      );
     } catch (error) {
-      if (!(error instanceof UserError)) throw error;
-      return send({
-        agent: policyAgent,
-        project: policyProject,
-        checks: [
-          { label: "Workspace policy", status: "fail", detail: error.message },
-        ],
-        ready: false,
-      });
+      if (error instanceof AdmissionCapacityError)
+        projectCapacity = error.message;
+      else {
+        if (!(error instanceof UserError)) throw error;
+        return send({
+          agent: policyAgent,
+          project: policyProject,
+          checks: [
+            {
+              label: "Workspace policy",
+              status: "fail",
+              detail: error.message,
+            },
+          ],
+          ready: false,
+        });
+      }
     }
     await requireAgentExecution(store, policyAgent, policyProject, true);
     const result = await preflight(
@@ -2368,6 +2384,12 @@ async function handleHostedAPI(
         detail: fileError || "Selected files are available.",
       });
     }
+    if (projectCapacity)
+      result.checks.push({
+        label: "Project capacity",
+        status: "warning",
+        detail: `${projectCapacity} This request will wait for a slot.`,
+      });
     const selectedProvider = modelProvider(result.agent.model);
     const keyChoice = input.providerKeyId ?? result.agent.providerKeyId;
     const openaiKey =
@@ -2433,10 +2455,11 @@ async function handleHostedAPI(
     result.checks.push({
       label: "Account allowance",
       status:
-        activeRuns < limits.concurrent_runs &&
-        reservedMinutes + reservation <= limits.monthly_minutes
-          ? "pass"
-          : "fail",
+        reservedMinutes + reservation > limits.monthly_minutes
+          ? "fail"
+          : activeRuns >= limits.concurrent_runs
+            ? "warning"
+            : "pass",
       detail: `${ledger.usedMinutes} minutes used and ${ledger.reservedMinutes} reserved of your ${limits.monthly_minutes}-minute monthly limit. This run reserves ${reservation} more minutes. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are occupied.`,
     });
     result.checks.push({
@@ -2444,10 +2467,11 @@ async function handleHostedAPI(
       status:
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
-        globalReserved + reservation <= globalLimit &&
-        (result.agent.execution === "local_worker" ||
-          activeHosted < HOSTED_RUN_LIMIT)
-          ? "pass"
+        globalReserved + reservation <= globalLimit
+          ? result.agent.execution !== "local_worker" &&
+            activeHosted >= HOSTED_RUN_LIMIT
+            ? "warning"
+            : "pass"
           : "fail",
       detail:
         "Lux checked hosted agent capacity and the platform time allowance.",

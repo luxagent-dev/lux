@@ -1,3 +1,4 @@
+import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
@@ -507,8 +508,10 @@ export interface QueuedStart {
   paymentMethod?: PaymentMethod;
   providerKeyId?: string;
   providerKeyRevision?: number;
-  waitingForRunId: string;
-  waitingForAgentName: string;
+  id?: string;
+  reason?: AdmissionReason;
+  waitingForRunId?: string;
+  waitingForAgentName?: string;
 }
 export interface UsageLedger {
   month: string;

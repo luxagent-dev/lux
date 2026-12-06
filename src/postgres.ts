@@ -198,6 +198,31 @@ export class PostgresStore implements Storage {
     if (transaction.resources.length < 100)
       transaction.resources.push({ kind, id, operation });
   }
+  // Call sequentially inside the owner's transaction. A rejected admission
+  // rolls back both database effects and the transaction's audit projection.
+  async savepoint<T>(work: () => Promise<T>): Promise<T> {
+    const context = this.context.getStore();
+    ensure(context, "A savepoint requires a transaction.");
+    const name = `lux_attempt_${randomUUID().replaceAll("-", "")}`;
+    const before = {
+      mutated: context.mutated,
+      count: context.resourceCount,
+      length: context.resources.length,
+    };
+    await this.query(`SAVEPOINT ${name}`);
+    try {
+      const result = await work();
+      await this.query(`RELEASE SAVEPOINT ${name}`);
+      return result;
+    } catch (error) {
+      await this.query(`ROLLBACK TO SAVEPOINT ${name}`);
+      await this.query(`RELEASE SAVEPOINT ${name}`);
+      context.mutated = before.mutated;
+      context.resourceCount = before.count;
+      context.resources.splice(before.length);
+      throw error;
+    }
+  }
   knownFindings(runId: string, query: KnownFindingsQuery) {
     return this.transaction(() => readKnownFindings(this, runId, query));
   }

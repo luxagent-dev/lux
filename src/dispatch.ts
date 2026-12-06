@@ -18,7 +18,8 @@ import { workerHost } from "./worker-host.ts";
 import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { AgentsAPI } from "./provider.ts";
-import { enqueueScheduled, startQueuedRun } from "./hosted-runs.ts";
+import { enqueueScheduled } from "./hosted-runs.ts";
+import { processRunAdmissions } from "./run-admission.ts";
 import { ensure, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
@@ -38,7 +39,7 @@ import { dispatchVanilla } from "./vanilla.ts";
 import { localRuntime } from "./runtime.ts";
 import { unseal } from "./secrets.ts";
 import { runLimits } from "./run-limits.ts";
-import { terminalRun } from "./run-transitions.ts";
+import { terminalRun, runFinished } from "./run-transitions.ts";
 
 export function workerExitMessage(machine?: WorkerMachine | null) {
   const exit = machine?.events?.find((event) => event.type === "exit")?.request
@@ -236,19 +237,7 @@ async function dispatchCurrent(
       );
     }
   }
-  const waiting = startWork
-    ? await pool.query(
-        "SELECT owner,id FROM lux_records WHERE kind='agent' AND data ? 'queuedStart' ORDER BY data#>>'{queuedStart,requestedAt}',sequence LIMIT 20",
-      )
-    : { rows: [] };
-  for (const row of waiting.rows) {
-    if (Date.now() - started > 10000) break;
-    try {
-      await startQueuedRun(new PostgresStore(row.owner), row.id);
-    } catch (error) {
-      log.error("A queued start needs another attempt.", error);
-    }
-  }
+  if (startWork) await processRunAdmissions(20, started + 10000);
   if (startWork) {
     const tick = Math.floor(started / 60000);
     for (const owner of await automationOwners("verification", tick)) {
@@ -304,9 +293,8 @@ async function dispatchCurrent(
       if (
         job.state === "queued" &&
         (!local ||
-          ["stopping", "cleaning", "completed", "stopped", "failed"].includes(
-            run.state,
-          ))
+          runFinished(run) ||
+          ["stopping", "cleaning"].includes(run.state))
       ) {
         await store.transaction(async () => {
           const changed = await store.query(
@@ -346,6 +334,35 @@ async function dispatchCurrent(
           stopReason: "Worker execution retired. Cleanup is pending.",
         });
         run.state = "stopping";
+      }
+      const lastSeen = Math.max(
+        new Date(job.heartbeat_at || 0).getTime(),
+        new Date(job.rpc_window || 0).getTime(),
+        new Date(job.started_at || 0).getTime(),
+      );
+      if (
+        ["launching", "active"].includes(job.state) &&
+        job.started_at &&
+        lastSeen &&
+        Date.now() - lastSeen > 180000 &&
+        !runFinished(run)
+      ) {
+        const retired = await store.transaction(async () => {
+          const changed = await store.query(
+            "UPDATE lux_jobs SET state='retiring',token_hash='',error='Worker heartbeat expired. Cleanup is pending.' WHERE owner=$1 AND run_id=$2 AND attempt_id=$3 AND state IN ('launching','active') AND GREATEST(COALESCE(heartbeat_at,started_at),rpc_window,started_at)<now()-interval '3 minutes' RETURNING run_id",
+            [store.owner, run.id, job.attempt_id],
+          );
+          if (!changed.rowCount) return false;
+          await store.update("run", run.id, {
+            state: "stopping",
+            stopReason: "Worker heartbeat expired. Cleanup is pending.",
+          });
+          return true;
+        });
+        if (retired) {
+          job.state = "retiring";
+          run.state = "stopping";
+        }
       }
       const expired = new Date(job.expires_at).getTime() <= Date.now();
       if (job.connector_id && job.state === "queued" && !expired) continue;
@@ -473,7 +490,7 @@ async function dispatchCurrent(
             run.state = "stopping";
           }
         }
-        const ended = terminalRun(run.state);
+        const ended = runFinished(run);
         const failed =
           machine?.state === "stopped" || machine?.state === "destroyed";
         if (expired || ended || failed || job.state === "retiring") {

@@ -492,7 +492,7 @@ export async function authenticateOAuth(
     "This connection is invalid, expired, or disconnected. Connect your agent to Lux again.",
     401,
   );
-  return result.rows[0];
+  return { ...result.rows[0], kind: "oauth" };
 }
 export async function revokeOAuth(input: Record<string, string>) {
   registeredClient(input.client_id || "");

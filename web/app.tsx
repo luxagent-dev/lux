@@ -1,4 +1,5 @@
 "use client";
+import { admissionDescription, admissionWait } from "../src/admission-view.ts";
 import { selectWorkspace } from "./workspace-selection.ts";
 import { FindingNoteDialog } from "./finding-note.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
@@ -2143,7 +2144,7 @@ function AgentRow({
           {agent.archivedAt ? (
             <span>Archived</span>
           ) : agent.queuedStart ? (
-            <span>Waiting for {agent.queuedStart.waitingForAgentName}</span>
+            <span>{admissionWait(agent.queuedStart)}</span>
           ) : run ? (
             <>
               <StatusBadge value={run.regressionResult || run.state} />
@@ -2377,8 +2378,8 @@ function AgentView({
         <Banner
           id="queued-start"
           className="agent-detail-banner"
-          title={`Waiting for ${agent.queuedStart.waitingForAgentName} to finish`}
-          description="This run starts automatically after that."
+          title={admissionWait(agent.queuedStart)}
+          description={admissionDescription(agent.queuedStart)}
           action={
             <Button
               variant="secondary"

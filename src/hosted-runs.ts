@@ -1,3 +1,4 @@
+import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
 import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
@@ -30,7 +31,6 @@ import {
   settleReservation,
 } from "./account-allowances.ts";
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { PostgresStore } from "./postgres.ts";
 import { Runner } from "./runner.ts";
 import { digest } from "./secrets.ts";
@@ -42,16 +42,8 @@ import {
   continuationSchema,
   scopeOverlap,
   agentSchema,
-  ScopeConflictError,
 } from "./domain.ts";
-import type {
-  AgentInput,
-  UsageLedger,
-  PaymentMethod,
-  QueuedStart,
-  Run,
-} from "./domain.ts";
-import { MAX_RUN_MINUTES } from "./run-limits.ts";
+import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
 import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
   requirePrepaidRunAvailability,
@@ -311,6 +303,15 @@ export async function activeRunCount(store: PostgresStore) {
   ).rows[0]!.count as number;
 }
 
+async function requireWorkspaceCapacity(store: PostgresStore, limit?: number) {
+  const maximum = limit ?? (await accountLimits(store)).concurrent_runs;
+  if ((await activeRunCount(store)) >= maximum)
+    throw new AdmissionCapacityError(
+      "workspace_capacity",
+      "Your concurrent run limit is reached.",
+    );
+}
+
 async function reserveAllowance(
   store: PostgresStore,
   reservedMinutes: number,
@@ -324,12 +325,7 @@ async function reserveAllowance(
     [store.owner, defaults.concurrent_runs, defaults.monthly_minutes],
   );
   const limits = await accountLimits(store);
-  const active = await activeRunCount(store);
-  ensure(
-    active < limits.concurrent_runs,
-    "Your concurrent run limit is reached.",
-    429,
-  );
+  await requireWorkspaceCapacity(store, limits.concurrent_runs);
   const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
   ensure(
     Number.isInteger(globalLimit) && globalLimit > 0,
@@ -431,11 +427,11 @@ export async function enqueue(
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
     );
-    ensure(
-      local || (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
-      "Hosted agent capacity is full. Try again later.",
-      429,
-    );
+    if (!local && (await hostedRunCount(store)) >= HOSTED_RUN_LIMIT)
+      throw new AdmissionCapacityError(
+        "hosted_capacity",
+        "Hosted agent capacity is full. Try again later.",
+      );
     ensure(
       agent.maxCostCents && agent.maxCostCents > 0,
       "Set a projected cost limit before starting a run.",
@@ -455,6 +451,7 @@ export async function enqueue(
         ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
         : agent.maxMinutes) + 10;
     await requireProjectAllowance(store, agent.projectId, reservedMinutes);
+    await requireWorkspaceCapacity(store);
     const selectedKey =
       method === "prepaid"
         ? undefined
@@ -544,144 +541,14 @@ export async function enqueue(
     return run;
   });
 }
-// Queued start lifecycle, stored as agent.queuedStart:
-// none    --start, no conflict-------------> none (run created)
-// none    --start, other agent overlaps----> waiting
-// waiting --start or sweep, still overlaps-> waiting (blocking run refreshed)
-// waiting --start or sweep, free-----------> none (run created)
-// waiting --sweep, capacity full (429)-----> waiting
-// waiting --sweep, admission fails---------> none (queuedStartError saved)
-// waiting --sweep, waited too long---------> none (queuedStartError saved)
-// waiting --cancel-------------------------> none
-// The same agent's unfinished run is never queued behind; it stays a 409.
-export type ManualStart =
-  | { kind: "started"; run: Run }
-  | { kind: "queued"; queuedStart: QueuedStart };
-const QUEUED_START_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60_000;
-export function queuedStartView(agentId: string, queuedStart: QueuedStart) {
-  return {
-    queued: true as const,
-    agentId,
-    ...queuedStart,
-    message: `Waiting for ${queuedStart.waitingForAgentName} to finish. This run starts automatically after that.`,
-  };
-}
-async function admitOrQueue(
-  store: PostgresStore,
-  agentId: string,
-  request: Omit<QueuedStart, "waitingForRunId" | "waitingForAgentName">,
-): Promise<ManualStart> {
-  await store.query("SAVEPOINT manual_admission");
-  try {
-    const run = await enqueue(
-      store,
-      agentId,
-      false,
-      undefined,
-      request.source,
-      request.paymentMethod,
-      undefined,
-      undefined,
-      request.providerKeyId === undefined &&
-        request.providerKeyRevision === undefined
-        ? undefined
-        : { id: request.providerKeyId, revision: request.providerKeyRevision },
-    );
-    await store.query("RELEASE SAVEPOINT manual_admission");
-    const agent = await store.get("agent", agentId);
-    if (agent.queuedStart || agent.queuedStartError)
-      await store.update("agent", agentId, {
-        queuedStart: undefined,
-        queuedStartError: undefined,
-      });
-    return { kind: "started", run };
-  } catch (error) {
-    await store.query("ROLLBACK TO SAVEPOINT manual_admission");
-    if (!(error instanceof ScopeConflictError)) throw error;
-    const queuedStart: QueuedStart = {
-      ...request,
-      waitingForRunId: error.runId,
-      waitingForAgentName: error.agentName,
-    };
-    const agent = await store.get("agent", agentId);
-    // Avoid a write per dispatch tick; it would refresh every open workspace.
-    if (
-      !isDeepStrictEqual(agent.queuedStart, queuedStart) ||
-      agent.queuedStartError
-    )
-      await store.update("agent", agentId, {
-        queuedStart,
-        queuedStartError: undefined,
-      });
-    return { kind: "queued", queuedStart };
-  }
-}
-// Start now, or wait for another agent's overlapping run to finish.
-export async function startManualRun(
-  store: PostgresStore,
-  agentId: string,
-  source?: QueuedStart["source"],
-  paymentMethod?: PaymentMethod,
-  billingKey?: { id?: string; revision?: number },
-): Promise<ManualStart> {
-  return store.transaction(async () => {
-    const agent = await store.get("agent", agentId);
-    ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
-    const current = agent.queuedStart;
-    return admitOrQueue(store, agentId, {
-      requestedAt: current?.requestedAt ?? new Date().toISOString(),
-      ...(source ? { source } : {}),
-      ...(paymentMethod ? { paymentMethod } : {}),
-      ...(billingKey?.id ? { providerKeyId: billingKey.id } : {}),
-      ...(billingKey?.revision !== undefined
-        ? { providerKeyRevision: billingKey.revision }
-        : {}),
-    });
-  });
-}
-export async function cancelQueuedStart(store: PostgresStore, agentId: string) {
-  return store.transaction(async () => {
-    const agent = await store.get("agent", agentId);
-    if (!agent.queuedStart) return agent;
-    return store.update("agent", agentId, { queuedStart: undefined });
-  });
-}
-// Called by dispatch. Starts a waiting run once nothing overlaps it.
-export async function startQueuedRun(store: PostgresStore, agentId: string) {
-  return store.transaction(async () => {
-    const agent = await store.get("agent", agentId);
-    const queued = agent.queuedStart;
-    if (!queued) return;
-    const end = (queuedStartError: string) =>
-      store.update("agent", agentId, {
-        queuedStart: undefined,
-        queuedStartError,
-      });
-    if (Date.now() - Date.parse(queued.requestedAt) > QUEUED_START_LIMIT_MS) {
-      await end(
-        `${queued.waitingForAgentName} did not finish in time, so this run did not start.`,
-      );
-      return;
-    }
-    const {
-      waitingForRunId: _run,
-      waitingForAgentName: _name,
-      ...request
-    } = queued;
-    try {
-      return await admitOrQueue(store, agentId, request);
-    } catch (error) {
-      if (error instanceof UserError && error.status === 429) return;
-      await end(
-        `This run did not start: ${
-          error instanceof UserError ? error.message : "Lux could not admit it."
-        }`,
-      );
-      if (!(error instanceof UserError))
-        log.error("A queued start could not be admitted.", error);
-    }
-  });
-}
+export {
+  startManualRun,
+  cancelQueuedStart,
+  startQueuedRun,
+  queuedStartView,
+} from "./run-admission.ts";
+export type { ManualStart } from "./run-admission.ts";
+
 export async function command(
   store: PostgresStore,
   runId: string,
@@ -1022,11 +889,11 @@ export async function continueRun(
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
     );
-    ensure(
-      local || (await hostedRunCount(store)) < HOSTED_RUN_LIMIT,
-      "Hosted agent capacity is full. Try again later.",
-      429,
-    );
+    if (!local && (await hostedRunCount(store)) >= HOSTED_RUN_LIMIT)
+      throw new AdmissionCapacityError(
+        "hosted_capacity",
+        "Hosted agent capacity is full. Try again later.",
+      );
     const reservedMinutes = data.additionalMinutes + 10;
     await requireProjectAllowance(
       store,

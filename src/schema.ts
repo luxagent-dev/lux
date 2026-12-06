@@ -1,6 +1,6 @@
 import { UserError } from "./domain.ts";
 
-export const SCHEMA_VERSION = 57;
+export const SCHEMA_VERSION = 58;
 
 export class DatabaseMigrationError extends UserError {
   readonly code = "database_migration_required";

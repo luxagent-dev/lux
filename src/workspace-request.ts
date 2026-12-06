@@ -12,6 +12,8 @@ import { scopes } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
 
 export type WorkspaceRequest = {
+  accessId?: string;
+  accessKind?: "token" | "oauth";
   sessionId?: string;
   ssoRevision?: string;
   actor: string;
@@ -60,6 +62,8 @@ export async function withWorkspaceRequest<T>(
   // Personal storage keys and encryption contexts remain unchanged.
   const context: WorkspaceRequest = {
     sessionId,
+    accessId: access?.kind ? access.id : undefined,
+    accessKind: access?.kind,
     actor,
     owner,
     company: owner !== actor,
@@ -171,4 +175,15 @@ export async function requireWorkspaceGrant(
   );
   const { requireWorkspacePolicy } = await import("./workspace-policy.ts");
   await requireWorkspacePolicy(store, context);
+}
+
+// Trusted background requests restore saved, bounded authority and recheck it
+// while holding the workspace lock. This is not a public identity assertion.
+export async function withSavedWorkspaceRequest<T>(
+  store: PostgresStore,
+  context: WorkspaceRequest,
+  work: () => Promise<T>,
+) {
+  await requireWorkspaceGrant(store, context);
+  return requests.run(context, work);
 }
