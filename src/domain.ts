@@ -1,3 +1,6 @@
+import type { AdmissionReason } from "./admission-view.ts";
+import { httpUrl } from "./http-url.ts";
+export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
 import { providerKeyIdSchema } from "./provider-key-inputs.ts";
@@ -68,15 +71,6 @@ const envName = z
   .regex(/^LUX_TARGET_[A-Z0-9_]+$/)
   .or(z.literal(""))
   .default("");
-const httpUrl = z
-  .string()
-  .url()
-  .refine((v) => {
-    const u = new URL(v);
-    return (
-      ["http:", "https:"].includes(u.protocol) && !u.username && !u.password
-    );
-  }, "Use HTTP or HTTPS without credentials.");
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
@@ -198,6 +192,12 @@ export const runStartSchema = z
   );
 
 const agentFields = {
+  automationId: z
+    .uuid()
+    .optional()
+    .describe(
+      "Optional workspace service identity for schedules and deployment starts. Defaults to the workspace scheduled automation identity.",
+    ),
   verificationMaxMinutes: z
     .number()
     .int()
@@ -228,6 +228,13 @@ const agentFields = {
     .optional()
     .describe(
       "Execution for new runs: openai_hosted (default) or local_worker. Local workers require a local Lux instance with Podman; unavailable execution never falls back to hosted compute.",
+    ),
+  connectorId: z
+    .uuid()
+    .nullable()
+    .optional()
+    .describe(
+      "Private connector ID for local_worker execution. Omit for a local Lux worker.",
     ),
   model: z
     .enum(MODEL_IDS)
@@ -501,8 +508,10 @@ export interface QueuedStart {
   paymentMethod?: PaymentMethod;
   providerKeyId?: string;
   providerKeyRevision?: number;
-  waitingForRunId: string;
-  waitingForAgentName: string;
+  id?: string;
+  reason?: AdmissionReason;
+  waitingForRunId?: string;
+  waitingForAgentName?: string;
 }
 export interface UsageLedger {
   month: string;
@@ -616,6 +625,7 @@ export interface Run extends RecordBase {
   prepaidBudgetCents?: number;
   prompts?: { explore: string; verify: string };
   snapshot: Snapshot;
+  startedBy?: string;
   state: RunState;
   completedAt?: string;
   phase: "explore" | "verify";
@@ -696,6 +706,7 @@ export interface ResponseContractCheck {
   }[];
 }
 export interface Evidence extends RecordBase {
+  attachmentsOmitted?: ("screenshot" | "recording" | "file")[];
   runId: string;
   phase: "explore" | "verify" | "cleanup";
   kind: string;

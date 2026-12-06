@@ -1,3 +1,27 @@
+import { AdmissionCapacityError } from "./admission-errors.ts";
+import { requireProjectAllowance } from "./project-allowances.ts";
+import { workspaceBillingAPI } from "./workspace-billing.ts";
+import { workspaceConnectorAPI } from "./connector-api.ts";
+import { listConnectors, requireAgentExecution } from "./connectors.ts";
+import { runDataExport } from "./run-data-export.ts";
+import { workspaceDataAPI } from "./workspace-data-api.ts";
+import { workspacePolicyAPI } from "./workspace-policy-api.ts";
+import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
+import {
+  workspacePolicy,
+  requireWorkspaceRunPolicy,
+} from "./workspace-policy.ts";
+import { workspaceDirectoryAPI } from "./workspace-directory.ts";
+import { workspaceSsoAPI } from "./workspace-sso.ts";
+import { workspaceAuditAPI } from "./workspace-audit.ts";
+import { auditWorkspaceExport } from "./workspace-audit-events.ts";
+import { serviceAccountAPI } from "./service-accounts.ts";
+import { workspacePermission } from "./workspace-permissions.ts";
+import {
+  withWorkspaceRequest,
+  currentWorkspaceRequest,
+} from "./workspace-request.ts";
+import { workspaceAPI } from "./workspaces.ts";
 import {
   linearFindingInputSchema,
   linearSearchSchema,
@@ -375,6 +399,47 @@ export async function hostedAPI(
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
 ): Promise<Response> {
+  return withWorkspaceRequest(
+    request,
+    access?.actor || owner,
+    access,
+    async (context) => {
+      const store =
+        sharedStore?.owner === context.owner
+          ? sharedStore
+          : new PostgresStore(context.owner, sharedStore?.pool);
+      const response = await scopedHostedAPI(
+        request,
+        context.owner,
+        access
+          ? {
+              ...access,
+              owner: context.owner,
+              actor: context.actor,
+              scopes: [...context.scopes],
+            }
+          : undefined,
+        store,
+        identity,
+      );
+      if (
+        response.ok &&
+        request.method === "GET" &&
+        new URL(request.url).pathname.endsWith("/export")
+      )
+        await auditWorkspaceExport(store, currentWorkspaceRequest());
+      return response;
+    },
+  );
+}
+
+async function scopedHostedAPI(
+  request: Request,
+  owner: string,
+  access?: CustomerAccess,
+  sharedStore?: PostgresStore,
+  identity?: { userId: string; email?: string },
+): Promise<Response> {
   const path = new URL(request.url).pathname;
   const runId = path.match(/\/runs\/([a-f0-9-]{36})(?:\/|$)/)?.[1];
   return withLogContext(
@@ -436,7 +501,8 @@ async function handleHostedAPI(
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const userId =
-    identity?.userId || (owner.startsWith("clerk:") ? owner.slice(6) : owner);
+    identity?.userId ||
+    (currentWorkspaceRequest()?.actor || owner).replace(/^clerk:/, "");
   const inviteEmail = identity?.email || "";
   // Browser sessions carry the verified email. API tokens look it up once.
   const signInEmail = async () =>
@@ -454,7 +520,11 @@ async function handleHostedAPI(
     );
     ensure(
       access.owner === owner &&
-        access.scopes.includes(requiredScope(method, path)),
+        access.scopes.includes(
+          currentWorkspaceRequest()?.company
+            ? workspacePermission(method, path, currentWorkspaceRequest()?.role)
+            : requiredScope(method, path),
+        ),
       "API token does not permit this operation.",
       403,
     );
@@ -467,7 +537,9 @@ async function handleHostedAPI(
       403,
     );
     const token = Buffer.from(request.headers.get("x-lux-csrf") || ""),
-      expected = Buffer.from(csrf(owner));
+      expected = Buffer.from(
+        csrf(currentWorkspaceRequest()?.selectedOwner || owner),
+      );
     ensure(
       token.length === expected.length && timingSafeEqual(token, expected),
       "Reload before making changes.",
@@ -479,6 +551,46 @@ async function handleHostedAPI(
       await receiveBrowserDiagnostic(await jsonBody(request, 8192), store),
       202,
     );
+  if (
+    currentWorkspaceRequest()?.company &&
+    method !== "GET" &&
+    /^\/api\/findings\/team\/(?:invites|members|leave)/.test(path)
+  )
+    throw new UserError(
+      "Manage company membership through workspace settings or /workspace operations.",
+      409,
+    );
+  const exportId = path.match(/^\/api\/runs\/([a-f0-9-]{36})\/export$/)?.[1];
+  if (exportId && method === "GET") {
+    const page = await runDataExport(request, store, exportId);
+    if (page) return page;
+  }
+  const billingResponse = await workspaceBillingAPI(request, store, path);
+  if (billingResponse) return billingResponse;
+  const connectorResponse = await workspaceConnectorAPI(request, store, path);
+  if (connectorResponse) return connectorResponse;
+  const dataResponse = await workspaceDataAPI(request, store, path);
+  if (dataResponse) return dataResponse;
+  const policyResponse = await workspacePolicyAPI(request, store, path);
+  if (policyResponse) return policyResponse;
+  const directoryResponse = await workspaceDirectoryAPI(request, store, path);
+  if (directoryResponse) return directoryResponse;
+  const ssoResponse = await workspaceSsoAPI(request, store, path);
+  if (ssoResponse) return ssoResponse;
+  const auditResponse = await workspaceAuditAPI(request, store, path);
+  if (auditResponse) return auditResponse;
+  const serviceResponse = await serviceAccountAPI(request, store, path);
+  if (serviceResponse) return serviceResponse;
+  const workspaceResponse = await workspaceAPI(
+    request,
+    store,
+    path,
+    identity?.email ||
+      (access && /^\/api\/workspaces?(?:\/|$)/.test(path)
+        ? await signInEmail()
+        : undefined),
+  );
+  if (workspaceResponse) return workspaceResponse;
   if (
     path === "/api/operator/logs" ||
     path === "/api/operator/logs/open" ||
@@ -1496,6 +1608,21 @@ async function handleHostedAPI(
     return send(await workspaceHistory(workspace, input));
   }
   if (path === "/api/state" && method === "GET") {
+    if (currentWorkspaceRequest()?.role === "billing")
+      return send({
+        csrf: access ? undefined : csrf(owner),
+        model: MODEL,
+        hosted: true,
+        ready: true,
+        permissions: [...currentWorkspaceRequest()!.scopes],
+        role: "billing",
+        keyPresent: false,
+        projects: [],
+        agents: [],
+        runs: [],
+        findings: [],
+        usage: await usageLedger(store),
+      });
     const version = (
       await store.query(
         `SELECT COALESCE((SELECT revision::text FROM lux_state_revisions WHERE owner=$1),'0') AS value,
@@ -1508,6 +1635,10 @@ async function handleHostedAPI(
       version.month,
       MODEL,
       "bounded-workspace-v1",
+      currentWorkspaceRequest()?.role || null,
+      currentWorkspaceRequest()?.company
+        ? currentWorkspaceRequest()?.scopes
+        : null,
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
@@ -1564,8 +1695,14 @@ async function handleHostedAPI(
     const savedCredentials: Record<string, string[]> = {};
     for (const row of credentials.rows)
       (savedCredentials[row.project_id] ||= []).push(row.name);
+    const policy = await workspacePolicy(store);
     const payload = {
       revision,
+      allowedModels: allowedWorkspaceModels(policy),
+      permissions: currentWorkspaceRequest()?.company
+        ? [...currentWorkspaceRequest()!.scopes]
+        : undefined,
+      role: currentWorkspaceRequest()?.role,
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
       defaultModel: launch.model || MODEL,
@@ -1581,7 +1718,18 @@ async function handleHostedAPI(
       hosted: true,
       operator: isOperator(owner),
       localTargets: localRuntime(),
-      availableExecutions: availableExecutions(),
+      connectors: await listConnectors(store),
+      availableExecutions: [
+        ...new Set([
+          ...availableExecutions(),
+          ...((await listConnectors(store)).some((item) => !item.revokedAt)
+            ? ["local_worker" as const]
+            : []),
+        ]),
+      ].filter(
+        (execution) =>
+          !policy.executions || policy.executions.includes(execution),
+      ),
       ready: missingServices().length === 0,
       projects,
       agents,
@@ -1616,22 +1764,33 @@ async function handleHostedAPI(
       ),
     );
   }
-  if (path === "/api/models" && method === "GET")
+  if (path === "/api/models" && method === "GET") {
+    const allowed = allowedWorkspaceModels(await workspacePolicy(store));
     return send({
       defaultModel: DEFAULT_MODEL,
       models: MODEL_IDS.map((id) => ({
         id,
         name: MODELS[id].name,
         provider: modelProvider(id),
+        allowed: allowed.includes(id),
         rates: modelPrice(id),
       })),
     });
+  }
   if (path === "/api/account/launch-defaults") {
     if (method === "PATCH") {
       const { applyToExistingAgents, ...patch } =
         launchDefaultsPatchSchema.parse(await jsonBody(request));
       if (patch.execution !== undefined)
         requireAvailableExecution(patch.execution);
+      if (patch.model)
+        ensure(
+          allowedWorkspaceModels(await workspacePolicy(store)).includes(
+            patch.model,
+          ),
+          "Choose a model allowed by workspace policy.",
+          403,
+        );
       return store.transaction(async () => {
         await requireAccountNotDeleted(store);
         const defaults = await patchLaunchDefaults(store, patch);
@@ -1683,6 +1842,14 @@ async function handleHostedAPI(
     if (method === "PUT") {
       const settings = launchDefaultsSchema.parse(await jsonBody(request));
       requireAvailableExecution(settings.execution);
+      if (settings.model)
+        ensure(
+          allowedWorkspaceModels(await workspacePolicy(store)).includes(
+            settings.model,
+          ),
+          "Choose a model allowed by workspace policy.",
+          403,
+        );
       await store.query(
         "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET settings=EXCLUDED.settings",
         [owner, JSON.stringify(settings)],
@@ -1709,7 +1876,7 @@ async function handleHostedAPI(
           ...validated,
           agent: await withDefaultModel(store, validated.agent),
         };
-    requireAvailableExecution(input.agent.execution);
+    await requireAgentExecution(store, input.agent, input.project);
     validateSchedule(input.agent);
     ensure(
       !scheduleEnabled(input.agent) || initialScheduleTime(input.agent),
@@ -1795,7 +1962,7 @@ async function handleHostedAPI(
       "Saving credentials requires the credentials permission.",
       403,
     );
-    requireAvailableExecution(input.agent.execution);
+    await requireAgentExecution(store, input.agent, input.project);
     ensure(
       !scheduleEnabled(input.agent),
       "Approve a manual software agent first, then edit its schedule.",
@@ -2052,7 +2219,8 @@ async function handleHostedAPI(
     ) {
       const body = agentSchema.parse(await jsonBody(request));
       const input = id ? body : await withDefaultModel(store, body);
-      requireAvailableExecution(input.execution);
+      if (!input.connectorId) requireAvailableExecution(input.execution);
+      await requireAgentExecution(store, input);
       const existing = id ? await store.get("agent", id) : undefined;
       if (access && input.software) {
         ensure(
@@ -2150,6 +2318,7 @@ async function handleHostedAPI(
           model: input.model,
           systemPrompt: input.systemPrompt,
           additionalOrigins: input.additionalOrigins,
+          connectorId: input.connectorId,
           software: input.software,
           cronExpression: input.cronExpression,
           scheduleStartAt: input.scheduleStartAt,
@@ -2175,6 +2344,41 @@ async function handleHostedAPI(
       request.body ? await jsonBody(request, 256) : {},
     );
     const paymentMethod = selectedPaymentMethod(input.paymentMethod);
+    const policyAgent = await store.get("agent", preflightMatch[1]!);
+    const policyProject = await store.get("project", policyAgent.projectId);
+    let projectCapacity: string | undefined;
+    try {
+      await requireWorkspaceRunPolicy(
+        store,
+        policyAgent,
+        policyProject,
+        currentWorkspaceRequest()?.role,
+      );
+      await requireProjectAllowance(
+        store,
+        policyAgent.projectId,
+        policyAgent.maxMinutes + 10,
+      );
+    } catch (error) {
+      if (error instanceof AdmissionCapacityError)
+        projectCapacity = error.message;
+      else {
+        if (!(error instanceof UserError)) throw error;
+        return send({
+          agent: policyAgent,
+          project: policyProject,
+          checks: [
+            {
+              label: "Workspace policy",
+              status: "fail",
+              detail: error.message,
+            },
+          ],
+          ready: false,
+        });
+      }
+    }
+    await requireAgentExecution(store, policyAgent, policyProject, true);
     const result = await preflight(
       store,
       preflightMatch[1]!,
@@ -2214,6 +2418,12 @@ async function handleHostedAPI(
         detail: fileError || "Selected files are available.",
       });
     }
+    if (projectCapacity)
+      result.checks.push({
+        label: "Project capacity",
+        status: "warning",
+        detail: `${projectCapacity} This request will wait for a slot.`,
+      });
     const selectedProvider = modelProvider(result.agent.model);
     const keyChoice = input.providerKeyId ?? result.agent.providerKeyId;
     const openaiKey =
@@ -2279,10 +2489,11 @@ async function handleHostedAPI(
     result.checks.push({
       label: "Account allowance",
       status:
-        activeRuns < limits.concurrent_runs &&
-        reservedMinutes + reservation <= limits.monthly_minutes
-          ? "pass"
-          : "fail",
+        reservedMinutes + reservation > limits.monthly_minutes
+          ? "fail"
+          : activeRuns >= limits.concurrent_runs
+            ? "warning"
+            : "pass",
       detail: `${ledger.usedMinutes} minutes used and ${ledger.reservedMinutes} reserved of your ${limits.monthly_minutes}-minute monthly limit. This run reserves ${reservation} more minutes. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are occupied.`,
     });
     result.checks.push({
@@ -2290,10 +2501,11 @@ async function handleHostedAPI(
       status:
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
-        globalReserved + reservation <= globalLimit &&
-        (result.agent.execution === "local_worker" ||
-          activeHosted < HOSTED_RUN_LIMIT)
-          ? "pass"
+        globalReserved + reservation <= globalLimit
+          ? result.agent.execution !== "local_worker" &&
+            activeHosted >= HOSTED_RUN_LIMIT
+            ? "warning"
+            : "pass"
           : "fail",
       detail:
         "Lux checked hosted agent capacity and the platform time allowance.",

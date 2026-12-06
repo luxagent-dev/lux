@@ -1,0 +1,193 @@
+{
+  "command": "DATABASE_URL=<disposable PostgreSQL> node test/enterprise-operations.ts",
+  "receipts": [
+    {
+      "user": "user_operations_8380e23bf9ba4ea8985076134f901922",
+      "path": "/workspaces",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "user": "user_operations_8380e23bf9ba4ea8985076134f901922",
+      "path": "/operator/health",
+      "method": "GET",
+      "status": 403
+    },
+    {
+      "user": "user_operations_8380e23bf9ba4ea8985076134f901922",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+      "status": 201
+    },
+    {
+      "user": "user_operations_8380e23bf9ba4ea8985076134f901922",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+      "status": 201
+    },
+    {
+      "user": "user_operations_8380e23bf9ba4ea8985076134f901922",
+      "path": "/workspace/connectors",
+      "method": "POST",
+      "workspace": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+      "status": 200
+    },
+    {
+      "user": "user_operations_8380e23bf9ba4ea8985076134f901922",
+      "path": "/operator/health",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "stage": "enterprise-backlogs",
+      "health": {
+        "status": "degraded",
+        "reconciliation": {
+          "lastStartedAt": "2026-12-06T03:16:52.728Z",
+          "lastCompletedAt": "2026-12-06T03:16:52.728Z",
+          "failures": 0
+        },
+        "backlogs": [
+          {
+            "stage": "queued",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "run_reconciliation",
+            "pending": 1,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": [
+              {
+                "id": "c76ca349-e49b-4270-80c1-537cc86c6c40",
+                "runId": "c76ca349-e49b-4270-80c1-537cc86c6c40",
+                "failures": 0,
+                "attemptId": "8b02257b-e815-430a-bc5d-1c47d6ea35af"
+              }
+            ]
+          },
+          {
+            "stage": "stop_cleanup",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "schedule",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "notification",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "retention",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "evidence_sweep",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "deleted_account",
+            "pending": 0,
+            "overdue": 0,
+            "oldestAgeSeconds": 0,
+            "samples": []
+          },
+          {
+            "stage": "run_admission",
+            "pending": 1,
+            "overdue": 1,
+            "oldestAgeSeconds": 7200,
+            "samples": [
+              {
+                "id": "5be949f4-f453-4656-baf8-fa0381baddc6",
+                "owner": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+                "failures": 0
+              }
+            ],
+            "recovery": {
+              "action": "Inspect the queued agent and capacity. Cancel an unwanted start; request a new start after correcting its error.",
+              "command": "lux api DELETE /agents/{id}/queued-start"
+            }
+          },
+          {
+            "stage": "audit_stream",
+            "pending": 1,
+            "overdue": 1,
+            "oldestAgeSeconds": 0,
+            "samples": [
+              {
+                "id": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+                "owner": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+                "failures": 5
+              }
+            ],
+            "recovery": {
+              "action": "Check the receiver, then save its destination and secret again to resume delivery. Receivers must deduplicate audit IDs.",
+              "command": "lux api GET /workspace/audit/stream"
+            }
+          },
+          {
+            "stage": "data_erasure",
+            "pending": 1,
+            "overdue": 1,
+            "oldestAgeSeconds": 3600,
+            "samples": [
+              {
+                "id": "c6f33748-73d0-460f-8430-3155faefbacd",
+                "owner": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+                "runId": "32f5c411-56ed-4c76-b2ce-c94a2da4e568",
+                "failures": 0
+              }
+            ],
+            "recovery": {
+              "action": "Inspect cleanup and provider access before retrying a blocked deletion. Retrying preserves confirmed progress.",
+              "command": "lux api POST /workspace/data/deletions/{id}/retry --data '{}'"
+            }
+          },
+          {
+            "stage": "private_connector",
+            "pending": 1,
+            "overdue": 1,
+            "oldestAgeSeconds": 3600,
+            "samples": [
+              {
+                "id": "65b79299-d3e1-4df8-857b-27baeb1c2265",
+                "owner": "workspace:c16c3180-2adf-42fb-b70e-33e3715dcbd9",
+                "failures": 0
+              }
+            ],
+            "recovery": {
+              "action": "Restore the original customer host and approved image, then run one reconciliation. An offline host cannot confirm removal. Stop the affected run or revoke the connector if it must not execute.",
+              "command": "node scripts/connector.ts run --config /private/path/connector.json --once"
+            }
+          }
+        ],
+        "monitoring": {
+          "heartbeat": "missing",
+          "failureAlerts": "missing"
+        }
+      }
+    }
+  ]
+}

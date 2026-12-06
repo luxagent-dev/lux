@@ -474,7 +474,16 @@ test("Every editable agent field has a native form and preserves other fields", 
     assert(rendered.includes(label));
   const editable = Object.keys(agentSchema.shape).filter(
     // Contract files use the dashboard import preview; Discord forms retain them.
-    (k) => !["projectId", "software", "expectations"].includes(k),
+    // Workspace automation identity and private connectors are company
+    // settings managed in the dashboard and API; Discord forms retain them.
+    (k) =>
+      ![
+        "projectId",
+        "software",
+        "expectations",
+        "automationId",
+        "connectorId",
+      ].includes(k),
   );
   assert.deepEqual(
     editable.sort(),

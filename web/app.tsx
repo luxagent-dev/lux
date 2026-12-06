@@ -1,4 +1,6 @@
 "use client";
+import { admissionDescription, admissionWait } from "../src/admission-view.ts";
+import { selectWorkspace } from "./workspace-selection.ts";
 import { FindingNoteDialog } from "./finding-note.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
@@ -184,6 +186,35 @@ import { QuickStart } from "./quickstart.tsx";
 import { DeferredContent } from "./deferred.tsx";
 import { leaveFor } from "./leave.ts";
 
+const WorkspacePolicyDialog = lazy(() =>
+  import("./workspace-policy.tsx").then((module) => ({
+    default: module.WorkspacePolicyDialog,
+  })),
+);
+const ConnectorsDialog = lazy(() =>
+  import("./connectors.tsx").then((module) => ({
+    default: module.ConnectorsDialog,
+  })),
+);
+
+const WorkspaceDataDialog = lazy(() =>
+  import("./workspace-data.tsx").then((module) => ({
+    default: module.WorkspaceDataDialog,
+  })),
+);
+
+const WorkspaceAuditDialog = lazy(() =>
+  import("./workspace-audit.tsx").then((module) => ({
+    default: module.WorkspaceAuditDialog,
+  })),
+);
+
+const ServiceAccountsDialog = lazy(() =>
+  import("./service-accounts.tsx").then((module) => ({
+    default: module.ServiceAccountsDialog,
+  })),
+);
+
 const FindingInbox = lazy(() =>
   import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
 );
@@ -287,6 +318,11 @@ type DialogName =
   | "command"
   | "workspace"
   | "tokens"
+  | "service-accounts"
+  | "audit"
+  | "security"
+  | "connectors"
+  | "data"
   | "openai"
   | "billing"
   | "integrations"
@@ -416,6 +452,13 @@ export function Dashboard({
   );
   const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
+  useEffect(() => {
+    if (state?.role === "billing" && route.name !== "usage") navigate("usage");
+  }, [state?.role, route.name]);
+  useEffect(() => {
+    if (new URL(location.href).searchParams.has("workspaceInvite"))
+      setDialog("workspace");
+  }, []);
   const queueFindingUpdatedAt = useRef(0);
 
   const request = useCallback<RequestFn>(
@@ -874,6 +917,13 @@ export function Dashboard({
       }
     }
     if (!state) return setNotice("Wait for workspace settings to load.");
+    if (
+      state.permissions &&
+      !state.permissions.includes(
+        next.type === "credential" ? "credentials" : "write",
+      )
+    )
+      return setNotice("Your workspace role does not permit this action.");
     if (next.type === "credential" && !state.projects.length)
       return setNotice("Add a project first.");
     if (next.type === "agent" && !state.projects.length)
@@ -934,6 +984,12 @@ export function Dashboard({
             >
               Try again
             </Button>
+            {notice.message.includes("SSO") ? accountAction : null}
+            {document.cookie.includes("lux_workspace=") ? (
+              <Button onClick={() => selectWorkspace("", true)}>
+                Open personal workspace
+              </Button>
+            ) : null}
           </>
         ) : (
           <>
@@ -1307,6 +1363,49 @@ export function Dashboard({
             />
           </DeferredContent>
         ) : null}
+        {dialog === "security" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspacePolicyDialog
+              refresh={refresh}
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "connectors" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <ConnectorsDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "data" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspaceDataDialog
+              request={request}
+              refresh={refresh}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "audit" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <WorkspaceAuditDialog
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
+        {dialog === "service-accounts" ? (
+          <DeferredContent close={() => setDialog(undefined)}>
+            <ServiceAccountsDialog
+              request={request}
+              close={() => setDialog(undefined)}
+            />
+          </DeferredContent>
+        ) : null}
         {dialog === "tokens" ? (
           <DeferredContent close={() => setDialog(undefined)}>
             <TokenDialog
@@ -1526,6 +1625,17 @@ function workspaceSettingsActions(
       icon: <SettingsIcon />,
       select: () => setDialog("workspace"),
     },
+    ...(state.permissions?.includes("admin")
+      ? [
+          { label: "Workspace security", select: () => setDialog("security") },
+          { label: "Data controls", select: () => setDialog("data") },
+          {
+            label: "Private connectors",
+            select: () => setDialog("connectors"),
+          },
+          { label: "Audit log", select: () => setDialog("audit") },
+        ]
+      : []),
     ...(state.hosted
       ? [
           {
@@ -1534,9 +1644,10 @@ function workspaceSettingsActions(
             select: () => setDialog("connections"),
           },
           {
-            label: "Lux API tokens",
+            label: state.permissions ? "Service accounts" : "Lux API tokens",
             icon: <TokenIcon />,
-            select: () => setDialog("tokens"),
+            select: () =>
+              setDialog(state.permissions ? "service-accounts" : "tokens"),
           },
           {
             label: "AI provider keys",
@@ -1561,7 +1672,24 @@ function workspaceSettingsActions(
       separator: true,
       select: () => openEditor({ type: "project" }),
     },
-  ];
+  ].filter((action) => {
+    const permissions: Record<string, string | undefined> = {
+      "Usage and billing": "billing",
+      "Agent access": "admin",
+      "Lux API tokens": "admin",
+      "Service accounts": "admin",
+      "AI provider keys": "credentials",
+      Credentials: "credentials",
+      Connections: "credentials",
+      "Add project": "write",
+    };
+    const permission = permissions[action.label];
+    return (
+      !state.permissions ||
+      !permission ||
+      state.permissions.includes(permission)
+    );
+  });
 }
 
 function MobileNavigation({
@@ -2293,7 +2421,7 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     detail = scheduleError.replace(/\.$/, "");
     action = "edit";
   } else if (agent.queuedStart) {
-    label = `Waiting for ${agent.queuedStart.waitingForAgentName}`;
+    label = admissionWait(agent.queuedStart);
     tone = "active";
     detail = undefined;
   } else if (!run || !outcome) {
@@ -2619,8 +2747,8 @@ function AgentView({
         <Banner
           id="queued-start"
           className="agent-detail-banner"
-          title={`Waiting for ${agent.queuedStart.waitingForAgentName} to finish`}
-          description="This run starts automatically after that."
+          title={admissionWait(agent.queuedStart)}
+          description={admissionDescription(agent.queuedStart)}
           action={
             <Button
               variant="secondary"
@@ -4679,8 +4807,14 @@ function RunCostCard({ cost }: { cost: CostReport }) {
           : {exactDollars(cost.model.estimatedMicros)}
         </p>
         <p>
-          Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}:{" "}
-          {exactDollars(cost.worker.estimatedMicros)}
+          {cost.externalWorker ? (
+            "Customer host compute is billed separately."
+          ) : (
+            <>
+              Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}
+              : {exactDollars(cost.worker.estimatedMicros)}
+            </>
+          )}
         </p>
         {cost.sandbox?.estimatedMicros ? (
           <p>

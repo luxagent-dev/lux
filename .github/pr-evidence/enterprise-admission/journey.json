@@ -1,0 +1,296 @@
+{
+  "command": "DATABASE_URL=<disposable PostgreSQL> node test/enterprise-run-admission.ts",
+  "receipts": [
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/workspaces",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/account",
+      "method": "PUT",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/4224a565-f93c-453c-b851-467252c3ef79/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/workspaces",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/account",
+      "method": "PUT",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/projects",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/38497249-1486-4a57-bcc3-76545574df91/runs",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/98107ca1-280e-4f65-9b45-13606bd3495c/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/98107ca1-280e-4f65-9b45-13606bd3495c/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/98107ca1-280e-4f65-9b45-13606bd3495c/preflight",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/4bc890b5-9c2e-4117-a9ca-418b26f6a7f2/runs",
+      "method": "POST",
+      "workspace": "workspace:f336cda6-11f8-4a51-9f12-50e4e4b7ea2b",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/queued-start",
+      "method": "DELETE",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/workspace/invitations",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_offboard_c9b800bf9b0c49f8b76d8f0a96815b2f",
+      "path": "/workspace/invitations/accept",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "user": "user_offboard_c9b800bf9b0c49f8b76d8f0a96815b2f",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/workspace/members/c6d8d543-57de-4ef1-874e-35f17e0ad3b1",
+      "method": "PATCH",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/workspace/service-accounts",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/workspace/service-accounts/a1b8aa93-14e3-4b37-be52-9610904022ae/tokens",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/tokens/9847e17e-309b-40bc-b3c0-baccefedee6f",
+      "method": "DELETE",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1",
+      "method": "PATCH",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/d810e968-0c96-425c-abf7-510530d5edb1/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 202
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/457ce294-a8a8-464e-96b4-e2ed25453757",
+      "method": "PATCH",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 200
+    },
+    {
+      "user": "user_queue_96d688a64a294de99c2bc3789799eb09",
+      "path": "/agents/457ce294-a8a8-464e-96b4-e2ed25453757/runs",
+      "method": "POST",
+      "workspace": "workspace:6429b0fd-e24d-4e9a-8936-9a9d0dc692f2",
+      "status": 201
+    }
+  ]
+}

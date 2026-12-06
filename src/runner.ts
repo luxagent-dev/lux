@@ -100,8 +100,12 @@ export class Runner {
   constructor(store: Storage, api = new AgentsAPI()) {
     this.store = store;
     this.api = api;
-    this.api.readImage = async (id) =>
-      (await this.store.get("evidence", id)).observation.screenshot;
+    this.api.readImage = async (id) => {
+      const evidence = await this.store.get("evidence", id);
+      return evidence.attachmentsOmitted?.includes("screenshot")
+        ? null
+        : evidence.observation.screenshot;
+    };
     this.executor = new Executor(store);
   }
   async startFix(findingId: string): Promise<Run> {
@@ -150,9 +154,12 @@ export class Runner {
         };
       }
       const agent = { ...(fix?.snapshot.agent || savedAgent) },
-        project =
+        savedProject =
           fix?.snapshot.project ||
           (await this.store.get("project", agent.projectId));
+      const project = agent.connectorId
+        ? { ...savedProject, allowLocal: true }
+        : savedProject;
       if (agent.execution === "local_worker" && agent.mode === "vanilla")
         agent.mode = "coverage";
       if (selectedPaymentMethod(paymentMethod) === "prepaid")

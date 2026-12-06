@@ -26,7 +26,6 @@ import { modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
-import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
 
 const googleSessionId = (attempt: string) =>
@@ -510,16 +509,12 @@ export class GoogleAgentsAPI extends AgentsAPI {
     const content: unknown[] = [
       { type: "text", text: result.success ? result.output : result.error },
     ];
-    if (result.success && result.imageEvidenceIds?.length) {
-      ensure(this.readImage, "Private image evidence is unavailable.", 502);
-      for (const imageId of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
-        const image = screenshotSchema.parse(await this.readImage(imageId));
-        content.push({
-          type: "image",
-          mime_type: image.mediaType,
-          data: image.data,
-        });
-      }
+    for (const image of await this.toolImages(result)) {
+      content.push({
+        type: "image",
+        mime_type: image.mediaType,
+        data: image.data,
+      });
     }
     r.results[action.call_id] = {
       type: "function_result",

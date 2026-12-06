@@ -1,3 +1,4 @@
+import { WorkspaceManagement } from "./workspace-management.tsx";
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
@@ -669,6 +670,8 @@ export function WorkspaceDialog({
     destructive?: boolean,
   ) => Promise<boolean>;
 }) {
+  const [sessionsRevoked, setSessionsRevoked] = useState(false);
+  const canAdmin = !state.permissions || state.permissions.includes("admin");
   const [account, setAccount] = useState<Account>();
   const [tests, setTests] = useState<CustomerTest[]>([]);
   const [concurrent, setConcurrent] = useState("");
@@ -680,7 +683,7 @@ export function WorkspaceDialog({
   );
   const [error, setError] = useState("");
   const load = useCallback(async () => {
-    if (!state.hosted) return;
+    if (!state.hosted || !canAdmin) return;
     const [nextAccount, nextTests] = await Promise.all([
       request<Account>("/api/account"),
       request<CustomerTest[]>("/api/tests"),
@@ -690,7 +693,7 @@ export function WorkspaceDialog({
     setMinutes(String(nextAccount.limits.monthly_minutes));
     setRetentionDays(String(nextAccount.evidenceRetention.days));
     setTests(nextTests);
-  }, [request, state.hosted]);
+  }, [request, state.hosted, canAdmin]);
   useEffect(() => {
     void load().catch((cause) =>
       setError(
@@ -794,6 +797,24 @@ export function WorkspaceDialog({
     await request(`/api/tests/${id}/cleanup`, "POST", {});
     await load();
   };
+  if (sessionsRevoked)
+    return (
+      <Dialog.Root
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogFrame
+          id="workspace-dialog"
+          title="Workspace"
+          onClose={close}
+          wide
+        >
+          <p role="status">Sign out and sign in again to continue.</p>
+        </DialogFrame>
+      </Dialog.Root>
+    );
   return (
     <Dialog.Root
       open
@@ -803,6 +824,12 @@ export function WorkspaceDialog({
     >
       <DialogFrame id="workspace-dialog" title="Workspace" onClose={close} wide>
         {state.hosted ? (
+          <WorkspaceManagement
+            request={request}
+            onSessionsRevoked={() => setSessionsRevoked(true)}
+          />
+        ) : null}
+        {state.hosted && canAdmin ? (
           <form
             id="workspace-form"
             aria-busy={limitsPhase === "saving"}
@@ -849,7 +876,7 @@ export function WorkspaceDialog({
             </Button>
           </form>
         ) : null}
-        {state.hosted ? (
+        {state.hosted && canAdmin ? (
           <form
             className="workspace-model-form"
             onSubmit={(event) => void saveDefaultModel(event)}
@@ -867,14 +894,30 @@ export function WorkspaceDialog({
                 onValueChange={(value) => setDefaultModel(value as ModelId)}
                 renderValue={(value) => <ModelLabel model={value} />}
                 items={Object.fromEntries(
-                  MODEL_IDS.map((id) => [
+                  [
+                    ...new Set([
+                      defaultModel,
+                      ...(state.allowedModels ?? MODEL_IDS),
+                    ]),
+                  ].map((id) => [
                     id,
                     `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
                   ]),
                 )}
               >
-                {MODEL_IDS.map((id) => (
-                  <Select.Option key={id} value={id}>
+                {[
+                  ...new Set([
+                    defaultModel,
+                    ...(state.allowedModels ?? MODEL_IDS),
+                  ]),
+                ].map((id) => (
+                  <Select.Option
+                    key={id}
+                    value={id}
+                    disabled={
+                      !!state.allowedModels && !state.allowedModels.includes(id)
+                    }
+                  >
                     <ModelLabel model={id} />
                   </Select.Option>
                 ))}
@@ -883,8 +926,8 @@ export function WorkspaceDialog({
             <Button type="submit">Save default model</Button>
           </form>
         ) : null}
-        <VerificationTimeDefault request={request} />
-        {state.hosted ? (
+        {canAdmin ? <VerificationTimeDefault request={request} /> : null}
+        {state.hosted && canAdmin ? (
           <form
             className="workspace-retention-form"
             onSubmit={(event) => void saveRetention(event)}
@@ -910,78 +953,80 @@ export function WorkspaceDialog({
             <Button type="submit">Save retention</Button>
           </form>
         ) : null}
-        <section className="workspace-projects">
-          <h3>Projects</h3>
-          <div className="record-list">
-            <PagedHistory<
-              State["projects"][number] & { credentialNames?: string[] }
-            >
-              kind="project"
-              request={request}
-              empty={<p>No projects.</p>}
-            >
-              {(items) =>
-                items.map((project) => {
-                  const configured = [
-                    ...new Set(
-                      [
-                        project.credentialEnv,
-                        ...project.mcps.map(
-                          (connection) => connection.credentialEnv,
-                        ),
-                      ].filter(Boolean),
-                    ),
-                  ];
-                  const credentials = configured.filter((name) =>
-                    (
-                      project.credentialNames ||
-                      state.savedCredentials?.[project.id] ||
-                      []
-                    ).includes(name),
-                  );
-                  return (
-                    <LayerCard key={project.id} className="record-row">
-                      <div>
-                        <strong>{project.name}</strong>
-                        <p>{project.origin}</p>
-                      </div>
-                      <div className="actions">
-                        <Button
-                          variant="secondary"
-                          onClick={() => openProjectFixSettings(project.id)}
-                        >
-                          Fix settings
-                        </Button>
-                        {state.hosted
-                          ? credentials.map((name) => (
-                              <Button
-                                key={name}
-                                variant="secondary"
-                                onClick={() =>
-                                  void removeCredential(project.id, name)
-                                }
-                              >
-                                Remove {name}
-                              </Button>
-                            ))
-                          : null}
-                        <Button
-                          variant="secondary-destructive"
-                          onClick={() =>
-                            void deleteProject(project.id, project.name)
-                          }
-                        >
-                          Delete project
-                        </Button>
-                      </div>
-                    </LayerCard>
-                  );
-                })
-              }
-            </PagedHistory>
-          </div>
-        </section>
-        {state.hosted ? (
+        {canAdmin ? (
+          <section className="workspace-projects">
+            <h3>Projects</h3>
+            <div className="record-list">
+              <PagedHistory<
+                State["projects"][number] & { credentialNames?: string[] }
+              >
+                kind="project"
+                request={request}
+                empty={<p>No projects.</p>}
+              >
+                {(items) =>
+                  items.map((project) => {
+                    const configured = [
+                      ...new Set(
+                        [
+                          project.credentialEnv,
+                          ...project.mcps.map(
+                            (connection) => connection.credentialEnv,
+                          ),
+                        ].filter(Boolean),
+                      ),
+                    ];
+                    const credentials = configured.filter((name) =>
+                      (
+                        project.credentialNames ||
+                        state.savedCredentials?.[project.id] ||
+                        []
+                      ).includes(name),
+                    );
+                    return (
+                      <LayerCard key={project.id} className="record-row">
+                        <div>
+                          <strong>{project.name}</strong>
+                          <p>{project.origin}</p>
+                        </div>
+                        <div className="actions">
+                          <Button
+                            variant="secondary"
+                            onClick={() => openProjectFixSettings(project.id)}
+                          >
+                            Fix settings
+                          </Button>
+                          {state.hosted
+                            ? credentials.map((name) => (
+                                <Button
+                                  key={name}
+                                  variant="secondary"
+                                  onClick={() =>
+                                    void removeCredential(project.id, name)
+                                  }
+                                >
+                                  Remove {name}
+                                </Button>
+                              ))
+                            : null}
+                          <Button
+                            variant="secondary-destructive"
+                            onClick={() =>
+                              void deleteProject(project.id, project.name)
+                            }
+                          >
+                            Delete project
+                          </Button>
+                        </div>
+                      </LayerCard>
+                    );
+                  })
+                }
+              </PagedHistory>
+            </div>
+          </section>
+        ) : null}
+        {state.hosted && canAdmin ? (
           <section className="workspace-projects">
             <h3>Customer tests</h3>
             <div className="record-list">

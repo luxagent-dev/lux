@@ -1,3 +1,8 @@
+import { workspacePermission } from "./workspace-permissions.ts";
+import {
+  withWorkspaceRequest,
+  currentWorkspaceRequest,
+} from "./workspace-request.ts";
 import { requireCleanupAcknowledgementAccess } from "./deleted-account-recovery-access.ts";
 import {
   requireAccountNotDeleted,
@@ -22,6 +27,11 @@ import type { Pool } from "pg";
 // within minutes, so the scheduled sweep removes receipts after this window.
 export const requestReceiptDays = 30;
 export async function removeOldRequestReceipts(pool: Pool, limit = 500) {
+  await pool.query(
+    `DELETE FROM lux_workspace_directory_events WHERE ctid=ANY(ARRAY(
+    SELECT ctid FROM lux_workspace_directory_events WHERE received_at<now()-interval '30 days' LIMIT $1))`,
+    [limit],
+  );
   // Delete by row address so only the index and the old rows are read.
   // Receipts are never updated, so an address cannot change mid-statement.
   await pool.query(
@@ -48,6 +58,31 @@ export async function customerRequest(
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
   sharedStore?: PostgresStore,
 ) {
+  return withWorkspaceRequest(
+    request,
+    access.actor || access.owner,
+    access,
+    (context) =>
+      scopedCustomerRequest(
+        request,
+        {
+          ...access,
+          owner: context.owner,
+          actor: context.actor,
+          scopes: [...context.scopes],
+        },
+        execute,
+        sharedStore,
+      ),
+  );
+}
+
+async function scopedCustomerRequest(
+  request: Request,
+  access: CustomerAccess,
+  execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+  sharedStore?: PostgresStore,
+) {
   const path = new URL(request.url).pathname;
   const owner = access.owner;
   await enforceRequestRate(
@@ -56,7 +91,15 @@ export async function customerRequest(
     request.method,
   );
   ensure(
-    access.scopes.includes(requiredScope(request.method, path)),
+    access.scopes.includes(
+      currentWorkspaceRequest()?.company
+        ? workspacePermission(
+            request.method,
+            path,
+            currentWorkspaceRequest()?.role,
+          )
+        : requiredScope(request.method, path),
+    ),
     "API token does not permit this operation.",
     403,
   );
@@ -78,7 +121,8 @@ export async function customerRequest(
       ))
   )
     return executeCustomerRequest(request, execute, sharedStore);
-  const key = request.headers.get("idempotency-key");
+  const suppliedKey = request.headers.get("idempotency-key");
+  const key = suppliedKey;
   ensure(
     key && /^[A-Za-z0-9_-]{16,100}$/.test(key),
     "Supply an Idempotency-Key of 16 to 100 letters, digits, underscores, or hyphens.",
@@ -107,6 +151,9 @@ export async function customerRequest(
         ? undefined
         : JSON.stringify(body),
   });
+  const receiptKey = currentWorkspaceRequest()?.company
+    ? `${digest(currentWorkspaceRequest()!.actor)}:${key}`
+    : key;
   const fingerprint = digest(
     JSON.stringify([
       request.method,
@@ -117,74 +164,89 @@ export async function customerRequest(
   );
   const store = sharedStore || new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
-    if (request.method === "PATCH" && replayAgentEdit) {
-      const current = await store.get("agent", path.split("/").at(-1)!);
-      const patch = agentPatchSchema.parse(body);
-      requireSchedulePermission(access, current);
-      requireSchedulePermission(access, { ...current, ...patch });
-    }
-    if (path.endsWith("/copy")) {
-      const input = agentCopySchema.parse(body);
-      requireSchedulePermission(access, {
-        intervalMinutes: input.intervalMinutes || 0,
-        cronExpression: input.cronExpression,
-      });
-      ensure(
-        !input.start || access.scopes.includes("run"),
-        "Copying and starting an agent requires run permission.",
-        403,
-      );
-    }
-    const existing = (
-      await store.query(
-        "SELECT * FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
-        [owner, key],
-      )
-    ).rows[0];
-    if (existing) {
-      ensure(
-        existing.fingerprint === fingerprint,
-        "This Idempotency-Key was already used for a different request.",
-        409,
-      );
-      return Response.json(existing.response, {
-        status: existing.status,
-        headers: {
-          "Cache-Control": "no-store",
-          "Idempotency-Replayed": "true",
-        },
-      });
-    }
-    const response = await withCustomerOperation(() =>
-      execute(bufferedRequest, store),
-    );
-    if (response.ok)
-      await store.query(
-        "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
-        [
-          owner,
-          key,
-          fingerprint,
-          response.status,
-          JSON.stringify(await response.clone().json()),
-        ],
-      );
-    return response;
-  });
+  return withCustomerOperation(() =>
+    store.transaction(async () => {
+      await requireAccountNotDeleted(store);
+      if (request.method === "PATCH" && replayAgentEdit) {
+        const current = await store.get("agent", path.split("/").at(-1)!);
+        const patch = agentPatchSchema.parse(body);
+        requireSchedulePermission(access, current);
+        requireSchedulePermission(access, { ...current, ...patch });
+      }
+      if (path.endsWith("/copy")) {
+        const input = agentCopySchema.parse(body);
+        requireSchedulePermission(access, {
+          intervalMinutes: input.intervalMinutes || 0,
+          cronExpression: input.cronExpression,
+        });
+        ensure(
+          !input.start || access.scopes.includes("run"),
+          "Copying and starting an agent requires run permission.",
+          403,
+        );
+      }
+      const existing = (
+        await store.query(
+          "SELECT * FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
+          [owner, receiptKey],
+        )
+      ).rows[0];
+      if (existing) {
+        ensure(
+          existing.fingerprint === fingerprint,
+          "This Idempotency-Key was already used for a different request.",
+          409,
+        );
+        return Response.json(existing.response, {
+          status: existing.status,
+          headers: {
+            "Cache-Control": "no-store",
+            "Idempotency-Replayed": "true",
+          },
+        });
+      }
+      const response = await execute(bufferedRequest, store);
+      if (response.ok)
+        await store.query(
+          "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
+          [
+            owner,
+            receiptKey,
+            fingerprint,
+            response.status,
+            JSON.stringify(await response.clone().json()),
+          ],
+        );
+      return response;
+    }),
+  );
 }
 
 // Signed-in commands use the same durable receipts without changing their
 // browser identity or bypassing the handler's origin and CSRF checks.
 export async function sessionRequest(
   request: Request,
+  actor: string,
+  execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+  sessionId?: string,
+) {
+  return withWorkspaceRequest(
+    request,
+    actor,
+    undefined,
+    (context) => scopedSessionRequest(request, context.owner, execute),
+    sessionId,
+  );
+}
+
+async function scopedSessionRequest(
+  request: Request,
   owner: string,
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
 ) {
   if (request.method === "GET" || !request.headers.has("idempotency-key")) {
     await enforceRequestRate(database, owner, request.method);
-    return executeCustomerRequest(request, execute);
+    return executeCustomerRequest(request, execute, new PostgresStore(owner));
   }
   ensure(
     process.env.APP_ORIGIN &&
@@ -193,7 +255,8 @@ export async function sessionRequest(
     403,
   );
   ensure(
-    digest(request.headers.get("x-lux-csrf") || "") === digest(csrf(owner)),
+    digest(request.headers.get("x-lux-csrf") || "") ===
+      digest(csrf(currentWorkspaceRequest()?.selectedOwner || owner)),
     "Reload before making changes.",
     403,
   );
@@ -205,6 +268,8 @@ export async function sessionRequest(
       id: "session",
       owner,
       scopes: [
+        "admin",
+        "billing",
         "read",
         "write",
         "run",

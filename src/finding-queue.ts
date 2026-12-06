@@ -1,3 +1,7 @@
+import {
+  currentWorkspaceRequest,
+  requireWorkspaceGrant,
+} from "./workspace-request.ts";
 import { findingDateBounds } from "./finding-dates.ts";
 import { isNotABugState } from "./finding-decision.ts";
 import { findingQueueQuerySchema } from "./finding-query.ts";
@@ -351,7 +355,7 @@ export async function updateFindingQueue(
     if (input.assigneeId !== undefined) {
       if (input.assigneeId) {
         const member = await store.query(
-          "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+          "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 UNION ALL SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor='clerk:' || $2 AND revoked_at IS NULL",
           [store.owner, input.assigneeId],
         );
         ensure(
@@ -644,6 +648,15 @@ export async function requireFindingWorkspace(
   _access?: { owner: string },
 ) {
   const owner = workspaceOwner || userOwner;
+  if (currentWorkspaceRequest()?.company) {
+    ensure(
+      owner === store.owner,
+      "Select the workspace before accessing its findings.",
+      403,
+    );
+    await requireWorkspaceGrant(store);
+    return store;
+  }
   ensure(
     owner === userOwner || /^clerk:user_[A-Za-z0-9_-]+$/.test(owner),
     "Finding workspace not found.",
@@ -669,6 +682,10 @@ export async function storeForFindingMember(
   userId: string,
   findingId: string,
 ) {
+  if (currentWorkspaceRequest()?.company) {
+    await store.get("finding", findingId);
+    return store;
+  }
   const result = await store.query(
     `SELECT r.owner FROM lux_records r WHERE r.kind='finding' AND r.id=$1 AND
      (r.owner=$2 OR EXISTS (SELECT 1 FROM lux_finding_team_members m WHERE m.owner=r.owner AND m.user_id=$3))`,
@@ -682,6 +699,15 @@ export async function requireFindingTeamAdmin(
   store: PostgresStore,
   userId: string,
 ) {
+  if (currentWorkspaceRequest()?.company) {
+    await requireWorkspaceGrant(store);
+    ensure(
+      currentWorkspaceRequest()?.role === "admin",
+      "Workspace administrator access is required.",
+      403,
+    );
+    return;
+  }
   if (findingUserId(store.owner) === userId) return;
   const result = await store.query(
     "SELECT role FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
@@ -695,6 +721,25 @@ export async function requireFindingTeamAdmin(
 }
 
 export async function findingTeam(store: PostgresStore) {
+  if (currentWorkspaceRequest()?.company) {
+    const workspace = (
+      await store.query(
+        "SELECT owner_actor FROM lux_workspaces WHERE owner=$1",
+        [store.owner],
+      )
+    ).rows[0];
+    const members = await store.query(
+      `SELECT substring(actor from 7) AS "userId",coalesce(email,'') AS email,
+      CASE WHEN actor=$2 THEN 'owner' ELSE role END AS role,created_at AS "createdAt"
+      FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL ORDER BY created_at,id LIMIT 500`,
+      [store.owner, workspace.owner_actor],
+    );
+    return {
+      owner: findingUserId(workspace.owner_actor),
+      members: members.rows,
+      invitations: [],
+    };
+  }
   const [members, invites] = await Promise.all([
     store.query(
       'SELECT user_id AS "userId",email,role,created_at AS "createdAt" FROM lux_finding_team_members WHERE owner=$1 ORDER BY created_at',

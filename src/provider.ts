@@ -488,19 +488,20 @@ export class AgentsAPI {
       ...(finalAnswer !== undefined ? { finalAnswer } : {}),
     };
   }
+  protected async toolImages(result: ToolResult) {
+    const images: z.infer<typeof screenshotSchema>[] = [];
+    if (!result.success || !result.imageEvidenceIds?.length) return images;
+    ensure(this.readImage, "Private image evidence is unavailable.", 502);
+    for (const id of toolImageIdsSchema.parse(result.imageEvidenceIds)) {
+      const image = await this.readImage(id);
+      // null explicitly means the workspace omitted this saved screenshot.
+      // Undefined and malformed image references still fail validation.
+      if (image !== null) images.push(screenshotSchema.parse(image));
+    }
+    return images;
+  }
   async result(id: string, action: PendingAction, result: ToolResult) {
-    const images =
-      result.success && result.imageEvidenceIds?.length
-        ? await Promise.all(
-            toolImageIdsSchema
-              .parse(result.imageEvidenceIds)
-              .map(async (evidenceId) => {
-                if (!this.readImage)
-                  throw new Error("Private image evidence is unavailable.");
-                return screenshotSchema.parse(await this.readImage(evidenceId));
-              }),
-          )
-        : [];
+    const images = await this.toolImages(result);
     const events: AgentSessionInputParam[] = [];
     if (images.length) {
       // Add pixels before the tool result resumes the waiting model turn.

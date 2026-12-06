@@ -1,3 +1,4 @@
+import { WORKER_PROTOCOL } from "./worker-protocol.ts";
 import { isOperator } from "./account-allowances.ts";
 import { ensure } from "./domain.ts";
 import { monitoringSetup } from "./monitoring.ts";
@@ -43,9 +44,14 @@ const thresholds = {
   retention: 86400,
   evidence_sweep: 86400,
   deleted_account: 300,
+  run_admission: 1800,
+  audit_stream: 900,
+  data_erasure: 900,
+  private_connector: 180,
 } as const;
 type Stage = keyof typeof thresholds;
 interface Sample {
+  owner?: string;
   runId?: string;
   attemptId?: string;
   id?: string;
@@ -58,6 +64,7 @@ interface Backlog {
   overdue: number;
   oldestAgeSeconds: number;
   samples: Sample[];
+  recovery?: { action: string; command: string };
 }
 
 // Aggregate authoritative progress. A recent attempt or a successful cron HTTP
@@ -113,6 +120,45 @@ export async function operationalHealth(store: PostgresStore) {
       COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',id,'runId',run_id,'attemptId',attempt,'lastSuccessAt',last_success,'failures',failures)) ORDER BY overdue DESC,at NULLS FIRST,id) FILTER(WHERE rank<=10),'[]') samples
       FROM ranked GROUP BY stage`)
   ).rows;
+  const enterprise = (
+    await store.query(
+      `WITH work AS (
+    SELECT 'run_admission' stage,a.agent_id::text id,NULL::text run_id,a.owner,a.requested_at at,NULL::text last_success,a.failures,false blocked FROM lux_run_admissions a
+    UNION ALL SELECT 'audit_stream',s.owner,NULL,s.owner,COALESCE((SELECT a.created_at FROM lux_workspace_audit a WHERE a.owner=s.owner AND a.id>s.cursor ORDER BY a.id LIMIT 1),s.paused_at),s.delivered_at::text,s.attempts,s.paused_at IS NOT NULL FROM lux_workspace_audit_streams s WHERE s.paused_at IS NOT NULL OR EXISTS(SELECT 1 FROM lux_workspace_audit a WHERE a.owner=s.owner AND a.id>s.cursor)
+    UNION ALL SELECT 'data_erasure',d.id::text,d.run_id::text,d.owner,d.created_at,d.completed_at::text,d.attempts,d.state='blocked' FROM lux_run_data_deletions d WHERE d.state<>'complete'
+    UNION ALL SELECT 'private_connector',c.id::text,NULL,c.owner,COALESCE(c.heartbeat_at,c.created_at),c.heartbeat_at::text,0,(c.revoked_at IS NOT NULL OR (c.heartbeat_at IS NOT NULL AND (c.reported_image IS DISTINCT FROM c.image OR c.protocol IS DISTINCT FROM $1))) FROM lux_connectors c WHERE EXISTS(SELECT 1 FROM lux_jobs j WHERE j.connector_id=c.id AND j.state<>'retired')
+    ), assessed AS (SELECT *,blocked OR failures>=3 OR extract(epoch FROM now()-at)>CASE stage WHEN 'run_admission' THEN 1800 WHEN 'private_connector' THEN 180 ELSE 900 END overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at,id) rank FROM assessed)
+    SELECT stage,count(*)::int pending,count(*) FILTER(WHERE overdue)::int overdue,COALESCE(max(GREATEST(0,extract(epoch FROM now()-at))),0)::float8 oldest_age_seconds,
+    COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',id,'runId',run_id,'owner',owner,'lastSuccessAt',last_success,'failures',failures)) ORDER BY overdue DESC,at,id) FILTER(WHERE rank<=10),'[]') samples FROM ranked GROUP BY stage`,
+      [WORKER_PROTOCOL],
+    )
+  ).rows;
+  rows.push(...enterprise);
+  const recovery: Partial<Record<Stage, { action: string; command: string }>> =
+    {
+      run_admission: {
+        action:
+          "Inspect the queued agent and capacity. Cancel an unwanted start; request a new start after correcting its error.",
+        command: "lux api DELETE /agents/{id}/queued-start",
+      },
+      audit_stream: {
+        action:
+          "Check the receiver, then save its destination and secret again to resume delivery. Receivers must deduplicate audit IDs.",
+        command: "lux api GET /workspace/audit/stream",
+      },
+      data_erasure: {
+        action:
+          "Inspect cleanup and provider access before retrying a blocked deletion. Retrying preserves confirmed progress.",
+        command:
+          "lux api POST /workspace/data/deletions/{id}/retry --data '{}'",
+      },
+      private_connector: {
+        action:
+          "Restore the original customer host and approved image, then run one reconciliation. An offline host cannot confirm removal. Stop the affected run or revoke the connector if it must not execute.",
+        command:
+          "node scripts/connector.ts run --config /private/path/connector.json --once",
+      },
+    };
   const backlogs: Backlog[] = (Object.keys(thresholds) as Stage[]).map(
     (stage) => {
       const row = rows.find((item) => item.stage === stage);
@@ -122,6 +168,7 @@ export async function operationalHealth(store: PostgresStore) {
         overdue: row?.overdue || 0,
         oldestAgeSeconds: Math.round(row?.oldest_age_seconds || 0),
         samples: row?.samples || [],
+        ...(recovery[stage] ? { recovery: recovery[stage] } : {}),
       };
     },
   );

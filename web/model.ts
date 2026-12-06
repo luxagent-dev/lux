@@ -79,6 +79,8 @@ export type FindingSummary = Pick<
   };
 
 export interface State {
+  permissions?: string[];
+  role?: string;
   bounded?: boolean;
   history?: Record<string, { nextCursor: string | null }>;
   revision?: string;
@@ -88,6 +90,8 @@ export interface State {
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];
+  connectors?: import("../src/connector-inputs.ts").ConnectorView[];
+  allowedModels?: import("../src/models.ts").ModelId[];
   ready?: boolean;
   csrf: string;
   model: string;
@@ -125,6 +129,7 @@ export interface Detail {
 }
 
 export interface CostReport {
+  externalWorker?: boolean;
   prepaid?: {
     reservedMicros: number;
     chargedMicros: number | null;

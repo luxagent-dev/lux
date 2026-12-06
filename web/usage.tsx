@@ -1,3 +1,4 @@
+import { WorkspaceBilling } from "./workspace-billing.tsx";
 import {
   useCallback,
   useEffect,
@@ -154,6 +155,9 @@ export function UsagePage({
           )}
         </div>
       </div>
+      {state.permissions?.includes("billing") ? (
+        <WorkspaceBilling request={request} />
+      ) : null}
       {usage ? (
         <Grid variant="2up" className="usage-overview">
           <section>

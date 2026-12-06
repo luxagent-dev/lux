@@ -1,3 +1,5 @@
+import { withIntegrationWorkspace } from "../../workspace-request";
+import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
@@ -7,12 +9,18 @@ import { failure } from "../../../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+async function execute(request: NextRequest) {
   try {
     const { userId } = await auth();
     if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
-    const { url, cookie } = installationStart(
+    const workspace = await withWorkspaceRequest(
+      request,
       `clerk:${userId}`,
+      undefined,
+      async (context) => context.owner,
+    );
+    const { url, cookie } = installationStart(
+      workspace,
       request.nextUrl.searchParams.get("agentId") || undefined,
     );
     const response = NextResponse.redirect(url);
@@ -40,4 +48,8 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return failure(error);
   }
+}
+
+export async function GET(request: NextRequest) {
+  return withIntegrationWorkspace(request, () => execute(request));
 }

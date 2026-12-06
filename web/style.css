@@ -98,6 +98,7 @@
   --color-kumo-focus: light-dark(#3f3f46, #bdbdc5);
   --color-kumo-danger: light-dark(#a52a2a, #e5adad);
   --color-kumo-success: light-dark(#1f7a45, #a6d2b5);
+  --text-color-kumo-warning: light-dark(#8a5a00, #d8c3a1);
   --color-kumo-warning: light-dark(#8a5a00, #d8c3a1);
   /* Agents list: in-progress text and one mark per run outcome. */
   --color-run-active: light-dark(#2f5fa8, #a9c1e6);

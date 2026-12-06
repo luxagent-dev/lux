@@ -34,7 +34,7 @@ test("customer token validation and every published operation's permission", () 
     ),
   );
   for (const input of [
-    { name: "a", scopes: ["admin"], expiresInDays: 1 },
+    { name: "a", scopes: ["platform_admin"], expiresInDays: 1 },
     { name: "a", scopes: [], expiresInDays: 1 },
     { name: "a", scopes: ["read"], expiresInDays: 91 },
   ])

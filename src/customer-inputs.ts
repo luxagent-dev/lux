@@ -1,3 +1,40 @@
+import {
+  billingBindingInput,
+  billingProfileUpdateInput,
+  projectLimitsUpdateInput,
+  projectUsageQuery,
+  invoicesQuery,
+} from "./workspace-billing-inputs.ts";
+import { workspaceAllowanceInput } from "./workspace-billing-inputs.ts";
+import { connectorInput } from "./connector-inputs.ts";
+import {
+  runDataDeletionInput,
+  runDataRetryInput,
+} from "./workspace-data-inputs.ts";
+import { workspaceDataUpdateInput } from "./workspace-data-inputs.ts";
+import { workspacePolicyUpdateInput } from "./workspace-policy-inputs.ts";
+import {
+  directoryInput,
+  directorySyncInput,
+} from "./workspace-directory-inputs.ts";
+import {
+  workspaceSsoInput,
+  ssoSessionRevocationInput,
+  ssoBindingInput,
+  ssoRecoveryInput,
+} from "./workspace-sso-inputs.ts";
+import { auditQuery, auditStreamInput } from "./workspace-audit-inputs.ts";
+import {
+  serviceAccountInput,
+  serviceTokenInput,
+} from "./service-account-inputs.ts";
+import {
+  workspaceInput,
+  workspaceInvitationInput,
+  workspaceAcceptInput,
+  workspaceTransferInput,
+  workspaceRoleInput,
+} from "./workspace-inputs.ts";
 import { jiraConnectionSchema, jiraIssueInputSchema } from "./jira.ts";
 import { findingExportQuerySchema } from "./finding-export.ts";
 import {
@@ -133,6 +170,10 @@ const webhookKindQuery = z
 // Query values for operations whose handlers read the URL. MCP tools take them
 // as JSON and send them as query strings; each route still parses its own URL.
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
+  "GET /workspace/usage": projectUsageQuery,
+  "GET /workspace/billing/invoices": invoicesQuery,
+  "GET /workspace/audit": auditQuery,
+  "GET /workspace/audit/export": auditQuery,
   "GET /findings/{id}/verify-fix": z
     .object({ maxMinutes: verificationMinutesSchema.optional() })
     .strict(),
@@ -161,6 +202,33 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /workspace/data/deletions": runDataDeletionInput,
+  "POST /workspace/data/deletions/{id}/retry": runDataRetryInput,
+  "PUT /workspace/data": workspaceDataUpdateInput,
+  "PUT /workspace/policy": workspacePolicyUpdateInput,
+  "PUT /workspace/directory": directoryInput,
+  "POST /workspace/directory/sync": directorySyncInput,
+  "PUT /workspace/sso": workspaceSsoInput,
+  "POST /workspace/sso/revoke-sessions": ssoSessionRevocationInput,
+  "PUT /operator/workspace-sso": ssoBindingInput,
+  "POST /operator/workspace-sso/recover": ssoRecoveryInput,
+  "PUT /workspace/audit/stream": auditStreamInput,
+  "PUT /workspace/billing": billingProfileUpdateInput,
+  "PUT /workspace/usage/projects/{id}": projectLimitsUpdateInput,
+  "PUT /operator/workspace-billing": billingBindingInput,
+  "PUT /operator/workspace-allowance": workspaceAllowanceInput,
+  "POST /workspace/connectors": connectorInput,
+  "PUT /workspace/connectors/{id}": connectorInput,
+  "POST /workspace/connectors/{id}/rotate": empty,
+  "POST /workspace/service-accounts": serviceAccountInput,
+  "PATCH /workspace/service-accounts/{id}": serviceAccountInput,
+  "POST /workspace/service-accounts/{id}/tokens": serviceTokenInput,
+  "POST /workspaces": workspaceInput,
+  "PUT /workspace": workspaceInput,
+  "POST /workspace/invitations": workspaceInvitationInput,
+  "POST /workspace/invitations/accept": workspaceAcceptInput,
+  "POST /workspace/transfer": workspaceTransferInput,
+  "PATCH /workspace/members/{id}": workspaceRoleInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,

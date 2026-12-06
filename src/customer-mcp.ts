@@ -1,3 +1,4 @@
+import { workspacePermission } from "./workspace-permissions.ts";
 import { canAcknowledgeDeletedAccountCleanup } from "./deleted-account-recovery-access.ts";
 import {
   customerInputSchemas,
@@ -59,7 +60,13 @@ export const mcpOperations = customerGuide.operations.map(
     for (const value of values)
       route = route.replace(`{${value}}`, pathValues[value].tool);
     const name = `lux_${method!.toLowerCase()}_${route.replaceAll(/[/-]/g, "_")}`;
-    const properties: Record<string, unknown> = {};
+    const properties: Record<string, unknown> = {
+      workspace: {
+        type: "string",
+        maxLength: 200,
+        description: "Optional company workspace ID from lux_get_workspaces.",
+      },
+    };
     const required: string[] = [];
     for (const value of values) {
       properties[value] = pathValues[value].json;
@@ -120,6 +127,7 @@ export const mcpOperations = customerGuide.operations.map(
 );
 const argumentsSchema = z
   .object({
+    workspace: z.string().max(200).optional(),
     id: z.string().optional(),
     userId: z.string().optional(),
     installationId: z.union([z.number(), z.string()]).optional(),
@@ -175,7 +183,13 @@ export async function callCustomerTool(
           `Supply ${required}.`,
         );
       ensure(
-        access.scopes.includes(operation.permission),
+        access.scopes.includes(
+          // Workspace roles have their own mapping; personal tokens use the
+          // operation's published permission.
+          access.role
+            ? workspacePermission(operation.method, operation.path, access.role)
+            : operation.permission,
+        ),
         "This connection does not permit this operation.",
         403,
       );
@@ -190,6 +204,7 @@ export async function callCustomerTool(
         method: operation.method,
         headers: {
           "Content-Type": "application/json",
+          ...(args.workspace ? { "X-Lux-Workspace": args.workspace } : {}),
           ...(args.idempotencyKey
             ? { "Idempotency-Key": args.idempotencyKey }
             : {}),
@@ -203,6 +218,26 @@ export async function callCustomerTool(
       );
     });
     const contentType = response.headers.get("content-type") || "";
+    if (response.ok && response.headers.get("x-lux-export-kind") === "run-data")
+      return {
+        content: [
+          {
+            type: "resource_link" as const,
+            uri: resourceURL,
+            name: "Run data export",
+            mimeType: contentType,
+            description:
+              "Private export page. Fetch with the same Lux access token.",
+          },
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              status: response.status,
+              nextCursor: response.headers.get("x-lux-next-cursor"),
+            }),
+          },
+        ],
+      };
     if (response.ok && contentType.startsWith("video/"))
       return {
         content: [
@@ -230,8 +265,10 @@ export async function callCustomerTool(
           },
         ],
       };
+    const nextCursor = response.headers.get("x-lux-next-cursor");
     const result = {
       status: response.status,
+      ...(nextCursor ? { nextCursor } : {}),
       result: contentType.includes("application/json")
         ? await response.json()
         : await response.text(),
@@ -279,7 +316,11 @@ export async function customerMCP(
     tools: mcpOperations
       .filter(
         (entry) =>
-          access.scopes.includes(entry.permission) &&
+          access.scopes.includes(
+            access.serviceAccountId
+              ? workspacePermission(entry.method, entry.path, access.role)
+              : entry.permission,
+          ) &&
           (entry.path !== "/operator/cleanup/acknowledge" ||
             canAcknowledgeDeletedAccountCleanup(access.owner, access)),
       )

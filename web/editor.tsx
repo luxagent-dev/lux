@@ -93,6 +93,7 @@ type Draft = {
   model?: ModelId;
   providerKeyId?: string | null;
   execution?: Execution;
+  connectorId: string;
   projectId: string;
   projectOrigin: string;
   projectName: string;
@@ -182,6 +183,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     model: source?.model,
     providerKeyId: source?.providerKeyId,
     execution: source?.execution,
+    connectorId: source?.connectorId ?? "",
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
     projectOrigin: "",
@@ -319,6 +321,7 @@ export function EditorDialog({
   const selectedModel =
     draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
   const rates = modelRates(selectedModel);
+  const models = state.allowedModels ?? MODEL_IDS;
   const executions = state.availableExecutions ?? ["openai_hosted"];
   const selectedExecution = draft.execution || "openai_hosted";
   const executionUnavailable = !executions.includes(selectedExecution);
@@ -638,6 +641,10 @@ export function EditorDialog({
         model: draft.model,
         providerKeyId: draft.providerKeyId,
         execution: draft.execution,
+        connectorId:
+          draft.execution === "local_worker" && draft.connectorId
+            ? draft.connectorId
+            : undefined,
         maxFindings,
         maxMinutes,
         maxActions,
@@ -976,7 +983,13 @@ export function EditorDialog({
                           update("model", next);
                         }}
                       >
-                        {MODEL_IDS.map((id) => (
+                        {!models.includes(selectedModel) ? (
+                          <option value={selectedModel} disabled>
+                            {MODELS[selectedModel].name} (not allowed by
+                            workspace policy)
+                          </option>
+                        ) : null}
+                        {models.map((id) => (
                           <option key={id} value={id}>
                             {MODELS[id].name}
                           </option>
@@ -1036,10 +1049,51 @@ export function EditorDialog({
                   {EXECUTIONS[selectedExecution]} is unavailable here. Choose
                   Hosted sandbox to save this agent.
                 </p>
-              ) : selectedExecution === "local_worker" ? (
+              ) : selectedExecution === "local_worker" &&
+                !draft.connectorId &&
+                state.localTargets ? (
                 <p className="hint">
                   Runs in Podman on the computer running this Lux instance.
                 </p>
+              ) : null}
+              {selectedExecution === "local_worker" &&
+              state.connectors?.length ? (
+                <label>
+                  Private connector
+                  <NativeSelect
+                    aria-label="Private connector"
+                    value={draft.connectorId}
+                    disabled={saving || runActive}
+                    onChange={(event) =>
+                      update("connectorId", event.target.value)
+                    }
+                  >
+                    <option value="" disabled={!state.localTargets}>
+                      {state.localTargets
+                        ? "Local Lux worker"
+                        : "Select a connector"}
+                    </option>
+                    {state.connectors
+                      .filter(
+                        (item) =>
+                          !item.revokedAt || item.id === draft.connectorId,
+                      )
+                      .map((item) => (
+                        <option
+                          key={item.id}
+                          value={item.id}
+                          disabled={!!item.revokedAt}
+                        >
+                          {item.name}
+                          {item.revokedAt
+                            ? " (revoked)"
+                            : item.healthy
+                              ? ""
+                              : " (offline or needs upgrade)"}
+                        </option>
+                      ))}
+                  </NativeSelect>
+                </label>
               ) : null}
               {runActive ? (
                 <p className="hint">

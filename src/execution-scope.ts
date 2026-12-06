@@ -5,10 +5,14 @@ import * as Effect from "effect/Effect";
 // async context, including callbacks scheduled by its browser and MCP clients.
 const execution = new AsyncLocalStorage<AbortSignal>();
 export const executionSignal = () => execution.getStore();
+export const withExecutionSignal = <T>(
+  signal: AbortSignal,
+  work: () => Promise<T>,
+) => execution.run(signal, work);
 
 export function executionTask<A>(operation: () => Promise<A>) {
   return Effect.callback<A, unknown>((resume, signal) => {
-    const settled = execution.run(signal, async () => {
+    const settled = withExecutionSignal(signal, async () => {
       try {
         signal.throwIfAborted();
         resume(Effect.succeed(await operation()));
