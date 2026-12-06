@@ -9,10 +9,13 @@ import { enqueue } from "../src/hosted-runs.ts";
 import { defaultScope } from "../src/scope.ts";
 
 // Legacy workers enforced path rules, strict browser scope and required
-// cleanup, but new hosted admission refuses them. Admit the run without them,
+// cleanup, but new hosted admission refuses them. Admit work without them,
 // then restore the agent so the legacy snapshot carries its saved limits.
-export async function enqueueHistorical(...args: Parameters<typeof enqueue>) {
-  const [store, agentId] = args;
+export async function withoutHostedLimits<T>(
+  store: PostgresStore,
+  agentId: string,
+  admit: () => Promise<T>,
+) {
   const { rules, requireCleanup, strictBrowserScope } = await store.get(
     "agent",
     agentId,
@@ -22,9 +25,8 @@ export async function enqueueHistorical(...args: Parameters<typeof enqueue>) {
     requireCleanup: false,
     strictBrowserScope: false,
   });
-  let run: Run;
   try {
-    run = await enqueue(...args);
+    return await admit();
   } finally {
     await store.update("agent", agentId, {
       rules,
@@ -32,7 +34,9 @@ export async function enqueueHistorical(...args: Parameters<typeof enqueue>) {
       strictBrowserScope,
     });
   }
-  return run;
+}
+export function enqueueHistorical(...args: Parameters<typeof enqueue>) {
+  return withoutHostedLimits(args[0], args[1], () => enqueue(...args));
 }
 export async function historicalWorker(
   store: PostgresStore,
