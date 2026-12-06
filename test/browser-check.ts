@@ -6,6 +6,7 @@ import { chromium, devices } from "playwright";
 import { createLux } from "./local-server.ts";
 import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
+import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import { modelRates } from "../src/models.ts";
 
 // The core workspace journey owns browser wiring and client state. Domain/API
@@ -289,33 +290,19 @@ try {
   receipts.push({ state: "phone-agent-actions-tap", target });
 
   // With classic scrollbars, the row menu's tooltip must not push the list
-  // into overflow: the scrollbar shifts the button out from under the pointer,
-  // the tooltip hides, and the page flickers between the two layouts.
-  const scrollbars = await chromium.launch({
-    ignoreDefaultArgs: ["--hide-scrollbars"],
-  });
+  // into overflow and flicker the page.
+  const scrollbars = await launchWithScrollbars();
   try {
     const desktop = await scrollbars.newPage({
       viewport: { width: 1440, height: 900 },
     });
     await desktop.goto(`${app.origin}/#agents`);
-    const menu = desktop.getByRole("button", {
-      name: "Actions for Checkout journey",
-      exact: true,
-    });
-    const box = (await menu.boundingBox())!;
-    await desktop.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
-    const frames = await desktop.evaluate(async () => {
-      const states: boolean[] = [];
-      for (let frame = 0; frame < 30; frame++) {
-        await new Promise((done) => requestAnimationFrame(done));
-        states.push(
-          Boolean(document.querySelector(".agent-actions-trigger:hover")),
-        );
-      }
-      return states;
-    });
-    assert.deepEqual(new Set(frames), new Set([true]));
+    const frames = await assertSteadyHover(
+      desktop.getByRole("button", {
+        name: "Actions for Checkout journey",
+        exact: true,
+      }),
+    );
     await desktop
       .getByRole("tooltip", { name: "Agent actions" })
       .waitFor({ state: "visible" });
