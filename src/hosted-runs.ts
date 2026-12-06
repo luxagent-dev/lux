@@ -1,3 +1,4 @@
+import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
@@ -478,6 +479,12 @@ export async function enqueue(
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
     });
+    if (automation)
+      await recordWorkspaceAudit(store, {
+        actor: automation.actor!,
+        action: "run.started",
+        resourceId: run.id,
+      });
     if (selectedKey)
       run = await store.update("run", run.id, {
         providerKeyId: selectedKey.id,

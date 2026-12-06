@@ -1,3 +1,4 @@
+import { auditQuery, auditStreamInput } from "./workspace-audit-inputs.ts";
 import {
   serviceAccountInput,
   serviceTokenInput,
@@ -143,6 +144,8 @@ const webhookKindQuery = z
 // Query values for operations whose handlers read the URL. MCP tools take them
 // as JSON and send them as query strings; each route still parses its own URL.
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
+  "GET /workspace/audit": auditQuery,
+  "GET /workspace/audit/export": auditQuery,
   "GET /findings/{id}/verify-fix": z
     .object({ maxMinutes: verificationMinutesSchema.optional() })
     .strict(),
@@ -171,6 +174,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "PUT /workspace/audit/stream": auditStreamInput,
   "POST /workspace/service-accounts": serviceAccountInput,
   "PATCH /workspace/service-accounts/{id}": serviceAccountInput,
   "POST /workspace/service-accounts/{id}/tokens": serviceTokenInput,

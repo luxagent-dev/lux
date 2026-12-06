@@ -1,3 +1,5 @@
+import { workspaceAuditAPI } from "./workspace-audit.ts";
+import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import {
@@ -397,8 +399,12 @@ export async function hostedAPI(
     request,
     access?.actor || owner,
     access,
-    (context) =>
-      scopedHostedAPI(
+    async (context) => {
+      const store =
+        sharedStore?.owner === context.owner
+          ? sharedStore
+          : new PostgresStore(context.owner, sharedStore?.pool);
+      const response = await scopedHostedAPI(
         request,
         context.owner,
         access
@@ -409,11 +415,17 @@ export async function hostedAPI(
               scopes: [...context.scopes],
             }
           : undefined,
-        sharedStore?.owner === context.owner
-          ? sharedStore
-          : new PostgresStore(context.owner, sharedStore?.pool),
+        store,
         identity,
-      ),
+      );
+      if (
+        response.ok &&
+        request.method === "GET" &&
+        new URL(request.url).pathname.endsWith("/export")
+      )
+        await auditWorkspaceExport(store, currentWorkspaceRequest());
+      return response;
+    },
   );
 }
 
@@ -544,6 +556,8 @@ async function handleHostedAPI(
       "Manage company membership through workspace settings or /workspace operations.",
       409,
     );
+  const auditResponse = await workspaceAuditAPI(request, store, path);
+  if (auditResponse) return auditResponse;
   const serviceResponse = await serviceAccountAPI(request, store, path);
   if (serviceResponse) return serviceResponse;
   const workspaceResponse = await workspaceAPI(

@@ -177,15 +177,6 @@ export async function callCustomerTool(
         args[required as keyof typeof args] !== undefined,
         `Supply ${required}.`,
       );
-    ensure(
-      access.scopes.includes(
-        access.serviceAccountId
-          ? workspacePermission(operation.method, operation.path, access.role)
-          : operation.permission,
-      ),
-      "This connection does not permit this operation.",
-      403,
-    );
     let path = operation.path;
     for (const value of routeValues(operation.path))
       path = path.replace(
@@ -236,8 +227,10 @@ export async function callCustomerTool(
           },
         ],
       };
+    const nextCursor = response.headers.get("x-lux-next-cursor");
     const result = {
       status: response.status,
+      ...(nextCursor ? { nextCursor } : {}),
       result: contentType.includes("application/json")
         ? await response.json()
         : await response.text(),

@@ -159,62 +159,62 @@ async function scopedCustomerRequest(
   );
   const store = sharedStore || new PostgresStore(owner);
   // The handler must use this store so admission and the receipt commit together.
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
-    if (request.method === "PATCH" && replayAgentEdit) {
-      const current = await store.get("agent", path.split("/").at(-1)!);
-      const patch = agentPatchSchema.parse(body);
-      requireSchedulePermission(access, current);
-      requireSchedulePermission(access, { ...current, ...patch });
-    }
-    if (path.endsWith("/copy")) {
-      const input = agentCopySchema.parse(body);
-      requireSchedulePermission(access, {
-        intervalMinutes: input.intervalMinutes || 0,
-        cronExpression: input.cronExpression,
-      });
-      ensure(
-        !input.start || access.scopes.includes("run"),
-        "Copying and starting an agent requires run permission.",
-        403,
-      );
-    }
-    const existing = (
-      await store.query(
-        "SELECT * FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
-        [owner, receiptKey],
-      )
-    ).rows[0];
-    if (existing) {
-      ensure(
-        existing.fingerprint === fingerprint,
-        "This Idempotency-Key was already used for a different request.",
-        409,
-      );
-      return Response.json(existing.response, {
-        status: existing.status,
-        headers: {
-          "Cache-Control": "no-store",
-          "Idempotency-Replayed": "true",
-        },
-      });
-    }
-    const response = await withCustomerOperation(() =>
-      execute(bufferedRequest, store),
-    );
-    if (response.ok)
-      await store.query(
-        "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
-        [
-          owner,
-          receiptKey,
-          fingerprint,
-          response.status,
-          JSON.stringify(await response.clone().json()),
-        ],
-      );
-    return response;
-  });
+  return withCustomerOperation(() =>
+    store.transaction(async () => {
+      await requireAccountNotDeleted(store);
+      if (request.method === "PATCH" && replayAgentEdit) {
+        const current = await store.get("agent", path.split("/").at(-1)!);
+        const patch = agentPatchSchema.parse(body);
+        requireSchedulePermission(access, current);
+        requireSchedulePermission(access, { ...current, ...patch });
+      }
+      if (path.endsWith("/copy")) {
+        const input = agentCopySchema.parse(body);
+        requireSchedulePermission(access, {
+          intervalMinutes: input.intervalMinutes || 0,
+          cronExpression: input.cronExpression,
+        });
+        ensure(
+          !input.start || access.scopes.includes("run"),
+          "Copying and starting an agent requires run permission.",
+          403,
+        );
+      }
+      const existing = (
+        await store.query(
+          "SELECT * FROM lux_customer_requests WHERE owner=$1 AND request_key=$2",
+          [owner, receiptKey],
+        )
+      ).rows[0];
+      if (existing) {
+        ensure(
+          existing.fingerprint === fingerprint,
+          "This Idempotency-Key was already used for a different request.",
+          409,
+        );
+        return Response.json(existing.response, {
+          status: existing.status,
+          headers: {
+            "Cache-Control": "no-store",
+            "Idempotency-Replayed": "true",
+          },
+        });
+      }
+      const response = await execute(bufferedRequest, store);
+      if (response.ok)
+        await store.query(
+          "INSERT INTO lux_customer_requests(owner,request_key,fingerprint,status,response) VALUES($1,$2,$3,$4,$5)",
+          [
+            owner,
+            receiptKey,
+            fingerprint,
+            response.status,
+            JSON.stringify(await response.clone().json()),
+          ],
+        );
+      return response;
+    }),
+  );
 }
 
 // Signed-in commands use the same durable receipts without changing their

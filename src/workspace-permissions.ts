@@ -7,6 +7,7 @@ export function workspacePermission(
   const path = rawPath
     .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
     .replace(/\/$/, "");
+  if (path.startsWith("/workspace/audit")) return "admin";
   if (path === "/workspaces" && method === "GET" && role === "billing")
     return "billing";
   if (/^\/workspace\/service-accounts\/[^/]+\/tokens$/.test(path))

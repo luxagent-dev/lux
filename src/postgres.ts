@@ -1,3 +1,6 @@
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
+import type { AuditedResource } from "./workspace-audit-events.ts";
 import {
   isCustomerOperation,
   requireAccountNotDeleted,
@@ -49,6 +52,22 @@ const runBookkeeping = new Set([
 ]);
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+// Read-only CTEs and SELECT ... FOR UPDATE are not mutations. Ignore SQL
+// literals/comments so polling cannot turn string values into audit events.
+// Data-modifying CTEs still use the same transaction and audit boundary.
+function mutatesRows(sql: string) {
+  const statement = sql
+    .replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ")
+    .replace(/"(?:""|[^"])*"/g, "identifier")
+    .trim();
+  return (
+    /^(INSERT|UPDATE|DELETE|MERGE)\b/i.test(statement) ||
+    (/^WITH\b/i.test(statement) &&
+      /\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|UPDATE\s+(?!OF\b|SKIP\b|NOWAIT\b)[a-z_])/i.test(
+        statement,
+      ))
+  );
+}
 export function database() {
   const url = process.env.LUX_RUNTIME_DATABASE_URL || process.env.DATABASE_URL;
   ensure(url, "DATABASE_URL is required.", 503);
@@ -95,7 +114,12 @@ export async function requireRuntimeDatabase() {
 export class PostgresStore implements Storage {
   readonly owner: string;
   readonly pool: Pool;
-  private context = new AsyncLocalStorage<PoolClient>();
+  private context = new AsyncLocalStorage<{
+    client: PoolClient;
+    mutated: boolean;
+    resources: AuditedResource[];
+    resourceCount: number;
+  }>();
   constructor(owner: string, connection = database()) {
     ensure(owner.length > 0 && owner.length < 200, "Invalid account.", 401);
     this.owner = owner;
@@ -104,16 +128,20 @@ export class PostgresStore implements Storage {
   async query(sql: string, values: unknown[] = []): Promise<QueryResult> {
     if (process.env.LUX_RUNTIME_DATABASE_URL)
       await requireRestrictedDatabase(this.pool);
-    if (
-      isCustomerOperation() &&
-      !this.context.getStore() &&
-      /^(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql.trim())
-    )
+    const mutation = mutatesRows(sql);
+    if (isCustomerOperation() && !this.context.getStore() && mutation)
       return this.transaction(() => this.query(sql, values));
+    const transaction = this.context.getStore();
+    if (
+      transaction &&
+      mutation &&
+      !/^INSERT INTO lux_workspace_audit\b/i.test(sql.trim())
+    )
+      transaction.mutated = true;
     return observe(
       "db.query",
       { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
-      () => (this.context.getStore() || this.pool).query(sql, values),
+      () => (this.context.getStore()?.client || this.pool).query(sql, values),
     );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
@@ -128,9 +156,23 @@ export class PostgresStore implements Storage {
           "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
           [this.owner],
         );
-        const result = await this.context.run(client, async () => {
+        const transaction = {
+          client,
+          mutated: false,
+          resources: [] as AuditedResource[],
+          resourceCount: 0,
+        };
+        const result = await this.context.run(transaction, async () => {
           if (isCustomerOperation()) await requireAccountNotDeleted(this);
-          return fn();
+          const value = await fn();
+          if (transaction.mutated && isCustomerOperation())
+            await auditWorkspaceMutation(
+              this,
+              currentWorkspaceRequest(),
+              transaction.resources,
+              transaction.resourceCount,
+            );
+          return value;
         });
         await client.query("COMMIT");
         return result;
@@ -145,6 +187,14 @@ export class PostgresStore implements Storage {
         throw error;
       }
     });
+  }
+  noteAuditResource(kind: string, id: string, operation: string) {
+    const transaction = this.context.getStore();
+    if (!transaction) return;
+    transaction.mutated = true;
+    transaction.resourceCount++;
+    if (transaction.resources.length < 100)
+      transaction.resources.push({ kind, id, operation });
   }
   knownFindings(runId: string, query: KnownFindingsQuery) {
     return this.transaction(() => readKnownFindings(this, runId, query));
@@ -336,6 +386,7 @@ export class PostgresStore implements Storage {
       await bumpFindingRevision(this, finding.projectId);
       await this.reportFinding(finding);
     }
+    this.noteAuditResource(kind, row.id, "create");
     return row;
   }
   async update<K extends keyof Records>(
@@ -423,6 +474,7 @@ export class PostgresStore implements Storage {
     );
     ensure(result.rows[0], `${kind} not found.`, 404);
     const updated = result.rows[0].data as Records[K];
+    this.noteAuditResource(kind, id, "update");
     if (kind === "run" && ("state" in changes || "fixResult" in changes)) {
       const run = updated as Records["run"];
       if ("state" in changes) {

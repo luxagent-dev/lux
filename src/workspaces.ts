@@ -1,3 +1,4 @@
+import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { createWorkspaceAutomation } from "./service-accounts.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -98,6 +99,12 @@ export async function workspaceAPI(
         [randomUUID(), owner, actor, email || null],
       );
       await createWorkspaceAutomation(store, owner, actor);
+      await recordWorkspaceAudit(store, {
+        owner,
+        actor,
+        action: "workspace.created",
+        resourceId: owner,
+      });
       return respond({ owner, name }, 201);
     });
   }
@@ -175,6 +182,11 @@ export async function workspaceAPI(
         "UPDATE lux_workspace_invitations SET accepted_by=$2,accepted_at=now() WHERE id=$1",
         [current.id, actor],
       );
+      await recordWorkspaceAudit(target, {
+        actor,
+        action: "workspace.invitation.accepted",
+        resourceId: current.id,
+      });
       return respond({ joined: true, owner: invitation.owner });
     });
   }
@@ -236,6 +248,7 @@ export async function workspaceAPI(
         "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,$5,now()+interval '7 days',$6)",
         [id, store.owner, input.email, digest(token), actor, input.role],
       );
+      store.noteAuditResource("workspace-invitation", id, "create");
       return respond(
         {
           id,
@@ -348,11 +361,16 @@ export async function revokeActorWorkspaces(actor: string) {
   );
   for (const { owner } of memberships.rows) {
     const store = new PostgresStore(owner, personal.pool);
-    await store.transaction(() =>
-      store.query(
+    await store.transaction(async () => {
+      await store.query(
         "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
         [owner, actor],
-      ),
-    );
+      );
+      await recordWorkspaceAudit(store, {
+        actor: "system:clerk",
+        action: "workspace.member.revoked",
+        resourceId: actor,
+      });
+    });
   }
 }

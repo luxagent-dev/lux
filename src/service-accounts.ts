@@ -67,6 +67,7 @@ export async function serviceAccountAPI(
         "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,$3,$4,$5)",
         [id, store.owner, input.name, input.role, context.actor],
       );
+      store.noteAuditResource("service-account", id, "create");
       return send({ id, ...input }, 201);
     });
   }
@@ -199,6 +200,7 @@ export async function serviceAccountAPI(
           fingerprint,
         ],
       );
+      store.noteAuditResource("service-token", tokenId, "create");
       return send(
         {
           id: tokenId,

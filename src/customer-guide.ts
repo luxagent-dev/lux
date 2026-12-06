@@ -66,6 +66,36 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/workspace/audit",
+      "admin",
+      "Read workspace audit events with cursor/direction/limit pagination. Events omit secret values.",
+    ],
+    [
+      "GET",
+      "/workspace/audit/export",
+      "admin",
+      "Download a bounded NDJSON page. Continue with X-Lux-Next-Cursor when present.",
+    ],
+    [
+      "GET",
+      "/workspace/audit/stream",
+      "admin",
+      "Read audit delivery status without exposing its signing secret.",
+    ],
+    [
+      "PUT",
+      "/workspace/audit/stream",
+      "admin",
+      "Configure signed audit delivery. Preserve event IDs for deduplication. Verify X-Lux-Signature as HMAC-SHA256 over X-Lux-Timestamp + '.' + raw body, and reject stale timestamps. Delivery pauses after five failures; save the connection to retry.",
+    ],
+    [
+      "DELETE",
+      "/workspace/audit/stream",
+      "admin",
+      "Disable audit delivery without deleting audit history.",
+    ],
+    [
+      "GET",
       "/workspace/service-accounts/{id}/tokens",
       "admin",
       "List token metadata for one service account. Secret token values are never returned.",

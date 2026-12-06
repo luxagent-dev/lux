@@ -1,3 +1,4 @@
+import { deliverAuditStreams } from "./workspace-audit.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
 import { log, withLogContext } from "./operational-logs.ts";
@@ -712,6 +713,15 @@ async function dispatchCurrent(
       await deliverPendingWebhooks(3, started + 55000);
     } catch (error) {
       log.error("Webhook delivery needs another attempt.", error);
+    }
+  if (startWork && Date.now() - started < 47000)
+    try {
+      await deliverAuditStreams(
+        1,
+        Math.min(started + 52000, Date.now() + 5000),
+      );
+    } catch (error) {
+      log.error("Audit delivery needs another attempt.", error);
     }
   if (startWork && Date.now() - started < 50000)
     try {

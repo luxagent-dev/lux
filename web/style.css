@@ -7476,3 +7476,24 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .service-account-list .record-row {
   flex-wrap: wrap;
 }
+
+#workspace-audit-dialog .dialog-body {
+  display: grid;
+  gap: var(--space-4);
+}
+.audit-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.audit-events .record-row > div {
+  min-width: 0;
+}
+.audit-events code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.audit-events pre {
+  max-width: 100%;
+  overflow: auto;
+}

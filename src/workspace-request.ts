@@ -1,3 +1,6 @@
+import { auditWorkspaceDenial } from "./workspace-audit-events.ts";
+import { log } from "./operational-logs.ts";
+import { UserError } from "./domain.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import { rolePermissions } from "./workspace-roles.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
@@ -73,12 +76,42 @@ export async function withWorkspaceRequest<T>(
       "Workspace not found.",
       404,
     );
-    await requireWorkspaceGrant(
-      { owner, query: (sql, values) => database().query(sql, values) },
-      context,
-    );
+    try {
+      await requireWorkspaceGrant(
+        { owner, query: (sql, values) => database().query(sql, values) },
+        context,
+      );
+    } catch (error) {
+      try {
+        await auditWorkspaceDenial(database(), context);
+      } catch {
+        log.error("Workspace denial audit failed.");
+      }
+      throw error;
+    }
   }
-  return requests.run(context, () => work(context));
+  return requests.run(context, async () => {
+    try {
+      const result = await work(context);
+      if (result instanceof Response && result.status === 403) {
+        try {
+          await auditWorkspaceDenial(database(), context);
+        } catch {
+          log.error("Workspace denial audit failed.");
+        }
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof UserError && error.status === 403) {
+        try {
+          await auditWorkspaceDenial(database(), context);
+        } catch {
+          log.error("Workspace denial audit failed.");
+        }
+      }
+      throw error;
+    }
+  });
 }
 
 // Recheck under the workspace transaction lock before customer writes commit.
