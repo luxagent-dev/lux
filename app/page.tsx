@@ -1,20 +1,14 @@
 import { auth } from "@clerk/nextjs/server";
-import Homepage from "./homepage";
+import SignedOutHomepage from "./signed-out-homepage";
 import Workspace from "./workspace";
-import WorkspaceSignIn from "./workspace-sign-in";
 import type { State } from "../web/model";
 import type { BugFeedResult } from "../web/bug-feed.tsx";
 
 export const dynamic = "force-dynamic";
 export default async function Page() {
   const { userId } = await auth();
-  if (!userId)
-    return (
-      <>
-        <WorkspaceSignIn />
-        <Homepage />
-      </>
-    );
+  // The proxy rewrites signed-out visits to the prerendered /signed-out page.
+  if (!userId) return <SignedOutHomepage />;
   const { hostedAPI, failure } = await import("../src/hosted-api");
   let initialState: State | undefined;
   let initialError: string | undefined;
