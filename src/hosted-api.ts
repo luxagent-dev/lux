@@ -856,12 +856,16 @@ async function handleHostedAPI(
     if (method === "DELETE") return send(await deleteOpenAIKey(store));
   }
   if (path === "/api/account/costs" && method === "GET") {
-    const bySource = await runSourceCosts(store);
+    const [bySource, account, alert] = await Promise.all([
+      runSourceCosts(store),
+      accountCost(store),
+      costAlertSettings(store),
+    ]);
     return send({
-      ...(await accountCost(store)),
+      ...account,
       monthly: await monthlyCost(store, bySource),
       bySource,
-      alert: await costAlertSettings(store),
+      alert,
     });
   }
   if (path === "/api/account/cost-alert") {
