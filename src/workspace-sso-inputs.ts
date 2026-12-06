@@ -10,3 +10,5 @@ export const ssoBindingInput = ssoRecoveryInput.extend({
   organizationId: z.string().regex(/^org_[A-Za-z0-9_-]+$/),
   connectionId: z.string().regex(/^ent_[A-Za-z0-9_-]+$/),
 });
+
+export const ssoSessionRevocationInput = z.object({}).strict();

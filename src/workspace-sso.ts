@@ -12,6 +12,7 @@ import type { WorkspaceRequest } from "./workspace-request.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import {
   workspaceSsoInput,
+  ssoSessionRevocationInput,
   ssoBindingInput,
   ssoRecoveryInput,
 } from "./workspace-sso-inputs.ts";
@@ -189,7 +190,11 @@ export async function workspaceSsoAPI(
       return send({ required: false });
     });
   }
-  if (path !== "/api/workspace/sso") return;
+  if (
+    path !== "/api/workspace/sso" &&
+    path !== "/api/workspace/sso/revoke-sessions"
+  )
+    return;
   ensure(context?.company, "Select a company workspace.", 409);
   const current = (
     await store.query(
@@ -197,6 +202,20 @@ export async function workspaceSsoAPI(
       [store.owner],
     )
   ).rows[0];
+  if (path === "/api/workspace/sso/revoke-sessions") {
+    ensure(request.method === "POST", "Method not allowed.", 405);
+    ssoSessionRevocationInput.parse(await jsonBody(request));
+    ensure(
+      current?.required_since,
+      "Require company SSO before revoking workspace sessions.",
+      409,
+    );
+    await store.query(
+      "UPDATE lux_workspace_sso SET required_since=clock_timestamp(),revision=$2,updated_at=now() WHERE owner=$1",
+      [store.owner, randomUUID()],
+    );
+    return send({ required: true, revoked: true });
+  }
   if (request.method === "GET")
     return send({
       configured: !!current,

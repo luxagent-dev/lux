@@ -4,6 +4,7 @@ import {
 } from "./workspace-directory-inputs.ts";
 import {
   workspaceSsoInput,
+  ssoSessionRevocationInput,
   ssoBindingInput,
   ssoRecoveryInput,
 } from "./workspace-sso-inputs.ts";
@@ -186,6 +187,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /workspace/directory": directoryInput,
   "POST /workspace/directory/sync": directorySyncInput,
   "PUT /workspace/sso": workspaceSsoInput,
+  "POST /workspace/sso/revoke-sessions": ssoSessionRevocationInput,
   "PUT /operator/workspace-sso": ssoBindingInput,
   "POST /operator/workspace-sso/recover": ssoRecoveryInput,
   "PUT /workspace/audit/stream": auditStreamInput,

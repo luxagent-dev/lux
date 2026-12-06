@@ -98,6 +98,38 @@ try {
     403,
   );
   native.state.identityActive = true;
+  native.state.sessionCreated = Date.now();
+  assert.equal(
+    (
+      await f.call(
+        user,
+        "/workspace/sso/revoke-sessions",
+        "POST",
+        {},
+        owner,
+        undefined,
+        {},
+        "sess_fixture",
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await f.call(
+        user,
+        "/projects",
+        "GET",
+        undefined,
+        owner,
+        undefined,
+        {},
+        "sess_fixture",
+      )
+    ).status,
+    403,
+  );
+  native.state.sessionCreated = Date.now() + 1000;
   native.state.active = false;
   assert.equal(
     (
