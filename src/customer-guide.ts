@@ -194,7 +194,7 @@ export const customerGuide = {
       "DELETE",
       "/workspace/connectors/{id}",
       "admin",
-      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation.",
+      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation. After a lost first claim, stop the other connector process and run node scripts/connector.ts recover --config <original private config> --run-id <UUID> --attempt-id <UUID> on the original host. Recovery inspects/removes that attempt and confirms absence without claiming new work.",
     ],
     [
       "GET",
@@ -656,7 +656,7 @@ export const customerGuide = {
       "GET",
       "/operator/health",
       "observe",
-      "Read bounded platform progress, backlog ages and affected run/attempt IDs. Requires a platform operator and observe scope.",
+      "Read bounded platform progress, backlog ages and affected run/attempt IDs. Enterprise admission, audit delivery, data erasure and private connector backlogs include recovery commands. Use a token authorized for the affected workspace when following a recovery command. Requires a platform operator and observe scope.",
     ],
     [
       "GET",

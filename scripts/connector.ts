@@ -26,11 +26,13 @@ const { values, positionals } = parseArgs({
     seccomp: { type: "string" },
     "allow-origin": { type: "string", multiple: true },
     once: { type: "boolean" },
+    "run-id": { type: "string" },
+    "attempt-id": { type: "string" },
   },
 });
 if (values.help) {
   console.log(
-    "Usage: node scripts/connector.ts init|run|rotate|upgrade --config /private/path/connector.json\nInit: set LUX_CONNECTOR_TOKEN; supply --origin https://lux.example --image sha256:... --seccomp /absolute/chromium.json --allow-origin https://private.example (repeatable). Pull the approved worker image before running.\nRun: polls outbound; --once performs one bounded reconciliation.\nRotate: set LUX_CONNECTOR_TOKEN after rotating in workspace settings. Preserve the installation ID.\nUpgrade: stop runs and finish cleanup, update the pinned image in workspace settings, pull it with Podman, and run upgrade --image sha256:... with the same config file. No image is pulled automatically.",
+    "Usage: node scripts/connector.ts init|run|rotate|upgrade|recover --config /private/path/connector.json\nInit: set LUX_CONNECTOR_TOKEN; supply --origin https://lux.example --image sha256:... --seccomp /absolute/chromium.json --allow-origin https://private.example (repeatable). Pull the approved worker image before running.\nRun: polls outbound; --once performs one bounded reconciliation.\nRotate: set LUX_CONNECTOR_TOKEN after rotating in workspace settings. Preserve the installation ID.\nUpgrade: stop runs and finish cleanup, update the pinned image in workspace settings, pull it with Podman, and run upgrade --image sha256:... with the same config file. No image is pulled automatically.\nRecover: stop the other connector process, then use recover --run-id UUID --attempt-id UUID with the original installation config. It stops that attempt and reports absence only after inspecting this host. It never accepts new work.",
   );
 } else {
   const path = resolve(values.config || "");
@@ -102,7 +104,8 @@ if (values.help) {
         "Connector image updated. Pin the same image in workspace settings before starting new runs.",
       );
     } else {
-      if (positionals[0] !== "run")
+      const recovering = positionals[0] === "recover";
+      if (positionals[0] !== "run" && !recovering)
         throw new Error("Choose init, run, rotate, or upgrade.");
       Object.assign(process.env, {
         LUX_RUNTIME: "local",
@@ -135,6 +138,18 @@ if (values.help) {
         state = { installationId: config.installationId, attempts: [] };
         await persist(statePath, state);
       }
+      if (recovering) {
+        const runId = z.uuid().parse(values["run-id"]),
+          attemptId = z.uuid().parse(values["attempt-id"]);
+        const existing = state.attempts.find(
+          (item) => item.attemptId === attemptId,
+        );
+        if (existing && existing.runId !== runId)
+          throw new Error("This attempt belongs to another run.");
+        if (existing) existing.expiresAt = Date.now();
+        else state.attempts.push({ runId, attemptId, expiresAt: Date.now() });
+        await persist(statePath, state);
+      }
       // Podman keeps workers independently bounded with --timeout, even if control
       // or this process disappears. Never start a VM or pull an image implicitly.
       await podman(["image", "inspect", config.image]);
@@ -159,12 +174,14 @@ if (values.help) {
       process.once("SIGTERM", () => stop.abort());
       const client = {
         ...config,
+        cleanupOnly: recovering,
         state,
         leaseId: randomUUID(),
         host: new Podman({ origin: config.origin }),
         save: () => persist(statePath, state),
       };
-      let failures = 0;
+      let failures = 0,
+        recoveryPasses = 0;
       while (!stop.signal.aborted) {
         try {
           const status = await connectorCycle(client);
@@ -176,8 +193,13 @@ if (values.help) {
               assignments: status.assignments.length,
             }),
           );
-          if (values.once || (status.revoked && !status.assignments.length))
+          if (
+            values.once ||
+            (recovering && ++recoveryPasses >= 2) ||
+            (status.revoked && !status.assignments.length)
+          )
             break;
+          if (recovering) continue;
           await delay(status.assignments.length ? 10000 : 60000, undefined, {
             signal: stop.signal,
           });
@@ -190,6 +212,7 @@ if (values.help) {
           );
           if (
             values.once ||
+            recovering ||
             (error instanceof UserError && [401, 403].includes(error.status))
           ) {
             process.exitCode = 1;

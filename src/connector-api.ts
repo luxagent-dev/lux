@@ -219,7 +219,11 @@ export async function connectorAPI(request: Request) {
       )
     ).rows;
     let claimedAttempt: string | undefined;
-    if (connectorHealthy(connector) && active.length < connector.capacity) {
+    if (
+      input.acceptWork &&
+      connectorHealthy(connector) &&
+      active.length < connector.capacity
+    ) {
       const queued = (
         await store.query(
           "SELECT * FROM lux_jobs WHERE owner=$1 AND connector_id=$2 AND state='queued' AND expires_at>now() ORDER BY created_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED",

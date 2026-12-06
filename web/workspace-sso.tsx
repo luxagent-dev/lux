@@ -6,14 +6,15 @@ type Status = { configured: boolean; required: boolean };
 export function WorkspaceSsoSettings({
   request,
   directoryEnabled = false,
+  onSessionsRevoked,
 }: {
   request: RequestFn;
   directoryEnabled?: boolean;
+  onSessionsRevoked: () => void;
 }) {
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [revoked, setRevoked] = useState(false);
   useEffect(() => {
     let live = true;
     void request<Status>("/api/workspace/sso")
@@ -44,7 +45,7 @@ export function WorkspaceSsoSettings({
           <div className="actions">
             {!directoryEnabled ? (
               <Button
-                disabled={busy || revoked}
+                disabled={busy}
                 onClick={() => {
                   setBusy(true);
                   setError("");
@@ -61,7 +62,7 @@ export function WorkspaceSsoSettings({
             ) : null}
             {status.required ? (
               <Button
-                disabled={busy || revoked}
+                disabled={busy}
                 onClick={() => {
                   if (
                     !window.confirm(
@@ -72,7 +73,9 @@ export function WorkspaceSsoSettings({
                   setBusy(true);
                   setError("");
                   void request("/api/workspace/sso/revoke-sessions", "POST", {})
-                    .then(() => setRevoked(true))
+                    .then(() => {
+                      onSessionsRevoked();
+                    })
                     .catch((cause) => setError(cause.message))
                     .finally(() => setBusy(false));
                 }}
@@ -81,9 +84,6 @@ export function WorkspaceSsoSettings({
               </Button>
             ) : null}
           </div>
-          {revoked ? (
-            <p role="status">Sign out and sign in again to continue.</p>
-          ) : null}
         </>
       ) : (
         <p>

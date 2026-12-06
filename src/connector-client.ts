@@ -27,6 +27,7 @@ export type ConnectorState = {
   attempts: ConnectorReceipt[];
 };
 export type ConnectorClient = {
+  cleanupOnly?: boolean;
   origin: string;
   token: string;
   image: string;
@@ -56,6 +57,7 @@ export async function connectorCycle(client: ConnectorClient) {
         "content-type": "application/json",
       },
       body: JSON.stringify({
+        acceptWork: !client.cleanupOnly,
         installationId: client.state.installationId,
         leaseId: client.leaseId,
         image: client.image,
@@ -113,6 +115,7 @@ export async function connectorCycle(client: ConnectorClient) {
   }
   for (const task of control.assignments) {
     if (
+      client.cleanupOnly ||
       task.action !== "start" ||
       !task.token ||
       !control.healthy ||

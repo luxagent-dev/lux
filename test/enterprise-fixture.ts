@@ -9,7 +9,7 @@ import { sessionRequest, customerRequest } from "../src/customer-requests.ts";
 import type { CustomerAccess } from "../src/customer-access.ts";
 
 export async function enterpriseFixture(name: string) {
-  const input = process.env.DATABASE_URL;
+  const input = process.env.LUX_TEST_DATABASE_URL || process.env.DATABASE_URL;
   assert(
     input && /^\/lux_test_[a-z0-9_]+$/.test(new URL(input).pathname),
     "Use a disposable test database.",

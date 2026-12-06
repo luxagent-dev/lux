@@ -313,14 +313,14 @@ try {
     ).status,
     200,
   );
-  const directory = `/Users/gavinmini/dev/runtime/lux-enterprise/connector-cli-${randomUUID()}`;
+  const directory = `${process.env.RUNNER_TEMP || "/Users/gavinmini/dev/runtime/lux-enterprise"}/connector-cli-${randomUUID()}`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
     const identity = (
       await call("/workspace/connectors", "POST", {
         name: "CLI",
         image,
-        origins: [target],
+        origins: [target, "https://recovery.example.test"],
       })
     ).data;
     await writeFile(
@@ -362,6 +362,82 @@ try {
       { env: environment, timeout: 15000 },
     );
     assert.equal(JSON.parse(ran.stdout.trim()).healthy, true);
+    // Simulate losing the first claim response before a local receipt exists.
+    const recoveryProject = (
+      await call("/projects", "POST", {
+        name: "Recovery staging",
+        origin: "https://recovery.example.test",
+      })
+    ).data;
+    const recoveryAgent = (
+      await call("/agents", "POST", {
+        projectId: recoveryProject.id,
+        name: "Lost claim",
+        model: "gpt-6.2-sol",
+        execution: "local_worker",
+        connectorId: identity.id,
+      })
+    ).data;
+    const recoveryRun = await call(
+      `/agents/${recoveryAgent.id}/runs`,
+      "POST",
+      {},
+    );
+    assert.equal(recoveryRun.status, 201, JSON.stringify(recoveryRun.data));
+    await f.pool.query(
+      "UPDATE lux_connectors SET heartbeat_at=now()-interval '3 minutes' WHERE id=$1",
+      [identity.id],
+    );
+    const claimHeartbeat = {
+      installationId: before.installationId,
+      leaseId: randomUUID(),
+      image,
+      protocol: WORKER_PROTOCOL,
+      machines: [],
+      absent: [],
+    };
+    const lost = await (await raw(claimHeartbeat, identity.token)).json();
+    const attempt = lost.assignments[0];
+    assert(attempt.token);
+    await f.pool.query(
+      "UPDATE lux_connectors SET heartbeat_at=now()-interval '3 minutes' WHERE id=$1",
+      [identity.id],
+    );
+    const recovered = await exec(
+      process.execPath,
+      [
+        "scripts/connector.ts",
+        "recover",
+        "--config",
+        config,
+        "--run-id",
+        attempt.runId,
+        "--attempt-id",
+        attempt.attemptId,
+      ],
+      { env: environment, timeout: 15000 },
+    );
+    assert.equal(
+      JSON.parse(recovered.stdout.trim().split("\n").at(-1)!).assignments,
+      1,
+    );
+    const recoveredJob = (
+      await f.pool.query(
+        "SELECT * FROM lux_jobs WHERE owner=$1 AND run_id=$2",
+        [owner, attempt.runId],
+      )
+    ).rows[0];
+    assert.equal(recoveredJob.connector_machine_state, "destroyed");
+    assert.equal(recoveredJob.token_hash, "");
+    await dispatch(undefined, undefined, false);
+    assert.equal(
+      (
+        await f.pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
+          attempt.runId,
+        ])
+      ).rows[0].state,
+      "retired",
+    );
     const rotated = (
       await call(`/workspace/connectors/${identity.id}/rotate`, "POST", {})
     ).data;

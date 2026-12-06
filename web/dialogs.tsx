@@ -670,6 +670,7 @@ export function WorkspaceDialog({
     destructive?: boolean,
   ) => Promise<boolean>;
 }) {
+  const [sessionsRevoked, setSessionsRevoked] = useState(false);
   const canAdmin = !state.permissions || state.permissions.includes("admin");
   const [account, setAccount] = useState<Account>();
   const [tests, setTests] = useState<CustomerTest[]>([]);
@@ -796,6 +797,24 @@ export function WorkspaceDialog({
     await request(`/api/tests/${id}/cleanup`, "POST", {});
     await load();
   };
+  if (sessionsRevoked)
+    return (
+      <Dialog.Root
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogFrame
+          id="workspace-dialog"
+          title="Workspace"
+          onClose={close}
+          wide
+        >
+          <p role="status">Sign out and sign in again to continue.</p>
+        </DialogFrame>
+      </Dialog.Root>
+    );
   return (
     <Dialog.Root
       open
@@ -804,7 +823,12 @@ export function WorkspaceDialog({
       }}
     >
       <DialogFrame id="workspace-dialog" title="Workspace" onClose={close} wide>
-        {state.hosted ? <WorkspaceManagement request={request} /> : null}
+        {state.hosted ? (
+          <WorkspaceManagement
+            request={request}
+            onSessionsRevoked={() => setSessionsRevoked(true)}
+          />
+        ) : null}
         {state.hosted && canAdmin ? (
           <form
             id="workspace-form"

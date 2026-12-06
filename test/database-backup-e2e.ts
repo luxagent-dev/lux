@@ -8,7 +8,7 @@
 // restore on its own; a check database is left behind.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
+import { seal, unseal } from "../src/secrets.ts";
+process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 
 const run = promisify(execFile);
 const admin = new URL(process.env.LUX_TEST_DATABASE_URL || "");
@@ -74,8 +76,29 @@ try {
   await control.query(`CREATE DATABASE ${names.source}`);
   const source = new Pool({ connectionString: url(names.source), max: 1 });
   const marker = randomUUID();
+  const owner = `workspace:${randomUUID()}`,
+    actor = `clerk:user_backup_${suffix}`,
+    serviceId = randomUUID(),
+    secret = randomUUID();
   try {
     await migrate(source);
+    await source.query(
+      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Restore drill',$2)",
+      [owner, actor],
+    );
+    await source.query(
+      "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES($1,$2,$3,'admin')",
+      [randomUUID(), owner, actor],
+    );
+    await source.query(
+      "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,'CI','operator',$3)",
+      [serviceId, owner, actor],
+    );
+    await source.query(
+      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+      [owner, seal(secret, `${owner}:openai`)],
+    );
+
     for (let index = 0; index < 25; index++)
       await source.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3)",
@@ -94,6 +117,11 @@ try {
   );
   assert.equal(receipt.tables.lux_records, 25);
   assert(receipt.schemaVersion > 0);
+  assert.match(receipt.contentSha256.lux_records, /^[a-f0-9]{64}$/);
+  assert.equal(
+    receipt.verification,
+    "schema, row counts and canonical row contents",
+  );
   assert(!(stdout + stderr).includes(admin.password || "\0"));
   assert(!stdout.includes(admin.host));
   const uploaded = objects.get(`/lux-evidence/${receipt.key}`);
@@ -122,6 +150,46 @@ try {
       [`backup:${marker}`],
     );
     assert.equal(rows.rows[0].count, 25);
+    assert.equal(
+      (
+        await restored.query(
+          "SELECT actor FROM lux_workspace_members WHERE owner=$1",
+          [owner],
+        )
+      ).rows[0].actor,
+      actor,
+    );
+    assert.equal(
+      (
+        await restored.query(
+          "SELECT owner FROM lux_workspace_service_accounts WHERE id=$1",
+          [serviceId],
+        )
+      ).rows[0].owner,
+      owner,
+    );
+    assert.equal(
+      unseal(
+        (
+          await restored.query(
+            "SELECT value FROM lux_openai_keys WHERE owner=$1",
+            [owner],
+          )
+        ).rows[0].value,
+        `${owner}:openai`,
+      ),
+      secret,
+    );
+    const highest = (
+      await restored.query("SELECT max(sequence) AS value FROM lux_records")
+    ).rows[0].value;
+    const inserted = (
+      await restored.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,'{}') RETURNING sequence",
+        [owner, randomUUID()],
+      )
+    ).rows[0].sequence;
+    assert(BigInt(inserted) > BigInt(highest));
   } finally {
     await restored.end();
   }
@@ -149,6 +217,10 @@ try {
         backup: receipt,
         uploadedBytes: uploaded.length,
         restoredRows: 25,
+        workspaceMembershipRestored: true,
+        serviceOwnershipRestored: true,
+        encryptionContextRestored: true,
+        sequenceRestored: true,
         failedDumpUploaded: false,
         checkDatabasesLeft: 0,
       },

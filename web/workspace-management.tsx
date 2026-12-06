@@ -15,7 +15,13 @@ import type { RequestFn } from "./model.ts";
 import { selectWorkspace } from "./workspace-selection.ts";
 
 // Membership and execution settings share the existing workspace dialog.
-export function WorkspaceManagement({ request }: { request: RequestFn }) {
+export function WorkspaceManagement({
+  request,
+  onSessionsRevoked,
+}: {
+  request: RequestFn;
+  onSessionsRevoked: () => void;
+}) {
   const [list, setList] = useState<{
     workspaces: WorkspaceSummary[];
     current: string;
@@ -136,6 +142,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
           <WorkspaceSsoSettings
             request={request}
             directoryEnabled={details.directoryEnabled}
+            onSessionsRevoked={onSessionsRevoked}
           />
           <WorkspaceDirectorySettings request={request} changed={load} />
           <form

@@ -25,6 +25,7 @@ export const connectorInput = z
   .strict();
 export const connectorHeartbeatInput = z
   .object({
+    acceptWork: z.boolean().default(true),
     installationId: z.uuid(),
     leaseId: z.uuid(),
     image: z.string().max(100),
