@@ -9,6 +9,7 @@ import { apiCredentialVariable } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
+import { afterResponse } from "./after-response.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
   nativeTask,
@@ -871,6 +872,22 @@ export async function reconcileVanillaRun(
     throw error;
   }
   await recordNativeProgress(store, run.id, true);
+}
+
+// Check a hosted run once the current response is sent, instead of waiting up
+// to a minute for the scheduler. Overlapping with a scheduler check is safe:
+// each transition re-reads the run under the account's transaction lock. A
+// failure is left for the scheduler to retry.
+export function reconcileSoon(owner: string, id: string) {
+  afterResponse(async () => {
+    try {
+      await reconcileVanillaRun(new PostgresStore(owner), id);
+    } catch (error) {
+      // A rolled-back request can schedule a run that was never saved.
+      if (error instanceof UserError && error.status === 404) return;
+      log.error("An immediate hosted run check failed.", id, error);
+    }
+  });
 }
 
 // Check runs in batches until every active run was checked once, the batch

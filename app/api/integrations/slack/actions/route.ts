@@ -10,6 +10,10 @@ import {
   slackChatPreview,
 } from "../../../../../src/chat-preview";
 import { UserError } from "../../../../../src/domain";
+import { useAfterResponse } from "../../../../../src/after-response";
+
+// Let shared code finish work after this route responds.
+useAfterResponse(after);
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
