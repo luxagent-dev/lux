@@ -10,7 +10,12 @@ import { scheduleEnabled } from "./schedule.ts";
 import { scopes } from "./customer-permissions.ts";
 import { authenticateOAuth } from "./agent-oauth.ts";
 export { scopes } from "./customer-permissions.ts";
-export type CustomerAccess = { id: string; owner: string; scopes: string[] };
+export type CustomerAccess = {
+  id: string;
+  owner: string;
+  scopes: string[];
+  transport?: "mcp";
+};
 export function requireSchedulePermission(
   access: CustomerAccess | undefined,
   agent: {

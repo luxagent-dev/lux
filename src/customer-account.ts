@@ -11,6 +11,7 @@ export async function requireActiveAccount(owner: string) {
   try {
     const user = await (await clerkClient()).users.getUser(owner.slice(6));
     ensure(!user.banned && !user.locked, "Account access is disabled.", 403);
+    return user;
   } catch (error) {
     if ((error as { status?: number }).status === 404)
       ensure(false, "Account access is disabled.", 403);

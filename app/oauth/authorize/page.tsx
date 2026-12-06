@@ -5,6 +5,7 @@ import {
   appOrigin,
   authorizationRequest,
   consentTicket,
+  OAUTH_CONNECTION_DAYS,
 } from "../../../src/agent-oauth";
 import { requireActiveAccount } from "../../../src/customer-account";
 import { csrf } from "../../../src/hosted-api";
@@ -45,11 +46,19 @@ export default async function Page({
       returnBackUrl: `${appOrigin()}/oauth/authorize?${params}`,
     });
   const owner = `clerk:${session.userId}`;
-  await requireActiveAccount(owner);
+  const user = await requireActiveAccount(owner);
+  const account =
+    user?.emailAddresses.find(
+      (email) => email.id === user.primaryEmailAddressId,
+    )?.emailAddress ||
+    user?.username ||
+    session.userId;
   return (
     <AuthProvider>
       <OAuthConsent
         prepaid={process.env.LUX_BILLING_MODE === "prepaid"}
+        account={account}
+        expiresInDays={OAUTH_CONNECTION_DAYS}
         name={authorization.name}
         callback={new URL(authorization.redirect).origin}
         ticket={consentTicket(owner, authorization)}

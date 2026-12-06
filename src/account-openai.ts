@@ -400,6 +400,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
       "UPDATE lux_agent_connections SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1",
       [store.owner],
     );
+    await store.query("DELETE FROM lux_connection_requests WHERE owner=$1", [
+      store.owner,
+    ]);
     await store.query(
       "UPDATE lux_customer_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1",
       [store.owner],

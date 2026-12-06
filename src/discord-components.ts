@@ -1312,7 +1312,7 @@ export function discordModal(
   if (action === "limits") {
     ensure(account, "Account limits are unavailable.");
     return new ModalBuilder()
-      .setCustomId("lux:form-limits")
+      .setCustomId("lux:form-concurrency")
       .setTitle("Limits")
       .addLabelComponents(
         discordField(
@@ -1320,16 +1320,6 @@ export function discordModal(
           "Maximum concurrent runs",
           String(account.limits.concurrent_runs),
           6,
-          true,
-          `Up to ${account.allowance.concurrent_runs} on your account.`,
-        ),
-        discordField(
-          "minutes",
-          "Maximum minutes per month",
-          String(account.limits.monthly_minutes),
-          9,
-          true,
-          `Up to ${account.allowance.monthly_minutes} on your account.`,
         ),
       );
   }
@@ -1373,7 +1363,7 @@ export function modalCommand(customId: string, get: (id: string) => string) {
     ensure(!target, "Invalid search form.");
     return `runs-search ${JSON.stringify(runSearchSchema.parse({ query: get("query"), date: get("date"), timeZone: get("timeZone") }))}`;
   }
-  if (action === "form-limits") {
+  if (action === "form-limits" || action === "form-concurrency") {
     ensure(!target, "Invalid limits form.");
     const whole = (id: string, label: string) =>
       z
@@ -1381,7 +1371,10 @@ export function modalCommand(customId: string, get: (id: string) => string) {
         .trim()
         .regex(/^\d{1,9}$/, `Enter ${label} as a whole number.`)
         .parse(get(id));
-    return `limits ${whole("concurrent", "concurrent runs")} ${whole("minutes", "monthly minutes")}`;
+    const concurrent = whole("concurrent", "concurrent runs");
+    return action === "form-concurrency"
+      ? `limits ${concurrent}`
+      : `limits ${concurrent} ${whole("minutes", "monthly minutes")}`;
   }
   if (action === "form-create") {
     ensure(
