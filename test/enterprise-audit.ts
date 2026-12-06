@@ -22,13 +22,14 @@ try {
       owner,
     )
   ).data;
+  const credentials = { username: randomUUID(), password: randomUUID() };
   assert.equal(
     (
       await f.call(
         user,
         `/projects/${project.id}/login-credentials`,
         "PUT",
-        { username: "private-user", password: "never-record-this" },
+        credentials,
         owner,
       )
     ).status,
@@ -41,8 +42,8 @@ try {
       (event: { action: string }) => event.action === "POST /projects",
     ),
   );
-  assert(!JSON.stringify(audit.data).includes("never-record-this"));
-  assert(!JSON.stringify(audit.data).includes("private-user"));
+  assert(!JSON.stringify(audit.data).includes(credentials.password));
+  assert(!JSON.stringify(audit.data).includes(credentials.username));
   assert(!JSON.stringify(audit.data).includes("Sensitive customer name"));
   const readCount = (
     await f.pool.query(
