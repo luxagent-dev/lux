@@ -31,7 +31,7 @@ if (values.help) {
     process.env.LUX_MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
   if (!migration)
     throw new Error(
-      "Set migration database credentials before provisioning a runtime role.",
+      "Set LUX_MIGRATION_DATABASE_URL to the migration owner's URL before provisioning a database role.",
     );
   const owner = new URL(
     values.backup ? directDatabaseUrl(migration) : migration,
