@@ -35,6 +35,18 @@ try {
       await page
         .getByText("Company SSO is required.", { exact: true })
         .waitFor();
+      native.state.sessionCreated = Date.now();
+      await page
+        .getByRole("button", { name: "Close Workspace", exact: true })
+        .click();
+      await app.openSettings(page, width, "Workspace");
+      page.once("dialog", (dialog) => void dialog.accept());
+      await page
+        .getByRole("button", { name: "Revoke workspace sessions", exact: true })
+        .click();
+      await page
+        .getByText("Sign out and sign in again to continue.", { exact: true })
+        .waitFor();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}`)).findings,
         [],

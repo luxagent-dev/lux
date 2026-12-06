@@ -7,6 +7,7 @@ export function WorkspaceSsoSettings({ request }: { request: RequestFn }) {
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [revoked, setRevoked] = useState(false);
   useEffect(() => {
     let live = true;
     void request<Status>("/api/workspace/sso")
@@ -34,21 +35,47 @@ export function WorkspaceSsoSettings({ request }: { request: RequestFn }) {
           {!status.required ? (
             <p>Enabling SSO requires everyone to sign out and sign in again.</p>
           ) : null}
-          <Button
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              setError("");
-              void request<Status>("/api/workspace/sso", "PUT", {
-                required: !status.required,
-              })
-                .then((value) => setStatus({ ...status, ...value }))
-                .catch((cause) => setError(cause.message))
-                .finally(() => setBusy(false));
-            }}
-          >
-            {status.required ? "Stop requiring SSO" : "Require company SSO"}
-          </Button>
+          <div className="actions">
+            <Button
+              disabled={busy || revoked}
+              onClick={() => {
+                setBusy(true);
+                setError("");
+                void request<Status>("/api/workspace/sso", "PUT", {
+                  required: !status.required,
+                })
+                  .then((value) => setStatus({ ...status, ...value }))
+                  .catch((cause) => setError(cause.message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {status.required ? "Stop requiring SSO" : "Require company SSO"}
+            </Button>
+            {status.required ? (
+              <Button
+                disabled={busy || revoked}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      "Require everyone to sign out and sign in again? Active work and service accounts will continue.",
+                    )
+                  )
+                    return;
+                  setBusy(true);
+                  setError("");
+                  void request("/api/workspace/sso/revoke-sessions", "POST", {})
+                    .then(() => setRevoked(true))
+                    .catch((cause) => setError(cause.message))
+                    .finally(() => setBusy(false));
+                }}
+              >
+                Revoke workspace sessions
+              </Button>
+            ) : null}
+          </div>
+          {revoked ? (
+            <p role="status">Sign out and sign in again to continue.</p>
+          ) : null}
         </>
       ) : (
         <p>
