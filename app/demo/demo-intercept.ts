@@ -3,6 +3,7 @@ import { createDb } from "./demo-store.ts";
 import { seed } from "./demo-seed.ts";
 import { createServer, DemoError, type Reply } from "./demo-server.ts";
 import { screenshotDataUrl, type DemoPage } from "./demo-pages.ts";
+import type { Db } from "./demo-store.ts";
 
 // Routes every dashboard request in the demo frame to the in-memory server.
 // Requests for /api never reach the network: an unknown route answers 404.
@@ -88,14 +89,28 @@ function imageFor(value: string) {
 }
 
 let installed = false;
-export function installDemo(remount: () => void) {
+export function installDemo(
+  remount: () => void,
+  options?: {
+    configure?: (db: Db) => void;
+    state?: "populated" | "empty" | "loading" | "error";
+  },
+) {
   if (installed) return { subscribe };
   installed = true;
+  options?.configure?.(db);
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const target = input instanceof Request ? input.url : String(input);
     const url = apiPath(target);
     if (!url) return realFetch(input, init);
+    if (url.pathname === "/api/state" && options?.state === "error")
+      return Response.json(
+        { error: "Could not load the workspace. Try again." },
+        { status: 503 },
+      );
+    if (url.pathname === "/api/state" && options?.state === "loading")
+      return new Promise<Response>(() => {});
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
     return answer(method, url, readBody(init));

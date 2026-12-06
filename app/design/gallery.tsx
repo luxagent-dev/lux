@@ -1,0 +1,480 @@
+"use client";
+
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Input } from "@cloudflare/kumo/components/input";
+import { FilterTabs, NativeSelect } from "../../web/ui.tsx";
+import {
+  devices,
+  screens,
+  readSelection,
+  previewUrl,
+  thumbnailUrl,
+  type Screen,
+} from "./screens.ts";
+import "@cloudflare/kumo/styles/standalone";
+import "../../web/workspace.css";
+import "./gallery.css";
+
+const subscribe = (listener: () => void) => {
+  window.addEventListener("popstate", listener);
+  return () => window.removeEventListener("popstate", listener);
+};
+const snapshot = () => location.search;
+const serverSnapshot = () => "";
+const groups = [
+  "All screens",
+  ...new Set(screens.map((screen) => screen.group)),
+];
+type FrameState =
+  | { name: "loading" }
+  | { name: "ready" }
+  | { name: "failed"; message: string };
+// State   | Event               | Condition              | Next    | Effect
+// any     | screen/state/reset  | registered selection   | loading | fresh frame
+// loading | ready message       | current frame + origin | ready   | stop timeout
+// loading | failure/timeout     | current attempt        | failed  | offer retry
+// settled | duplicate/late data | same attempt           | same    | ignore
+
+function Thumbnail({
+  screen,
+  device,
+  mode,
+  revision,
+}: {
+  screen: Screen;
+  device: "desktop" | "phone";
+  mode: "light" | "dark";
+  revision: string | null | undefined;
+}) {
+  const [failed, setFailed] = useState(false);
+  const source = revision
+    ? thumbnailUrl(screen.id, device, mode, revision)
+    : "";
+  useEffect(() => setFailed(false), [source]);
+  return (
+    <div className={`design-thumbnail design-thumbnail-${device}`}>
+      {!revision || failed ? (
+        <span>
+          {revision === undefined ? "Loading preview…" : "Preview unavailable"}
+        </span>
+      ) : (
+        <img
+          src={source}
+          alt=""
+          loading="lazy"
+          width={devices[device].width}
+          height={devices[device].height}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default function DesignGallery() {
+  const search = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+  const selected = readSelection(search);
+  const { screen, mode, device, state, group } = selected;
+  const [revision, setRevision] = useState<string | null>();
+  const [reset, setReset] = useState(0);
+  const [frameState, setFrameState] = useState<FrameState>({ name: "loading" });
+  const [message, setMessage] = useState("");
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(1);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const scroll = useRef(0);
+  const firstLoad = useRef(true);
+  const update = (
+    values: Record<string, string | undefined>,
+    replace = false,
+  ) => {
+    const query = new URLSearchParams(location.search);
+    for (const [key, value] of Object.entries(values)) {
+      if (value) query.set(key, value);
+      else query.delete(key);
+    }
+    const href = `/design${query.size ? `?${query}` : ""}`;
+    if (replace) history.replaceState(null, "", href);
+    else history.pushState(null, "", href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  };
+  useEffect(() => {
+    document.documentElement.dataset.mode = readSelection(location.search).mode;
+  }, [mode]);
+  useEffect(() => {
+    if (!stage) return;
+    const measure = () => {
+      const height = Math.max(
+        240,
+        window.innerHeight - stage.getBoundingClientRect().top - 16,
+      );
+      setScale(
+        Math.min(
+          1,
+          stage.clientWidth / devices[device].width,
+          height / devices[device].height,
+        ),
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [stage, device, message]);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void fetch("/design-thumbnails/manifest.json", { cache: "no-store" })
+        .then((response) => {
+          if (!response.ok) throw new Error("Thumbnails unavailable");
+          return response.json() as Promise<{ revision: string }>;
+        })
+        .then((manifest) => {
+          if (active) setRevision(manifest.revision);
+        })
+        .catch(() => {
+          if (active) setRevision((previous) => previous ?? null);
+        });
+    };
+    refresh();
+    const timer =
+      process.env.NODE_ENV === "development"
+        ? setInterval(refresh, 5000)
+        : undefined;
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!screen) {
+      if (!firstLoad.current) {
+        window.scrollTo(0, scroll.current);
+        searchInput.current?.focus({ preventScroll: true });
+      }
+      firstLoad.current = false;
+      return;
+    }
+    setFrameState({ name: "loading" });
+    setMessage("");
+    let settled = false;
+    const finish = (next: FrameState) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      setFrameState(next);
+    };
+    const receive = (event: MessageEvent) => {
+      if (
+        event.origin !== location.origin ||
+        event.source !== frame.current?.contentWindow
+      )
+        return;
+      const data = event.data as {
+        type?: string;
+        screen?: string;
+        error?: string;
+      } | null;
+      if (!data || data.screen !== screen.id) return;
+      if (data.type === "lux-design-ready") {
+        finish({ name: "ready" });
+      }
+      if (data.type === "lux-design-failed") {
+        finish({
+          name: "failed",
+          message:
+            typeof data.error === "string"
+              ? data.error
+              : "Could not open this preview.",
+        });
+      }
+    };
+    const timer = setTimeout(
+      () =>
+        finish({
+          name: "failed",
+          message: "The preview did not load. Try again.",
+        }),
+      25_000,
+    );
+    window.addEventListener("message", receive);
+    return () => {
+      settled = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", receive);
+    };
+  }, [screen, state, device, mode, reset]);
+  const visible = screens.filter(
+    (item) =>
+      (group === "All screens" || item.group === group) &&
+      `${item.title} ${item.group}`
+        .toLowerCase()
+        .includes(selected.search.toLowerCase()),
+  );
+  const allHref = (() => {
+    const query = new URLSearchParams(search);
+    query.delete("screen");
+    query.delete("state");
+    return `/design${query.size ? `?${query}` : ""}`;
+  })();
+  const goBack = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    )
+      return;
+    event.preventDefault();
+    update({ screen: undefined, state: undefined });
+  };
+  const open = (event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    )
+      return;
+    event.preventDefault();
+    scroll.current = window.scrollY;
+    update({ screen: id, state: undefined });
+    window.scrollTo(0, 0);
+  };
+  return (
+    <main className="design-gallery">
+      <header className="design-header">
+        <div className="design-heading">
+          {screen || selected.missing ? (
+            <a className="design-back" href={allHref} onClick={goBack}>
+              All screens
+            </a>
+          ) : null}
+          <h1>
+            {selected.missing ? "Screen not found" : screen?.title || "Screens"}
+          </h1>
+        </div>
+        <div className="design-controls">
+          <FilterTabs
+            label="Preview theme"
+            value={mode}
+            options={[
+              ["light", "Light"],
+              ["dark", "Dark"],
+            ]}
+            onChange={(value) => update({ mode: value }, true)}
+            variant="pills"
+          />
+          <FilterTabs
+            label="Preview size"
+            value={device}
+            options={[
+              ["desktop", "Desktop"],
+              ["phone", "Phone"],
+            ]}
+            onChange={(value) => update({ device: value }, true)}
+            variant="pills"
+          />
+        </div>
+      </header>
+      {selected.missing ? (
+        <p>Choose a screen from the collection.</p>
+      ) : screen ? (
+        <>
+          <div className="design-preview-toolbar">
+            <label className="design-state">
+              State
+              <NativeSelect
+                aria-label="State"
+                value={state}
+                onChange={(event) =>
+                  update({ state: event.target.value }, true)
+                }
+              >
+                {screen.states.map((value) => (
+                  <option key={value} value={value}>
+                    {value === "populated"
+                      ? "Populated"
+                      : value === "empty"
+                        ? "Empty"
+                        : value === "loading"
+                          ? "Loading"
+                          : "Error"}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+            <div className="design-actions">
+              <Button
+                variant="secondary"
+                onClick={() => setReset((value) => value + 1)}
+              >
+                Reset preview
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  void navigator.clipboard.writeText(location.href).then(
+                    () => setMessage("Link copied"),
+                    () =>
+                      setMessage(
+                        "Could not copy the link. Copy the URL from your browser.",
+                      ),
+                  );
+                }}
+              >
+                Copy link
+              </Button>
+              <a
+                href={previewUrl(screen.id, mode, state)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open screen
+              </a>
+            </div>
+          </div>
+          <div className="design-feedback" role="status" aria-live="polite">
+            {message ||
+              (frameState.name === "loading" ? "Loading preview…" : "")}
+          </div>
+          {frameState.name === "failed" ? (
+            <div className="design-error" role="alert">
+              <p>{frameState.message}</p>
+              <Button onClick={() => setReset((value) => value + 1)}>
+                Retry preview
+              </Button>
+            </div>
+          ) : null}
+          <div
+            ref={setStage}
+            className={`design-stage design-stage-${device}`}
+            data-preview-state={frameState.name}
+            aria-busy={frameState.name === "loading"}
+          >
+            <div
+              className="design-frame"
+              style={{
+                width: devices[device].width * scale,
+                height: devices[device].height * scale,
+              }}
+            >
+              <iframe
+                key={`${screen.id}-${state}-${device}-${mode}-${reset}`}
+                ref={frame}
+                title={`${screen.title} preview`}
+                src={previewUrl(screen.id, mode, state)}
+                width={devices[device].width}
+                height={devices[device].height}
+                style={{ transform: `scale(${scale})` }}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="design-filters">
+            <Input
+              ref={searchInput}
+              aria-label="Search screens"
+              placeholder="Search screens"
+              value={selected.search}
+              onChange={(event) => update({ q: event.target.value }, true)}
+            />
+            <label className="design-group">
+              Section
+              <NativeSelect
+                aria-label="Section"
+                value={group}
+                onChange={(event) =>
+                  update(
+                    {
+                      group:
+                        event.target.value === "All screens"
+                          ? undefined
+                          : event.target.value,
+                    },
+                    true,
+                  )
+                }
+              >
+                {groups.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </NativeSelect>
+            </label>
+            <a className="design-manifest" href="/design/screens.json">
+              Screen index
+            </a>
+          </div>
+          {visible.length ? (
+            groups
+              .slice(1)
+              .filter((section) =>
+                visible.some((item) => item.group === section),
+              )
+              .map((section) => (
+                <section
+                  className="design-section"
+                  key={section}
+                  aria-label={section}
+                >
+                  <h2>{section}</h2>
+                  <div className="design-grid">
+                    {visible
+                      .filter((item) => item.group === section)
+                      .map((item) => {
+                        const query = new URLSearchParams(search);
+                        query.set("screen", item.id);
+                        return (
+                          <a
+                            key={item.id}
+                            href={`/design?${query}`}
+                            className="design-card"
+                            data-thumbnail={item.id}
+                            onClick={(event) => open(event, item.id)}
+                          >
+                            <Thumbnail
+                              screen={item}
+                              mode={mode}
+                              device={device}
+                              revision={revision}
+                            />
+                            <h3>{item.title}</h3>
+                          </a>
+                        );
+                      })}
+                  </div>
+                </section>
+              ))
+          ) : (
+            <div className="design-empty">
+              <h2>No screens found</h2>
+              <Button
+                variant="secondary"
+                onClick={() => update({ q: undefined, group: undefined }, true)}
+              >
+                Clear filters
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </main>
+  );
+}
