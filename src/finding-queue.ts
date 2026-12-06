@@ -226,49 +226,61 @@ export async function listFindingQueue(
     projects.map((project) => [project.id, project.name]),
   );
   const pageFindings = result.rows.map(({ data }) => data as Finding);
-  const pageProjects = await store.query(
-    "SELECT data->>'id' id,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
-    [store.owner, [...new Set(pageFindings.map((f) => f.projectId))]],
-  );
-  for (const project of pageProjects.rows)
-    projectNames.set(project.id, project.name);
-
+  const missingProjectIds = [
+    ...new Set(pageFindings.map((f) => f.projectId)),
+  ].filter((id) => !projectNames.has(id));
   const rootIds = [
     ...new Set(
       pageFindings.map((finding) => finding.duplicateOf || finding.id),
     ),
   ];
-  const relatedFindingRows = rootIds.length
-    ? await store.query(
+  // Related runs depend on related findings; the other reads are independent.
+  const related = async () => {
+    if (!rootIds.length) return { findings: [] as Finding[], runs: [] };
+    const findings = (
+      await store.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
          AND (id::text=ANY($2::text[]) OR data->>'duplicateOf'=ANY($2::text[]))`,
         [store.owner, rootIds],
       )
-    : { rows: [] as { data: Finding }[] };
-  const relatedFindings = relatedFindingRows.rows.map(
-    ({ data }) => data as Finding,
-  );
-  const runIds = [...new Set(relatedFindings.map((finding) => finding.runId))];
-  const relatedRuns = runIds.length
-    ? await store.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+    ).rows.map(({ data }) => data as Finding);
+    const runIds = [...new Set(findings.map((finding) => finding.runId))];
+    const runs = runIds.length
+      ? (
+          await store.query(
+            `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
          AND (id::text=ANY($2::text[]) OR COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=ANY($3::text[]))`,
-        [store.owner, runIds, rootIds],
-      )
-    : { rows: [] as { data: import("./domain.ts").Run }[] };
-  const resolved = findingResolutions(
-    relatedFindings,
-    relatedRuns.rows.map(({ data }) => data as import("./domain.ts").Run),
-  );
+            [store.owner, runIds, rootIds],
+          )
+        ).rows.map(({ data }) => data as import("./domain.ts").Run)
+      : [];
+    return { findings, runs };
+  };
+  const [pageProjects, relatedRecords, recordingEvidence] = await Promise.all([
+    missingProjectIds.length
+      ? store.query(
+          "SELECT data->>'id' id,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+          [store.owner, missingProjectIds],
+        )
+      : { rows: [] as { id: string; name: string }[] },
+    related(),
+    pageFindings.length
+      ? store.query(
+          "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[]) AND (data#>>'{observation,hasRecording}')='true'",
+          [
+            store.owner,
+            [...new Set(pageFindings.flatMap((f) => f.evidenceIds))],
+          ],
+        )
+      : { rows: [] as { id: string }[] },
+  ]);
+  for (const project of pageProjects.rows)
+    projectNames.set(project.id, project.name);
+  const relatedFindings = relatedRecords.findings;
+  const resolved = findingResolutions(relatedFindings, relatedRecords.runs);
   const resolvedById = new Map(
     resolved.map((finding) => [finding.id, finding]),
   );
-  const recordingEvidence = pageFindings.length
-    ? await store.query(
-        "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[]) AND (data#>>'{observation,hasRecording}')='true'",
-        [store.owner, [...new Set(pageFindings.flatMap((f) => f.evidenceIds))]],
-      )
-    : { rows: [] };
   const recorded = new Set(recordingEvidence.rows.map((r) => r.id));
   const observationCounts = new Map<string, number>();
   for (const finding of relatedFindings) {
