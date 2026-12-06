@@ -27,6 +27,11 @@ import type { Pool } from "pg";
 // within minutes, so the scheduled sweep removes receipts after this window.
 export const requestReceiptDays = 30;
 export async function removeOldRequestReceipts(pool: Pool, limit = 500) {
+  await pool.query(
+    `DELETE FROM lux_workspace_directory_events WHERE ctid=ANY(ARRAY(
+    SELECT ctid FROM lux_workspace_directory_events WHERE received_at<now()-interval '30 days' LIMIT $1))`,
+    [limit],
+  );
   // Delete by row address so only the index and the old rows are read.
   // Receipts are never updated, so an address cannot change mid-statement.
   await pool.query(

@@ -1,3 +1,4 @@
+import { WorkspaceDirectorySettings } from "./workspace-directory.tsx";
 import { WorkspaceSsoSettings } from "./workspace-sso.tsx";
 import { workspaceRoles, workspaceRoleLabels } from "../src/workspace-roles.ts";
 import { useCallback, useEffect, useState } from "react";
@@ -132,7 +133,11 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
       </form>
       {details?.role === "admin" ? (
         <>
-          <WorkspaceSsoSettings request={request} />
+          <WorkspaceSsoSettings
+            request={request}
+            directoryEnabled={details.directoryEnabled}
+          />
+          <WorkspaceDirectorySettings request={request} changed={load} />
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -154,45 +159,51 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
               Save name
             </Button>
           </form>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void act(async () => {
-                const result = await request<{ inviteUrl: string }>(
-                  "/api/workspace/invitations",
-                  "POST",
-                  { email, role },
-                );
-                setInviteUrl(result.inviteUrl);
-                setEmail("");
-                await load();
-              });
-            }}
-          >
-            <Input
-              label="Invite member"
-              type="email"
-              value={email}
-              onValueChange={setEmail}
-              required
-              disabled={busy}
-            />
-            <Select
-              label="Member role"
-              value={role}
-              onValueChange={(value) => setRole(String(value))}
-              items={Object.fromEntries(
-                workspaceRoles.map((value) => [
-                  value,
-                  workspaceRoleLabels[value],
-                ]),
-              )}
-              disabled={busy}
-            />
-            <Button type="submit" disabled={busy}>
-              Create invitation
-            </Button>
-          </form>
+          {!details.directoryEnabled ? (
+            <>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void act(async () => {
+                    const result = await request<{ inviteUrl: string }>(
+                      "/api/workspace/invitations",
+                      "POST",
+                      { email, role },
+                    );
+                    setInviteUrl(result.inviteUrl);
+                    setEmail("");
+                    await load();
+                  });
+                }}
+              >
+                <Input
+                  label="Invite member"
+                  type="email"
+                  value={email}
+                  onValueChange={setEmail}
+                  required
+                  disabled={busy}
+                />
+                <Select
+                  label="Member role"
+                  value={role}
+                  onValueChange={(value) => setRole(String(value))}
+                  items={Object.fromEntries(
+                    workspaceRoles.map((value) => [
+                      value,
+                      workspaceRoleLabels[value],
+                    ]),
+                  )}
+                  disabled={busy}
+                />
+                <Button type="submit" disabled={busy}>
+                  Create invitation
+                </Button>
+              </form>
+            </>
+          ) : (
+            <p>Manage members and roles in your company directory.</p>
+          )}
           {inviteUrl ? (
             <Input label="Invitation link" value={inviteUrl} readOnly />
           ) : null}
@@ -209,7 +220,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
                     <Select
                       label={`Role for ${member.email || member.actor}`}
                       value={member.role}
-                      disabled={busy}
+                      disabled={busy || details.directoryEnabled}
                       items={Object.fromEntries(
                         workspaceRoles.map((value) => [
                           value,
@@ -249,7 +260,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
                       </Button>
                     ) : null}
                     <Button
-                      disabled={busy}
+                      disabled={busy || details.directoryEnabled}
                       onClick={() => {
                         if (
                           window.confirm(

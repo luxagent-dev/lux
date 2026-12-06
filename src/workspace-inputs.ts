@@ -32,6 +32,7 @@ export type WorkspaceDetails = {
   name: string;
   ownerActor: string;
   ownerActive: boolean;
+  directoryEnabled: boolean;
   role: string;
   permissions: string[];
   members: { id: string; actor: string; email: string | null; role: string }[];

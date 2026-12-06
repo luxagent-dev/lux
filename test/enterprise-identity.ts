@@ -3,6 +3,9 @@ export function nativeIdentityFixture(user: string) {
   const state = {
     active: true,
     identityActive: true,
+    primaryVerified: true,
+    deprovisioned: false,
+    membershipRole: "org:admin" as string | null,
     sessionCreated: Date.now() - 60000,
     connectionOwner: "",
   };
@@ -23,6 +26,7 @@ export function nativeIdentityFixture(user: string) {
         active: state.active,
         disable_additional_identifications: true,
         authenticatable: true,
+        disable_jit_provisioning: true,
         domains: ["example.test"],
         provider: "saml_custom",
         name: "Company SSO",
@@ -35,11 +39,39 @@ export function nativeIdentityFixture(user: string) {
         private_metadata: { luxWorkspaceOwner: state.connectionOwner },
         public_metadata: {},
       });
+    if (path === "/v1/organizations/org_fixture/memberships")
+      return Response.json({
+        data: state.membershipRole
+          ? [
+              {
+                object: "organization_membership",
+                id: "orgmem_fixture",
+                role: state.membershipRole,
+                permissions: [],
+                public_metadata: {},
+                private_metadata: {},
+                organization: {
+                  object: "organization",
+                  id: "org_fixture",
+                  name: "Company",
+                  public_metadata: {},
+                  private_metadata: {},
+                },
+                public_user_data: {
+                  user_id: user,
+                  identifier: `${user}@example.test`,
+                },
+              },
+            ]
+          : [],
+        total_count: state.membershipRole ? 1 : 0,
+      });
     if (path === `/v1/users/${user}`)
       return Response.json({
         object: "user",
         id: user,
         banned: false,
+        deprovisioned: state.deprovisioned,
         locked: false,
         primary_email_address_id: "idn_fixture",
         linked_to: [],
@@ -49,7 +81,9 @@ export function nativeIdentityFixture(user: string) {
             id: "idn_fixture",
             linked_to: [],
             email_address: `${user}@example.test`,
-            verification: { status: "verified" },
+            verification: {
+              status: state.primaryVerified ? "verified" : "unverified",
+            },
           },
         ],
         enterprise_accounts: [

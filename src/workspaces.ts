@@ -1,3 +1,8 @@
+import {
+  directoryEnabled,
+  workspaceOwnerActive,
+  requireManualMembership,
+} from "./workspace-directory.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { createWorkspaceAutomation } from "./service-accounts.ts";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -130,6 +135,7 @@ export async function workspaceAPI(
     // Lock the target workspace, not the accepting user's personal account.
     const target = new PostgresStore(invitation.owner, store.pool);
     return target.transaction(async () => {
+      await requireManualMembership(target);
       const current = (
         await target.query(
           `SELECT i.*,w.deleted_at AS workspace_deleted FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1 FOR UPDATE OF i,w`,
@@ -211,9 +217,8 @@ export async function workspaceAPI(
       ...workspace,
       role: context.role,
       permissions: context.scopes,
-      ownerActive: members.rows.some(
-        (member) => member.actor === workspace.ownerActor,
-      ),
+      ownerActive: await workspaceOwnerActive(store, workspace.ownerActor),
+      directoryEnabled: await directoryEnabled(store),
       members: members.rows,
       invitations: invitations.rows,
     });
@@ -227,6 +232,7 @@ export async function workspaceAPI(
     return respond({ owner: store.owner, name });
   }
   if (path === "/api/workspace/invitations" && method === "POST") {
+    await requireManualMembership(store);
     const input = workspaceInvitationInput.parse(await jsonBody(request));
     return store.transaction(async () => {
       const count = await store.query(
@@ -273,6 +279,7 @@ export async function workspaceAPI(
     /^\/api\/workspace\/members\/([a-f0-9-]{36})$/,
   )?.[1];
   if (member && method === "PATCH") {
+    await requireManualMembership(store);
     const { role } = workspaceRoleInput.parse(await jsonBody(request));
     return store.transaction(async () => {
       const current = (
@@ -295,6 +302,7 @@ export async function workspaceAPI(
     });
   }
   if (member && method === "DELETE") {
+    await requireManualMembership(store);
     return store.transaction(async () => {
       const target = (
         await store.query(
@@ -324,12 +332,12 @@ export async function workspaceAPI(
           [store.owner],
         )
       ).rows[0];
-      const currentOwner = await store.query(
-        "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
-        [store.owner, workspace.owner_actor],
+      const currentOwner = await workspaceOwnerActive(
+        store,
+        workspace.owner_actor,
       );
       ensure(
-        workspace.owner_actor === actor || !currentOwner.rowCount,
+        workspace.owner_actor === actor || !currentOwner,
         "Only the workspace owner can transfer ownership.",
         403,
       );
@@ -339,7 +347,11 @@ export async function workspaceAPI(
           [store.owner, memberId],
         )
       ).rows[0];
-      ensure(target, "Choose an active administrator.", 409);
+      ensure(
+        target && (await workspaceOwnerActive(store, target.actor)),
+        "Choose an active administrator.",
+        409,
+      );
       await store.query(
         "UPDATE lux_workspaces SET owner_actor=$2 WHERE owner=$1",
         [store.owner, target.actor],

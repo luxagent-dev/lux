@@ -3,7 +3,13 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import type { RequestFn } from "./model.ts";
 type Status = { configured: boolean; required: boolean };
-export function WorkspaceSsoSettings({ request }: { request: RequestFn }) {
+export function WorkspaceSsoSettings({
+  request,
+  directoryEnabled = false,
+}: {
+  request: RequestFn;
+  directoryEnabled?: boolean;
+}) {
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,21 +40,23 @@ export function WorkspaceSsoSettings({ request }: { request: RequestFn }) {
           {!status.required ? (
             <p>Enabling SSO requires everyone to sign out and sign in again.</p>
           ) : null}
-          <Button
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              setError("");
-              void request<Status>("/api/workspace/sso", "PUT", {
-                required: !status.required,
-              })
-                .then((value) => setStatus({ ...status, ...value }))
-                .catch((cause) => setError(cause.message))
-                .finally(() => setBusy(false));
-            }}
-          >
-            {status.required ? "Stop requiring SSO" : "Require company SSO"}
-          </Button>
+          {!directoryEnabled ? (
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError("");
+                void request<Status>("/api/workspace/sso", "PUT", {
+                  required: !status.required,
+                })
+                  .then((value) => setStatus({ ...status, ...value }))
+                  .catch((cause) => setError(cause.message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {status.required ? "Stop requiring SSO" : "Require company SSO"}
+            </Button>
+          ) : null}
         </>
       ) : (
         <p>

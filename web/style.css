@@ -7497,3 +7497,19 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   max-width: 100%;
   overflow: auto;
 }
+
+.directory-content,
+.directory-role {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.directory-content {
+  padding-top: var(--space-4);
+}
+@media (min-width: 640px) {
+  .directory-role {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+  }
+}

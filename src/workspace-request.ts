@@ -148,7 +148,12 @@ export async function requireWorkspaceGrant(
         [context.owner, context.actor],
       );
   ensure(member.rowCount, "You do not have access to this workspace.", 403);
-  const role = member.rows[0].role as WorkspaceRole;
+  const { directoryRole } = await import("./workspace-directory.ts");
+  const role = await directoryRole(
+    store,
+    context,
+    member.rows[0].role as WorkspaceRole,
+  );
   const allowed = rolePermissions[role];
   ensure(allowed, "Workspace role is invalid.", 403);
   const { requireWorkspaceSso } = await import("./workspace-sso.ts");

@@ -66,6 +66,24 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/workspace/directory",
+      "read",
+      "Read directory sync status and native organization-role mappings. Clerk owns SCIM 2.0 users and groups. Configure group precedence and native role mapping in Clerk. Native JIT provisioning must be disabled.",
+    ],
+    [
+      "PUT",
+      "/workspace/directory",
+      "admin",
+      "Enable directory-managed membership or update at most 20 role mappings. Require SSO first and keep the workspace owner’s native role mapped to admin. Unmapped roles receive no access. Disabling restores manual membership controls with the last synced grants.",
+    ],
+    [
+      "POST",
+      "/workspace/directory/sync",
+      "admin",
+      "Import up to 10 directory members. Continue with nextOffset. Signed organizationMembership.created/updated/deleted and user.updated webhooks apply fresh native state. Access rechecks native membership even when a webhook is delayed.",
+    ],
+    [
+      "GET",
       "/workspace/sso",
       "read",
       "Read company SSO status. Clerk handles SAML/OIDC, verified domains and sign-in. Native bypass allowlists must remain disabled. SSO requires a fresh native session; personal tokens cannot enter an enforced workspace. Use workspace service accounts for automation.",

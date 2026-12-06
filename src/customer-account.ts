@@ -1,4 +1,7 @@
-import { identityProvider } from "./identity-provider.ts";
+import {
+  requireIdentityEnabled,
+  identityProvider,
+} from "./identity-provider.ts";
 import { ensure } from "./domain.ts";
 import { authenticateCustomer } from "./customer-access.ts";
 
@@ -10,7 +13,7 @@ export async function requireActiveAccount(owner: string) {
   );
   try {
     const user = await identityProvider().users.getUser(owner.slice(6));
-    ensure(!user.banned && !user.locked, "Account access is disabled.", 403);
+    requireIdentityEnabled(user);
   } catch (error) {
     if ((error as { status?: number }).status === 404)
       ensure(false, "Account access is disabled.", 403);

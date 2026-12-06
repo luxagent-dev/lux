@@ -1,0 +1,142 @@
+// Failures: forged or replayed webhooks, out-of-order role/deletion events,
+// local invitation bypass, unknown role elevation, missed deprovision events,
+// and cross-organization membership must not grant access.
+import assert from "node:assert/strict";
+import { randomUUID, createHmac } from "node:crypto";
+const user = `user_directory_${randomUUID().replaceAll("-", "")}`;
+process.env.CLERK_SECRET_KEY = "sk_test_offline_fixture";
+process.env.LUX_OPERATOR_USER_IDS = user;
+process.env.CLERK_WEBHOOK_SIGNING_SECRET = `whsec_${Buffer.alloc(32, 3).toString("base64")}`;
+const { nativeIdentityFixture } = await import("./enterprise-identity.ts");
+const native = nativeIdentityFixture(user);
+const { enterpriseFixture } = await import("./enterprise-fixture.ts");
+const { clerkWebhook } = await import("../src/clerk-webhook.ts");
+const f = await enterpriseFixture("directory");
+const publish = async (type: string, id = randomUUID(), signature = true) => {
+  const body = JSON.stringify({
+    type,
+    data: {
+      organization: { id: "org_fixture" },
+      public_user_data: { user_id: user },
+      id: user,
+    },
+  });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const sig = createHmac("sha256", Buffer.alloc(32, 3))
+    .update(`${id}.${timestamp}.${body}`)
+    .digest("base64");
+  return clerkWebhook(
+    new Request("https://lux.example.test/api/clerk-webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "svix-id": id,
+        "svix-timestamp": timestamp,
+        "svix-signature": `v1,${signature ? sig : "bad"}`,
+      },
+      body,
+    }),
+  );
+};
+try {
+  const owner = (
+    await f.call(user, "/workspaces", "POST", { name: "Directory" })
+  ).data.owner;
+  native.state.connectionOwner = owner;
+  await f.call(user, "/operator/workspace-sso", "PUT", {
+    workspace: owner,
+    organizationId: "org_fixture",
+    connectionId: "ent_fixture",
+    reason: "Verified customer directory setup",
+  });
+  await f.call(user, "/workspace/sso", "PUT", { required: true }, owner);
+  native.state.sessionCreated = Date.now() + 1000;
+  const call = (path: string, method = "GET", body?: unknown) =>
+    f.call(user, path, method, body, owner, undefined, {}, "sess_fixture");
+  assert.equal(
+    (
+      await call("/workspace/directory", "PUT", {
+        enabled: true,
+        roles: { "org:admin": "admin", "org:member": "viewer" },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call("/workspace/invitations", "POST", {
+        email: "new@example.test",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await publish("organizationMembership.updated", randomUUID(), false))
+      .status,
+    400,
+  );
+  const event = randomUUID();
+  assert.equal(
+    (await publish("organizationMembership.updated", event)).status,
+    200,
+  );
+  assert.equal(
+    (await publish("organizationMembership.updated", event)).status,
+    200,
+  );
+  await f.pool.query(
+    "DELETE FROM lux_workspace_members WHERE owner=$1 AND actor=$2",
+    [owner, `clerk:${user}`],
+  );
+  native.state.primaryVerified = false;
+  assert.equal((await publish("organizationMembership.created")).status, 200);
+  assert.equal(
+    (
+      await f.pool.query(
+        "SELECT count(*)::int AS n FROM lux_workspace_members WHERE owner=$1",
+        [owner],
+      )
+    ).rows[0].n,
+    1,
+  );
+  assert.equal((await call("/projects")).status, 403);
+  native.state.primaryVerified = true;
+  native.state.membershipRole = "org:member";
+  // No webhook yet: native role still wins over the stored administrator role.
+  assert.equal(
+    (
+      await call("/projects", "POST", {
+        name: "Denied",
+        origin: "https://example.test",
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await publish("organizationMembership.updated")).status, 200);
+  assert.equal((await call("/projects")).status, 200);
+  native.state.membershipRole = null;
+  // A stale creation event cannot regrant a removed directory member.
+  assert.equal((await publish("organizationMembership.created")).status, 200);
+  assert.equal((await call("/projects")).status, 403);
+  assert.equal(
+    (
+      await f.pool.query(
+        "SELECT revoked_at FROM lux_workspace_members WHERE owner=$1 AND actor=$2",
+        [owner, `clerk:${user}`],
+      )
+    ).rows[0].revoked_at instanceof Date,
+    true,
+  );
+  native.state.membershipRole = "org:admin";
+  assert.equal((await publish("organizationMembership.created")).status, 200);
+  assert.equal((await call("/projects")).status, 200);
+  native.state.deprovisioned = true;
+  assert.equal((await call("/projects")).status, 403);
+  assert.equal((await publish("user.updated")).status, 200);
+  console.log(
+    "Signed directory events, role mapping, replay safety, stale-event protection, and deprovision denial passed.",
+  );
+} finally {
+  native.close();
+  await f.close();
+}

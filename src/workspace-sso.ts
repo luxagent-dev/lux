@@ -1,4 +1,7 @@
-import { identityProvider } from "./identity-provider.ts";
+import {
+  requireIdentityEnabled,
+  identityProvider,
+} from "./identity-provider.ts";
 import { randomUUID } from "node:crypto";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
@@ -57,6 +60,7 @@ export async function requireWorkspaceSso(
     client.users.getUser(context.actor.slice(6)),
     connection(row.connection_id, row.organization_id, 403),
   ]);
+  requireIdentityEnabled(user);
   const primary = user.emailAddresses
     .find(
       (e) =>
@@ -170,6 +174,10 @@ export async function workspaceSsoAPI(
     }
     return target.transaction(async () => {
       await target.query(
+        "UPDATE lux_workspace_directory SET enabled=false,revision=$2,updated_at=now() WHERE owner=$1",
+        [target.owner, randomUUID()],
+      );
+      await target.query(
         "UPDATE lux_workspace_sso SET required_since=NULL,revision=$2,change_reason=$3,updated_at=now() WHERE owner=$1",
         [target.owner, randomUUID(), input.reason],
       );
@@ -205,6 +213,13 @@ export async function workspaceSsoAPI(
     "Ask your Lux administrator to connect your identity provider.",
     409,
   );
+  if (!input.required) {
+    const row = await store.query(
+      "SELECT 1 FROM lux_workspace_directory WHERE owner=$1 AND enabled",
+      [store.owner],
+    );
+    ensure(!row.rowCount, "Disable directory sync before disabling SSO.", 409);
+  }
   if (input.required)
     await connection(current.connection_id, current.organization_id);
   await store.query(
