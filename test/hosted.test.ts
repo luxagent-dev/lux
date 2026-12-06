@@ -1,4 +1,4 @@
-import { historicalWorker } from "./historical-worker.ts";
+import { enqueueHistorical, historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
 import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
@@ -3284,5 +3284,5 @@ test(
 type RecordsFinding = import("../src/domain.ts").Finding;
 
 async function enqueue(...args: Parameters<typeof nativeEnqueue>) {
-  return historicalWorker(args[0], await nativeEnqueue(...args));
+  return historicalWorker(args[0], await enqueueHistorical(...args));
 }
