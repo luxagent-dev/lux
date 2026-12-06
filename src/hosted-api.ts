@@ -11,6 +11,7 @@ import {
 } from "./jira.ts";
 import { exportFindingQueue } from "./finding-export.ts";
 import { prepareVerification } from "./verification.ts";
+import { requireHostedPolicy } from "./native-execution.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -1755,6 +1756,7 @@ async function handleHostedAPI(
         ));
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
+      requireHostedPolicy(agentInput);
       const agent = await store.insert("agent", {
         ...agentInput,
         nextRunAt: initialScheduleTime(agentInput),
@@ -1825,6 +1827,7 @@ async function handleHostedAPI(
         projectId: project.id,
       });
       validateAgentProject(agentInput, project);
+      requireHostedPolicy(agentInput);
       await validateTestAgent(store, agentInput);
       const agent =
         (await store.list("agent")).find(
@@ -2067,6 +2070,7 @@ async function handleHostedAPI(
           );
           const future = futureModelSettings(current, input);
           if (future) {
+            requireHostedPolicy({ ...input, regression: current.regression });
             await validateTestAgent(store, input);
             validateAgentProject(
               input,
@@ -2113,7 +2117,8 @@ async function handleHostedAPI(
             "Stop the current run before editing.",
             409,
           );
-        }
+          requireHostedPolicy({ ...input, regression: current.regression });
+        } else requireHostedPolicy(input);
         const data = {
           ...input,
           software: input.software,
@@ -2151,6 +2156,7 @@ async function handleHostedAPI(
         );
         return saved.rowCount === new Set(names).size;
       },
+      { hostedServer: true },
     );
     ensure(
       result.agent.execution !== "local_worker" ||
