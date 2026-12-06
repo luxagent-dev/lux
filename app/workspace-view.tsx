@@ -1,7 +1,7 @@
 "use client";
 
 import { SignOutButton, useClerk, useUser } from "@clerk/nextjs";
-import { Dashboard } from "../web/app.tsx";
+import { Dashboard, WorkspaceLoading } from "../web/app.tsx";
 import AuthProvider from "./auth-provider";
 import "@cloudflare/kumo/styles/standalone";
 import "../web/workspace.css";
@@ -51,3 +51,6 @@ function SignedInDashboard(
     />
   );
 }
+
+// Streams first, while the server reads workspace data. Needs no session.
+export { WorkspaceLoading };
