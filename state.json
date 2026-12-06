@@ -11463,7 +11463,7 @@
     {
       "number": 944,
       "head": "abf43e21dfa21af9421da3bd246ba2665fa52f77",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-06T20:52:57.637Z",
       "separateRelease": true,
       "checkId": 146242825711,
@@ -11474,7 +11474,49 @@
         "base": "c0a18afc3fc215363afb32a71a25f62058fba1a1",
         "head": "abf43e21dfa21af9421da3bd246ba2665fa52f77",
         "branch": "lux-queue/candidate/944-abf43e21dfa2-c0a18afc3fc2"
-      }
+      },
+      "integrationRunId": 47700399964,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "dab1342d2ee1058de7cb22b36c4b40e6dade1b97",
+        "runId": "47700399964",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 455759708,
+              "files": [
+                "test/browser-check.ts",
+                "test/bug-feed-hydration-browser.ts",
+                "test/dashboard-requests-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/schedule-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/token-dialog-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/run-review-browser.ts",
+                  "name": "test/run-review-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47700399964 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
