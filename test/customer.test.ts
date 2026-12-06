@@ -1,4 +1,4 @@
-import { callCustomerTool } from "../src/customer-mcp.ts";
+import { callCustomerTool, mcpOperations } from "../src/customer-mcp.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -21,8 +21,18 @@ import { seal } from "../src/secrets.ts";
 import { migrate } from "../scripts/migrate.ts";
 
 test("customer token validation and every published operation's permission", () => {
-  for (const [method, path, scope] of customerGuide.operations)
+  for (const operation of customerGuide.operations) {
+    assert.equal(operation.length, 4);
+    const [method, path, scope] = operation;
     assert.equal(requiredScope(method!, path!), scope);
+  }
+  assert(
+    mcpOperations.some(
+      (operation) =>
+        operation.method === "GET" &&
+        operation.path === "/findings/{id}/github-issue",
+    ),
+  );
   for (const input of [
     { name: "a", scopes: ["admin"], expiresInDays: 1 },
     { name: "a", scopes: [], expiresInDays: 1 },

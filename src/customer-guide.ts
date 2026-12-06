@@ -287,6 +287,9 @@ export const customerGuide = {
       "/projects/{id}/verification",
       "run",
       "Set enabled (false by default), maxCostCents (1–500, default 25) and totalBudgetCents (1–100000, default 100). Applies to new findings after opt-in. No budget reset. Time follows the account and agent verification defaults; checks use at most 50 actions within source limits. Projected cost limits can be exceeded by delayed provider metering.",
+    ],
+    [
+      "GET",
       "/findings/{id}/github-issue",
       "read",
       "Read the sanitized GitHub issue report for an original confirmed finding, with a repository suggestion from project fix settings or references. This does not publish an issue or grant access to private Lux evidence.",
