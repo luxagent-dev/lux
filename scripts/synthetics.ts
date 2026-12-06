@@ -1,0 +1,501 @@
+// Production synthetic checks for a long-running host such as the Mac mini.
+//
+//   node scripts/synthetics.ts quick     every minute: liveness and public pages
+//   node scripts/synthetics.ts full      every 30 minutes: API, MCP, sign-in and pages
+//   node scripts/synthetics.ts install   load both schedules into launchd (macOS)
+//   node scripts/synthetics.ts uninstall
+//   node scripts/synthetics.ts status    print the latest results
+//
+// The checks never start runs. The API token must not hold the run scope, and
+// the full check refuses to continue if any active token on the account does.
+// Each pass reports to an external heartbeat monitor (Healthchecks.io style):
+// success pings the URL, failure posts the reason to URL/fail, and a missing
+// ping means this host stopped checking.
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  statfs,
+  writeFile,
+} from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+type Tier = "quick" | "full";
+type Outcome = {
+  name: string;
+  status: "passed" | "failed" | "skipped";
+  ms: number;
+  detail?: string;
+};
+type Context = { failureDir: string };
+
+const home =
+  process.env.LUX_SYNTHETIC_DIR || join(homedir(), ".lux-synthetics");
+const origin = new URL(
+  process.env.LUX_SYNTHETIC_ORIGIN || "https://luxagent.dev",
+).origin;
+const token = process.env.LUX_SYNTHETIC_API_TOKEN || "";
+const clerkSecret = process.env.LUX_SYNTHETIC_CLERK_SECRET_KEY || "";
+const clerkUser = process.env.LUX_SYNTHETIC_CLERK_USER_ID || "";
+// Fixed so one leftover can exist at most, and the next pass removes it.
+const syntheticOrigin = "https://lux-synthetic-check.example.com";
+const syntheticName = "Lux synthetic check";
+const publicPaths = ["/home", "/pricing", "/privacy", "/terms", "/support"];
+const appSections = ["feed", "agents", "runs", "findings"];
+const limits = {
+  quick: { passMs: 45_000 },
+  full: { passMs: 240_000 },
+  stepMs: 20_000,
+  retryDelayMs: 5_000,
+  failureDirs: 10,
+  historyLines: 2_000,
+  minimumFreeBytes: 3 * 1024 ** 3,
+};
+
+class CheckError extends Error {}
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new CheckError(message);
+}
+
+async function request(
+  path: string,
+  init: RequestInit & { bearer?: boolean } = {},
+) {
+  const { bearer, ...rest } = init;
+  const headers = new Headers(rest.headers);
+  if (bearer) headers.set("authorization", `Bearer ${token}`);
+  headers.set("user-agent", "lux-synthetics");
+  const response = await fetch(origin + path, {
+    ...rest,
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(limits.stepMs),
+  });
+  const text = await response.text();
+  return { response, text };
+}
+
+async function expectJSON(
+  path: string,
+  init: RequestInit & { bearer?: boolean } = {},
+  status = 200,
+) {
+  const { response, text } = await request(path, init);
+  check(
+    response.status === status,
+    `${init.method || "GET"} ${path} returned ${response.status}, expected ${status}: ${text.slice(0, 300)}`,
+  );
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new CheckError(`${path} did not return JSON.`);
+  }
+}
+
+const api = (path: string, init: RequestInit = {}, status = 200) =>
+  expectJSON("/api/v1" + path, { ...init, bearer: true }, status);
+
+const quickSteps: Record<string, (context: Context) => Promise<string | void>> =
+  {
+    async health() {
+      const body = await expectJSON("/api/health");
+      check(body.status === "ok", "Health did not report ok.");
+    },
+    async "public pages"() {
+      for (const path of publicPaths) {
+        const { response, text } = await request(path);
+        check(response.status === 200, `${path} returned ${response.status}.`);
+        check(/<html/i.test(text), `${path} did not return a page.`);
+      }
+    },
+  };
+
+const fullSteps: Record<string, (context: Context) => Promise<string | void>> =
+  {
+    ...quickSteps,
+    async "token cannot start runs"() {
+      check(token, "Set LUX_SYNTHETIC_API_TOKEN.");
+      const tokens: {
+        name: string;
+        scopes: string[];
+        revoked_at: string | null;
+        expires_at: string;
+      }[] = await api("/tokens");
+      const now = Date.now();
+      const active = tokens.filter(
+        (item) => !item.revoked_at && Date.parse(item.expires_at) > now,
+      );
+      const risky = active.filter((item) => item.scopes.includes("run"));
+      check(
+        !risky.length,
+        `Revoke run access on this account's tokens: ${risky.map((item) => item.name).join(", ")}.`,
+      );
+      const soonest = Math.min(
+        ...active.map((item) => Date.parse(item.expires_at)),
+      );
+      const days = Math.floor((soonest - now) / 86_400_000);
+      check(days >= 7, `An API token expires in ${days} days. Replace it now.`);
+    },
+    async "API reads"() {
+      const state = await api("/state");
+      check(state && typeof state === "object", "State was empty.");
+      check(Array.isArray(await api("/projects")), "Projects was not a list.");
+      check(Array.isArray(await api("/agents")), "Agents was not a list.");
+      const models = await api("/models");
+      check(models.models?.length, "No models were listed.");
+    },
+    async "project create and delete"() {
+      const remove = (id: string) =>
+        api(`/projects/${id}`, { method: "DELETE" });
+      for (const leftover of (await api("/projects")) as {
+        id: string;
+        origin: string;
+      }[])
+        if (leftover.origin === syntheticOrigin) await remove(leftover.id);
+      const project = await api(
+        "/projects",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": `synthetic_${randomUUID()}`,
+          },
+          body: JSON.stringify({
+            name: syntheticName,
+            origin: syntheticOrigin,
+          }),
+        },
+        201,
+      );
+      check(project.id, "The created project had no ID.");
+      const read = await api(`/projects/${project.id}`);
+      check(read.origin === syntheticOrigin, "The project did not read back.");
+      await remove(project.id);
+      await api(`/projects/${project.id}`, {}, 404);
+    },
+    async "MCP tools"() {
+      const { Client } =
+        await import("@modelcontextprotocol/sdk/client/index.js");
+      const { StreamableHTTPClientTransport } =
+        await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+      const client = new Client({ name: "lux-synthetics", version: "1" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
+          requestInit: { headers: { authorization: `Bearer ${token}` } },
+        }),
+      );
+      try {
+        const { tools } = await client.listTools();
+        check(tools.length, "MCP listed no tools.");
+        return `${tools.length} tools`;
+      } finally {
+        await client.close();
+      }
+    },
+    async "signed-in app"(context) {
+      if (!clerkSecret || !clerkUser)
+        return "skipped: set LUX_SYNTHETIC_CLERK_SECRET_KEY and LUX_SYNTHETIC_CLERK_USER_ID";
+      const free = await statfs(home);
+      check(
+        free.bavail * free.bsize >= limits.minimumFreeBytes,
+        "Less than 3 GB is free; the browser check did not start.",
+      );
+      const ticket = await fetch("https://api.clerk.com/v1/sign_in_tokens", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${clerkSecret}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ user_id: clerkUser, expires_in_seconds: 120 }),
+        signal: AbortSignal.timeout(limits.stepMs),
+      });
+      check(
+        ticket.ok,
+        `Clerk did not issue a sign-in token: ${ticket.status}.`,
+      );
+      const { token: signInToken } = (await ticket.json()) as { token: string };
+      const { chromium } = await import("playwright");
+      const browser = await chromium.launch();
+      const page = await browser.newPage({
+        viewport: { width: 1440, height: 960 },
+      });
+      const problems: string[] = [];
+      page.on("pageerror", (error) =>
+        problems.push(`Page error: ${error.message}`),
+      );
+      page.on("response", (response) => {
+        if (response.url().startsWith(origin) && response.status() >= 500)
+          problems.push(`${response.status()} from ${response.url()}`);
+      });
+      try {
+        const state = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === "/api/state" &&
+            response.request().method() === "GET",
+          { timeout: limits.stepMs * 2 },
+        );
+        await page.goto(
+          `${origin}/sign-in?__clerk_ticket=${encodeURIComponent(signInToken)}`,
+        );
+        const stateResponse = await state;
+        check(
+          stateResponse.status() === 200,
+          `Workspace state returned ${stateResponse.status()}.`,
+        );
+        for (const section of appSections) {
+          await page.goto(`${origin}/#${section}`);
+          await page.waitForLoadState("networkidle", {
+            timeout: limits.stepMs,
+          });
+        }
+        check(!problems.length, problems.slice(0, 5).join("; "));
+      } catch (error) {
+        await mkdir(context.failureDir, { recursive: true });
+        await page
+          .screenshot({ path: join(context.failureDir, "page.png") })
+          .catch(() => {});
+        throw error;
+      } finally {
+        await browser.close();
+      }
+    },
+  };
+
+// Nothing after a failed safety check may run: it could write with a token
+// that is able to start paid runs.
+const gates = new Set(["token cannot start runs"]);
+
+async function attempt(
+  name: string,
+  step: (context: Context) => Promise<string | void>,
+  context: Context,
+): Promise<Outcome> {
+  const started = Date.now();
+  let lastError: unknown;
+  // One retry absorbs a single dropped connection without hiding an outage.
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      const detail = await step(context);
+      const skipped =
+        typeof detail === "string" && detail.startsWith("skipped");
+      return {
+        name,
+        status: skipped ? "skipped" : "passed",
+        ms: Date.now() - started,
+        ...(detail ? { detail: detail.replace(/^skipped: /, "") } : {}),
+      };
+    } catch (error) {
+      lastError = error;
+      if (tries === 0)
+        await new Promise((done) => setTimeout(done, limits.retryDelayMs));
+    }
+  }
+  return {
+    name,
+    status: "failed",
+    ms: Date.now() - started,
+    detail: lastError instanceof Error ? lastError.message : String(lastError),
+  };
+}
+
+function pingURL(tier: Tier) {
+  return tier === "quick"
+    ? process.env.LUX_SYNTHETIC_QUICK_PING_URL
+    : process.env.LUX_SYNTHETIC_FULL_PING_URL;
+}
+
+async function ping(tier: Tier, failed: boolean, body: string) {
+  const url = pingURL(tier);
+  if (!url) return "not configured";
+  try {
+    const response = await fetch(failed ? `${url}/fail` : url, {
+      method: "POST",
+      body,
+      signal: AbortSignal.timeout(10_000),
+    });
+    return response.ok ? "sent" : `failed with ${response.status}`;
+  } catch (error) {
+    return `failed: ${error instanceof Error ? error.message : error}`;
+  }
+}
+
+async function keepRecent(directory: string, count: number) {
+  const names = (await readdir(directory).catch(() => [] as string[])).sort();
+  for (const name of names.slice(0, Math.max(0, names.length - count)))
+    await rm(join(directory, name), { recursive: true, force: true });
+}
+
+async function record(result: object) {
+  const history = join(home, "history.jsonl");
+  await appendFile(history, JSON.stringify(result) + "\n");
+  const lines = (await readFile(history, "utf8")).trimEnd().split("\n");
+  if (lines.length > limits.historyLines)
+    await writeFile(
+      history,
+      lines.slice(-limits.historyLines).join("\n") + "\n",
+    );
+}
+
+async function runTier(tier: Tier) {
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  const startedAt = new Date().toISOString();
+  const failureRoot = join(home, "failures");
+  const context = {
+    failureDir: join(failureRoot, `${startedAt.replace(/[:.]/g, "-")}-${tier}`),
+  };
+  const steps = tier === "quick" ? quickSteps : fullSteps;
+  const outcomes: Outcome[] = [];
+  const deadline = setTimeout(async () => {
+    const body = `${tier} check did not finish within ${limits[tier].passMs / 1000} seconds.`;
+    await ping(tier, true, body);
+    console.error(body);
+    process.exit(1);
+  }, limits[tier].passMs);
+  for (const [name, step] of Object.entries(steps)) {
+    if (outcomes.some((o) => o.status === "failed" && gates.has(o.name))) {
+      outcomes.push({
+        name,
+        status: "skipped",
+        ms: 0,
+        detail: "a safety check failed",
+      });
+      continue;
+    }
+    outcomes.push(await attempt(name, step, context));
+  }
+  clearTimeout(deadline);
+  const failures = outcomes.filter((outcome) => outcome.status === "failed");
+  const summary = outcomes
+    .map(
+      (outcome) =>
+        `${outcome.status === "passed" ? "ok" : outcome.status} ${outcome.name}` +
+        (outcome.detail ? `: ${outcome.detail}` : ""),
+    )
+    .join("\n");
+  const pinged = await ping(
+    tier,
+    failures.length > 0,
+    `${origin} ${tier} check\n${summary}`,
+  );
+  const result = {
+    tier,
+    origin,
+    startedAt,
+    passed: failures.length === 0,
+    outcomes,
+    ping: pinged,
+  };
+  await writeFile(
+    join(home, `latest-${tier}.json`),
+    JSON.stringify(result, null, 2),
+  );
+  await record(result);
+  if (failures.length) {
+    await mkdir(context.failureDir, { recursive: true });
+    await writeFile(
+      join(context.failureDir, "result.json"),
+      JSON.stringify(result, null, 2),
+    );
+  }
+  await keepRecent(failureRoot, limits.failureDirs);
+  console.log(`${summary}\nheartbeat: ${pinged}`);
+  return failures.length ? 1 : 0;
+}
+
+const labels = {
+  quick: "dev.luxagent.synthetics.quick",
+  full: "dev.luxagent.synthetics.full",
+};
+const intervals = { quick: 60, full: 1800 };
+const agentsDir = join(homedir(), "Library", "LaunchAgents");
+const plistPath = (tier: Tier) => join(agentsDir, `${labels[tier]}.plist`);
+const escapeXML = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function plist(tier: Tier) {
+  const script = fileURLToPath(import.meta.url);
+  const args = [
+    process.execPath,
+    `--env-file-if-exists=${join(home, "env")}`,
+    script,
+    tier,
+  ];
+  // launchd never starts a second copy of a label while one is running.
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${labels[tier]}</string>
+  <key>ProgramArguments</key>
+  <array>${args.map((arg) => `<string>${escapeXML(arg)}</string>`).join("")}</array>
+  <key>WorkingDirectory</key><string>${escapeXML(resolve(dirname(script), ".."))}</string>
+  <key>StartInterval</key><integer>${intervals[tier]}</integer>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
+</dict>
+</plist>
+`;
+}
+
+function launchctl(...args: string[]) {
+  try {
+    execFileSync("launchctl", args, { stdio: "ignore" });
+  } catch {
+    // bootout fails when the job is not loaded; that is the desired state.
+  }
+}
+
+async function install() {
+  check(process.platform === "darwin", "Install uses launchd on macOS.");
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await mkdir(agentsDir, { recursive: true });
+  const domain = `gui/${process.getuid!()}`;
+  for (const tier of ["quick", "full"] as const) {
+    launchctl("bootout", `${domain}/${labels[tier]}`);
+    await writeFile(plistPath(tier), plist(tier));
+    execFileSync("launchctl", ["bootstrap", domain, plistPath(tier)]);
+  }
+  console.log(
+    `Loaded ${labels.quick} every ${intervals.quick}s and ${labels.full} every ${intervals.full}s.\nSettings: ${join(home, "env")}`,
+  );
+}
+
+async function uninstall() {
+  const domain = `gui/${process.getuid!()}`;
+  for (const tier of ["quick", "full"] as const) {
+    launchctl("bootout", `${domain}/${labels[tier]}`);
+    await rm(plistPath(tier), { force: true });
+  }
+  console.log("Removed both synthetic check schedules.");
+}
+
+async function status() {
+  for (const tier of ["quick", "full"] as const) {
+    const latest = await readFile(
+      join(home, `latest-${tier}.json`),
+      "utf8",
+    ).catch(() => null);
+    console.log(latest ?? `No ${tier} result yet.`);
+  }
+}
+
+const command = process.argv[2];
+if (command === "quick" || command === "full")
+  process.exitCode = await runTier(command);
+else if (command === "install") await install();
+else if (command === "uninstall") await uninstall();
+else if (command === "status") await status();
+else {
+  console.error(
+    "Usage: node scripts/synthetics.ts quick|full|install|uninstall|status",
+  );
+  process.exitCode = 2;
+}
