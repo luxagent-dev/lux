@@ -181,11 +181,9 @@ try {
           fullPage: true,
         });
         if (await page.getByRole("dialog").isVisible())
-          await page
-            .getByRole("dialog")
-            .screenshot({
-              path: `${output}/${width}-${theme}-${state}-dialog.png`,
-            });
+          await page.getByRole("dialog").screenshot({
+            path: `${output}/${width}-${theme}-${state}-dialog.png`,
+          });
         assert.deepEqual(
           report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
