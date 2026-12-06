@@ -235,13 +235,19 @@ const routes: Route[] = [
   },
   {
     method: "DELETE",
-    pattern: /^\/deployments\/github\/installations\/(\d{1,15})$/,
+    pattern: /^\/deployments\/github\/installations\/(\d+)$/,
     action: "github.disconnect",
     async prepare({ store, access, match }) {
+      const installationId = Number(match[1]);
+      ensure(
+        Number.isSafeInteger(installationId) && installationId > 0,
+        "GitHub installation not found.",
+        404,
+      );
       const installation = (
         await store.query(
           "SELECT account_login FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
-          [access.owner, Number(match[1])],
+          [access.owner, installationId],
         )
       ).rows[0];
       ensure(installation, "GitHub installation not found.", 404);

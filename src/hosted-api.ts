@@ -809,8 +809,15 @@ async function handleHostedAPI(
     const installationId = path.match(
       /^\/api\/deployments\/github\/installations\/(\d+)$/,
     )?.[1];
-    if (installationId && method === "DELETE")
-      return send(await disconnectInstallation(store, Number(installationId)));
+    if (installationId && method === "DELETE") {
+      const parsedInstallationId = Number(installationId);
+      ensure(
+        Number.isSafeInteger(parsedInstallationId) && parsedInstallationId > 0,
+        "GitHub installation not found.",
+        404,
+      );
+      return send(await disconnectInstallation(store, parsedInstallationId));
+    }
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/webhooks" && method === "GET")
