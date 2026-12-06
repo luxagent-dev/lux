@@ -753,6 +753,14 @@ pre {
   background: transparent;
   text-align: left;
 }
+.empty-card > p {
+  text-align: left;
+}
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .card-heading,
 .list-heading {
   display: flex;
