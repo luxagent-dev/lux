@@ -1,4 +1,8 @@
-import { enqueueHistorical, historicalWorker } from "./historical-worker.ts";
+import {
+  enqueueHistorical,
+  historicalWorker,
+  withoutHostedLimits,
+} from "./historical-worker.ts";
 import { test } from "node:test";
 import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
@@ -3093,7 +3097,9 @@ test(
           "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
       ).rows[0]!.minutes;
-      await enqueueScheduled(alice, agent.id);
+      await withoutHostedLimits(alice, agent.id, () =>
+        enqueueScheduled(alice, agent.id),
+      );
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
       assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
       assert.match(
@@ -3112,7 +3118,9 @@ test(
         ).rows[0]!.minutes,
         platformBefore,
       );
-      await enqueueScheduled(alice, agent.id);
+      await withoutHostedLimits(alice, agent.id, () =>
+        enqueueScheduled(alice, agent.id),
+      );
       assert.equal((await alice.list("run")).length, 5);
 
       // A full final reservation also disables the schedule immediately.
@@ -3131,10 +3139,12 @@ test(
           maxRunsPerMonth: 100,
         },
       });
-      await Promise.all([
-        enqueueScheduled(alice, agent.id),
-        enqueueScheduled(new PostgresStore(owner), agent.id),
-      ]);
+      await withoutHostedLimits(alice, agent.id, () =>
+        Promise.all([
+          enqueueScheduled(alice, agent.id),
+          enqueueScheduled(new PostgresStore(owner), agent.id),
+        ]),
+      );
       assert.equal((await alice.list("run")).length, 6);
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
       assert.equal((await usageLedger(alice)).remainingMinutes, 0);
@@ -3182,7 +3192,9 @@ test(
         intervalMinutes: 60,
         nextRunAt: Date.now() - 1,
       });
-      await enqueueScheduled(alice, agent.id);
+      await withoutHostedLimits(alice, agent.id, () =>
+        enqueueScheduled(alice, agent.id),
+      );
       assert.equal(
         (await alice.get("agent", agent.id)).intervalMinutes,
         60,
@@ -3198,7 +3210,9 @@ test(
           nextRunAt: Date.now() - 1,
           lastScheduledRunAt: 1,
         });
-        await enqueueScheduled(alice, agent.id);
+        await withoutHostedLimits(alice, agent.id, () =>
+          enqueueScheduled(alice, agent.id),
+        );
         assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
         assert.match(
           (await alice.get("agent", agent.id)).scheduleDisabledReason!,

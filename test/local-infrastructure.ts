@@ -1,7 +1,11 @@
 import { caseValues } from "../scripts/test-cases.mjs";
 import { workerCases } from "../scripts/ci-partitions.mjs";
 import { checkedSourceSha } from "../scripts/checked-source.mjs";
-import { enqueueHistorical, historicalWorker } from "./historical-worker.ts";
+import {
+  enqueueHistorical,
+  historicalWorker,
+  withoutHostedLimits,
+} from "./historical-worker.ts";
 import { runLimits } from "../src/run-limits.ts";
 import "./offline-openai.ts";
 import assert from "node:assert/strict";
@@ -982,7 +986,9 @@ try {
         throw new Error("Simulated lost creation response.");
       }
     }
-    await enqueueScheduled(store, agent.id);
+    await withoutHostedLimits(store, agent.id, () =>
+      enqueueScheduled(store, agent.id),
+    );
     const scheduled = (await store.list("run"))[0]!;
     assert.equal(scheduled.execution, "openai_hosted");
     assert.equal((await store.list("run")).length, beforeSchedule + 1);
