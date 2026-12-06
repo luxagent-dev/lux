@@ -63,10 +63,20 @@ function finalAnswerText(items: AgentSessionItem[], turnId: string) {
     )
     .join("\n");
 }
+// Provider objects a run creates and cleanup must delete. Migration 066 holds
+// the same list in a database check.
+export type ProviderResourceKind =
+  | "environment"
+  | "agent"
+  | "vault"
+  | "file"
+  | "interaction"
+  | "browser"
+  | "credential";
 export class AgentsAPI {
   client: OpenAI;
   resources?: {
-    remember: (kind: string, id: string) => Promise<void>;
+    remember: (kind: ProviderResourceKind, id: string) => Promise<void>;
     pending: () => Promise<{ kind: string; id: string }[]>;
     closed: (id: string) => Promise<void>;
   };
