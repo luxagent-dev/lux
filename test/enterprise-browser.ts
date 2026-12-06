@@ -26,6 +26,7 @@ export async function enterpriseBrowser(
       workspace: string,
       width: number,
       colorScheme: "light" | "dark",
+      sessionId?: string,
     ) {
       const context = await browser.newContext({
         viewport: { width, height: width === 390 ? 844 : 960 },
@@ -48,6 +49,7 @@ export async function enterpriseBrowser(
           undefined,
           undefined,
           await incoming.allHeaders(),
+          sessionId,
         );
         await route.fulfill({
           status: result.status,

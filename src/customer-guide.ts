@@ -66,6 +66,30 @@ export const customerGuide = {
   operations: [
     [
       "GET",
+      "/workspace/sso",
+      "read",
+      "Read company SSO status. Clerk handles SAML/OIDC, verified domains and sign-in. Native bypass allowlists must remain disabled. SSO requires a fresh native session; personal tokens cannot enter an enforced workspace. Use workspace service accounts for automation.",
+    ],
+    [
+      "PUT",
+      "/workspace/sso",
+      "admin",
+      "Require or disable company SSO after operator setup. Enabling requires everyone to sign out and sign in again. Existing workspace grants remain authoritative.",
+    ],
+    [
+      "PUT",
+      "/operator/workspace-sso",
+      "observe",
+      "Operator only: bind an active enterprise connection. Clerk organization privateMetadata.luxWorkspaceOwner must equal the workspace. Include reason. Configure and test the native connection in Clerk before binding; no paid resources are created by this operation.",
+    ],
+    [
+      "POST",
+      "/operator/workspace-sso/recover",
+      "observe",
+      "Operator only: disable local SSO enforcement during an identity outage with a reason. Native Clerk SSO remains in force; recover the provider or use its separately controlled recovery process.",
+    ],
+    [
+      "GET",
       "/workspace/audit",
       "admin",
       "Read workspace audit events with cursor/direction/limit pagination. Events omit secret values.",

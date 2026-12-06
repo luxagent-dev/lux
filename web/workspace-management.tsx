@@ -1,3 +1,4 @@
+import { WorkspaceSsoSettings } from "./workspace-sso.tsx";
 import { workspaceRoles, workspaceRoleLabels } from "../src/workspace-roles.ts";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -131,6 +132,7 @@ export function WorkspaceManagement({ request }: { request: RequestFn }) {
       </form>
       {details?.role === "admin" ? (
         <>
+          <WorkspaceSsoSettings request={request} />
           <form
             onSubmit={(event) => {
               event.preventDefault();

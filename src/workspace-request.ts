@@ -12,6 +12,8 @@ import { scopes } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
 
 export type WorkspaceRequest = {
+  sessionId?: string;
+  ssoRevision?: string;
   actor: string;
   owner: string;
   company: boolean;
@@ -32,6 +34,7 @@ export async function withWorkspaceRequest<T>(
   actor: string,
   access: CustomerAccess | undefined,
   work: (context: WorkspaceRequest) => Promise<T>,
+  sessionId?: string,
 ): Promise<T> {
   const existing = requests.getStore();
   if (existing) return work(existing);
@@ -56,6 +59,7 @@ export async function withWorkspaceRequest<T>(
   ensure(owner.length < 200, "Invalid workspace.", 400);
   // Personal storage keys and encryption contexts remain unchanged.
   const context: WorkspaceRequest = {
+    sessionId,
     actor,
     owner,
     company: owner !== actor,
@@ -147,6 +151,8 @@ export async function requireWorkspaceGrant(
   const role = member.rows[0].role as WorkspaceRole;
   const allowed = rolePermissions[role];
   ensure(allowed, "Workspace role is invalid.", 403);
+  const { requireWorkspaceSso } = await import("./workspace-sso.ts");
+  await requireWorkspaceSso(store, context);
   context.role = role;
   context.scopes = allowed.filter((scope) =>
     context.delegatedScopes.includes(scope),

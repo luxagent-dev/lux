@@ -1,3 +1,8 @@
+import {
+  workspaceSsoInput,
+  ssoBindingInput,
+  ssoRecoveryInput,
+} from "./workspace-sso-inputs.ts";
 import { auditQuery, auditStreamInput } from "./workspace-audit-inputs.ts";
 import {
   serviceAccountInput,
@@ -174,6 +179,9 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "PUT /workspace/sso": workspaceSsoInput,
+  "PUT /operator/workspace-sso": ssoBindingInput,
+  "POST /operator/workspace-sso/recover": ssoRecoveryInput,
   "PUT /workspace/audit/stream": auditStreamInput,
   "POST /workspace/service-accounts": serviceAccountInput,
   "PATCH /workspace/service-accounts/{id}": serviceAccountInput,

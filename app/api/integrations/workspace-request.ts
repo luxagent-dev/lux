@@ -10,13 +10,14 @@ export async function withIntegrationWorkspace(
   work: () => Promise<Response>,
 ) {
   try {
-    const { userId } = await auth();
+    const { userId, sessionId } = await auth();
     if (!userId) return work();
     return await withWorkspaceRequest(
       request,
       `clerk:${userId}`,
       undefined,
       () => withCustomerOperation(work),
+      sessionId || undefined,
     );
   } catch (error) {
     return failure(error);

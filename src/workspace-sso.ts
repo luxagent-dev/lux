@@ -1,0 +1,215 @@
+import { identityProvider } from "./identity-provider.ts";
+import { randomUUID } from "node:crypto";
+import { ensure } from "./domain.ts";
+import { PostgresStore } from "./postgres.ts";
+import { isOperator } from "./account-allowances.ts";
+import { jsonBody } from "./hosted-api.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import type { WorkspaceRequest } from "./workspace-request.ts";
+import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
+import {
+  workspaceSsoInput,
+  ssoBindingInput,
+  ssoRecoveryInput,
+} from "./workspace-sso-inputs.ts";
+const send = (data: unknown) =>
+  Response.json(data, { headers: { "Cache-Control": "no-store" } });
+async function connection(id: string, organizationId: string, status = 409) {
+  const value =
+    await identityProvider().enterpriseConnections.getEnterpriseConnection(id);
+  ensure(
+    value.organizationId === organizationId &&
+      value.active &&
+      value.disableAdditionalIdentifications &&
+      value.authenticatable === true,
+    "The enterprise connection must be active, organization-bound, and require SSO.",
+    status,
+  );
+  return value;
+}
+// Clerk owns SAML/OIDC and verified-domain sign-in enforcement. Lux never
+// accepts a domain or enterprise identity asserted by a browser or API token.
+export async function requireWorkspaceSso(
+  store: Pick<PostgresStore, "query" | "owner">,
+  context: WorkspaceRequest,
+) {
+  if (
+    context.serviceAccountId ||
+    (context.path.endsWith("/workspace/sso") && context.method === "GET")
+  )
+    return;
+  const row = (
+    await store.query(
+      "SELECT organization_id,connection_id,required_since,revision FROM lux_workspace_sso WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  if (!row?.required_since) return;
+  ensure(
+    context.sessionId,
+    "Sign in through company SSO to access this workspace. Use a workspace service account for automation.",
+    403,
+  );
+  if (context.ssoRevision === row.revision) return;
+  const client = identityProvider();
+  const [session, user, provider] = await Promise.all([
+    client.sessions.getSession(context.sessionId),
+    client.users.getUser(context.actor.slice(6)),
+    connection(row.connection_id, row.organization_id, 403),
+  ]);
+  const primary = user.emailAddresses
+    .find(
+      (e) =>
+        e.id === user.primaryEmailAddressId &&
+        e.verification?.status === "verified",
+    )
+    ?.emailAddress.toLowerCase();
+  ensure(
+    session.userId === context.actor.slice(6) &&
+      session.status === "active" &&
+      !session.actor &&
+      session.expireAt > Date.now() &&
+      session.createdAt >= new Date(row.required_since).getTime(),
+    "Sign out and sign in through company SSO to continue.",
+    403,
+  );
+  ensure(
+    !user.banned &&
+      !user.locked &&
+      primary &&
+      provider.domains.some(
+        (domain) => domain.toLowerCase() === primary.split("@")[1],
+      ) &&
+      user.enterpriseAccounts.some(
+        (e) =>
+          e.active &&
+          (e.lastAuthenticatedAt || 0) >=
+            new Date(row.required_since).getTime() &&
+          e.emailAddress.toLowerCase() === primary &&
+          e.enterpriseConnection?.id === row.connection_id &&
+          e.enterpriseConnection?.active,
+      ),
+    "Your company SSO identity is unavailable.",
+    403,
+  );
+  context.ssoRevision = row.revision;
+}
+export async function workspaceSsoAPI(
+  request: Request,
+  store: PostgresStore,
+  path: string,
+) {
+  const context = currentWorkspaceRequest();
+  if (path.startsWith("/api/operator/workspace-sso")) {
+    ensure(
+      context && !context.company && isOperator(context.actor),
+      "Operator access is required.",
+      403,
+    );
+    const recovery =
+      path === "/api/operator/workspace-sso/recover" &&
+      request.method === "POST";
+    ensure(
+      recovery ||
+        (path === "/api/operator/workspace-sso" && request.method === "PUT"),
+      "Method not allowed.",
+      405,
+    );
+    const input = (recovery ? ssoRecoveryInput : ssoBindingInput).parse(
+      await jsonBody(request),
+    );
+    const target = new PostgresStore(input.workspace, store.pool);
+    if (!recovery) {
+      const binding = ssoBindingInput.parse(input);
+      const provider = await connection(
+        binding.connectionId,
+        binding.organizationId,
+      );
+      const org = await identityProvider().organizations.getOrganization({
+        organizationId: binding.organizationId,
+      });
+      ensure(
+        org.privateMetadata.luxWorkspaceOwner === input.workspace,
+        "The identity organization must be bound to this Lux workspace in Clerk private metadata.",
+        409,
+      );
+      ensure(
+        provider.domains.length > 0,
+        "Configure a verified enterprise domain first.",
+        409,
+      );
+      return target.transaction(async () => {
+        const existing = (
+          await target.query(
+            "SELECT required_since FROM lux_workspace_sso WHERE owner=$1",
+            [target.owner],
+          )
+        ).rows[0];
+        ensure(
+          !existing?.required_since,
+          "Disable SSO before replacing its connection.",
+          409,
+        );
+        await target.query(
+          "INSERT INTO lux_workspace_sso(owner,organization_id,connection_id,revision,change_reason) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner) DO UPDATE SET organization_id=$2,connection_id=$3,revision=$4,change_reason=$5,updated_at=now()",
+          [
+            target.owner,
+            binding.organizationId,
+            binding.connectionId,
+            randomUUID(),
+            binding.reason,
+          ],
+        );
+        await recordWorkspaceAudit(target, {
+          actor: context.actor,
+          action: "workspace.sso.bound",
+          resourceId: binding.connectionId,
+        });
+        return send({ configured: true });
+      });
+    }
+    return target.transaction(async () => {
+      await target.query(
+        "UPDATE lux_workspace_sso SET required_since=NULL,revision=$2,change_reason=$3,updated_at=now() WHERE owner=$1",
+        [target.owner, randomUUID(), input.reason],
+      );
+      await recordWorkspaceAudit(target, {
+        actor: context.actor,
+        action: "workspace.sso.recovered",
+        resourceId: target.owner,
+      });
+      return send({ required: false });
+    });
+  }
+  if (path !== "/api/workspace/sso") return;
+  ensure(context?.company, "Select a company workspace.", 409);
+  const current = (
+    await store.query(
+      "SELECT organization_id,connection_id,required_since FROM lux_workspace_sso WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows[0];
+  if (request.method === "GET")
+    return send({
+      configured: !!current,
+      required: !!current?.required_since,
+      organizationId: current?.organization_id,
+      connectionId: current?.connection_id,
+      requiredSince: current?.required_since,
+      signInUrl: "/sign-in",
+    });
+  ensure(request.method === "PUT", "Method not allowed.", 405);
+  const input = workspaceSsoInput.parse(await jsonBody(request));
+  ensure(
+    current,
+    "Ask your Lux administrator to connect your identity provider.",
+    409,
+  );
+  if (input.required)
+    await connection(current.connection_id, current.organization_id);
+  await store.query(
+    "UPDATE lux_workspace_sso SET required_since=CASE WHEN $2 THEN COALESCE(required_since,clock_timestamp()) ELSE NULL END,revision=$3,updated_at=now() WHERE owner=$1",
+    [store.owner, input.required, randomUUID()],
+  );
+  return send({ required: input.required });
+}

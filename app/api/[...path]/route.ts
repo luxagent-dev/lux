@@ -17,7 +17,7 @@ function handle(request: Request) {
 async function execute(request: Request) {
   after(flushTelemetry);
   try {
-    const { userId } = await auth();
+    const { userId, sessionId } = await auth();
     if (!userId) return failure(new UserError("Sign in to continue.", 401));
     const path = new URL(request.url).pathname;
     const needsUser =
@@ -32,11 +32,15 @@ async function execute(request: Request) {
         email.id === user.primaryEmailAddressId &&
         email.verification?.status === "verified",
     )?.emailAddress;
-    return await sessionRequest(request, `clerk:${userId}`, (buffered, store) =>
-      hostedAPI(buffered, `clerk:${userId}`, undefined, store, {
-        userId,
-        ...(primaryEmail ? { email: primaryEmail } : {}),
-      }),
+    return await sessionRequest(
+      request,
+      `clerk:${userId}`,
+      (buffered, store) =>
+        hostedAPI(buffered, `clerk:${userId}`, undefined, store, {
+          userId,
+          ...(primaryEmail ? { email: primaryEmail } : {}),
+        }),
+      sessionId || undefined,
     );
   } catch (error) {
     return failure(error);

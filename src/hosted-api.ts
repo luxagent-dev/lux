@@ -1,3 +1,4 @@
+import { workspaceSsoAPI } from "./workspace-sso.ts";
 import { workspaceAuditAPI } from "./workspace-audit.ts";
 import { auditWorkspaceExport } from "./workspace-audit-events.ts";
 import { serviceAccountAPI } from "./service-accounts.ts";
@@ -556,6 +557,8 @@ async function handleHostedAPI(
       "Manage company membership through workspace settings or /workspace operations.",
       409,
     );
+  const ssoResponse = await workspaceSsoAPI(request, store, path);
+  if (ssoResponse) return ssoResponse;
   const auditResponse = await workspaceAuditAPI(request, store, path);
   if (auditResponse) return auditResponse;
   const serviceResponse = await serviceAccountAPI(request, store, path);

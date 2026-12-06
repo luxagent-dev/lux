@@ -1,4 +1,4 @@
-import { clerkClient } from "@clerk/nextjs/server";
+import { identityProvider } from "./identity-provider.ts";
 import { ensure } from "./domain.ts";
 import { authenticateCustomer } from "./customer-access.ts";
 
@@ -9,7 +9,7 @@ export async function requireActiveAccount(owner: string) {
     401,
   );
   try {
-    const user = await (await clerkClient()).users.getUser(owner.slice(6));
+    const user = await identityProvider().users.getUser(owner.slice(6));
     ensure(!user.banned && !user.locked, "Account access is disabled.", 403);
   } catch (error) {
     if ((error as { status?: number }).status === 404)
@@ -19,7 +19,7 @@ export async function requireActiveAccount(owner: string) {
 }
 // The primary address only, and only once the user has verified it.
 export async function verifiedAccountEmail(owner: string) {
-  const user = await (await clerkClient()).users.getUser(owner.slice(6));
+  const user = await identityProvider().users.getUser(owner.slice(6));
   return user.emailAddresses.find(
     (email) =>
       email.id === user.primaryEmailAddressId &&

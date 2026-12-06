@@ -223,9 +223,14 @@ export async function sessionRequest(
   request: Request,
   actor: string,
   execute: (request: Request, store?: PostgresStore) => Promise<Response>,
+  sessionId?: string,
 ) {
-  return withWorkspaceRequest(request, actor, undefined, (context) =>
-    scopedSessionRequest(request, context.owner, execute),
+  return withWorkspaceRequest(
+    request,
+    actor,
+    undefined,
+    (context) => scopedSessionRequest(request, context.owner, execute),
+    sessionId,
   );
 }
 

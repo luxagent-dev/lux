@@ -39,6 +39,7 @@ export async function enterpriseFixture(name: string) {
     workspace?: string,
     access?: CustomerAccess,
     headers: Record<string, string> = {},
+    sessionId?: string,
   ) => {
     const actor = `clerk:${user}`;
     const request = new Request(
@@ -64,11 +65,15 @@ export async function enterpriseFixture(name: string) {
         ? await customerRequest(request, access, (buffered, store) =>
             hostedAPI(buffered, actor, access, store),
           )
-        : await sessionRequest(request, actor, (buffered, store) =>
-            hostedAPI(buffered, actor, undefined, store, {
-              userId: user,
-              email: `${user}@example.test`,
-            }),
+        : await sessionRequest(
+            request,
+            actor,
+            (buffered, store) =>
+              hostedAPI(buffered, actor, undefined, store, {
+                userId: user,
+                email: `${user}@example.test`,
+              }),
+            sessionId,
           );
     } catch (error) {
       response = failure(error);

@@ -909,6 +909,7 @@ export function Dashboard({
             >
               Try again
             </Button>
+            {notice.message.includes("SSO") ? accountAction : null}
             {document.cookie.includes("lux_workspace=") ? (
               <Button onClick={() => selectWorkspace("", true)}>
                 Open personal workspace
