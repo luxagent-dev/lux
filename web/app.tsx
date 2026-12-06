@@ -834,15 +834,12 @@ export function Dashboard({
   }, [refresh, route.name]);
 
   useEffect(() => {
-    if (
-      route.name !== "run" ||
-      detail?.run.id !== route.id ||
-      (terminalRun(detail.run.state) &&
-        !detail.evidence.length &&
-        !detail.resources.some((resource) => resource.state !== "complete") &&
-        (!detail.worker || detail.worker.state === "retired"))
-    )
-      return;
+    if (route.name !== "run" || detail?.run.id !== route.id) return;
+    const settled =
+      terminalRun(detail.run.state) &&
+      !detail.resources.some((resource) => resource.state !== "complete") &&
+      (!detail.worker || detail.worker.state === "retired");
+    if (settled && !detail.evidence.length) return;
     let cancelled = false;
     let polling = false;
     const poll = async () => {
@@ -879,7 +876,9 @@ export function Dashboard({
     };
     const interval = window.setInterval(
       () => void poll(),
-      terminalRun(detail.run.state) ? 15000 : 5000,
+      // A settled run changes only when its saved evidence expires, after a
+      // day or more, so check it rarely.
+      settled ? 300000 : terminalRun(detail.run.state) ? 15000 : 5000,
     );
     const visible = () => {
       if (document.visibilityState === "visible") void poll();
