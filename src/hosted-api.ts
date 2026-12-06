@@ -54,6 +54,7 @@ import { RateLimitError } from "./request-rates.ts";
 import { httpFailure } from "./http-errors.ts";
 import {
   ProviderKeyRequiredError,
+  defaultKeyStatus,
   providerKeyCatalog,
   selectedProviderKey,
   storedProviderKey,
@@ -1652,7 +1653,7 @@ async function handleHostedAPI(
       findingPage,
       activePage,
       usage,
-      openaiKey,
+      catalog,
       launch,
     ] = await Promise.all([
       workspaceHistory(
@@ -1669,9 +1670,13 @@ async function handleHostedAPI(
       workspaceHistory(store, { kind: "finding", pageSize: 100 }),
       workspaceHistory(store, { kind: "run", pageSize: 20, activeOnly: true }),
       usageLedger(store),
-      openaiKeyStatus(store, selectedPaymentMethod()),
+      providerKeyCatalog(store),
       launchDefaults(store),
     ]);
+    const openaiKey =
+      selectedPaymentMethod() === "prepaid"
+        ? await openaiKeyStatus(store, "prepaid")
+        : { ...defaultKeyStatus(catalog.keys, "openai"), model: MODEL };
     const projects = projectPage.items.map(
         ({ credentialNames: _credentialNames, ...project }) => project,
       ),
@@ -1709,11 +1714,11 @@ async function handleHostedAPI(
       prepaid: false,
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
-      billingKeys: (await providerKeyCatalog(store)).keys,
+      billingKeys: catalog.keys,
       providerKeys: {
         openai: openaiKey,
-        anthropic: await providerKeyStatus(store, "anthropic"),
-        google: await providerKeyStatus(store, "google"),
+        anthropic: defaultKeyStatus(catalog.keys, "anthropic"),
+        google: defaultKeyStatus(catalog.keys, "google"),
       },
       hosted: true,
       operator: isOperator(owner),
