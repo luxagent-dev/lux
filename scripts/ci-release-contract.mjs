@@ -139,7 +139,7 @@ try {
     ) + "\n",
   );
 } finally {
-  if (child && child.exitCode === null) {
+  if (child?.exitCode === null) {
     child.kill("SIGTERM");
     await new Promise((done) => child.once("exit", done));
   }

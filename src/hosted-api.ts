@@ -1124,7 +1124,7 @@ async function handleHostedAPI(
         canVerify: workspace.owner === owner,
         finding: {
           ...presentFinding(
-            resolved.find((item) => item.id === id)!,
+            resolved.find((item) => item.id === id),
             userId,
           ),
           projectName: project.name,

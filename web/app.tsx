@@ -967,7 +967,7 @@ export function Dashboard({
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
-        style={{ "--sidebar-width": "204px" } as React.CSSProperties}
+        style={{ "--sidebar-width": "204px" }}
       >
         <WorkspaceSidebar section={section}>
           <WorkspaceSettings actions={settings} accountAction={accountAction} />
@@ -1922,7 +1922,7 @@ function AgentOrganizationControls({
           all: "All agents",
         }}
         value={view}
-        onValueChange={(value) => setView((value || "active") as AgentStatus)}
+        onValueChange={(value) => setView(value || "active")}
       />
       <Select
         aria-label="Sort agents"
@@ -1934,9 +1934,7 @@ function AgentOrganizationControls({
           name: "Name",
         }}
         value={sort}
-        onValueChange={(value) =>
-          setSort((value || "status") as AgentListOrder)
-        }
+        onValueChange={(value) => setSort(value || "status")}
       />
     </>
   );
@@ -2920,7 +2918,9 @@ function scheduleFrequency(agent: Agent) {
         : minutes % 60 === 0
           ? every(minutes / 60, "hour")
           : every(minutes, "minute");
-  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted();
+  const days = (agent.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6]).toSorted(
+    (a, b) => a - b,
+  );
   const daysText =
     days.length === 7
       ? ""
@@ -3588,7 +3588,7 @@ function FindingView({
                       closeActions();
                       setError("");
                       setTransition({
-                        state: notABugState!.key,
+                        state: notABugState.key,
                         reason: "",
                         phase: "editing",
                       });

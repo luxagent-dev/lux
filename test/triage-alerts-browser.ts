@@ -374,7 +374,7 @@ try {
   await page.getByRole("button", { name: "Export CSV", exact: true }).click();
   const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /^lux-findings-.*\.csv$/);
-  const downloaded = await readFile((await download.path())!, "utf8");
+  const downloaded = await readFile(await download.path(), "utf8");
   assert(downloaded.includes(finding.id));
   await writeFile(`${output}/exported-findings.csv`, downloaded);
   await pause();

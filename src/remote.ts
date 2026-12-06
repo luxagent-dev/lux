@@ -46,6 +46,7 @@ export function remoteConnection(origin: string, runId: string, token: string) {
 }
 export type RPC = ReturnType<typeof remoteConnection>;
 export function remoteStore(rpc: RPC): Storage {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- The proxy implements every Storage method over RPC.
   return new Proxy({} as Storage, {
     get(_target, property) {
       if (property === "transaction")

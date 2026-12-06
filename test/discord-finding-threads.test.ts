@@ -167,7 +167,7 @@ test(
           const form = multipart
             ? await new Request(target, {
                 method: "POST",
-                headers: { "content-type": options.headers!["content-type"]! },
+                headers: { "content-type": options.headers["content-type"]! },
                 body: Uint8Array.from(options.body as Buffer),
               }).formData()
             : null;

@@ -194,13 +194,13 @@ export async function runCodexLocal(input: {
       child!.once("error", fail);
       child!.once("close", (code) => done(code ?? 1));
     });
-    child!.stdin!.on("error", () => {});
-    child!.stdin!.end(prompt);
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(prompt);
     let stderr = "";
-    child!.stderr!.on("data", (data) => {
+    child.stderr!.on("data", (data) => {
       stderr = redact((stderr + String(data)).slice(-16000), secrets);
     });
-    const lines = createInterface({ input: child!.stdout! });
+    const lines = createInterface({ input: child.stdout! });
     let logQueue = Promise.resolve();
     lines.on("line", (line) => {
       logQueue = logQueue
@@ -320,7 +320,7 @@ export async function runCodexLocal(input: {
     clearTimeout(force);
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
-    if (child && child.exitCode === null && child.signalCode === null) stop();
+    if (child?.exitCode === null && child.signalCode === null) stop();
     await runner.close();
     store.close();
   }

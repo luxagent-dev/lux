@@ -106,7 +106,7 @@ try {
     NODE_ENV: "test" as const,
     ...Object.fromEntries(
       (transport.env_vars || []).flatMap((name) =>
-        inherited[name] === undefined ? [] : [[name, inherited[name]!]],
+        inherited[name] === undefined ? [] : [[name, inherited[name]]],
       ),
     ),
   };

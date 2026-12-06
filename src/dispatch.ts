@@ -485,7 +485,7 @@ async function dispatchCurrent(
                 attemptId: job.attempt_id,
                 machineId: machine.id,
               },
-              () => workers.destroy(machine!, run.id, job.attempt_id),
+              () => workers.destroy(machine, run.id, job.attempt_id),
             );
           if (machine)
             await store.query(

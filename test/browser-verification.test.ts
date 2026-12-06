@@ -85,7 +85,7 @@ test("browser evidence reaches the provider and reports require fresh verificati
       turn_id: "turn",
       name,
       arguments: args,
-    } as PendingAction);
+    });
     return api.results.at(-1)!;
   };
   const observation = async (args: Record<string, unknown>) => {

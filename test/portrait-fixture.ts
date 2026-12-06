@@ -27,10 +27,9 @@ export async function portraitPreview(
       );
       const match = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
       const start = match ? Number(match[1]) : 0;
-      const end =
-        match && match[2]
-          ? Math.min(Number(match[2]), data.length - 1)
-          : data.length - 1;
+      const end = match?.[2]
+        ? Math.min(Number(match[2]), data.length - 1)
+        : data.length - 1;
       if (
         (req.headers.range && !match) ||
         !Number.isSafeInteger(start) ||

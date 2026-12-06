@@ -462,7 +462,9 @@ export async function gateAgentAction(
       await recordUse();
       return {
         kind: "approved" as const,
-        release: async () => void (await removeUse()),
+        release: async () => {
+          await removeUse();
+        },
       };
     }
     const approved = (

@@ -1,5 +1,5 @@
 import { artifactInventory } from "./artifact-inventory.ts";
-import type { ManagedSession } from "./managed-session.ts";
+import type { ManagedSession, ManagedTurn } from "./managed-session.ts";
 import { cliRuntime } from "./cli-runtime.ts";
 import type { CliId } from "./cli-catalog.ts";
 import {
@@ -211,11 +211,11 @@ export class AgentsAPI {
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
             const selected = connection.tools.filter((tool) =>
-              access!.mcpTools.includes(`${connection.name}/${tool}`),
+              access.mcpTools.includes(`${connection.name}/${tool}`),
             );
             if (!selected.length) return [];
             const credential = connection.credentialEnv
-              ? access!.credentials[connection.credentialEnv]
+              ? access.credentials[connection.credentialEnv]
               : undefined;
             return [
               {
@@ -338,7 +338,7 @@ export class AgentsAPI {
     id: string,
     params: { limit: number; order: "asc" | "desc"; after?: string },
     options: { timeout: number },
-  ) {
+  ): Promise<{ data: ManagedTurn[]; has_more: boolean }> {
     const page = await this.client.beta.agents.sessions.turns.list(
       id,
       params,
@@ -427,7 +427,7 @@ export class AgentsAPI {
     if (observe) await this.observe?.(session, false);
     return session;
   }
-  async latestTurn(id: string) {
+  async latestTurn(id: string): Promise<ManagedTurn | null> {
     const started = Date.now();
     const page = await this.read((options) =>
       this.client.beta.agents.sessions.turns.list(
@@ -549,13 +549,13 @@ export class AgentsAPI {
       events: [{ type: "agent.session.input.cancel" }],
     });
   }
-  async delete(id: string) {
+  async delete(id: string): Promise<void> {
     if (this.observe)
       await this.observe(
         await this.client.beta.agents.sessions.retrieve(id),
         true,
       );
-    return this.client.beta.agents.sessions.delete(id);
+    await this.client.beta.agents.sessions.delete(id);
   }
   async closeSession(id: string) {
     await this.cancel(id);

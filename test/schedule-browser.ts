@@ -178,7 +178,7 @@ try {
   await page.getByLabel("Agent name").fill("Business hours checkout");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  const kept = app.store.get("agent", saved.id)!;
+  const kept = app.store.get("agent", saved.id);
   assert.equal(kept.name, "Business hours checkout");
   assert.equal(kept.cronExpression, "*/15 9-17 * * 1-5");
   assert.equal(kept.scheduleWindow.maxRunsPerMonth, 200);
@@ -188,7 +188,7 @@ try {
   await frequency(page).getByRole("button", { name: "Off" }).click();
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  const off = app.store.get("agent", saved.id)!;
+  const off = app.store.get("agent", saved.id);
   assert.equal(off.cronExpression, undefined);
   assert.equal(off.intervalMinutes, 0);
 

@@ -174,7 +174,7 @@ export function FindingReports({
     message: string;
   } | null>(null);
   useEffect(() => {
-    if (!viewer || viewer.state !== "loading") return;
+    if (viewer?.state !== "loading") return;
     let current = true;
     void request<Reproduction>(`/api/findings/${viewer.id}/reproduction`)
       .then((detail) => {

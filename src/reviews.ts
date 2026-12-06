@@ -3,6 +3,7 @@ import { oldestReviewFirst } from "./review-order.ts";
 import { z } from "zod";
 import { ensure } from "./domain.ts";
 import {
+  gh,
   githubClient,
   userAccessToken,
   installationRepositoryPage,
@@ -121,13 +122,15 @@ export async function listReviews(
 ): Promise<ReviewFeed> {
   const input = reviewSearchSchema.parse(raw),
     root = `/repos/${input.repository}`;
-  const repo = await api(root);
-  const pulls = await api(
-    `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
+  const repo = gh.repository.parse(await api(root));
+  const pulls = gh.pulls.parse(
+    await api(
+      `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
+    ),
   );
   const hasMore = pulls.length === 100;
-  if (input.number && !pulls.some((pr: any) => pr.number === input.number)) {
-    const pr = await api(`${root}/pulls/${input.number}`);
+  if (input.number && !pulls.some((pr) => pr.number === input.number)) {
+    const pr = gh.pull.parse(await api(`${root}/pulls/${input.number}`));
     ensure(
       pr.state === "open" &&
         pr.base.ref === repo.default_branch &&
@@ -142,7 +145,7 @@ export async function listReviews(
     targetBranch: repo.default_branch,
     hasMore,
     bugs: pulls
-      .map((pr: any) => ({
+      .map((pr) => ({
         id: String(pr.number),
         title: pr.title,
         sha: pr.head.sha,
@@ -150,7 +153,7 @@ export async function listReviews(
         url: `https://github.com/${input.repository}/pull/${pr.number}`,
         draft: Boolean(pr.draft),
         author: pr.user.login,
-        evidence: reviewEvidence(pr.body, pr.head.sha),
+        evidence: reviewEvidence(pr.body ?? undefined, pr.head.sha),
       }))
       .filter((pr: Review) => pr.evidence !== null)
       .sort(oldestReviewFirst),
@@ -160,8 +163,8 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   const input = reviewDecisionSchema.parse(raw),
     root = `/repos/${input.repository}`;
   const [repo, pr] = await Promise.all([
-    api(root),
-    api(`${root}/pulls/${input.number}`),
+    api(root).then((value) => gh.repository.parse(value)),
+    api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value)),
   ]);
   ensure(
     repo.permissions?.push && !repo.archived && !repo.disabled,
@@ -187,25 +190,29 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   ensure(pr.state === "open", "This pull request is no longer open.", 409);
   if (input.action === "merge") {
     ensure(
-      !pr.draft && reviewEvidence(pr.body, pr.head.sha),
+      !pr.draft && reviewEvidence(pr.body ?? undefined, pr.head.sha),
       "A ready PR with matching before and after evidence is required.",
       409,
     );
     const [checks, status] = await Promise.all([
-      api(`${root}/commits/${input.sha}/check-runs?per_page=100`),
-      api(`${root}/commits/${input.sha}/status?per_page=100`),
+      api(`${root}/commits/${input.sha}/check-runs?per_page=100`).then(
+        (value) => gh.checkRuns.parse(value),
+      ),
+      api(`${root}/commits/${input.sha}/status?per_page=100`).then((value) =>
+        gh.status.parse(value),
+      ),
     ]);
     ensure(
       checks.total_count <= 100 &&
         status.total_count <= 100 &&
         (checks.check_runs.some(
-          (c: any) => c.status === "completed" && c.conclusion === "success",
+          (c) => c.status === "completed" && c.conclusion === "success",
         ) ||
           (status.total_count > 0 && status.state === "success")) &&
         checks.check_runs.every(
-          (c: any) =>
+          (c) =>
             c.status === "completed" &&
-            ["success", "neutral", "skipped"].includes(c.conclusion),
+            ["success", "neutral", "skipped"].includes(c.conclusion ?? ""),
         ) &&
         (!status.total_count || status.state === "success"),
       "All commit checks must pass before merge. Open GitHub if the check list is too large.",
@@ -217,10 +224,12 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
       "This repository does not allow squash merges. Merge on GitHub.",
       409,
     );
-    const result = await api(`${root}/pulls/${input.number}/merge`, "PUT", {
-      sha: input.sha,
-      merge_method: "squash",
-    });
+    const result = gh.merge.parse(
+      await api(`${root}/pulls/${input.number}/merge`, "PUT", {
+        sha: input.sha,
+        merge_method: "squash",
+      }),
+    );
     ensure(
       result.merged,
       "GitHub did not merge this PR. Check its reviews, branch rules, or merge queue on GitHub.",
@@ -229,14 +238,14 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   } else if (input.action === "deny")
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {
-    const user = await api("/user");
+    const user = gh.user.parse(await api("/user"));
     const marker = `<!-- lux-review:${createHash("sha256").update(input.requestId).digest("hex")} -->`;
     const body = `Changes requested for commit ${input.sha}:\n\n${input.feedback}\n\n${marker}`;
-    const comments = await api(
-      `${root}/issues/${input.number}/comments?per_page=100`,
+    const comments = gh.comments.parse(
+      await api(`${root}/issues/${input.number}/comments?per_page=100`),
     );
     const existing = comments.find(
-      (c: any) => c.user.login === user.login && c.body?.includes(marker),
+      (c) => c.user.login === user.login && c.body?.includes(marker),
     );
     if (existing)
       ensure(

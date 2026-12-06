@@ -328,7 +328,7 @@ test(
       assert.equal(finished.agent.model, savedTerms.model);
       assert.equal(finished.required_actions.length, 1);
       const action = finished.required_actions[0];
-      assert(action && action.type === "function_call");
+      assert(action?.type === "function_call");
       const imageId = randomUUID();
       cleanAPI.readImage = async (id) => {
         assert.equal(id, imageId);

@@ -54,7 +54,7 @@
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts",
     "test:models:browser": "node test/browser-check.ts",
     "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\"",
-    "lint": "oxlint --deny-warnings src web app scripts test && node scripts/check-design.mjs && node scripts/check-repo-rules.mjs",
+    "lint": "oxlint --type-aware --deny-warnings src web app scripts test && node scripts/check-design.mjs && node scripts/check-repo-rules.mjs",
     "prepare": "node scripts/install-hooks.mjs",
     "hooks:install": "node scripts/install-hooks.mjs",
     "check:push": "node scripts/pre-push.mjs",
@@ -107,6 +107,7 @@
     "lightningcss": "1.30.2",
     "lintapple": "0.1.17",
     "oxlint": "1.94.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "^5.9.3"
   },
   "overrides": {

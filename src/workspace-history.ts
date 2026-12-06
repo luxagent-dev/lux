@@ -121,7 +121,7 @@ export function historySelection(owner: string, raw: unknown) {
       ensure(false, "History cursor is invalid.");
     }
     ensure(
-      position!.query === query,
+      position.query === query,
       "History cursor belongs to a different query.",
     );
   }

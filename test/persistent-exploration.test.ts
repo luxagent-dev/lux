@@ -77,7 +77,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
       turn_id: "turn",
       name,
       arguments: args,
-    } as PendingAction);
+    });
     return api.results.at(-1)!;
   };
   try {
@@ -86,7 +86,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
       url: origin + "/editor/one",
     });
     assert(result.success);
-    const evidence = JSON.parse(result.output!);
+    const evidence = JSON.parse(result.output);
     const report = {
       title: "Editor loses changes",
       severity: "medium",
@@ -134,7 +134,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
       evidenceIds: [secondEvidence.id],
     });
     assert(saved.success, saved.success ? "" : saved.error);
-    const finding = JSON.parse(saved.output!) as Finding;
+    const finding = JSON.parse(saved.output) as Finding;
     assert.equal(finding.status, "candidate");
     assert.equal(finding.surface, origin + "/editor/two");
     assert(finding.assertion);
@@ -260,7 +260,7 @@ test("an unresolved independent review returns to the same explorer", async () =
         explanation: "The result changed on a second attempt",
         evidenceIds: [evidence.id],
       },
-    } as PendingAction);
+    });
     const current = store.get("run", run.id);
     assert.equal(current.state, "running");
     assert.equal(current.phase, "explore");

@@ -69,12 +69,10 @@ export function runSearchPageCommand(
   content: string | undefined,
   page: string | undefined,
 ) {
-  ensure(
-    content && content.startsWith("runs-search "),
-    "This search expired. Use Find a run again.",
-  );
-  const parsed = runSearchSchema.parse(
-    JSON.parse(content.slice("runs-search ".length)),
-  );
+  const query = content?.startsWith("runs-search ")
+    ? content.slice("runs-search ".length)
+    : undefined;
+  ensure(query !== undefined, "This search expired. Use Find a run again.");
+  const parsed = runSearchSchema.parse(JSON.parse(query));
   return `runs-search ${JSON.stringify({ ...parsed, page: z.coerce.number().int().min(0).max(100000).parse(page) })}`;
 }

@@ -140,7 +140,9 @@ async function verify() {
         ready = true;
         break;
       }
-    } catch {}
+    } catch {
+      // Not ready yet; poll again.
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
   assert(ready, "Next server did not start.");

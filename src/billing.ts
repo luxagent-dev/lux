@@ -65,7 +65,30 @@ export async function stripe<T = StripeObject>(
   return response.json();
 }
 
-async function metronome(path: string, body?: unknown): Promise<any> {
+const metronomeId = z.object({ id: z.string() });
+const metronomeCommit = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  product: z.object({ id: z.string() }).optional(),
+  type: z.string().optional(),
+  access_schedule: z
+    .object({
+      schedule_items: z.array(z.object({ amount: z.number() })).optional(),
+    })
+    .optional(),
+});
+const metronomeContract = z.object({
+  commits: z.array(metronomeCommit).optional(),
+});
+const metronomeNamed = z.array(
+  z.object({ id: z.string(), name: z.string().optional() }),
+);
+
+async function metronome<T>(
+  schema: z.ZodType<T>,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   ensure(process.env.METRONOME_API_TOKEN, "Metronome is unavailable.", 503);
   const response = await fetch(`https://api.metronome.com${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -81,7 +104,11 @@ async function metronome(path: string, body?: unknown): Promise<any> {
       "Metronome could not complete billing. Try again later.",
       503,
     );
-  return (await response.json()).data;
+  const parsed = schema.safeParse(
+    ((await response.json()) as { data?: unknown }).data,
+  );
+  ensure(parsed.success, "Metronome returned an unexpected response.", 503);
+  return parsed.data;
 }
 
 async function provision(store: PostgresStore) {
@@ -119,11 +146,12 @@ async function provision(store: PostgresStore) {
   }
   if (!account.metronome_customer_id) {
     const listed = await metronome(
+      z.array(metronomeId).optional(),
       `/v1/customers?ingest_alias=${encodeURIComponent(store.owner)}`,
     );
     const customer =
       listed?.[0] ||
-      (await metronome("/v1/customers", {
+      (await metronome(metronomeId, "/v1/customers", {
         name: `Lux ${store.owner}`,
         ingest_aliases: [store.owner],
         customer_billing_provider_configurations: [
@@ -149,15 +177,17 @@ async function provision(store: PostgresStore) {
     account.metronome_customer_id = customer.id;
   }
   if (!account.metronome_contract_id) {
-    const contracts = await metronome("/v2/contracts/list", {
-      customer_id: account.metronome_customer_id,
-    });
+    const contracts = await metronome(
+      metronomeNamed.optional(),
+      "/v2/contracts/list",
+      { customer_id: account.metronome_customer_id },
+    );
     const existing = contracts?.find(
-      (item: { name?: string }) => item.name === `Lux prepaid ${store.owner}`,
+      (item) => item.name === `Lux prepaid ${store.owner}`,
     );
     const contract =
       existing ||
-      (await metronome("/v1/contracts/create", {
+      (await metronome(metronomeId, "/v1/contracts/create", {
         customer_id: account.metronome_customer_id,
         name: `Lux prepaid ${store.owner}`,
         starting_at: new Date(
@@ -418,14 +448,13 @@ async function releaseCredits(store: PostgresStore, purchaseId: string) {
     const transaction = payment.latest_charge?.balance_transaction;
     ensure(
       payment.latest_charge?.paid &&
-        transaction &&
-        transaction.currency === "usd" &&
+        transaction?.currency === "usd" &&
         transaction.amount === purchase.amount_cents &&
         Number.isSafeInteger(transaction.fee) &&
         transaction.fee! >= 0 &&
         Number.isSafeInteger(transaction.net) &&
         transaction.net === transaction.amount! - transaction.fee! &&
-        transaction.net! > 0,
+        transaction.net > 0,
       "Payment fees are pending or invalid. Credits remain unavailable.",
       409,
     );
@@ -453,19 +482,20 @@ async function grantCredits(
   amountCents: number,
   uniquenessKey: string,
 ) {
-  const contract = await metronome("/v2/contracts/get", {
-    customer_id: account.metronome_customer_id,
-    contract_id: account.metronome_contract_id,
-  });
-  let commit = contract?.commits?.find(
-    (item: { name?: string }) => item.name === name,
-  );
+  const findCommit = async () =>
+    (
+      await metronome(metronomeContract.optional(), "/v2/contracts/get", {
+        customer_id: account.metronome_customer_id,
+        contract_id: account.metronome_contract_id,
+      })
+    )?.commits?.find((item) => item.name === name);
+  let commit = await findCommit();
   if (!commit) {
     const now = new Date(
       Math.floor(Date.now() / 3600000) * 3600000,
     ).toISOString();
     try {
-      await metronome("/v2/contracts/edit", {
+      await metronome(z.unknown(), "/v2/contracts/edit", {
         customer_id: account.metronome_customer_id,
         contract_id: account.metronome_contract_id,
         uniqueness_key: uniquenessKey,
@@ -489,32 +519,17 @@ async function grantCredits(
         ],
       });
     } catch (error) {
-      const current = await metronome("/v2/contracts/get", {
-        customer_id: account.metronome_customer_id,
-        contract_id: account.metronome_contract_id,
-      });
-      commit = current?.commits?.find(
-        (item: { name?: string }) => item.name === name,
-      );
+      commit = await findCommit();
       if (!commit) throw error;
     }
-    if (!commit) {
-      const current = await metronome("/v2/contracts/get", {
-        customer_id: account.metronome_customer_id,
-        contract_id: account.metronome_contract_id,
-      });
-      commit = current?.commits?.find(
-        (item: { name?: string }) => item.name === name,
-      );
-    }
+    commit ??= await findCommit();
   }
   ensure(commit?.id, "Metronome did not confirm the credit grant.", 503);
   ensure(
     commit.product?.id === process.env.LUX_METRONOME_CREDIT_PRODUCT_ID &&
       commit.type?.toLowerCase() === "prepaid" &&
       commit.access_schedule?.schedule_items?.reduce(
-        (total: number, item: { amount: number }) =>
-          total + Number(item.amount),
+        (total, item) => total + item.amount,
         0,
       ) === amountCents,
     "Metronome credit grant does not match this purchase.",

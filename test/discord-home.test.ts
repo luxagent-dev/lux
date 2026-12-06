@@ -20,7 +20,7 @@ import {
 type Call = { path: string; method?: string; body?: unknown };
 // A fake Lux API that records every request, so each control can be traced to
 // the same endpoint the text command and the public API already use.
-function luxAPI(responses: Record<string, unknown | Error>) {
+function luxAPI(responses: Record<string, unknown>) {
   const calls: Call[] = [];
   return {
     calls,
@@ -158,7 +158,7 @@ test("default model drafts provider and model choices and saves only on confirma
     ),
   );
   assert.throws(() => componentCommand("lux:model-save:none"));
-  const selected = componentCommand(providerMenus[1]!.custom_id!, [
+  const selected = componentCommand(providerMenus[1]!.custom_id, [
     "gpt-6-luna",
   ]);
   const ready = render(await run(api, selected));

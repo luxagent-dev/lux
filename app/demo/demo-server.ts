@@ -1759,9 +1759,7 @@ export function createServer(db: Db, onChange: () => void) {
       const invite = {
         id: randomId(),
         email,
-        role: (input.role === "admin" ? "admin" : "member") as
-          | "admin"
-          | "member",
+        role: input.role === "admin" ? ("admin" as const) : ("member" as const),
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
       };

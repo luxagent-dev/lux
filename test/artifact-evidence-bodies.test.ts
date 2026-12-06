@@ -174,7 +174,7 @@ test(
         if (item.action.path === paths[4]) {
           assert.equal(full.observation.recording?.mediaType, "video/webm");
           assert.equal(
-            Buffer.from(full.observation.recording!.data, "base64").toString(),
+            Buffer.from(full.observation.recording.data, "base64").toString(),
             "test",
           );
         } else assert.equal(full.observation.body, "test");
