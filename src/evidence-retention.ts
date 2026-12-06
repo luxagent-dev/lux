@@ -75,6 +75,8 @@ async function purgeReplay(store: PostgresStore, runIds: string[]) {
     ["lux_trace_secrets", "s", "AND s.owner=r.owner"],
     ["lux_calls", "s", "AND s.owner=r.owner AND s.state='done'"],
     ["lux_rpc", "s", "AND s.state IN ('done','rejected')"],
+    // Messages sent to a finished run are never read again, even unread ones.
+    ["lux_commands", "s", "AND s.owner=r.owner"],
   ])
     await store.query(
       `DELETE FROM ${table} ${alias} USING lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE s.run_id=r.id AND ${eligible} ${terminal}`,
@@ -213,7 +215,7 @@ export async function deleteExpiredEvidence(
     const replay = await database().query(
       `SELECT r.owner,r.id FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
       WHERE r.kind='run' AND ${expiredRun} AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)
-      AND (EXISTS(SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id) OR EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done') OR EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected')))
+      AND (EXISTS(SELECT 1 FROM lux_trace_secrets s WHERE s.owner=r.owner AND s.run_id=r.id) OR EXISTS(SELECT 1 FROM lux_calls c WHERE c.owner=r.owner AND c.run_id=r.id AND c.state='done') OR EXISTS(SELECT 1 FROM lux_rpc q WHERE q.run_id=r.id AND q.state IN ('done','rejected')) OR EXISTS(SELECT 1 FROM lux_commands m WHERE m.run_id=r.id))
       ORDER BY r.sequence LIMIT $1`,
       [limit],
     );
