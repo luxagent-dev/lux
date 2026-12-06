@@ -21,5 +21,5 @@ ALTER TABLE lux_customer_tokens ADD CONSTRAINT lux_token_service_owner FOREIGN K
 CREATE INDEX lux_token_service ON lux_customer_tokens(owner,service_account_id) WHERE revoked_at IS NULL;
 INSERT INTO lux_workspace_service_accounts(id,owner,name,role,purpose,created_by)
  SELECT gen_random_uuid(),owner,'Scheduled automation','operator','automation',owner_actor FROM lux_workspaces;
-INSERT INTO lux_migrations(version) VALUES(50);
+INSERT INTO lux_migrations(version) VALUES(53);
 COMMIT;

@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, readFile, writeFile, rm, stat } from "node:fs/promises";
@@ -313,7 +314,7 @@ try {
     ).status,
     200,
   );
-  const directory = `${process.env.RUNNER_TEMP || "/Users/gavinmini/dev/runtime/lux-enterprise"}/connector-cli-${randomUUID()}`;
+  const directory = `${process.env.RUNNER_TEMP || tmpdir()}/connector-cli-${randomUUID()}`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
     const identity = (

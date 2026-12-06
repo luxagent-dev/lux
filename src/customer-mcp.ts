@@ -183,7 +183,9 @@ export async function callCustomerTool(
           `Supply ${required}.`,
         );
       ensure(
-        access.scopes.includes(operation.permission),
+        access.scopes.includes(
+          workspacePermission(operation.method, operation.path, access.role),
+        ),
         "This connection does not permit this operation.",
         403,
       );

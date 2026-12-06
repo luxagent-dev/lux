@@ -8,5 +8,5 @@ CREATE TABLE lux_workspace_sso (
  change_reason text,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO lux_migrations(version) VALUES(52);
+INSERT INTO lux_migrations(version) VALUES(55);
 COMMIT;

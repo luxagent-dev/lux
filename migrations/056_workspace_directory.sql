@@ -14,5 +14,5 @@ CREATE TABLE lux_workspace_directory_events (
 );
 CREATE INDEX lux_workspace_directory_events_retention ON lux_workspace_directory_events(received_at);
 ALTER TABLE lux_workspace_members ADD COLUMN directory_managed boolean NOT NULL DEFAULT false;
-INSERT INTO lux_migrations(version) VALUES(53);
+INSERT INTO lux_migrations(version) VALUES(56);
 COMMIT;

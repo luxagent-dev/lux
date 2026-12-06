@@ -31,5 +31,5 @@ CREATE TABLE lux_workspace_invitations (
   revoked_at timestamptz
 );
 CREATE INDEX lux_workspace_invitations_owner ON lux_workspace_invitations(owner,created_at DESC);
-INSERT INTO lux_migrations(version) VALUES(48);
+INSERT INTO lux_migrations(version) VALUES(51);
 COMMIT;

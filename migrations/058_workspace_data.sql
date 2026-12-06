@@ -32,5 +32,5 @@ CREATE TABLE lux_run_data_deletions (
  UNIQUE(owner,run_id)
 );
 CREATE INDEX lux_run_data_deletions_due ON lux_run_data_deletions(next_attempt_at,sequence) WHERE state IN ('stopping','deleting');
-INSERT INTO lux_migrations(version) VALUES(55);
+INSERT INTO lux_migrations(version) VALUES(58);
 COMMIT;

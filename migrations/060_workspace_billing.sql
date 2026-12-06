@@ -31,5 +31,5 @@ CREATE TABLE lux_workspace_billing (
 );
 CREATE TRIGGER lux_project_limits_revision AFTER INSERT OR UPDATE OR DELETE ON lux_project_limits FOR EACH ROW EXECUTE FUNCTION lux_bump_state_revision();
 CREATE TRIGGER lux_workspace_billing_revision AFTER INSERT OR UPDATE OR DELETE ON lux_workspace_billing FOR EACH ROW EXECUTE FUNCTION lux_bump_state_revision();
-INSERT INTO lux_migrations(version) VALUES(57);
+INSERT INTO lux_migrations(version) VALUES(60);
 COMMIT;

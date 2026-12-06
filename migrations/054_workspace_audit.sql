@@ -30,5 +30,5 @@ CREATE TABLE lux_workspace_audit_streams (
   delivered_at timestamptz
 );
 CREATE INDEX lux_workspace_audit_delivery ON lux_workspace_audit_streams(next_attempt_at) WHERE paused_at IS NULL;
-INSERT INTO lux_migrations(version) VALUES(51);
+INSERT INTO lux_migrations(version) VALUES(54);
 COMMIT;

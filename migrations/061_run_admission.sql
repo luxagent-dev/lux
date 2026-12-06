@@ -20,5 +20,5 @@ CREATE INDEX lux_run_admissions_due ON lux_run_admissions(next_attempt_at,last_a
 -- Old queue records did not retain the requester's authority. Reconfirmation
 -- is required rather than silently substituting a company's automation actor.
 UPDATE lux_records SET data=(data-'queuedStart') || '{"queuedStartError":"Request this start again to confirm its current permissions."}' WHERE kind='agent' AND data ? 'queuedStart';
-INSERT INTO lux_migrations(version) VALUES(58);
+INSERT INTO lux_migrations(version) VALUES(61);
 COMMIT;
