@@ -975,7 +975,8 @@ pre {
   overflow-wrap: anywhere;
 }
 .finding-location .sub a,
-.finding-content a {
+.finding-content a,
+.fix-reproduction-steps a {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -4560,7 +4561,11 @@ ol.reproduction-steps li {
   margin: 0;
   align-content: start;
 }
-.finding-content code {
+.finding-content code,
+.fix-reproduction-steps code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-kumo-tint);
   font-size: var(--text-xs);
 }
 .finding-impact {
