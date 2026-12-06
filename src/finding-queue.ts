@@ -377,12 +377,20 @@ export async function updateFindingQueue(
       changes.closeReason = undefined;
     const updated = await store.update("finding", id, changes);
     await changeSnooze(store, finding, updated, actor);
+    // Activity stores the effective prior value, including queue defaults.
+    const previous = (key: string) =>
+      key === "queueState"
+        ? currentState.key
+        : key === "priority"
+          ? finding.priority || "normal"
+          : finding[key as keyof Finding];
     const items = Object.entries(changes).filter(
-      ([key, value]) => finding[key as keyof Finding] !== value,
+      ([key, value]) => previous(key) !== value,
     );
     for (const [key, value] of items) {
-      const before = finding[key as keyof Finding];
-      if (key === "notABugReason") continue;
+      const before = previous(key);
+      // The state change row already carries these reasons.
+      if (key === "notABugReason" || key === "closeReason") continue;
       const kind = key === "queueState" ? "state" : key;
       await store.query(
         `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)

@@ -573,6 +573,34 @@ try {
       json: { error: "Evidence temporarily unavailable." },
     }),
   );
+  // Saved queue activity as older releases stored it: no prior state and a
+  // separate close-reason row.
+  const closing = "Outside the supported contract.";
+  await screenshotPage.route(
+    `**/api/findings/${finding.id}/queue`,
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = await response.json();
+      const at = new Date().toISOString();
+      const row = (kind: string, fromValue: unknown, toValue: unknown) => ({
+        id: crypto.randomUUID(),
+        actorUserId: "user_owner",
+        actor: "Workspace owner",
+        kind,
+        fromValue,
+        toValue,
+        reason: kind === "priority" ? null : closing,
+        createdAt: at,
+      });
+      body.activity = [
+        row("state", null, "invalid"),
+        row("closeReason", null, closing),
+        row("priority", null, "high"),
+      ];
+      await route.fulfill({ response, json: body });
+    },
+  );
   await screenshotPage.reload();
   await screenshotPage
     .getByRole("button", { name: "Retry evidence", exact: true })
@@ -588,6 +616,20 @@ try {
   await screenshotPage
     .getByRole("button", { name: "Manage bug", exact: true })
     .click();
+  const activityRows = screenshotPage.locator(".queue-activity-row");
+  await activityRows.first().waitFor();
+  assert.deepEqual(
+    await activityRows.locator(".queue-activity-change").allInnerTexts(),
+    ["Moved to Invalid", "Priority set to High"],
+  );
+  const activityText = (await activityRows.allInnerTexts()).join("\n");
+  assert(!activityText.includes("closeReason"), activityText);
+  assert.equal(activityText.split(closing).length - 1, 1, activityText);
+  assert.equal(
+    await activityRows.filter({ hasText: "Workspace owner" }).count(),
+    2,
+  );
+  await screenshotPage.unroute(`**/api/findings/${finding.id}/queue`);
   let writes = 0;
   // Queue-write fixture: first save fails, then succeeds. Production transition
   // rules remain covered by the existing finding queue database tests.

@@ -3355,6 +3355,29 @@ function FindingLocation({
   );
 }
 
+function queueActivityLabel(
+  event: FindingQueueDetail["activity"][number],
+  workflow: FindingQueueDetail["workflow"],
+  members: Record<string, string>,
+) {
+  const value = event.toValue == null ? "" : String(event.toValue);
+  switch (event.kind) {
+    case "state":
+      return `Moved to ${workflow.find((item) => item.key === value)?.name || value}`;
+    case "priority":
+      return `Priority set to ${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+    case "assignee":
+    case "assigneeId":
+      return value ? `Assigned to ${members[value] || value}` : "Unassigned";
+    case "snoozedUntil":
+      return value ? `Snoozed until ${date(value)}` : "Snooze ended";
+    case "note":
+      return value ? "Note updated" : "Note removed";
+    default:
+      return "Queue updated";
+  }
+}
+
 function FindingView({
   id,
   queueFinding,
@@ -3806,25 +3829,23 @@ function FindingView({
             <section>
               <h3>Queue activity</h3>
               {activity.length ? (
-                activity.map((event) => (
-                  <div className="queue-activity-row" key={event.id}>
-                    <span>
-                      {event.kind === "snoozedUntil"
-                        ? event.toValue
-                          ? `Snoozed until ${date(String(event.toValue))}`
-                          : "Snooze ended"
-                        : event.kind === "note"
-                          ? event.toValue
-                            ? "Note updated"
-                            : "Note removed"
-                          : `${event.kind.replaceAll("_", " ")}: ${String(event.toValue ?? "cleared")}`}
-                    </span>
-                    <span className="sub">
-                      {event.reason || event.actor || event.actorUserId} ·{" "}
-                      {date(event.createdAt)}
-                    </span>
-                  </div>
-                ))
+                activity
+                  // Older releases saved the closing reason as its own row.
+                  .filter((event) => event.kind !== "closeReason")
+                  .map((event) => (
+                    <div className="queue-activity-row" key={event.id}>
+                      <span className="queue-activity-change">
+                        {queueActivityLabel(event, workflow, memberItems)}
+                      </span>
+                      <span className="sub">
+                        {event.actor || event.actorUserId} ·{" "}
+                        {date(event.createdAt)}
+                      </span>
+                      {event.reason ? (
+                        <p className="queue-activity-reason">{event.reason}</p>
+                      ) : null}
+                    </div>
+                  ))
               ) : (
                 <p className="sub">No queue changes yet.</p>
               )}
