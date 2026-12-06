@@ -75,6 +75,7 @@ import {
   validationError,
 } from "../src/domain.ts";
 import { preflight } from "../src/preflight.ts";
+import { themeScript } from "../web/theme-script.ts";
 import { guardLuxTestSchedule } from "../src/self-test.ts";
 import {
   initialScheduleTime,
@@ -1002,8 +1003,15 @@ export async function createLux(
           "public/integrations/linear/logo-light.svg",
           "image/svg+xml",
         ],
-        "/theme.js": ["public/theme.js", "text/javascript"],
       };
+      if (path === "/theme.js") {
+        response.writeHead(200, {
+          "Content-Type": "text/javascript",
+          "Cache-Control": "no-cache",
+        });
+        response.end(themeScript);
+        return;
+      }
       const file = /^\/chunks\/[a-zA-Z0-9_-]+\.js$/.test(path)
         ? ([`dist/web${path}`, "text/javascript"] as [string, string])
         : files[reviewLocation(path) ? "/" : path];
