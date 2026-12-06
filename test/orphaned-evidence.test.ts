@@ -256,6 +256,104 @@ test(
         "sent",
       );
       assert.equal(healthyPings, 1);
+      // A cleaned run leaves the cron's cleanup scans without changing what
+      // clients see. Anything left behind keeps it there until it is deleted.
+      const runData = async (id: string) =>
+        (
+          await pool.query(
+            "SELECT data FROM lux_records WHERE kind='run' AND id=$1",
+            [id],
+          )
+        ).rows[0].data;
+      const revision = async () =>
+        (
+          await pool.query(
+            "SELECT revision FROM lux_state_revisions WHERE owner=$1",
+            [store.owner],
+          )
+        ).rows[0]?.revision;
+      const leftover = randomUUID();
+      await seed(store.owner, leftover);
+      await pool.query(
+        'UPDATE lux_records SET data=data || \'{"completedAt":"2000-01-01T00:00:00Z"}\'::jsonb WHERE id=$1',
+        [leftover],
+      );
+      await pool.query(
+        "INSERT INTO lux_evidence_sweeps(owner,run_id,completed_at) VALUES($1,$2,now())",
+        [store.owner, leftover],
+      );
+      const leftoverEvidence = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
+        [
+          store.owner,
+          leftoverEvidence,
+          {
+            id: leftoverEvidence,
+            runId: leftover,
+            blob: {
+              key: `evidence/${digest(store.owner)}/${leftover}/${leftoverEvidence}.json`,
+              hash: "missing",
+            },
+          },
+        ],
+      );
+      await pool.query(
+        "INSERT INTO lux_commands(id,owner,run_id,command,message) VALUES($1,$2,$3,'message','Left behind')",
+        [randomUUID(), store.owner, runId],
+      );
+      const revisionBefore = await revision();
+      await retention.markCleanedRuns();
+      assert.equal(
+        (await runData(leftover)).evidenceSweptFor,
+        undefined,
+        "A run with an evidence record left must stay in cleanup",
+      );
+      assert.equal(
+        (await runData(runId)).evidenceSweptFor,
+        undefined,
+        "A run with a stored message left must stay in cleanup",
+      );
+      await retention.deleteExpiredEvidence();
+      const cleaned = await runData(runId);
+      assert.equal(cleaned.evidenceSweptFor, cleaned.completedAt);
+      assert.equal(
+        (await runData(leftover)).evidenceSweptFor,
+        "2000-01-01T00:00:00Z",
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int n FROM lux_records WHERE kind='evidence' AND id=$1",
+            [leftoverEvidence],
+          )
+        ).rows[0].n,
+        0,
+      );
+      assert.equal(await revision(), revisionBefore);
+      // A run that finishes again is cleaned again.
+      await pool.query(
+        'UPDATE lux_records SET data=data || \'{"completedAt":"2000-01-02T00:00:00Z"}\'::jsonb WHERE id=$1',
+        [runId],
+      );
+      await pool.query(
+        "INSERT INTO lux_commands(id,owner,run_id,command,message) VALUES($1,$2,$3,'message','After a second finish')",
+        [randomUUID(), store.owner, runId],
+      );
+      await retention.deleteExpiredEvidence();
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int n FROM lux_commands WHERE run_id=$1",
+            [runId],
+          )
+        ).rows[0].n,
+        0,
+      );
+      assert.equal(
+        (await runData(runId)).evidenceSweptFor,
+        "2000-01-02T00:00:00Z",
+      );
       const before = lists;
       await sweep(2, Date.now() - 1);
       assert.equal(lists, before);

@@ -1,0 +1,89 @@
+{
+  "buffersPerTick": 30145701,
+  "warmupTicks": 1,
+  "markedRuns": 0,
+  "elapsedMs": 3307,
+  "top": [
+    {
+      "calls": "2",
+      "buffers": 11973158,
+      "ms": 1275.37,
+      "query": "WITH expired AS ( SELECT e.owner,e.id,e.sequence,e.evidence_cleanup_attempted_at, m.attempted_at AS owner_atte"
+    },
+    {
+      "calls": "2",
+      "buffers": 11972910,
+      "ms": 1248.8,
+      "query": "WITH backlog AS ( SELECT count(*)::int AS pending, min(COALESCE(r.data->>$1,r.data->>$2,r.data->>$3)::timestam"
+    },
+    {
+      "calls": "1",
+      "buffers": 6091784,
+      "ms": 654.39,
+      "query": "WITH work AS ( SELECT $1 stage,r.id::text id,r.id::text run_id,r.data->>$2 attempt, COALESCE(r.data#>>$3,r.dat"
+    },
+    {
+      "calls": "1",
+      "buffers": 88293,
+      "ms": 45.69,
+      "query": "SELECT r.owner,r.id FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner LEFT JOIN lux_evi"
+    },
+    {
+      "calls": "2",
+      "buffers": 10290,
+      "ms": 60.96,
+      "query": "SELECT r.owner,r.id FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE r.kind=$2 A"
+    },
+    {
+      "calls": "1",
+      "buffers": 5043,
+      "ms": 4.67,
+      "query": "SELECT owner,id FROM lux_records WHERE kind=$4 AND (data->>$5=$6 OR (data->>$7 IS DISTINCT FROM $8 AND data->$"
+    },
+    {
+      "calls": "1",
+      "buffers": 1149,
+      "ms": 0.83,
+      "query": "SELECT * FROM ( SELECT eligible.*, row_number() OVER (ORDER BY owner) - $3 AS rotation_position, count(*) OVER"
+    },
+    {
+      "calls": "1",
+      "buffers": 1149,
+      "ms": 0.85,
+      "query": "SELECT * FROM ( SELECT eligible.*, row_number() OVER (ORDER BY owner) - $3 AS rotation_position, count(*) OVER"
+    },
+    {
+      "calls": "1",
+      "buffers": 958,
+      "ms": 0.88,
+      "query": "SELECT owner,id FROM lux_records WHERE kind=$1 AND data ? $2 ORDER BY data#>>$3,sequence LIMIT $4"
+    },
+    {
+      "calls": "1",
+      "buffers": 958,
+      "ms": 1.27,
+      "query": "SELECT owner,id FROM lux_records WHERE kind=$2 AND ((data->>$3)::int>$4 OR data ? $5) AND (data->>$6)::bigint<"
+    },
+    {
+      "calls": "2",
+      "buffers": 8,
+      "ms": 0.03,
+      "query": "INSERT INTO lux_reconciliation_health(id,started_at,completed_at,failures) VALUES($2,now(),CASE WHEN $1=$3 THE"
+    },
+    {
+      "calls": "1",
+      "buffers": 1,
+      "ms": 0,
+      "query": "SELECT started_at,completed_at,failures FROM lux_reconciliation_health WHERE id=$1"
+    }
+  ],
+  "tableRows": {
+    "agent": 400,
+    "event": 360000,
+    "evidence": 8700,
+    "finding": 15000,
+    "project": 200,
+    "run": 30030
+  },
+  "tableMegabytes": 199.3
+}
