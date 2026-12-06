@@ -21,6 +21,8 @@ import {
 // The Agents list groups agents by status. Failures this journey catches:
 // - an agent lands in the wrong group, or none, for a run state, regression
 //   result, queued start, schedule error or planned schedule stop;
+// - a suspected report the Fixes feed shows is not counted as a finding, or
+//   one without evidence is;
 // - Postgres ordering or counting disagrees with the TypeScript rules;
 // - groups repeat or split across hosted pages, or counts cover one page;
 // - run marks are out of order, exceed ten, or misclassify a run;
@@ -42,7 +44,9 @@ type RunSpec =
 type Spec = {
   name: string;
   site?: "docs";
-  runs: (RunSpec | [RunSpec, number])[];
+  // A number of findings: confirmed, or suspected reports from a run that
+  // has no verifier. "unsupported" reports lack evidence.
+  runs: (RunSpec | [RunSpec, number, ("suspected" | "unsupported")?])[];
   regression?: boolean;
   scheduleDisabledReason?: string;
   waitsFor?: string;
@@ -94,6 +98,14 @@ const specs: Spec[] = [
     label: "1 finding",
     action: "Review",
     marks: F,
+  },
+  {
+    name: "Single-session report",
+    runs: ["completed", ["completed", 1, "suspected"]],
+    group: "findings",
+    label: "1 finding",
+    action: "Review",
+    marks: [P, F].join(),
   },
   {
     name: "Pricing page",
@@ -159,6 +171,13 @@ const specs: Spec[] = [
     group: "passing",
     label: "No findings",
     marks: [F, P].join(),
+  },
+  {
+    name: "Report without evidence",
+    runs: [["completed", 1, "unsupported"]],
+    group: "passing",
+    label: "No findings",
+    marks: P,
   },
   {
     name: "Account settings",
@@ -237,7 +256,9 @@ async function seed(insert: Insert, update: Update) {
     });
     agents.set(spec.name, agent);
     for (const [position, entry] of spec.runs.entries()) {
-      const [kind, confirmed] = Array.isArray(entry) ? entry : [entry, 0];
+      const [kind, count, report] = Array.isArray(entry)
+        ? entry
+        : [entry, 0, undefined];
       const state =
         kind === "fixed" || kind === "still_failing" ? "completed" : kind;
       const ended = ["completed", "stopped", "failed"].includes(state);
@@ -258,7 +279,7 @@ async function seed(insert: Insert, update: Update) {
           : {}),
       });
       latest.set(spec.name, run.id);
-      for (let finding = 0; finding < confirmed; finding++)
+      for (let finding = 0; finding < count; finding++)
         await insert("finding", {
           projectId: project.id,
           runId: run.id,
@@ -272,8 +293,8 @@ async function seed(insert: Insert, update: Update) {
           steps: "Open checkout and place the order.",
           basis: "Checkout accepts saved values.",
           verification: "Reproduced in a fresh session.",
-          status: "confirmed",
-          evidenceIds: [],
+          status: report ? "suspected" : "confirmed",
+          evidenceIds: report === "suspected" ? [randomUUID()] : [],
           fingerprint: `${spec.name}-${position}-${finding}`,
         });
     }
@@ -519,7 +540,7 @@ try {
     assert.equal(await page.locator("#agent-group-passing").isHidden(), true);
     assert.equal(
       await page.locator(".agent-group-names").textContent(),
-      "docs.stripe.com, Marketing site",
+      "docs.stripe.com, Marketing site, Report without evidence",
     );
     await passing.click();
     assert.equal(await page.locator("#agent-group-passing").isVisible(), true);

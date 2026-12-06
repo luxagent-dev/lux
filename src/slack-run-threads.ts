@@ -1,4 +1,4 @@
-import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
+import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Finding } from "./domain.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
@@ -362,7 +362,7 @@ async function processThread(
   if (terminalRun(run.state) && !row.final_sent) {
     const findings = (
       await store.query(
-        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND (data->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL}) OR (data->>'status'='duplicate' AND data ? 'regressionOf')) ORDER BY sequence LIMIT 50`,
+        `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2 AND ${REPORTABLE_FINDING_SQL} ORDER BY sequence LIMIT 50`,
         [row.owner, run.id],
       )
     ).rows as { data: Finding }[];
