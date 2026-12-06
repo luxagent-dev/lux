@@ -531,7 +531,7 @@ export const customerGuide = {
       "GET",
       "/account",
       "read",
-      "Account identity, limits, evidence retention days, month, reserved and remaining minutes, active workers. Minutes are not a dollar estimate.",
+      "Account identity, limits, evidence retention days, month, reserved and remaining minutes, active workers, and active runs that hold concurrency slots. Minutes are not a dollar estimate.",
     ],
     [
       "PUT",

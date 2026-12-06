@@ -23,7 +23,7 @@ import {
 import type { FindingQueue, RequestFn } from "./model.ts";
 import { ControlTooltip, DialogFrame, StatusBadge } from "./ui.tsx";
 import { EvidenceGallery } from "./finding-evidence.tsx";
-import { ReproductionSteps } from "./finding-links.tsx";
+import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 export type BugFeedItem = Pick<
   Finding,
   | "id"
@@ -509,12 +509,16 @@ export function FindingReports({
                     {viewer.detail.finding.expected ? (
                       <section>
                         <h3>Expected</h3>
-                        <p>{viewer.detail.finding.expected}</p>
+                        <p>
+                          <FindingText text={viewer.detail.finding.expected} />
+                        </p>
                       </section>
                     ) : null}
                     <section>
                       <h3>What happened</h3>
-                      <p>{viewer.detail.finding.actual}</p>
+                      <p>
+                        <FindingText text={viewer.detail.finding.actual} />
+                      </p>
                     </section>
                   </div>
                 </div>
