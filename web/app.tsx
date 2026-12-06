@@ -608,15 +608,15 @@ export function Dashboard({
             queueFindingUpdatedAt.current = 0;
             if (route.name === "run") {
               try {
-                const version = await request<{ revision: string }>(
-                  `/api/runs/${route.id}/revision`,
-                );
-                if (routeRef.current !== route) return;
                 const nextDetail = await request<Detail>(
                   `/api/runs/${route.id}`,
                 );
                 if (routeRef.current !== route) return;
-                runRevision.current = { id: route.id, value: version.revision };
+                // Without a revision the next poll reads the detail again.
+                runRevision.current = {
+                  id: route.id,
+                  value: nextDetail.revision || "",
+                };
                 setDetailError(undefined);
                 setDetail(nextDetail);
               } catch (cause) {
@@ -827,7 +827,10 @@ export function Dashboard({
         if (version.revision !== runRevision.current.value) {
           const updated = await request<Detail>(`/api/runs/${route.id}`);
           if (cancelled) return;
-          runRevision.current = { id: route.id, value: version.revision };
+          runRevision.current = {
+            id: route.id,
+            value: updated.revision || version.revision,
+          };
           setDetail(updated);
         }
       } catch (cause) {
