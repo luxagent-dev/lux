@@ -3,7 +3,7 @@ import { plannedScheduleStop } from "./agent-status.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";

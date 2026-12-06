@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { oldestReviewFirst } from "./review-order.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import {
   gh,

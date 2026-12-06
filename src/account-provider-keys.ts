@@ -9,7 +9,7 @@ import {
   providerKeyChoiceSchema,
 } from "./provider-key-storage.ts";
 import { requireProviderKeyFree } from "./provider-key-changes.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { GoogleAgentsAPI, memoryGoogleJournal } from "./google-provider.ts";
 import { AnthropicAgentsAPI } from "./anthropic-provider.ts";
 import { PROVIDERS, type ProviderId } from "./models.ts";

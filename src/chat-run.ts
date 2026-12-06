@@ -1,6 +1,6 @@
 import { chatAgentOption, chatAgentRevision } from "./chat-agent.ts";
 import { createHash } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { ensure, UserError } from "./domain.ts";

@@ -139,7 +139,7 @@ import {
 } from "./finding-report.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { z } from "zod";
+import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { billingStatus } from "./billing.ts";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 export const linearCreateSchema = z
   .object({ teamId: z.string().uuid().optional() })
   .strict();

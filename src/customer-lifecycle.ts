@@ -10,7 +10,7 @@ import {
 import { localRuntime } from "./runtime.ts";
 import { accountLimits } from "./account-allowances.ts";
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, prepareProject, projectSchema } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import type { Run, Resource } from "./domain.ts";

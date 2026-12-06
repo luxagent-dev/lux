@@ -16,7 +16,7 @@ import {
   redactToolResult,
 } from "./finding-report.ts";
 import { readLogin } from "./login-credentials.ts";
-import { z } from "zod";
+import * as z from "zod";
 import {
   ensure,
   canSendRunInput,

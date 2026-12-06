@@ -7,7 +7,7 @@ export { findingQueueQuerySchema } from "./finding-query.ts";
 import { siteOrigins } from "./site.ts";
 import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";

@@ -1,6 +1,6 @@
 import { log } from "./operational-logs.ts";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { z } from "zod";
+import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";

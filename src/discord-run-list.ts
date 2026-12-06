@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 
 export const DISCORD_RUN_PAGE_SIZE = 5;

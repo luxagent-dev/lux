@@ -24,7 +24,7 @@ import {
 import { DISCORD_RULE_PAGE_SIZE } from "./discord-forms.ts";
 import { chatAgentOption } from "./chat-agent.ts";
 import { previewText } from "./chat-preview.ts";
-import { z } from "zod";
+import * as z from "zod";
 import { accountLimitsSchema } from "./customer-inputs.ts";
 import {
   parseFormSave,

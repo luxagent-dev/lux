@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ensure } from "./domain.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";

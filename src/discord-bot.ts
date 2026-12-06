@@ -13,7 +13,7 @@ import {
   Routes,
   MessageFlags,
 } from "discord.js";
-import { z } from "zod";
+import * as z from "zod";
 import { createHash } from "node:crypto";
 import {
   agentForm,

@@ -2,7 +2,7 @@ import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
 import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
 import { runFinished } from "./run-transitions.ts";
-import { z } from "zod";
+import * as z from "zod";
 import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 // No exception text, page content, URLs, headers, or form values cross this
 // boundary. Frames identify only application bundles and source positions.
