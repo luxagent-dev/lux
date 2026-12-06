@@ -62,7 +62,7 @@ test("HTTP failures return the same safe reference as their server logs", async 
       const matching = records.filter(
         (record) => record.requestId === body.requestId,
       );
-      assert.equal(matching.length, 3);
+      assert.equal(matching.length, 4);
       assert(
         matching.some(
           (record) => record.error?.cause?.message === "original cause",

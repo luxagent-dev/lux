@@ -26,6 +26,7 @@ import {
   agentOrganizationSchema,
 } from "./agent-organization.ts";
 import { RateLimitError } from "./request-rates.ts";
+import { httpFailure } from "./http-errors.ts";
 import {
   ProviderKeyRequiredError,
   providerKeyCatalog,
@@ -309,46 +310,33 @@ export async function jsonBody(request: Request, limit = 128000) {
 }
 // Start at the transport boundary, before authentication or body parsing. An
 // internal hostedAPI call inherits this ID instead of inventing a second one.
+// Record returned errors too, including failures before hostedAPI is reached.
 export function requestDiagnostics(
   request: Request,
   work: () => Response | Promise<Response>,
 ) {
   const requestId = randomUUID();
-  return withLogContext({ requestId, method: request.method }, async () => {
-    let response: Response;
-    try {
-      response = await work();
-    } catch (error) {
-      response = failure(error);
-    }
-    const headers = new Headers(response.headers);
-    headers.set("X-Lux-Request-Id", requestId);
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-  });
+  return withLogContext({ requestId, method: request.method }, () =>
+    observe("http.request", { method: request.method }, async () => {
+      let response: Response;
+      try {
+        response = await work();
+      } catch (error) {
+        response = failure(error);
+      }
+      const headers = new Headers(response.headers);
+      headers.set("X-Lux-Request-Id", requestId);
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    }),
+  );
 }
 export function failure(error: unknown) {
-  const missingTable =
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "42P01";
-  const cause =
-    error instanceof DatabaseMigrationError
-      ? error
-      : missingTable
-        ? new DatabaseMigrationError()
-        : error;
-  const status =
-    cause instanceof UserError
-      ? cause.status
-      : cause instanceof z.ZodError
-        ? 400
-        : 500;
-  const serverFailure = status >= 500 && !(cause instanceof OpenAIKeyError);
+  const { cause, status } = httpFailure(error);
+  const serverFailure = status >= 500;
   if (serverFailure) log.error("Hosted request failed", error);
   return Response.json(
     {
@@ -361,11 +349,12 @@ export function failure(error: unknown) {
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
-      error: serverFailure
-        ? "Lux is temporarily unavailable. Please try again later."
-        : cause instanceof z.ZodError
-          ? validationError(cause)
-          : redact((cause as Error).message),
+      error:
+        serverFailure && !(cause instanceof OpenAIKeyError)
+          ? "Lux is temporarily unavailable. Please try again later."
+          : cause instanceof z.ZodError
+            ? validationError(cause)
+            : redact((cause as Error).message),
     },
     {
       status,
