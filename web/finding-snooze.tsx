@@ -4,18 +4,13 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { DialogFrame } from "./ui.tsx";
-import { date, type RequestFn } from "./model.ts";
+import {
+  date,
+  localDateTimeInput as localInput,
+  type RequestFn,
+} from "./model.ts";
 import type { Finding } from "../src/domain.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
-
-function localInput(value: string) {
-  const date = new Date(value);
-  return Number.isFinite(date.getTime())
-    ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-        .toISOString()
-        .slice(0, 16)
-    : "";
-}
 export function SnoozeField({
   value,
   onChange,
