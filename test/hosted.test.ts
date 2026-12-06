@@ -794,6 +794,18 @@ test(
           "INSERT INTO lux_rpc(run_id,request_id,state,response) VALUES($1,$2,'done','private response')",
           [source.id, randomUUID()],
         );
+        // A delivered message and one the finished run never read.
+        await alice.query(
+          "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$3,$4,'message','private message','done'),($2,$3,$4,'message','unread message','pending')",
+          [randomUUID(), randomUUID(), owner, source.id],
+        );
+        const commands = async () =>
+          (
+            await alice.query(
+              "SELECT count(*)::int AS n FROM lux_commands WHERE run_id=$1",
+              [source.id],
+            )
+          ).rows[0].n;
         assert.deepEqual(await alice.forRun("evidence", source.id, false), []);
         await assert.rejects(() => alice.get("evidence", saved.id), /expired/);
         const readsBeforeExpiry = objectReads;
@@ -855,11 +867,17 @@ test(
           ).rows[0].n,
           0,
         );
+        assert.equal(await commands(), 0, "Expired runs keep no messages");
         await alice.query(
           "INSERT INTO lux_calls(owner,run_id,phase,call_id,state,result) VALUES($1,$2,'verify','late-copy','done','private result')",
           [owner, source.id],
         );
+        await alice.query(
+          "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$2,$3,'message','late message','done')",
+          [randomUUID(), owner, source.id],
+        );
         assert.equal(await deleteExpiredEvidence(5), 0);
+        assert.equal(await commands(), 0, "A late message is purged too");
         assert.equal(
           (
             await alice.query(
@@ -884,6 +902,7 @@ test(
               expiredEvidenceStatus: 410,
               evidenceObjectsRemoved: true,
               replayDataRemoved: true,
+              messagesRemoved: true,
               findingSummaryRetained: true,
             },
             null,

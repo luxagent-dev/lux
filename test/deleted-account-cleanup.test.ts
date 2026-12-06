@@ -142,6 +142,10 @@ test(
         [run.id, store.owner],
       );
       await store.query(
+        "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$3,$4,'message','private message','done'),($2,$3,$4,'message','unsent message','pending')",
+        [randomUUID(), randomUUID(), store.owner, run.id],
+      );
+      await store.query(
         "INSERT INTO lux_secrets(owner,project_id,name,value) VALUES($1,$2,'login',$3)",
         [
           store.owner,
@@ -190,6 +194,15 @@ test(
       await requestAccountDeletion(store);
       release();
       await assert.rejects(lateMutation, /Account is deleted/);
+      assert.equal(
+        (
+          await store.query("SELECT 1 FROM lux_commands WHERE owner=$1", [
+            store.owner,
+          ])
+        ).rowCount,
+        0,
+        "Deletion removes the messages the account sent to its runs",
+      );
       assert.equal((await store.get("run", run.id)).state, "stopping");
       await dispatchVanilla(5, false, api);
       await eraseDeletedAccountKey(store);
