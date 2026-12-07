@@ -120,6 +120,7 @@ async function run(
     });
   await stub("uname", "echo Linux");
   for (const name of [
+    "certutil",
     "podman",
     "slirp4netns",
     "ffmpeg",
