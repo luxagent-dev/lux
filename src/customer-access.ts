@@ -7,7 +7,7 @@ import { digest } from "./secrets.ts";
 import { ensure } from "./domain.ts";
 import { scheduleEnabled } from "./schedule.ts";
 
-import { scopes } from "./customer-permissions.ts";
+import { recordCredentialUse, scopes } from "./customer-permissions.ts";
 import { authenticateOAuth } from "./agent-oauth.ts";
 export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = {
@@ -56,14 +56,17 @@ export async function authenticateCustomer(
     401,
   );
   const result = await database().query(
-    `UPDATE lux_customer_tokens t SET last_used_at=now()
-     WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()
-       AND (t.service_account_id IS NULL OR EXISTS (
-         SELECT 1 FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)
-         WHERE s.owner=t.owner AND s.id=t.service_account_id AND s.revoked_at IS NULL AND w.deleted_at IS NULL))
-     RETURNING t.id,t.owner,t.scopes,t.service_account_id AS "serviceAccountId",
-       CASE WHEN t.service_account_id IS NOT NULL THEN 'service:' || t.service_account_id::text ELSE t.owner END AS actor,
-       (SELECT role FROM lux_workspace_service_accounts s WHERE s.id=t.service_account_id AND s.owner=t.owner) AS role`,
+    `WITH credential AS (
+       SELECT t.id,t.owner,t.scopes,t.service_account_id,t.last_used_at FROM lux_customer_tokens t
+       WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()
+         AND (t.service_account_id IS NULL OR EXISTS (
+           SELECT 1 FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)
+           WHERE s.owner=t.owner AND s.id=t.service_account_id AND s.revoked_at IS NULL AND w.deleted_at IS NULL))
+     ), ${recordCredentialUse("lux_customer_tokens")}
+     SELECT c.id,c.owner,c.scopes,c.service_account_id AS "serviceAccountId",
+       CASE WHEN c.service_account_id IS NOT NULL THEN 'service:' || c.service_account_id::text ELSE c.owner END AS actor,
+       (SELECT role FROM lux_workspace_service_accounts s WHERE s.id=c.service_account_id AND s.owner=c.owner) AS role
+     FROM credential c`,
     [digest(header.slice(7))],
   );
   ensure(result.rows[0], "API token is invalid, expired, or revoked.", 401);

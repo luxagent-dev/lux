@@ -19,6 +19,7 @@ import { customerGuide } from "../src/customer-guide.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { seal } from "../src/secrets.ts";
 import { migrate } from "../scripts/migrate.ts";
+import { checkLastUsed } from "./last-used-fixture.ts";
 
 test("customer token validation and every published operation's permission", () => {
   for (const operation of customerGuide.operations) {
@@ -724,6 +725,18 @@ test(
       assert.equal(await defaultAgent(), "claude-sonnet-5-5");
       await api("/account/launch-defaults", "PUT", {});
       assert.equal(await defaultAgent(), undefined);
+      const polling = await createToken(store, {
+        name: "Polling",
+        scopes: ["read"],
+        expiresInDays: 1,
+      });
+      await checkLastUsed(pool, "lux_customer_tokens", polling.id, () =>
+        authenticateCustomer(
+          new Request("https://lux.test", {
+            headers: { authorization: `Bearer ${polling.token}` },
+          }),
+        ),
+      );
       await session(`/tokens/${created.id}`, "DELETE");
       await assert.rejects(
         authenticateCustomer(
