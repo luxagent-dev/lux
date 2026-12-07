@@ -101,6 +101,14 @@ try {
       await page
         .getByLabel("Private connector", { exact: true })
         .selectOption(connector.id);
+      await page.waitForFunction(() =>
+        [
+          ...document.querySelectorAll<HTMLButtonElement>("#editor button"),
+        ].some(
+          (button) =>
+            button.textContent?.trim() === "Save settings" && !button.disabled,
+        ),
+      );
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}-editor`)).findings,
         [],
