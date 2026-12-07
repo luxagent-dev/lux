@@ -19,13 +19,17 @@ function fixture() {
   const refs = new Map<string, string>();
   const pulls: any[] = [],
     calls: any[] = [];
+  let compare: any = { status: "ahead", commits: [], total_commits: 0 };
   const cloud: any = {
     main: async () => main,
     tree: async (id: string) => trees.get(id),
     api: async (path: string, method = "GET", body?: any) => {
       calls.push({ path, method, body });
       if (path === "/git/ref/heads/dev") return { object: { sha: dev } };
-      if (path.startsWith("/compare/")) return { status: "ahead" };
+      if (path.startsWith("/compare/")) {
+        if (compare instanceof Error) throw compare;
+        return compare;
+      }
       if (path.startsWith("/pulls?")) return pulls;
       if (path.startsWith("/git/ref/heads/")) {
         const ref = refs.get(path.slice("/git/ref/heads/".length));
@@ -61,6 +65,7 @@ function fixture() {
       trees.set(id, tree);
     },
     sameTree: () => trees.set(dev, trees.get(main)!),
+    setCompare: (value: any) => (compare = value),
     dev: () => dev,
   };
 }
@@ -335,4 +340,47 @@ test("an unexpected integration tree fails before CI is dispatched", async () =>
   await queue.advance();
   assert.equal(entry.phase, "failed");
   assert.equal(dispatched, false);
+});
+
+// Failures: the release PR names only a commit hash; non-PR merges or repeats
+// appear as pull requests; a truncated comparison silently hides pull requests;
+// a failed lookup blocks the release over its description.
+test("a release pull request lists the pull requests it ships", async () => {
+  const merge = (n: number, title: string) => ({
+    commit: {
+      message: `Merge pull request #${n} from gholtzap/b${n}\n\n${title}`,
+    },
+  });
+  const f = fixture();
+  f.setCompare({
+    status: "ahead",
+    total_commits: 300,
+    commits: [
+      { commit: { message: "Fix a typo" } },
+      { commit: { message: "Merge dev into agent split view" } },
+      merge(958, "Keep the agents list beside an open agent on wide screens"),
+      merge(961, "Find open reservations without reading every job"),
+      merge(958, "Keep the agents list beside an open agent on wide screens"),
+    ],
+  });
+  await scheduleBatch(f.cloud, f.state);
+  const sent = f.calls.find((c) => c.path === "/pulls" && c.method === "POST");
+  assert.equal(sent.body.title, `Release 2 pull requests from dev`);
+  assert.match(
+    sent.body.body,
+    /- #958 Keep the agents list beside an open agent on wide screens\n- #961 Find open reservations without reading every job/,
+  );
+  assert.equal(sent.body.body.match(/#958/g).length, 1);
+  assert.match(sent.body.body, /GitHub listed 5 of 300 commits/);
+  assert.match(sent.body.body, new RegExp(sha("b")));
+
+  const failed = fixture();
+  failed.setCompare(new Error("GitHub 502"));
+  const result = await scheduleBatch(failed.cloud, failed.state);
+  assert.equal(result.state, "submitted");
+  const fallback = failed.calls.find(
+    (c) => c.path === "/pulls" && c.method === "POST",
+  );
+  assert.equal(fallback.body.title, `Release dev ${sha("b").slice(0, 12)}`);
+  assert.match(fallback.body.body, /couldn't list the pull requests/);
 });
