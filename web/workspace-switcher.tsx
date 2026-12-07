@@ -120,7 +120,7 @@ export function WorkspaceSwitcher({
                       workspace.role as keyof typeof workspaceRoleLabels
                     ]}
               </span>
-              <DropdownMenu.RadioItemIndicator />
+              <DropdownMenu.RadioItemIndicator className="workspace-switcher-indicator" />
             </DropdownMenu.RadioItem>
           ))}
         </DropdownMenu.RadioGroup>
