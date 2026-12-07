@@ -139,14 +139,11 @@ try {
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await page
         .getByRole(width === 390 ? "button" : "menuitem", {
-          name: "Workspace",
+          name: "Workspace settings",
           exact: true,
         })
         .click();
-      const workspace = page.getByRole("dialog", {
-        name: "Workspace",
-        exact: true,
-      });
+      const workspace = page.locator("#workspace-dialog");
       await workspace
         .getByText("Advanced verification", { exact: true })
         .click();
@@ -161,9 +158,7 @@ try {
         .getByText("Time default saved.", { exact: true })
         .waitFor();
       await audit("account-default");
-      await workspace
-        .getByRole("button", { name: "Close Workspace", exact: true })
-        .click();
+      await page.goto(`${app.origin}/#agent/${agent.id}`);
       const agentDefaults = page.locator(".verification-advanced");
       await agentDefaults.locator("summary").click();
       const agentTime = agentDefaults.getByRole("spinbutton", {

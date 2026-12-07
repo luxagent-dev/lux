@@ -1,5 +1,7 @@
 import {
   cloneElement,
+  createContext,
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,6 +28,7 @@ import { Loader } from "@cloudflare/kumo/components/loader";
 import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/collapsible";
 import {
   DownIcon,
+  UpDownIcon,
   CloseIcon as XIcon,
   MinusIcon,
   NextIcon,
@@ -143,16 +146,20 @@ export function SessionNotice() {
   );
 }
 
-/** A native select for compact forms. It keeps the platform picker on touch devices. */
+/**
+ * A native select for compact forms. It keeps the platform picker on touch
+ * devices and draws the same up-down icon as Kumo's Select, inset from the edge.
+ * `className` styles the outer box, which page rules may size.
+ */
 export function NativeSelect({
   className,
   ...props
 }: ComponentProps<"select">) {
   return (
-    <select
-      {...props}
-      className={className ? `lux-select ${className}` : "lux-select"}
-    />
+    <span className={className ? `lux-select ${className}` : "lux-select"}>
+      <select {...props} />
+      <UpDownIcon />
+    </span>
   );
 }
 
@@ -517,6 +524,44 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
     event.preventDefault();
     (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
   }
+}
+
+/** True inside a settings page, where settings surfaces render inline. */
+export const SettingsPageContext = createContext(false);
+
+/**
+ * A settings panel: a dialog on its own, or an inline section on a settings
+ * page. The page supplies its own heading.
+ */
+export function SettingsSurface({
+  id,
+  title,
+  close,
+  children,
+}: {
+  id: string;
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  if (useContext(SettingsPageContext))
+    return (
+      <div id={id} className="settings-surface">
+        {children}
+      </div>
+    );
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogFrame id={id} title={title} onClose={close} wide>
+        {children}
+      </DialogFrame>
+    </Dialog.Root>
+  );
 }
 
 export function DialogFrame({

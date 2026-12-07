@@ -6,6 +6,18 @@ import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { enterpriseFixture } from "./enterprise-fixture.ts";
 
+// Sections of the workspace settings page, reached from Settings.
+const workspaceSections = [
+  "General",
+  "Members",
+  "Sign-in and security",
+  "Service accounts",
+  "Policies",
+  "Data and retention",
+  "Audit log",
+  "Private connectors",
+];
+
 export async function enterpriseBrowser(
   fixture: Awaited<ReturnType<typeof enterpriseFixture>>,
   name: string,
@@ -71,13 +83,30 @@ export async function enterpriseBrowser(
               .getByRole("navigation", { name: "Mobile navigation" })
               .getByRole("button", { name: "Settings", exact: true })
           : page.getByRole("button", { name: "Settings", exact: true });
+      const section = workspaceSections.includes(label);
       await settings.click();
       await page
         .getByRole(width === 390 ? "button" : "menuitem", {
-          name: label,
+          name: section ? "Workspace settings" : label,
           exact: true,
         })
         .click();
+      if (!section) return;
+      // The phone Settings sheet acts after it closes.
+      if (width === 390)
+        await page.locator("#mobile-menu-panel").waitFor({ state: "hidden" });
+      if (width === 390)
+        await page
+          .getByLabel("Settings section", { exact: true })
+          .selectOption({ label });
+      else
+        await page
+          .getByRole("navigation", { name: "Workspace settings" })
+          .getByRole("link", { name: label, exact: true })
+          .click();
+      await page
+        .locator("#workspace-settings-title", { hasText: label })
+        .waitFor();
     },
     async audit(page: Page, label: string) {
       const report = await checkPage(

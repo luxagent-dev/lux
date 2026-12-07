@@ -29,7 +29,7 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, owner, width, theme);
-      await app.openSettings(page, width, "Workspace security");
+      await app.openSettings(page, width, "Policies");
       await page
         .getByRole("button", { name: "Save security policies", exact: true })
         .waitFor();
@@ -137,9 +137,6 @@ try {
       );
       assert.deepEqual(stored.data.models, ["gpt-6-luna"]);
       assert.deepEqual(stored.data.origins, ["https://staging.example.test"]);
-      await page
-        .getByRole("button", { name: "Close Workspace security", exact: true })
-        .click();
       await f.call(
         user,
         `/agents/${agent.id}`,

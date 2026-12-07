@@ -1,0 +1,610 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Banner } from "@cloudflare/kumo/components/banner";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Select } from "@cloudflare/kumo/components/select";
+import {
+  workspaceRoleLabels,
+  workspaceRoles,
+  type WorkspaceRole,
+} from "../src/workspace-roles.ts";
+import type { WorkspaceDetails } from "../src/workspace-inputs.ts";
+import { date, type RequestFn } from "./model.ts";
+import {
+  MailIcon,
+  MoreIcon,
+  PlusIcon,
+  TrashIcon,
+  UserPlusIcon,
+} from "./icons.tsx";
+import { ControlTooltip, DialogFrame } from "./ui.tsx";
+
+export const workspaceRoleDescriptions: Record<WorkspaceRole, string> = {
+  admin: "Everything, including members, security and billing",
+  operator: "Create and run agents, manage projects and clean up runs",
+  viewer: "See agents, runs and findings",
+  billing: "Billing and usage only",
+};
+
+export function RoleSelect({
+  value,
+  onChange,
+  label,
+  disabled,
+  hideLabel,
+}: {
+  value: WorkspaceRole;
+  onChange: (role: WorkspaceRole) => void;
+  label: string;
+  disabled?: boolean;
+  hideLabel?: boolean;
+}) {
+  return (
+    <Select
+      className="role-select"
+      aria-label={hideLabel ? label : undefined}
+      label={hideLabel ? undefined : label}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next as WorkspaceRole)}
+      renderValue={(next: WorkspaceRole) => workspaceRoleLabels[next]}
+      items={workspaceRoleLabels}
+    >
+      {workspaceRoles.map((role) => (
+        <Select.Option key={role} value={role}>
+          <span className="role-option">
+            <span>{workspaceRoleLabels[role]}</span>
+            <small>{workspaceRoleDescriptions[role]}</small>
+          </span>
+        </Select.Option>
+      ))}
+    </Select>
+  );
+}
+
+export type CreatedInvitation = { email: string; inviteUrl: string };
+
+function CopyLink({ url, email }: { url: string; email: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  if (state === "failed")
+    return (
+      <Input
+        label={`Invitation link for ${email}`}
+        value={url}
+        readOnly
+        onFocus={(event) => event.currentTarget.select()}
+      />
+    );
+  return (
+    <Button
+      variant="secondary"
+      aria-label={`Copy link for ${email}`}
+      onClick={() =>
+        void navigator.clipboard
+          .writeText(url)
+          .then(() => setState("copied"))
+          .catch(() => setState("failed"))
+      }
+    >
+      {state === "copied" ? "Copied" : "Copy link"}
+    </Button>
+  );
+}
+
+/** Links to share after creating invitations. Lux does not send email. */
+export function InvitationLinks({
+  invitations,
+}: {
+  invitations: CreatedInvitation[];
+}) {
+  return (
+    <ul className="invitation-links" aria-label="Invitation links">
+      {invitations.map((invitation) => (
+        <li key={invitation.email}>
+          <span className="invitation-email">{invitation.email}</span>
+          <CopyLink url={invitation.inviteUrl} email={invitation.email} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type InviteRow = { id: string; email: string; role: WorkspaceRole };
+const blankRow = (): InviteRow => ({
+  id: crypto.randomUUID(),
+  email: "",
+  role: "operator",
+});
+
+/** Email and role rows that create one invitation link each. */
+export function InviteForm({
+  request,
+  workspaceName,
+  onCreated,
+  secondary,
+}: {
+  request: RequestFn;
+  workspaceName: string;
+  onCreated: (invitations: CreatedInvitation[]) => void;
+  secondary?: ReactNode;
+}) {
+  const [rows, setRows] = useState<InviteRow[]>(() => [blankRow()]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const filled = rows.filter((row) => row.email.trim());
+  const update = (id: string, change: Partial<InviteRow>) =>
+    setRows((current) =>
+      current.map((row) => (row.id === id ? { ...row, ...change } : row)),
+    );
+  return (
+    <form
+      className="invite-form"
+      aria-busy={busy}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || !filled.length) return;
+        setBusy(true);
+        setError("");
+        const created: CreatedInvitation[] = [];
+        void (async () => {
+          try {
+            for (const row of filled) {
+              const result = await request<{ inviteUrl: string }>(
+                "/api/workspace/invitations",
+                "POST",
+                { email: row.email.trim(), role: row.role },
+              );
+              created.push({
+                email: row.email.trim().toLowerCase(),
+                inviteUrl: result.inviteUrl,
+              });
+              setRows((current) => current.filter((r) => r.id !== row.id));
+            }
+            onCreated(created);
+          } catch (cause) {
+            if (created.length) onCreated(created);
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not create the invitation.",
+            );
+            setRows((current) => (current.length ? current : [blankRow()]));
+          } finally {
+            setBusy(false);
+          }
+        })();
+      }}
+    >
+      {error ? <Banner variant="error">{error}</Banner> : null}
+      <div className="invite-rows">
+        {rows.map((row, index) => (
+          <div className="invite-row" key={row.id}>
+            <Input
+              aria-label={`Email ${index + 1}`}
+              type="email"
+              placeholder="name@company.com"
+              autoComplete="off"
+              value={row.email}
+              disabled={busy}
+              onValueChange={(email) => update(row.id, { email })}
+              required={index === 0}
+            />
+            <RoleSelect
+              hideLabel
+              label={`Role for email ${index + 1}`}
+              value={row.role}
+              disabled={busy}
+              onChange={(role) => update(row.id, { role })}
+            />
+            {rows.length > 1 ? (
+              <ControlTooltip label="Remove">
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  icon={<TrashIcon />}
+                  aria-label={`Remove email ${index + 1}`}
+                  disabled={busy}
+                  onClick={() =>
+                    setRows((current) => current.filter((r) => r.id !== row.id))
+                  }
+                />
+              </ControlTooltip>
+            ) : null}
+          </div>
+        ))}
+      </div>
+      {rows.length < 20 ? (
+        <Button
+          variant="ghost"
+          className="invite-add"
+          icon={<PlusIcon />}
+          disabled={busy}
+          onClick={() => setRows((current) => [...current, blankRow()])}
+        >
+          Add another
+        </Button>
+      ) : null}
+      <p className="invite-note">
+        Lux gives you a link for each person to join {workspaceName}. Links work
+        for 7 days.
+      </p>
+      <div className="invite-actions">
+        {secondary}
+        <Button
+          type="submit"
+          className="primary-action"
+          disabled={busy || !filled.length}
+        >
+          {filled.length > 1
+            ? `Create ${filled.length} invitation links`
+            : "Create invitation link"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function InviteDialog({
+  request,
+  workspaceName,
+  close,
+  changed,
+}: {
+  request: RequestFn;
+  workspaceName: string;
+  close: () => void;
+  changed: () => void;
+}) {
+  const [created, setCreated] = useState<CreatedInvitation[]>([]);
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogFrame
+        id="invite-dialog"
+        title={created.length ? "Share invitation links" : "Invite people"}
+        onClose={close}
+        footer={
+          created.length ? (
+            <Button className="primary-action" onClick={close}>
+              Done
+            </Button>
+          ) : undefined
+        }
+      >
+        {created.length ? (
+          <>
+            <p>
+              Send each person their link. They sign in with that email address
+              to join.
+            </p>
+            <InvitationLinks invitations={created} />
+          </>
+        ) : (
+          <InviteForm
+            request={request}
+            workspaceName={workspaceName}
+            onCreated={(next) => {
+              setCreated(next);
+              changed();
+            }}
+          />
+        )}
+      </DialogFrame>
+    </Dialog.Root>
+  );
+}
+
+function initials(email: string) {
+  return email.trim().charAt(0).toUpperCase() || "?";
+}
+
+export function WorkspaceMembers({
+  request,
+  actor,
+  confirmChoice,
+}: {
+  request: RequestFn;
+  actor?: string;
+  confirmChoice: (
+    title: string,
+    description: string,
+    action: string,
+    destructive?: boolean,
+  ) => Promise<boolean>;
+}) {
+  const [details, setDetails] = useState<WorkspaceDetails>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [inviting, setInviting] = useState(
+    () => typeof location !== "undefined" && location.hash.endsWith("?invite"),
+  );
+  const [renewed, setRenewed] = useState<CreatedInvitation>();
+  const load = useCallback(async () => {
+    setDetails(await request<WorkspaceDetails>("/api/workspace"));
+  }, [request]);
+  useEffect(() => {
+    void load().catch((cause) =>
+      setError(
+        cause instanceof Error ? cause.message : "Could not load members.",
+      ),
+    );
+    if (location.hash.endsWith("?invite"))
+      history.replaceState(null, "", "#workspace/members");
+  }, [load]);
+  const act = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+      await load();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not update members.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!details)
+    return (
+      <div className="workspace-members">
+        <h1 id="workspace-settings-title">Members</h1>
+        {error ? (
+          <Banner variant="error">{error}</Banner>
+        ) : (
+          <p role="status">Loading members…</p>
+        )}
+      </div>
+    );
+  const admin = details.role === "admin";
+  const manual = admin && !details.directoryEnabled;
+  const canTransfer = details.ownerActor === actor || !details.ownerActive;
+  const term = query.trim().toLowerCase();
+  const members = details.members.filter(
+    (member) =>
+      !term || (member.email || member.actor).toLowerCase().includes(term),
+  );
+  return (
+    <div className="workspace-members" aria-busy={busy}>
+      <div className="settings-heading-row">
+        <h1 id="workspace-settings-title">Members</h1>
+        {manual ? (
+          <Button
+            className="primary-action"
+            icon={<UserPlusIcon />}
+            onClick={() => setInviting(true)}
+          >
+            Invite people
+          </Button>
+        ) : null}
+      </div>
+      {details.members.length > 5 ? (
+        <Input
+          className="members-search"
+          aria-label="Search members"
+          placeholder="Search by email"
+          type="search"
+          value={query}
+          onValueChange={setQuery}
+        />
+      ) : null}
+      {error ? <Banner variant="error">{error}</Banner> : null}
+      {admin && details.directoryEnabled ? (
+        <p className="hint">
+          Your company directory manages members and roles.
+        </p>
+      ) : null}
+      <ul className="member-list" aria-label="Members">
+        {members.map((member) => {
+          const label = member.email || member.actor;
+          const owner = member.actor === details.ownerActor;
+          return (
+            <li key={member.id} className="member-row">
+              <span className="member-avatar" aria-hidden="true">
+                {initials(label)}
+              </span>
+              <span className="member-name">
+                <span>
+                  {label}
+                  {member.actor === actor ? (
+                    <span className="member-you"> (you)</span>
+                  ) : null}
+                </span>
+              </span>
+              <span className="member-role">
+                {owner ? (
+                  "Owner"
+                ) : manual ? (
+                  <RoleSelect
+                    hideLabel
+                    label={`Role for ${label}`}
+                    value={member.role as WorkspaceRole}
+                    disabled={busy}
+                    onChange={(role) =>
+                      void act(() =>
+                        request(
+                          `/api/workspace/members/${member.id}`,
+                          "PATCH",
+                          {
+                            role,
+                          },
+                        ),
+                      )
+                    }
+                  />
+                ) : (
+                  workspaceRoleLabels[member.role as WorkspaceRole]
+                )}
+              </span>
+              <span className="member-actions">
+                {admin && !owner ? (
+                  <DropdownMenu>
+                    <ControlTooltip label="Member actions" portal>
+                      <DropdownMenu.Trigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            shape="square"
+                            icon={<MoreIcon />}
+                            aria-label={`Actions for ${label}`}
+                            disabled={busy}
+                          />
+                        }
+                      />
+                    </ControlTooltip>
+                    <DropdownMenu.Content align="end">
+                      {canTransfer && member.role === "admin" ? (
+                        <DropdownMenu.Item
+                          onClick={() =>
+                            void confirmChoice(
+                              `Make ${label} the owner?`,
+                              "The owner can't be removed. You stay an administrator.",
+                              "Make owner",
+                            ).then((yes) => {
+                              if (yes)
+                                void act(() =>
+                                  request("/api/workspace/transfer", "POST", {
+                                    memberId: member.id,
+                                  }),
+                                );
+                            })
+                          }
+                        >
+                          Make owner
+                        </DropdownMenu.Item>
+                      ) : null}
+                      {manual ? (
+                        <DropdownMenu.Item
+                          variant="danger"
+                          onClick={() =>
+                            void confirmChoice(
+                              `Remove ${label}?`,
+                              "They lose access to this workspace right away. Their runs and findings stay.",
+                              "Remove",
+                              true,
+                            ).then((yes) => {
+                              if (yes)
+                                void act(() =>
+                                  request(
+                                    `/api/workspace/members/${member.id}`,
+                                    "DELETE",
+                                  ),
+                                );
+                            })
+                          }
+                        >
+                          Remove from workspace
+                        </DropdownMenu.Item>
+                      ) : null}
+                    </DropdownMenu.Content>
+                  </DropdownMenu>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {!members.length ? <p className="hint">No members match.</p> : null}
+      {admin && details.invitations.length ? (
+        <section aria-labelledby="pending-invitations">
+          <h2 id="pending-invitations" className="settings-subheading">
+            Pending invitations
+          </h2>
+          {renewed ? (
+            <div className="invitation-renewed">
+              <p>New link for {renewed.email}. The old link no longer works.</p>
+              <InvitationLinks invitations={[renewed]} />
+            </div>
+          ) : null}
+          <ul className="member-list" aria-label="Pending invitations">
+            {details.invitations.map((invite) => (
+              <li key={invite.id} className="member-row">
+                <span className="member-avatar pending" aria-hidden="true">
+                  <MailIcon />
+                </span>
+                <span className="member-name">
+                  <span>{invite.email}</span>
+                  <small>
+                    {invite.invitedBy ? `Invited by ${invite.invitedBy}. ` : ""}
+                    Expires {date(invite.expiresAt)}
+                  </small>
+                </span>
+                <span className="member-role">
+                  {workspaceRoleLabels[invite.role as WorkspaceRole]}
+                </span>
+                <span className="member-actions">
+                  <DropdownMenu>
+                    <ControlTooltip label="Invitation actions" portal>
+                      <DropdownMenu.Trigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            shape="square"
+                            icon={<MoreIcon />}
+                            aria-label={`Actions for ${invite.email}`}
+                            disabled={busy}
+                          />
+                        }
+                      />
+                    </ControlTooltip>
+                    <DropdownMenu.Content align="end">
+                      {manual ? (
+                        <DropdownMenu.Item
+                          onClick={() =>
+                            void act(async () => {
+                              const result = await request<{
+                                inviteUrl: string;
+                              }>("/api/workspace/invitations", "POST", {
+                                email: invite.email,
+                                role: invite.role,
+                              });
+                              setRenewed({
+                                email: invite.email,
+                                inviteUrl: result.inviteUrl,
+                              });
+                            })
+                          }
+                        >
+                          Get a new link
+                        </DropdownMenu.Item>
+                      ) : null}
+                      <DropdownMenu.Item
+                        variant="danger"
+                        onClick={() =>
+                          void act(() =>
+                            request(
+                              `/api/workspace/invitations/${invite.id}`,
+                              "DELETE",
+                            ),
+                          )
+                        }
+                      >
+                        Cancel invitation
+                      </DropdownMenu.Item>
+                    </DropdownMenu.Content>
+                  </DropdownMenu>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {inviting && manual ? (
+        <InviteDialog
+          request={request}
+          workspaceName={details.name}
+          close={() => setInviting(false)}
+          changed={() => void load()}
+        />
+      ) : null}
+    </div>
+  );
+}

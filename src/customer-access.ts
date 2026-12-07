@@ -96,6 +96,7 @@ export function requiredScope(
   if (/^\/workspace\/service-accounts\/[^/]+\/tokens$/.test(path))
     return "admin";
   if (path === "/workspace/invitations/accept") return "write";
+  if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")

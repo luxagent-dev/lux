@@ -55,6 +55,8 @@ import { TrayIcon as Tray } from "@phosphor-icons/react/dist/csr/Tray";
 import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
 import { ArrowRightIcon as ArrowRight } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { UserPlusIcon as UserPlus } from "@phosphor-icons/react/dist/csr/UserPlus";
+import { EnvelopeSimpleIcon as EnvelopeSimple } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 
 type LuxIconProps = Omit<IconProps, "weight" | "size"> & { size?: number };
 
@@ -86,6 +88,8 @@ export const PullRequestIcon = icon(GitPullRequest);
 export const GlobeIcon = icon(Globe);
 export const ArrowRightIcon = icon(ArrowRight);
 export const ArrowLeftIcon = icon(ArrowLeft);
+export const UserPlusIcon = icon(UserPlus);
+export const MailIcon = icon(EnvelopeSimple);
 export const DownloadIcon = icon(DownloadSimple);
 export const ConnectionIcon = icon(PlugsConnected);
 export const VerifyFixIcon = icon(ShieldCheck);

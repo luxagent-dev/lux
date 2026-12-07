@@ -20,6 +20,40 @@ export function batchSource(pr) {
   return match && match[1] === pr.head ? pr.head : null;
 }
 
+// The release PR says what it ships. Its text never decides admission, so a
+// failed lookup still opens the PR with a plain note instead of blocking it.
+async function releaseText(cloud, mainSha, devSha, tree) {
+  const footer = `Pinned dev commit: ${devSha}\nSource tree: ${tree}\n\nAnything merged into dev after this commit waits for the next release. The full integration suite must pass before main or production can advance.`;
+  let compare;
+  try {
+    compare = await cloud.api(`/compare/${mainSha}...${devSha}`);
+  } catch {
+    compare = null;
+  }
+  const pulls = new Map();
+  for (const { commit } of compare?.commits ?? []) {
+    const match = /^Merge pull request #(\d+) from \S+\n\n([^\n]+)/.exec(
+      commit?.message ?? "",
+    );
+    if (match && !pulls.has(match[1])) pulls.set(match[1], match[2].trim());
+  }
+  if (!pulls.size)
+    return {
+      title: `Release dev ${devSha.slice(0, 12)}`,
+      body: `${compare ? "This release has no merged pull requests" : "Lux couldn't list the pull requests in this release"}. Compare main with the pinned commit below to see what changes.\n\n${footer}`,
+    };
+  const listed = compare.commits.length;
+  const total = compare.total_commits ?? listed;
+  const partial =
+    total > listed
+      ? `\n\nGitHub listed ${listed} of ${total} commits, so this list may be incomplete.`
+      : "";
+  return {
+    title: `Release ${pulls.size} pull request${pulls.size === 1 ? "" : "s"} from dev`,
+    body: `This release ships these pull requests to production:\n\n${[...pulls].map(([n, title]) => `- #${n} ${title}`).join("\n")}${partial}\n\n${footer}`,
+  };
+}
+
 export async function scheduleBatch(
   cloud,
   state,
@@ -121,8 +155,7 @@ export async function scheduleBatch(
   const pr = await cloud.api("/pulls", "POST", {
     base: "main",
     head: branch,
-    title: `Promote dev ${devSha.slice(0, 12)}`,
-    body: `Validate and release the pinned dev commit ${devSha}.\n\nSource tree: ${tree}. Changes merged into dev after this snapshot wait for the next batch. The full integration suite must pass before main or production can advance.`,
+    ...(await releaseText(cloud, mainSha, devSha, tree)),
   });
   // If the label request is interrupted, the open-PR path on the next schedule
   // re-admits the same pinned source instead of creating another branch or PR.

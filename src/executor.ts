@@ -6,7 +6,7 @@ import {
   redactRecord,
 } from "./finding-report.ts";
 import type { Browser, BrowserContext, Page, Route, Dialog } from "playwright";
-import { CookieJar } from "tough-cookie";
+import { Cookie, CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -41,6 +41,59 @@ export function stripDependencyCredentials(headers: Record<string, string>) {
   if (headers.referer) headers.referer = new URL(headers.referer).origin + "/";
 }
 
+function redirectTarget(response: HttpResult, url: string) {
+  const location = response.headers.location;
+  if (![301, 302, 303, 307, 308].includes(response.status) || !location)
+    return undefined;
+  const target = new URL(location, url);
+  ensure(
+    ["http:", "https:"].includes(target.protocol),
+    "Redirects must go to an http or https address.",
+  );
+  return target.href;
+}
+
+// A page that sends the browser to the redirect target. The browser then
+// requests the target itself, so that request passes Lux's checks too.
+function redirectPage(location: string, setCookie?: string) {
+  const target = location.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      ...(setCookie ? { "set-cookie": setCookie } : {}),
+    },
+    body: `<!doctype html><html data-lux-redirect><head><meta http-equiv="refresh" content="0;url=${target}"><title>Redirecting</title></head></html>`,
+  };
+}
+
+function browserCookies(setCookies: string[], url: string) {
+  const { hostname, pathname } = new URL(url);
+  return setCookies.flatMap((header) => {
+    const cookie = Cookie.parse(header);
+    if (!cookie) return [];
+    const expiry = cookie.expiryTime();
+    const sameSite = { strict: "Strict", lax: "Lax", none: "None" } as const;
+    return [
+      {
+        name: cookie.key,
+        value: cookie.value,
+        domain: cookie.domain ? "." + cookie.domain : hostname,
+        path:
+          cookie.path ||
+          pathname.slice(0, Math.max(1, pathname.lastIndexOf("/"))),
+        expires: Number.isFinite(expiry) ? Math.floor(expiry! / 1000) : -1,
+        httpOnly: cookie.httpOnly,
+        secure: cookie.secure,
+        ...(cookie.sameSite && cookie.sameSite in sameSite
+          ? { sameSite: sameSite[cookie.sameSite as keyof typeof sameSite] }
+          : {}),
+      },
+    ];
+  });
+}
+
 interface Identity {
   id: string;
   jar: CookieJar;
@@ -51,6 +104,8 @@ interface Identity {
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
   pending: Set<Promise<void>>;
+  // Page redirects in a row, so a redirect loop stops.
+  redirects: number;
   dialogs: Map<Page, Dialog>;
   dialogReady?: () => void;
   signal?: AbortSignal;
@@ -152,6 +207,7 @@ export class Executor {
         assets: new Map(),
         assetBytes: 0,
         pending: new Set(),
+        redirects: 0,
         dialogs: new Map(),
       };
       this.identities.set(key, identity);
@@ -238,9 +294,12 @@ export class Executor {
         (!secretVariants([this.login.password]).some((secret) =>
           paths.some((candidate) => candidate.includes(secret)),
         ) &&
-          ![...u.searchParams.values()].some((value) =>
-            value.includes(this.login!.username),
-          )),
+          // Email-first sign-in often puts the username in the site's own
+          // URLs. Evidence redacts it; other sites never receive it.
+          (targetOrigins(run.snapshot).includes(u.origin) ||
+            ![...u.searchParams.values()].some((value) =>
+              value.includes(this.login!.username),
+            ))),
       "Login credentials must not be sent in a URL.",
     );
     ensure(
@@ -576,74 +635,129 @@ export class Executor {
               /* A new window has no frame yet; apply navigation scope. */
             }
           }
-          const url = await this.guard(
-            run,
-            request.url(),
-            request.method(),
-            false,
-            background,
-            false,
-            request.postData() || "",
-          );
-          const headers = await request.allHeaders();
-          const external = !targetOrigins(run.snapshot).includes(
-            new URL(url).origin,
-          );
-          const dependency = !inScope(url, request.method(), run.snapshot);
-          if (dependency) {
-            const outgoing = request.url() + (request.postData() || "");
-            ensure(
-              ![...this.loginSecrets(), ...identity.secrets.values()].some(
-                (secret) => outgoing.includes(secret),
-              ),
-              "Private credentials cannot be sent to a page dependency.",
+          // One request on the way to the page's response. A redirect repeats
+          // it, so every step passes the same scope and credential checks.
+          const send = async (
+            target: string,
+            method: string,
+            headers: Record<string, string>,
+            body: Buffer | undefined,
+          ) => {
+            const url = await this.guard(
+              run,
+              target,
+              method,
+              false,
+              background,
+              false,
+              body?.toString() || "",
             );
-            stripDependencyCredentials(headers);
-          }
-          for (const key of ["host", "connection", "content-length"])
-            delete headers[key];
-          const cached =
-            asset && request.method() === "GET"
-              ? identity.assets.get(url)
-              : undefined;
-          // Fresh -> expired -> absent before the next read. A replacement
-          // must pass the same public-response checks as the original asset.
-          if (cached && cached.expires <= Date.now()) {
-            identity.assets.delete(url);
-            identity.assetBytes -= cached.response.bytes.length;
-          }
-          ensure(
-            network.bytes < 1_000_000_000 ||
-              (cached && cached.expires > Date.now()),
-            "Browser transfer limit reached.",
+            const external = !targetOrigins(run.snapshot).includes(
+              new URL(url).origin,
+            );
+            const dependency = !inScope(url, method, run.snapshot);
+            if (dependency) {
+              const outgoing = target + (body?.toString() || "");
+              ensure(
+                ![...this.loginSecrets(), ...identity.secrets.values()].some(
+                  (secret) => outgoing.includes(secret),
+                ),
+                "Private credentials cannot be sent to a page dependency.",
+              );
+              stripDependencyCredentials(headers);
+            }
+            for (const key of ["host", "connection", "content-length"])
+              delete headers[key];
+            const cached =
+              asset && method === "GET" ? identity.assets.get(url) : undefined;
+            // Fresh -> expired -> absent before the next read. A replacement
+            // must pass the same public-response checks as the original asset.
+            if (cached && cached.expires <= Date.now()) {
+              identity.assets.delete(url);
+              identity.assetBytes -= cached.response.bytes.length;
+            }
+            ensure(
+              network.bytes < 1_000_000_000 ||
+                (cached && cached.expires > Date.now()),
+              "Browser transfer limit reached.",
+            );
+            const response =
+              cached && cached.expires > Date.now()
+                ? cached.response
+                : await safeRequest(url, {
+                    method,
+                    headers,
+                    body,
+                    allowLocal: run.snapshot.project.allowLocal && !external,
+                    maxBytes: 20_000_000,
+                    signal: identity.signal,
+                  }).catch(async (error) => {
+                    if (!external) await this.uncertain(run, method);
+                    throw error;
+                  });
+            if (response !== cached?.response)
+              network.bytes += response.bytes.length;
+            ensure(
+              network.bytes <= 1_000_000_000,
+              "Browser transfer limit reached.",
+            );
+            return { url, dependency, headers, response };
+          };
+          let method = request.method();
+          let body = request.postDataBuffer() || undefined;
+          let { url, dependency, headers, response } = await send(
+            request.url(),
+            method,
+            await request.allHeaders(),
+            body,
           );
-          const response =
-            cached && cached.expires > Date.now()
-              ? cached.response
-              : await safeRequest(url, {
-                  method: request.method(),
-                  headers,
-                  body: request.postDataBuffer() || undefined,
-                  allowLocal: run.snapshot.project.allowLocal && !external,
-                  maxBytes: 20_000_000,
-                  signal: identity.signal,
-                }).catch(async (error) => {
-                  if (!external) await this.uncertain(run, request.method());
-                  throw error;
-                });
-          if (response !== cached?.response)
-            network.bytes += response.bytes.length;
-          ensure(
-            network.bytes <= 1_000_000_000,
-            "Browser transfer limit reached.",
-          );
+          // Chromium follows a 3xx from route.fulfill itself, outside this
+          // handler. Lux never hands it one: a page navigation gets a page that
+          // redirects, so the next request comes back here, and any other
+          // request is followed here.
+          let location = redirectTarget(response, url);
+          const pageRedirect =
+            location !== undefined &&
+            request.isNavigationRequest() &&
+            (["GET", "HEAD"].includes(method) ||
+              [301, 302, 303].includes(response.status));
+          if (request.isNavigationRequest())
+            identity.redirects = pageRedirect ? identity.redirects + 1 : 0;
+          ensure(identity.redirects <= 20, "Too many redirects.");
+          for (let hops = 0; location !== undefined && !pageRedirect; hops++) {
+            ensure(hops < 20, "Too many redirects.");
+            if (!dependency && response.cookies.length)
+              await context.addCookies(browserCookies(response.cookies, url));
+            if (
+              response.status === 303 ||
+              ([301, 302].includes(response.status) && method === "POST")
+            ) {
+              method = method === "HEAD" ? "HEAD" : "GET";
+              body = undefined;
+            }
+            const next = { ...headers };
+            delete next.cookie;
+            if (!body) delete next["content-type"];
+            const cookies = await context.cookies(location);
+            if (cookies.length)
+              next.cookie = cookies
+                .map((cookie) => `${cookie.name}=${cookie.value}`)
+                .join("; ");
+            ({ url, dependency, headers, response } = await send(
+              location,
+              method,
+              next,
+              body,
+            ));
+            location = redirectTarget(response, url);
+          }
           const cacheControl = response.headers["cache-control"] || "";
           const maxAge = Number(
             /(?:^|,)\s*max-age=(\d+)/i.exec(cacheControl)?.[1] || 0,
           );
           if (
             asset &&
-            request.method() === "GET" &&
+            method === "GET" &&
             response.status === 200 &&
             maxAge > 0 &&
             !/no-store|no-cache|private/i.test(cacheControl) &&
@@ -667,17 +781,18 @@ export class Executor {
             const contractChecks = checkOpenApiResponse(
               run.snapshot.agent.expectations,
               targetOrigins(run.snapshot),
-              request.method(),
+              method,
               url,
               response,
             );
             await this.evidence(
               run,
               "browser_network",
-              { url, method: request.method() },
+              { url, method },
               {
                 status: response.status,
                 url,
+                ...(location ? { location } : {}),
                 body: body.slice(0, 15000),
                 bodyTruncated: body.length > 15000,
                 ...(contractChecks.length ? { contractChecks } : {}),
@@ -687,11 +802,15 @@ export class Executor {
               parent,
             );
           }
-          await route.fulfill({
-            status: response.status,
-            headers: response.headers,
-            body: response.bytes,
-          });
+          await route.fulfill(
+            pageRedirect
+              ? redirectPage(location!, response.headers["set-cookie"])
+              : {
+                  status: response.status,
+                  headers: response.headers,
+                  body: response.bytes,
+                },
+          );
         } catch (error) {
           const message = redact(
             `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
@@ -742,6 +861,25 @@ export class Executor {
       page.setDefaultNavigationTimeout(30000);
     }
     return { page: identity.page, identity };
+  }
+  // Actions can start navigations that finish later, and Lux turns server
+  // redirects into page redirects. Wait until the page stops redirecting.
+  private async settle(page: Page, run: Run) {
+    const until = Math.min(Date.now() + 15000, run.deadline);
+    while (Date.now() < until) {
+      await page
+        .waitForLoadState("domcontentloaded", {
+          timeout: Math.max(1, until - Date.now()),
+        })
+        .catch(() => {});
+      const redirecting = await page
+        .evaluate(() =>
+          document.documentElement.hasAttribute("data-lux-redirect"),
+        )
+        .catch(() => true);
+      if (!redirecting) return;
+      await page.waitForTimeout(50);
+    }
   }
   private async interact(identity: Identity, action: () => Promise<unknown>) {
     const opened = new Promise<void>((resolve) => {
@@ -1021,6 +1159,7 @@ export class Executor {
         },
         identity,
       );
+    await this.settle(page, run);
     if (args.action === "screenshot")
       ensure(
         (await this.store.countScreenshots(run.id)) < 10,
@@ -1048,58 +1187,79 @@ export class Executor {
           })
         : undefined;
     // Accessible structure includes input labels but never input values.
-    const controlPage = await page
-      .locator(
-        args.action === "inspect" && args.selector
-          ? `${args.selector} :is(input,button,a,select,textarea,[role=button],[role=tab])`
-          : "input,button,a,select,textarea,[role=button],[role=tab]",
-      )
-      .evaluateAll((elements, offset) => {
-        const visible = elements.filter((el) => el.getClientRects().length > 0);
-        return {
-          total: visible.length,
-          controls: visible.slice(offset, offset + 100).map((el) => ({
-            selector:
-              el.id &&
-              document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
-                ? `#${CSS.escape(el.id)}`
-                : `:nth-match(${el.tagName.toLowerCase()}, ${Array.from(document.querySelectorAll(el.tagName)).indexOf(el) + 1})`,
-            focused: el === document.activeElement,
-            ...(el instanceof HTMLSelectElement
-              ? {
-                  options: Array.from(el.options).map((option) => ({
-                    label: option.text,
-                    value: option.value,
-                  })),
-                }
-              : {}),
-            tag: el.tagName.toLowerCase(),
-            id: el.id,
-            name: el.getAttribute("name"),
-            type: el.getAttribute("type"),
-            role: el.getAttribute("role"),
-            label: el.getAttribute("aria-label"),
-            href: el.getAttribute("href"),
-            selected: el.getAttribute("aria-selected"),
-            disabled: el.hasAttribute("disabled"),
-            text:
-              el.tagName === "TEXTAREA" || el.tagName === "INPUT"
-                ? el.getAttribute("aria-label") ||
-                  el.getAttribute("placeholder") ||
-                  ""
-                : (el.textContent || "").trim().slice(0, 100),
-          })),
-        };
-      }, args.controlOffset || 0);
-    const section = page.locator(
-      ["inspect", "accessibility"].includes(args.action) && args.selector
-        ? args.selector
-        : "body",
-    );
-    const body =
-      args.action === "accessibility"
-        ? await section.ariaSnapshot()
-        : await section.innerText().catch(() => "Page has no readable body.");
+    const read = async () => {
+      const controlPage = await page
+        .locator(
+          args.action === "inspect" && args.selector
+            ? `${args.selector} :is(input,button,a,select,textarea,[role=button],[role=tab])`
+            : "input,button,a,select,textarea,[role=button],[role=tab]",
+        )
+        .evaluateAll((elements, offset) => {
+          const visible = elements.filter(
+            (el) => el.getClientRects().length > 0,
+          );
+          return {
+            total: visible.length,
+            controls: visible.slice(offset, offset + 100).map((el) => ({
+              selector:
+                el.id &&
+                document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
+                  ? `#${CSS.escape(el.id)}`
+                  : `:nth-match(${el.tagName.toLowerCase()}, ${Array.from(document.querySelectorAll(el.tagName)).indexOf(el) + 1})`,
+              focused: el === document.activeElement,
+              ...(el instanceof HTMLSelectElement
+                ? {
+                    options: Array.from(el.options).map((option) => ({
+                      label: option.text,
+                      value: option.value,
+                    })),
+                  }
+                : {}),
+              tag: el.tagName.toLowerCase(),
+              id: el.id,
+              name: el.getAttribute("name"),
+              type: el.getAttribute("type"),
+              role: el.getAttribute("role"),
+              label: el.getAttribute("aria-label"),
+              href: el.getAttribute("href"),
+              selected: el.getAttribute("aria-selected"),
+              disabled: el.hasAttribute("disabled"),
+              text:
+                el.tagName === "TEXTAREA" || el.tagName === "INPUT"
+                  ? el.getAttribute("aria-label") ||
+                    el.getAttribute("placeholder") ||
+                    ""
+                  : (el.textContent || "").trim().slice(0, 100),
+            })),
+          };
+        }, args.controlOffset || 0);
+      const section = page.locator(
+        ["inspect", "accessibility"].includes(args.action) && args.selector
+          ? args.selector
+          : "body",
+      );
+      const body =
+        args.action === "accessibility"
+          ? await section.ariaSnapshot()
+          : await section.innerText().catch(() => "Page has no readable body.");
+      return { controlPage, body };
+    };
+    // A navigation the action started can replace the page while Lux reads it.
+    let observed: Awaited<ReturnType<typeof read>>;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        observed = await read();
+        break;
+      } catch (error) {
+        if (
+          attempt >= 2 ||
+          !/context was destroyed|navigat/i.test(String(error))
+        )
+          throw error;
+        await this.settle(page, run);
+      }
+    }
+    const { controlPage, body } = observed;
     return await this.evidence(
       run,
       "browser",
