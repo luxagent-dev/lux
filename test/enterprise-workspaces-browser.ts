@@ -85,15 +85,34 @@ async function open(
   return { context, page };
 }
 
-// An open popup's report is kept but not asserted: contrast behind a popup
-// cannot be measured. Every closed state uses the strict audit.
-async function audit(page: Page, label: string, strict = true) {
+// Closed states audit the full page. For an open menu, assert every finding
+// inside it; inactive background controls are checked in the closed states.
+async function audit(page: Page, label: string, wholePage = true) {
   const report = await checkPage(page, policy);
   const screenshot = `${output}/${label}.png`;
   await page.screenshot({ path: screenshot });
   await writeFile(`${output}/${label}.json`, JSON.stringify(report, null, 2));
-  reports.push({ label, screenshot, strict, findings: report.findings });
-  if (strict) assert.deepEqual(report.findings, [], label);
+  const findings = wholePage
+    ? report.findings
+    : (
+        await Promise.all(
+          report.findings.map(async (finding) =>
+            (await page
+              .locator(finding.selector)
+              .evaluate((element) => !!element.closest('[role="menu"]')))
+              ? finding
+              : null,
+          ),
+        )
+      ).filter(Boolean);
+  reports.push({
+    label,
+    screenshot,
+    scope: wholePage ? "page" : "menu",
+    findings: report.findings,
+    checkedFindings: findings,
+  });
+  assert.deepEqual(findings, [], label);
 }
 
 const switcher = (page: Page) =>

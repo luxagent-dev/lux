@@ -9392,10 +9392,11 @@ body:has(.agent-list-resizer[data-dragging]) {
   overflow-wrap: anywhere;
 }
 .workspace-switcher-role {
+  flex-shrink: 0;
   color: var(--color-kumo-subtle);
   font-size: var(--text-xs);
 }
-.workspace-switcher-menu [role="menuitemradio"] > :last-child {
+.workspace-switcher-menu .workspace-switcher-indicator {
   width: 16px;
   margin-left: 0;
 }
