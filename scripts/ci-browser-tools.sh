@@ -10,6 +10,9 @@ fi
 
 missing=()
 tools=()
+if [[ "${1:-full}" != container ]]; then
+  tools+=(certutil:libnss3-tools)
+fi
 if [[ "${1:-full}" == full ]]; then
   tools+=(ffmpeg:ffmpeg)
 fi
