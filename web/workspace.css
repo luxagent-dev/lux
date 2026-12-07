@@ -10371,3 +10371,24 @@ body:has(.agent-list-resizer[data-dragging]) {
     opacity: 0.4;
   }
 }
+.linear-issue-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-color-kumo-subtle);
+  font-size: var(--text-sm);
+}
+.linear-issue-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid currentColor;
+}
+.linear-issue-state[data-type="started"]::before {
+  border-color: var(--text-color-kumo-warning);
+}
+.linear-issue-state[data-type="completed"]::before {
+  border-color: var(--text-color-kumo-success);
+  background: var(--text-color-kumo-success);
+}
