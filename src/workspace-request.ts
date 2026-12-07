@@ -1,7 +1,7 @@
 import { auditWorkspaceDenial } from "./workspace-audit-events.ts";
 import { log } from "./operational-logs.ts";
 import { UserError } from "./domain.ts";
-import { workspacePermission } from "./workspace-permissions.ts";
+import { actsForPerson, workspacePermission } from "./workspace-permissions.ts";
 import { rolePermissions } from "./workspace-roles.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -52,12 +52,7 @@ export async function withWorkspaceRequest<T>(
     cookie ||
     access?.owner ||
     actor;
-  // Listing workspaces and reading or accepting an invitation act for the
-  // person, whichever workspace they have open.
-  const identityOperation =
-    /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/(?:accept|preview)$)/.test(
-      url.pathname,
-    );
+  const identityOperation = actsForPerson(url.pathname);
   const owner =
     identityOperation && !access?.serviceAccountId ? actor : selectedOwner;
   ensure(owner.length < 200, "Invalid workspace.", 400);

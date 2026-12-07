@@ -13,6 +13,13 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 - The full CI system for this repository must run on GitHub and on Gavin's Mac mini. There must be no gaps: every workflow, job, check, and platform target must run on either host with the same result.
 - Do not add a CI job, step, check, secret, or dependency that only one host can run. When you change CI, prove it runs on both hosts, or report which host you could not test.
 
+## Personal and company workspaces
+
+- Every feature must work equally well in a personal workspace and a company workspace. Neither one is the main product.
+- For each API operation you add or change, record in `src/workspace-access.ts` which company roles may use it, whether it acts for the person or the open workspace, and which workspace policy applies. `bun run lint` fails when that record is missing or the server enforces something else. Choose the narrowest roles that fit the operation; don't copy the server's current answer just to pass the check.
+- Test user-facing features end to end in a personal workspace and in a company workspace as a member who is not an admin, on phone and desktop widths.
+- Keep company concepts such as roles, members, and policies out of personal workspace screens. Never let a personal shortcut skip a company role or policy check.
+
 ## Pull requests
 
 - Before you run `gh pr create` or `gh pr edit`, read the `pr-description` skill. If you can't read it, follow these rules.
