@@ -228,8 +228,11 @@ try {
         "",
       );
       await page.goto(app.origin + "/#findings");
-      await page.locator(".finding-inbox .bug-feed-item").first().waitFor();
-      await page.locator(".finding-inbox .fix-review-link").first().click();
+      await page.locator(".finding-inbox .finding-list-row").first().waitFor();
+      await page
+        .locator(".finding-inbox .finding-list-title a")
+        .first()
+        .click();
       await page.locator(".queue-detail-card").waitFor();
       assert.equal(
         await page

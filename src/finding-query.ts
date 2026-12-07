@@ -16,6 +16,8 @@ export const findingQueueQueryBaseSchema = z
     site: z.string().trim().min(1).max(300).optional(),
     assigneeId: z.string().max(200).optional(),
     tag: findingTagSchema.optional(),
+    // Findings assigned to the person reading the list.
+    assignedToMe: z.boolean().default(false),
     page: z.number().int().min(1).max(10000).default(1),
     pageSize: z.number().int().min(1).max(100).default(50),
     includeClosed: z.boolean().default(false),

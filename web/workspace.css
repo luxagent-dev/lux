@@ -10071,3 +10071,229 @@ body:has(.agent-list-resizer[data-dragging]) {
   min-height: 28px;
   max-width: 220px;
 }
+/* Findings list: one line per finding, grouped by workflow state. */
+.finding-list {
+  display: grid;
+  gap: var(--space-2);
+}
+.finding-list-group > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  cursor: pointer;
+  list-style: none;
+}
+.finding-list-group > summary::-webkit-details-marker {
+  display: none;
+}
+.finding-list-group h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-strong);
+}
+.finding-list-count {
+  font-size: var(--text-xs);
+  color: var(--color-subtle);
+}
+.finding-list-chevron {
+  color: var(--color-subtle);
+  transition: rotate var(--duration-enter) var(--ease-out);
+}
+.finding-list-group:not([open]) .finding-list-chevron {
+  rotate: -90deg;
+}
+.finding-list-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border);
+}
+.finding-list-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+.finding-list-row:hover,
+.finding-list-row:focus-within {
+  background: var(--color-bg-selected);
+}
+.finding-list-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.finding-list-title a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-strong);
+  text-decoration: none;
+}
+.finding-list-title a:hover {
+  text-decoration: underline;
+}
+.finding-list-path {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--color-subtle);
+  white-space: nowrap;
+}
+.finding-list-meta {
+  display: grid;
+  grid-template-columns: 136px 52px 20px 32px;
+  align-items: center;
+  gap: var(--space-3);
+}
+.finding-list-tags {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.finding-list-tags .finding-tag {
+  max-width: 108px;
+}
+.finding-list-more,
+.finding-list-age {
+  font-size: var(--text-xs);
+  color: var(--color-subtle);
+}
+.finding-list-age {
+  text-align: right;
+}
+.finding-list-priority {
+  font-size: var(--text-xs);
+}
+.finding-list-priority[data-priority="urgent"] {
+  color: var(--color-severity-critical);
+}
+.finding-list-priority[data-priority="high"] {
+  color: var(--color-severity-high);
+}
+.finding-assignee {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-kumo-fill);
+  font-size: var(--text-xs);
+  color: var(--color-strong);
+}
+.finding-assignee[data-empty] {
+  background: none;
+  border: 1px dashed var(--color-border-strong);
+}
+.finding-list-actions {
+  position: absolute;
+  top: 50%;
+  right: 236px;
+  display: flex;
+  gap: var(--space-1);
+  translate: 0 -50%;
+  opacity: 0;
+  pointer-events: none;
+}
+.finding-list-row:hover .finding-list-actions,
+.finding-list-row:focus-within .finding-list-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.finding-list-row[data-closed] .finding-list-title a {
+  color: var(--color-subtle);
+  text-decoration: line-through;
+}
+.finding-list-row[data-closed] .finding-list-meta {
+  opacity: 0.7;
+}
+.finding-state-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  position: relative;
+  border: 1.5px solid var(--color-subtle);
+}
+.finding-state-mark[data-category="open"]::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(
+    var(--color-unread) var(--progress, 0%),
+    transparent 0
+  );
+}
+.finding-state-mark[data-category="open"] {
+  border-color: var(--color-unread);
+}
+.finding-state-mark[data-first] {
+  border-style: dashed;
+  border-color: var(--color-subtle);
+}
+.finding-state-mark[data-category="done"] {
+  border: none;
+  background: var(--color-kumo-success);
+  color: var(--color-kumo-base);
+}
+.finding-state-mark[data-category="canceled"] {
+  border-color: var(--color-border-strong);
+}
+.finding-list-select {
+  display: flex;
+}
+.finding-list-action-label {
+  display: none;
+}
+@media (max-width: 719px) {
+  .finding-list-row {
+    grid-template-columns: 16px minmax(0, 1fr);
+    padding: var(--space-2);
+    row-gap: var(--space-1);
+  }
+  .finding-list-title {
+    display: block;
+  }
+  .finding-list-title .unread-dot {
+    display: inline-block;
+    margin-right: var(--space-2);
+    vertical-align: middle;
+  }
+  .finding-list-title a {
+    white-space: normal;
+  }
+  .finding-list-title .finding-list-path {
+    display: block;
+  }
+  .finding-list-action-label {
+    display: inline;
+  }
+  .finding-list-meta {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .finding-list-priority:empty {
+    display: none;
+  }
+  .finding-list-actions {
+    position: static;
+    grid-column: 2;
+    translate: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

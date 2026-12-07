@@ -250,9 +250,10 @@ try {
         });
       };
       await page.goto(app.origin + "/#findings");
+      await page.locator(`[data-finding-id="${finding.id}"]`).hover();
       await page
         .locator(`[data-finding-id="${finding.id}"]`)
-        .getByRole("button", { name: "Manage", exact: true })
+        .getByRole("button", { name: `Manage ${finding.title}`, exact: true })
         .click();
       await page.getByLabel("Snooze", { exact: true }).click();
       await page
@@ -278,9 +279,10 @@ try {
       await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await audit("snoozed");
       await page.reload();
+      await page.locator(`[data-finding-id="${finding.id}"]`).hover();
       await page
         .locator(`[data-finding-id="${finding.id}"]`)
-        .getByRole("button", { name: "Manage", exact: true })
+        .getByRole("button", { name: `Manage ${finding.title}`, exact: true })
         .click();
       await page.getByLabel("Snooze", { exact: true }).click();
       await page
@@ -292,9 +294,7 @@ try {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await page.getByText("No snoozed findings.", { exact: true }).waitFor();
       await audit("empty");
-      await page
-        .getByRole("button", { name: "Needs review", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Open", exact: true }).click();
       await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await page.goto(app.origin + `/#finding/${finding.id}`);
       await page
