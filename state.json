@@ -13136,7 +13136,7 @@
       "number": 1001,
       "head": "3b8f0a5db1e7724aaf3966aa3aae0a1246273908",
       "devSha": "3b8f0a5db1e7724aaf3966aa3aae0a1246273908",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-07T05:06:01.848Z",
       "requestedAt": "2026-12-07T05:05:47.000Z",
       "separateRelease": true,
@@ -13148,7 +13148,132 @@
         "base": "5f44c84fa3fc58ef181e10becbd1aaa5c8f9431d",
         "head": "3b8f0a5db1e7724aaf3966aa3aae0a1246273908",
         "branch": "lux-queue/candidate/1001-3b8f0a5db1e7-5f44c84fa3fc"
-      }
+      },
+      "integrationRunId": 47753822288,
+      "integrationConclusion": "cancelled",
+      "integrationFailure": {
+        "sourceSha": "4d43de7fe3f15698d837bf2ff041c6baa159921e",
+        "runId": "47753822288",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 3,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 509182032,
+              "files": [
+                "test/agent-brief.test.ts",
+                "test/agent-connection.test.ts",
+                "test/artifact-evidence-bodies.test.ts",
+                "test/attachments.test.ts",
+                "test/autonomous-findings.test.ts",
+                "test/autonomous-journey.test.ts",
+                "test/batch-held-recovery.test.ts",
+                "test/browser-observation-runner.test.ts",
+                "test/browser-observation-state.test.ts",
+                "test/browser-sign-in.test.ts",
+                "test/chat-alerts.test.ts",
+                "test/chat-commands.test.ts",
+                "test/chat-connection.test.ts",
+                "test/ci-browser-tools.test.ts",
+                "test/ci-image-retention.test.ts",
+                "test/ci-local-host.test.ts",
+                "test/ci-release-flow.test.ts",
+                "test/ci-security.test.ts",
+                "test/ci-test-isolation.test.ts",
+                "test/ci-test-shards.test.ts",
+                "test/database-migrations.test.ts",
+                "test/deleted-account-cleanup.test.ts",
+                "test/discord-watch-polling.test.ts",
+                "test/finding-reading.test.ts",
+                "test/google-vault-reads.test.ts",
+                "test/hosted.test.ts",
+                "test/local.test.ts",
+                "test/managed-cleanup.test.ts",
+                "test/model-defaults.test.ts",
+                "test/named-key-commands.test.ts",
+                "test/native-artifact-reads.test.ts",
+                "test/network-tls.test.ts",
+                "test/operational-heartbeat.test.ts",
+                "test/release-lifecycle.test.ts",
+                "test/release-migration-client.test.ts",
+                "test/request-diagnostics.test.ts",
+                "test/reviews.test.ts",
+                "test/run-budget.test.ts",
+                "test/run-transitions.test.ts",
+                "test/schema.test.ts",
+                "test/state-checks.test.ts",
+                "test/surface-contract.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/ci-browser-tools.test.ts",
+                  "name": "only missing Chromium libraries permit one repair, whose result must pass"
+                },
+                {
+                  "file": "test/ci-browser-tools.test.ts",
+                  "name": "a ready native runner launches Chromium without apt work"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "unit",
+            "shard": 4,
+            "kind": "failed"
+          },
+          {
+            "suite": "unit",
+            "shard": 5,
+            "kind": "failed"
+          },
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "missing"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47753822288 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
