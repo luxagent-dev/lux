@@ -66,11 +66,9 @@ export const loginCredentialsSchema = z
   })
   .strict();
 export type LoginCredentials = z.infer<typeof loginCredentialsSchema>;
-const envName = z
-  .string()
-  .regex(/^LUX_TARGET_[A-Z0-9_]+$/)
-  .or(z.literal(""))
-  .default("");
+// A saved API token as a run receives it. Hosted browser runtimes receive the
+// provider's placeholder as value; the provider substitutes the secret.
+export type RunApiToken = { name: string; hosts: string[]; value: string };
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
@@ -78,13 +76,18 @@ export const projectSchema = z.object({
   notes: z.string().max(20000).default(""),
   references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
-  credentialEnv: envName,
   mcps: z
     .array(
       z.object({
         name: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
         url: httpUrl,
-        credentialEnv: envName,
+        apiToken: z
+          .string()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$/)
+          .optional()
+          .describe(
+            "Name of a saved API token that lists this connection's host. Lux sends it as a Bearer token.",
+          ),
         tools: z.array(short).max(50),
         readOnlyTools: z.array(short).max(50).default([]),
       }),

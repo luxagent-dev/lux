@@ -644,7 +644,6 @@ async function verify() {
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel("Project name").fill("Hosted project");
   await page.getByLabel("Application URL").fill("https://example.test");
-  await page.getByLabel("API credential variable").fill("LUX_TARGET_API_TOKEN");
   assert.equal(
     await page
       .getByRole("checkbox", {
@@ -718,10 +717,16 @@ async function verify() {
   await page.locator("#editor").waitFor({ state: "hidden" });
   await openSetting("Credentials");
   await page.getByText("No test login is saved.", { exact: true }).waitFor();
-  await choose(page.getByLabel("Credential type"), "Configured credential");
-  await page
-    .getByLabel("Configured credential variable")
-    .fill("LUX_TARGET_API_TOKEN");
+  await waitForMotion();
+  await page.getByLabel("Credential type").click();
+  await waitForMotion();
+  assert.deepEqual(await page.getByRole("option").allTextContents(), [
+    "Test login",
+    "API token",
+  ]);
+  await page.getByRole("option", { name: "API token", exact: true }).click();
+  await page.getByLabel("Token name").fill("Target API");
+  await page.getByLabel("Allowed API hosts").fill("api.example.com");
   await page.getByLabel("Credential value").fill("private-browser-test-value");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });

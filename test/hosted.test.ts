@@ -322,7 +322,6 @@ test(
         name: "Test",
         origin: target.origin,
         allowLocal: true,
-        credentialEnv: "LUX_TARGET_TEST",
         notes: "Invalid credentials must return HTTP 401.",
       }),
     );
@@ -678,7 +677,6 @@ test(
           /saved|instructions/i,
         );
         const replay = new Runner(fixStore, new RemoteAgentsAPI(fixRpc));
-        process.env.LUX_TARGET_TEST = "fix-test-only";
         await replay.step(fix.id);
         const currentFix = await alice.get("run", fix.id);
         assert(currentFix.fixEvidenceId);
@@ -699,7 +697,6 @@ test(
           i++
         )
           await replay.step(fix.id);
-        delete process.env.LUX_TARGET_TEST;
         assert.equal(
           (await alice.get("run", fix.id)).fixResult?.status,
           "fixed",
@@ -1107,19 +1104,15 @@ test(
           }),
         },
       );
-      assert.equal((await hostedAPI(save, owner)).status, 200);
-      const credential = (
-        await pool.query("SELECT value FROM lux_secrets WHERE owner=$1", [
-          owner,
-        ])
-      ).rows[0]!.value;
-      assert(!credential.includes("private-test-value"));
+      // Target tokens are saved API tokens. Only software credentials use
+      // this endpoint.
+      await assert.rejects(() => hostedAPI(save, owner), /not configured/);
       const boot = await rpc<{ credentials: Record<string, string> }>(
         "bootstrap",
         "get",
         [WORKER_PROTOCOL],
       );
-      assert.equal(boot.credentials.LUX_TARGET_TEST, "private-test-value");
+      assert.deepEqual(boot.credentials, {});
       // The worker must use the same time limit as the agent configuration.
       await remote.update("run", run.id, { remainingMs: 1440 * 60000 });
       assert.equal((await alice.get("run", run.id)).remainingMs, 1440 * 60000);
@@ -1140,7 +1133,7 @@ test(
       await alice.update("run", run.id, {
         snapshot: {
           ...run.snapshot,
-          project: { ...project, credentialEnv: "" },
+          project,
         },
       });
       runner = new Runner(remote, new RemoteAgentsAPI(rpc));

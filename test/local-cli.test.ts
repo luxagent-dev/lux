@@ -71,7 +71,6 @@ test("locked local runs reject opaque tools before starting Codex", async () => 
                     {
                       name: "proxy",
                       url: "https://proxy.example.test/mcp",
-                      credentialEnv: "",
                       tools: ["request"],
                     },
                   ],

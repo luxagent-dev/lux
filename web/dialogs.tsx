@@ -774,20 +774,6 @@ export function WorkspaceDialog({
     await request(`/api/projects/${id}`, "DELETE");
     await refresh();
   };
-  const removeCredential = async (projectId: string, name: string) => {
-    if (
-      !(await confirmChoice(
-        "Remove credential?",
-        `Remove ${name}?`,
-        "Remove credential",
-        true,
-      ))
-    )
-      return;
-    await request(`/api/projects/${projectId}/credentials`, "DELETE", { name });
-    await refresh();
-    notify("Credential removed.");
-  };
   const cleanup = async (id: string) => {
     if (
       !(await confirmChoice(
@@ -930,32 +916,13 @@ export function WorkspaceDialog({
         <section className="workspace-projects">
           <h3>Projects</h3>
           <div className="record-list">
-            <PagedHistory<
-              State["projects"][number] & { credentialNames?: string[] }
-            >
+            <PagedHistory<State["projects"][number]>
               kind="project"
               request={request}
               empty={<p>No projects.</p>}
             >
               {(items) =>
                 items.map((project) => {
-                  const configured = [
-                    ...new Set(
-                      [
-                        project.credentialEnv,
-                        ...project.mcps.map(
-                          (connection) => connection.credentialEnv,
-                        ),
-                      ].filter(Boolean),
-                    ),
-                  ];
-                  const credentials = configured.filter((name) =>
-                    (
-                      project.credentialNames ||
-                      state.savedCredentials?.[project.id] ||
-                      []
-                    ).includes(name),
-                  );
                   return (
                     <LayerCard key={project.id} className="record-row">
                       <div>
@@ -969,19 +936,6 @@ export function WorkspaceDialog({
                         >
                           Fix settings
                         </Button>
-                        {state.hosted
-                          ? credentials.map((name) => (
-                              <Button
-                                key={name}
-                                variant="secondary"
-                                onClick={() =>
-                                  void removeCredential(project.id, name)
-                                }
-                              >
-                                Remove {name}
-                              </Button>
-                            ))
-                          : null}
                         <Button
                           variant="secondary-destructive"
                           onClick={() =>

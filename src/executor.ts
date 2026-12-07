@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   ensure,
+  UserError,
   inScope,
   matches,
   redact,
@@ -30,7 +31,7 @@ import { safeRequest } from "./network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
-import type { LoginCredentials } from "./domain.ts";
+import type { LoginCredentials, RunApiToken } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import { softwareSurface } from "./software-plan.ts";
@@ -117,7 +118,34 @@ export class Executor {
   network = new Map<string, { requests: number; bytes: number }>();
   private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
   login?: LoginCredentials & { projectId: string };
+  apiTokens?: { projectId: string; tokens: RunApiToken[] };
   software = new SoftwareComputer();
+  // Workers receive a run's saved access once, for its project only.
+  useRunAccess(
+    projectId: string,
+    access: { login?: LoginCredentials; apiTokens?: RunApiToken[] },
+  ) {
+    this.login = access.login ? { projectId, ...access.login } : undefined;
+    this.apiTokens = access.apiTokens?.length
+      ? { projectId, tokens: access.apiTokens }
+      : undefined;
+  }
+  private projectTokens(run: Run) {
+    return this.apiTokens?.projectId === run.snapshot.project.id
+      ? this.apiTokens.tokens
+      : [];
+  }
+  // A selected token goes only to the hosts it lists. Admission refuses two
+  // selected tokens for one host; refuse it here too rather than pick one.
+  private requestToken(run: Run, url: string) {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const selected = run.snapshot.agent.apiCredentials ?? [];
+    const matches = this.projectTokens(run).filter(
+      (token) => selected.includes(token.name) && token.hosts.includes(host),
+    );
+    ensure(matches.length <= 1, `More than one API token lists ${host}.`);
+    return matches[0];
+  }
   private currentRun(runId: string, fresh: boolean) {
     const cached = this.runChecks.get(runId);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
@@ -134,14 +162,10 @@ export class Executor {
     return value;
   }
   private loginSecrets() {
-    return this.login
-      ? secretVariants(
-          Object.values({
-            username: this.login.username,
-            password: this.login.password,
-          }),
-        )
-      : [];
+    return secretVariants([
+      ...(this.login ? [this.login.username, this.login.password] : []),
+      ...(this.apiTokens?.tokens.map((token) => token.value) ?? []),
+    ]);
   }
   redact<T>(value: T) {
     return redact(value, [
@@ -157,6 +181,7 @@ export class Executor {
         ...(this.login?.projectId === run.snapshot.project.id
           ? [this.login.username, this.login.password]
           : []),
+        ...this.projectTokens(run).map((token) => token.value),
         ...[...this.identities.entries()]
           .filter(([key]) => key.startsWith(`${run.id}:`))
           .flatMap(([, identity]) => [...identity.secrets.values()]),
@@ -234,15 +259,8 @@ export class Executor {
         : this.login.password;
     }
     return value.replace(
-      /\{\{(secret|env):([A-Za-z0-9_-]+)\}\}/g,
-      (_match, kind: string, name: string) => {
-        if (kind === "env") {
-          ensure(
-            name === run.snapshot.project.credentialEnv && process.env[name],
-            "Target credential is unavailable for this project.",
-          );
-          return process.env[name];
-        }
+      /\{\{secret:([A-Za-z0-9_-]+)\}\}/g,
+      (_match, name: string) => {
         if (!identity.secrets.has(name))
           identity.secrets.set(name, randomBytes(20).toString("base64url"));
         return identity.secrets.get(name)!;
@@ -474,15 +492,11 @@ export class Executor {
       !Object.hasOwn(headers, "cookie")
     )
       headers.cookie = cookie;
-    const env = run.snapshot.project.credentialEnv;
-    if (
-      args.useCredentials !== false &&
-      env &&
-      !Object.hasOwn(headers, "authorization")
-    ) {
-      ensure(process.env[env], "Project credential is missing.");
-      headers.authorization = `Bearer ${process.env[env]}`;
-    }
+    const token =
+      args.useCredentials !== false && !Object.hasOwn(headers, "authorization")
+        ? this.requestToken(run, url)
+        : undefined;
+    if (token) headers.authorization = `Bearer ${token.value}`;
     if (args.body && !headers["content-type"])
       headers["content-type"] = "application/json";
     let resolvedBody: string | undefined;
@@ -1364,12 +1378,13 @@ export class Executor {
         const headers = Object.fromEntries(
           new Headers(init?.headers).entries(),
         );
-        if (connection.credentialEnv) {
-          ensure(
-            process.env[connection.credentialEnv],
-            "MCP credential is missing.",
+        if (connection.apiToken) {
+          const token = this.projectTokens(run).find(
+            (item) => item.name === connection.apiToken,
           );
-          headers.authorization = `Bearer ${process.env[connection.credentialEnv]}`;
+          if (!token?.hosts.includes(url.hostname.replace(/^\[|\]$/g, "")))
+            throw new UserError("MCP credential is missing.");
+          headers.authorization = `Bearer ${token.value}`;
         }
         const response = await safeRequest(url.href, {
           method: init?.method,

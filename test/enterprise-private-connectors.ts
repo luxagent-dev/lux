@@ -106,7 +106,6 @@ try {
     await call("/projects", "POST", {
       name: "Private staging",
       origin: target,
-      credentialEnv: "LUX_TARGET_APP",
     })
   ).data;
   const invalid = await call("/agents", "POST", {
@@ -242,7 +241,9 @@ try {
   const boot = await rpc(run.id);
   assert.equal(boot.status, 200);
   const bootData = (await boot.json()).value;
-  assert.deepEqual(Object.keys(bootData.credentials), ["LUX_TARGET_APP"]);
+  // Only software credentials and selected API tokens reach a worker.
+  assert.deepEqual(bootData.credentials, {});
+  assert(!JSON.stringify(bootData).includes("fixture-"));
   assert(!JSON.stringify(bootData).includes("offline-"));
   assert.equal((await rpc(randomUUID())).status, 401);
   assert.equal(

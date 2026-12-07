@@ -192,6 +192,7 @@ export class AgentsAPI {
       browserMinutes?: number;
       policy?: Parameters<typeof nativePolicyError>[0];
       credentials: Record<string, string>;
+      connectionTokens?: Record<string, string>;
       vaultIds?: string[];
       files?: { type: "inline"; path: string; data: string }[];
       mcps: Project["mcps"];
@@ -224,9 +225,7 @@ export class AgentsAPI {
               access.mcpTools.includes(`${connection.name}/${tool}`),
             );
             if (!selected.length) return [];
-            const credential = connection.credentialEnv
-              ? access.credentials[connection.credentialEnv]
-              : undefined;
+            const credential = access.connectionTokens?.[connection.name];
             return [
               {
                 type: "mcp",

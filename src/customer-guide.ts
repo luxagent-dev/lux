@@ -689,13 +689,13 @@ export const customerGuide = {
       "GET",
       "/projects/{id}/api-tokens",
       "read",
-      "List saved API token names, approved hosts and environment variable names; never token values.",
+      "List saved API token names, approved hosts and hosted shell variable names; never token values.",
     ],
     [
       "PUT",
       "/projects/{id}/api-tokens",
       "credentials",
-      "Save or replace {name,value,hosts:[exact API hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials. Hosted delivery is unavailable until preflight confirms it.",
+      "Save or replace {name,value,hosts:[exact hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials; Lux http_request then sends the token as a Bearer token to those hosts. Tool connections use a token by setting mcps[].apiToken to its name. Hosts must be public names unless the project allows local network access. Hosted runs send tokens only over HTTPS to public hosts; local hosts need Local worker execution.",
     ],
     [
       "DELETE",
@@ -1048,13 +1048,13 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/credentials",
       "credentials",
-      "Save configured credential: {name,value}",
+      "Save a software credential named in the agent's approved software plan: {name,value}",
     ],
     [
       "DELETE",
       "/projects/{id}/credentials",
       "credentials",
-      "Remove credential: {name}; stop active runs first",
+      "Remove a software credential: {name}; stop active runs first",
     ],
     [
       "GET",
