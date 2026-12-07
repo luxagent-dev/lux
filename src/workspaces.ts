@@ -206,8 +206,12 @@ export async function workspaceAPI(
         "This workspace has reached its member limit.",
         409,
       );
+      // A current member keeps their role, so an invitation can never demote
+      // an administrator or the owner. A removed member rejoins with its role.
       await target.query(
-        `INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,actor) DO UPDATE SET revoked_at=NULL,email=EXCLUDED.email,role=EXCLUDED.role`,
+        `INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,actor) DO UPDATE SET email=EXCLUDED.email,
+         role=CASE WHEN lux_workspace_members.revoked_at IS NULL THEN lux_workspace_members.role ELSE EXCLUDED.role END,
+         revoked_at=NULL`,
         [
           randomUUID(),
           invitation.owner,
@@ -276,6 +280,16 @@ export async function workspaceAPI(
       ensure(
         count.rows[0].n < 100,
         "Cancel an invitation before creating another.",
+        409,
+      );
+      // Invitations add people. Change a member's role on the Members page.
+      const existing = await store.query(
+        "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND lower(email)=$2 AND revoked_at IS NULL",
+        [store.owner, input.email],
+      );
+      ensure(
+        !existing.rowCount,
+        `${input.email} is already a member. Change their role on the Members page.`,
         409,
       );
       await store.query(
