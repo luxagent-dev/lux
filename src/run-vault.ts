@@ -6,6 +6,7 @@ import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import {
   apiCredentialVariable,
+  isPublicApiHost,
   readApiCredentials,
 } from "./api-credentials.ts";
 
@@ -77,11 +78,13 @@ export async function prepareRunVault(
     )
       return { run, credentials: [] };
     const selected = run.snapshot.agent.apiCredentials || [];
-    const credentials = await readApiCredentials(
-      store,
-      run.snapshot.project.id,
-      selected,
-    );
+    // Hosted runs reach only public hosts; admission requires one per token.
+    const credentials = (
+      await readApiCredentials(store, run.snapshot.project.id, selected)
+    ).map((credential) => ({
+      ...credential,
+      hosts: credential.hosts.filter(isPublicApiHost),
+    }));
     ensure(
       credentials.length === selected.length,
       "A selected API token is unavailable.",

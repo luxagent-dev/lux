@@ -219,7 +219,6 @@ function project(
     notes,
     references: [],
     allowLocal: false,
-    credentialEnv: "",
     mcps: [],
   };
 }

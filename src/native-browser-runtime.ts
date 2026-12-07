@@ -5,12 +5,13 @@ import type {
   EnvironmentParam,
 } from "openai/resources/beta/agents/agents";
 import { ensure } from "./domain.ts";
+import type { NativeApiToken } from "./native-api-tokens.ts";
 
 export type NativeBrowserAccess = {
   origin: string;
   runId: string;
   token: string;
-  credentialEnv?: string;
+  apiTokens?: NativeApiToken[];
 };
 export const NATIVE_PLAYWRIGHT_VERSION = "1.63.0";
 export const nativeBrowserLauncher = [
@@ -101,7 +102,12 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
         "LUX_TEST_PASSWORD",
         "PLAYWRIGHT_BROWSERS_PATH",
         "LUX_BROWSER_STARTUP_STATUS",
-        ...(access.credentialEnv ? [access.credentialEnv] : []),
+        ...(access.apiTokens?.length
+          ? [
+              "LUX_API_TOKENS",
+              ...access.apiTokens.map((token) => token.variable),
+            ]
+          : []),
       ],
     },
   };
@@ -136,6 +142,9 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
       PLAYWRIGHT_BROWSERS_PATH: "/workspace/lux-browser/browsers",
       LUX_BROWSER_STARTUP_STATUS:
         "/workspace/outputs/browser/browser-startup.json",
+      ...(access.apiTokens?.length
+        ? { LUX_API_TOKENS: JSON.stringify(access.apiTokens) }
+        : {}),
     },
   };
   return { tool, environment };

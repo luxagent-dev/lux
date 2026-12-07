@@ -8,6 +8,7 @@ import {
   openRecord as openApiCredential,
 } from "./secrets.ts";
 import type { PostgresStore } from "./postgres.ts";
+import type { Agent, Project } from "./domain.ts";
 
 export const apiCredentialName = z
   .string()
@@ -20,18 +21,26 @@ const host = z
   .max(253)
   .refine(
     (value) =>
-      !isIP(value) &&
       URL.canParse(`https://${value}`) &&
       new URL(`https://${value}`).hostname === value &&
-      !isIP(new URL(`https://${value}`).hostname) &&
-      value.includes(".") &&
-      !value.endsWith(".localhost") &&
-      !value.endsWith(".local") &&
-      value
-        .split(".")
-        .every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part)),
-    "Use an exact public API hostname, such as api.github.com.",
+      (isIP(value) === 4 ||
+        value
+          .split(".")
+          .every((part) =>
+            /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part),
+          )),
+    "Use an exact API hostname, such as api.github.com.",
   );
+// Hosted runs reach only public names. Loopback, private-network names and IP
+// addresses are for a local project, which a local worker can reach.
+export function isPublicApiHost(value: string) {
+  return (
+    !isIP(value) &&
+    value.includes(".") &&
+    !value.endsWith(".localhost") &&
+    !value.endsWith(".local")
+  );
+}
 export const apiCredentialSchema = z
   .object({
     name: apiCredentialName,
@@ -68,21 +77,80 @@ export {
   openRecord as openApiCredential,
 } from "./secrets.ts";
 const secretName = (name: string) => `api:${name}`;
-export async function requireSelectedApiCredentials(
+export type ApiCredential = z.infer<typeof apiCredentialSchema>;
+// The tokens a run receives: the ones the agent selected, which Lux adds to
+// requests for their hosts, and the ones its selected tool connections use.
+export async function runApiTokens(
   store: PostgresStore,
-  projectId: string,
-  names: string[] = [],
+  project: Pick<Project, "id" | "mcps">,
+  agent: Pick<Agent, "apiCredentials" | "mcpTools" | "execution">,
 ) {
-  if (!names.length) return;
-  const saved = await store.query(
-    "SELECT name FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=ANY($3)",
-    [store.owner, projectId, names.map(secretName)],
+  const selected = agent.apiCredentials ?? [];
+  const connections = project.mcps.filter(
+    (connection) =>
+      connection.apiToken &&
+      connection.tools.some((tool) =>
+        agent.mcpTools.includes(`${connection.name}/${tool}`),
+      ),
   );
-  ensure(
-    saved.rowCount === names.length,
-    "A selected API token was removed. Update the agent's selection.",
-    409,
-  );
+  const names = [
+    ...new Set([
+      ...selected,
+      ...connections.map((connection) => connection.apiToken!),
+    ]),
+  ];
+  const tokens = names.length
+    ? await readApiCredentials(store, project.id, names)
+    : [];
+  const saved = new Map(tokens.map((token) => [token.name, token]));
+  for (const name of selected)
+    ensure(
+      saved.has(name),
+      "A selected API token was removed. Update the agent's selection.",
+      409,
+    );
+  const claimed = new Map<string, string>();
+  for (const name of selected)
+    for (const value of saved.get(name)!.hosts) {
+      const other = claimed.get(value);
+      ensure(
+        !other,
+        `API tokens "${other}" and "${name}" both list ${value}. Select one of them.`,
+        409,
+      );
+      claimed.set(value, name);
+    }
+  if ((agent.execution ?? "openai_hosted") === "openai_hosted")
+    for (const name of selected)
+      ensure(
+        saved.get(name)!.hosts.some(isPublicApiHost),
+        `API token "${name}" only lists local hosts. Use Local worker execution to send it.`,
+        409,
+      );
+  for (const connection of connections) {
+    const token = saved.get(connection.apiToken!);
+    ensure(
+      token,
+      `Save the API token "${connection.apiToken}" for the ${connection.name} connection.`,
+      409,
+    );
+    const value = new URL(connection.url).hostname;
+    ensure(
+      token.hosts.includes(value),
+      `API token "${token.name}" does not list ${value}, the host of the ${connection.name} connection.`,
+      409,
+    );
+  }
+  return {
+    tokens,
+    selected: selected.map((name) => saved.get(name)!),
+    connections: Object.fromEntries(
+      connections.map((connection) => [
+        connection.name,
+        saved.get(connection.apiToken!)!,
+      ]),
+    ),
+  };
 }
 export async function readApiCredentials(
   store: PostgresStore,
@@ -124,7 +192,13 @@ export async function saveApiCredential(
     ? apiCredentialDeleteSchema.parse(input)
     : apiCredentialSchema.parse(input);
   return store.transaction(async () => {
-    await store.get("project", projectId);
+    const project = await store.get("project", projectId);
+    ensure(
+      remove ||
+        project.allowLocal ||
+        apiCredentialSchema.parse(data).hosts.every(isPublicApiHost),
+      "Local hosts and IP addresses need a project with local network access.",
+    );
     await requireProjectAccessIdle(store, projectId);
     const credentials = remove
       ? []

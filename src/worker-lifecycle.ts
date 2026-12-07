@@ -3,7 +3,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { log, logDetail } from "./operational-logs.ts";
 import { ensure, UserError } from "./domain.ts";
-import type { LoginCredentials, Run } from "./domain.ts";
+import type { LoginCredentials, Run, RunApiToken } from "./domain.ts";
 import type { Runner } from "./runner.ts";
 import type { RPC } from "./remote.ts";
 import { executionTask } from "./execution-scope.ts";
@@ -101,6 +101,7 @@ export function workerLifecycle(options: {
             run: Run;
             credentials: Record<string, string>;
             login?: LoginCredentials;
+            apiTokens?: RunApiToken[];
           }>(
             "bootstrap",
             "get",
@@ -111,6 +112,7 @@ export function workerLifecycle(options: {
               "continue-run-v1",
               "software-computer-v1",
               "repair-v1",
+              "api-tokens-v1",
             ],
             signal,
           ),
@@ -125,11 +127,10 @@ export function workerLifecycle(options: {
       );
       runner.publishRepair = (_run, payload) =>
         rpc("repair", "publish", [payload]);
-      if (boot.login)
-        runner.executor.login = {
-          projectId: boot.run.snapshot.project.id,
-          ...boot.login,
-        };
+      runner.executor.useRunAccess(boot.run.snapshot.project.id, {
+        login: boot.login,
+        apiTokens: boot.apiTokens,
+      });
       for (const [name, value] of Object.entries(boot.credentials)) {
         yield* operation("bootstrap", () =>
           ensure(

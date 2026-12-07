@@ -76,8 +76,6 @@ test("approved hosts, authentication tests, and dialogs retain run guards", asyn
     api = await serve(true),
     outside = await serve();
   home = main.origin;
-  const previousCredential = process.env.LUX_TARGET_GUARD_TOKEN;
-  process.env.LUX_TARGET_GUARD_TOKEN = "private-project-token";
   try {
     const state = (await fetch(app.origin + "/api/state").then((r) =>
       r.json(),
@@ -98,7 +96,6 @@ test("approved hosts, authentication tests, and dialogs retain run guards", asyn
     const project = await post<Project>("/api/projects", {
       origin: main.origin,
       allowLocal: true,
-      credentialEnv: "LUX_TARGET_GUARD_TOKEN",
     });
     const agent = await post<Agent>("/api/agents", {
       projectId: project.id,
@@ -115,7 +112,17 @@ test("approved hosts, authentication tests, and dialogs retain run guards", asyn
     app.store.update("run", run.id, { state: "running" });
     run.state = "running";
     const executor = app.runner.executor;
-    executor.login = { ...login, projectId: project.id };
+    run.snapshot.agent.apiCredentials = ["Guard token"];
+    executor.useRunAccess(project.id, {
+      login,
+      apiTokens: [
+        {
+          name: "Guard token",
+          hosts: ["localhost"],
+          value: "private-project-token",
+        },
+      ],
+    });
     const http = (url: string, extra: object = {}) =>
       executor.http(
         run,
@@ -283,9 +290,6 @@ test("approved hosts, authentication tests, and dialogs retain run guards", asyn
       ),
     );
   } finally {
-    if (previousCredential === undefined)
-      delete process.env.LUX_TARGET_GUARD_TOKEN;
-    else process.env.LUX_TARGET_GUARD_TOKEN = previousCredential;
     await app.close();
     for (const { server } of [main, api, outside]) {
       server.closeAllConnections();

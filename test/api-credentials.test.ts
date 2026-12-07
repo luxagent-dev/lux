@@ -10,6 +10,7 @@ import {
   sealApiCredential,
   openApiCredential,
   apiCredentialSchema,
+  isPublicApiHost,
   reencryptApiCredentials,
 } from "../src/api-credentials.ts";
 import { projectSchema } from "../src/domain.ts";
@@ -59,7 +60,7 @@ test("API credential encryption binds identity and supports key rotation", () =>
   }
 });
 
-test("API credentials accept exact public API hosts only", () => {
+test("API credentials accept exact hosts; only public ones work everywhere", () => {
   const input = {
     name: "GitHub test repo",
     value: "token",
@@ -70,13 +71,26 @@ test("API credentials accept exact public API hosts only", () => {
     "*",
     "*.github.com",
     "https://api.github.com",
+    "api.github.com/path",
+    "api.github.com:443",
+    "127.1",
+  ])
+    assert.throws(() => apiCredentialSchema.parse({ ...input, hosts: [host] }));
+  // Local names and addresses are exact hosts, but only projects with local
+  // network access may save them.
+  for (const host of [
     "localhost",
     "127.0.0.1",
     "169.254.169.254",
-    "api.github.com/path",
-    "api.github.com:443",
-  ])
-    assert.throws(() => apiCredentialSchema.parse({ ...input, hosts: [host] }));
+    "app.local",
+  ]) {
+    assert.deepEqual(
+      apiCredentialSchema.parse({ ...input, hosts: [host] }).hosts,
+      [host],
+    );
+    assert.equal(isPublicApiHost(host), false);
+  }
+  assert.equal(isPublicApiHost("api.github.com"), true);
   assert.throws(() =>
     apiCredentialSchema.parse({ ...input, value: "token\nheader" }),
   );

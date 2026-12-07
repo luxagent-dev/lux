@@ -80,7 +80,6 @@ test(
         "project",
         projectSchema.parse({
           origin: "https://target.example.test",
-          credentialEnv: "LUX_TARGET_TEST_SECRET",
         }),
       );
       const keylessAgent = await keyless.insert(
@@ -119,7 +118,6 @@ test(
         "project",
         projectSchema.parse({
           origin: "https://target.example.test",
-          credentialEnv: "LUX_TARGET_TEST_SECRET",
         }),
       );
       const agent = await store.insert(
@@ -171,7 +169,7 @@ test(
         release = resolve;
       });
       const lateMutation = sessionRequest(
-        new Request(`https://lux.test/api/projects/${project.id}/credentials`, {
+        new Request(`https://lux.test/api/projects/${project.id}/api-tokens`, {
           method: "PUT",
           headers: {
             origin: "https://lux.test",
@@ -179,8 +177,9 @@ test(
             "x-lux-csrf": csrf(store.owner),
           },
           body: JSON.stringify({
-            name: "LUX_TARGET_TEST_SECRET",
+            name: "Late token",
             value: "late-secret",
+            hosts: ["target.example.test"],
           }),
         }),
         store.owner,
