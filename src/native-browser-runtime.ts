@@ -118,7 +118,7 @@ export function nativeBrowserRuntime(access: NativeBrowserAccess) {
     network: { access: "enabled" },
     packages: {
       npm: ["playwright@" + NATIVE_PLAYWRIGHT_VERSION],
-      system: ["passwd", "util-linux"],
+      system: ["passwd", "util-linux", "libnss3-tools"],
     },
     files: [
       {
