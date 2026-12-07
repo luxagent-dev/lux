@@ -218,7 +218,7 @@
     "test/observability.test.ts": 827,
     "test/generated-files.test.ts": 2766,
     "test/schema.test.ts": 1974,
-    "test/fly.test.ts": 2022,
+    "test/worker-exit.test.ts": 2022,
     "test/cost-alerts.test.ts": 2620,
     "test/clerk-build-fixture.test.ts": 411,
     "test/chat-connection.test.ts": 1380,

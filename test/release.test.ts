@@ -39,8 +39,6 @@ test("release checks access, prepares the tested image, then promotes the saved 
     GITHUB_RUN_ID: "123",
     RELEASE_SHA: sha,
     LUX_WORKER_IMAGE_TAG: "tested-worker",
-    FLY_APP: "lux-test",
-    FLY_API_TOKEN: "local-test",
     VERCEL_TOKEN: "local-test",
     VERCEL_ORG_ID: "team_test",
     VERCEL_PROJECT_ID: "prj_test",
@@ -93,7 +91,7 @@ child.execFileSync=(command,args)=>{
     return JSON.stringify({passed:true,sha:${JSON.stringify(sha)},schemaVersion:38,runId:'123',runAttempt:'1',storage:{passed:!process.env.FAIL_STORAGE}});
   }
   assert.equal(args[0],'deploy');assert(args.includes('--prebuilt'));assert(args.includes('--archive=tgz'));assert(!args.includes('--scope'));
-  assert(!args.some(a=>a.startsWith('FLY_IMAGE=')));assert(args.includes('luxExecution=openai_hosted'));
+  assert(args.includes('luxExecution=openai_hosted'));
    return 'https://lux-test.vercel.app';
 };syncBuiltinESMExports();
 globalThis.fetch=async(input,options={})=>{
@@ -110,7 +108,6 @@ globalThis.fetch=async(input,options={})=>{
     throw Error(p);
   }
   if(process.env.DENY_ACCESS)return new Response('',{status:403});
-  if(url.origin==='https://api.machines.dev')return Response.json({name:'lux-test'});
   if(url.origin==='https://luxagent.dev') {
     if(url.pathname==='/api/v1/account/openai-key')return Response.json({configured:true,validated:true,managed:false});
     assert(promoted);return new Response('ok');

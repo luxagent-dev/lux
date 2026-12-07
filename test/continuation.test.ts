@@ -84,9 +84,6 @@ test(
       "CLERK_SECRET_KEY",
       "CLERK_WEBHOOK_SIGNING_SECRET",
       "CRON_SECRET",
-      "FLY_APP",
-      "FLY_API_TOKEN",
-      "FLY_IMAGE",
     ])
       process.env[key] = "test";
     assert(
