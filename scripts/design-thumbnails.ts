@@ -157,10 +157,13 @@ export async function generateThumbnails() {
     } catch (error) {
       if (
         !(error instanceof Error) ||
-        !error.message.includes("Executable doesn't exist")
+        !/Executable doesn't exist|Host system is missing dependencies|error while loading shared libraries|Missing libraries:/.test(
+          error.message,
+        )
       )
         throw error;
-      // Only a missing local browser triggers a bounded, cached installation.
+      // Install only missing browser prerequisites, with one bounded attempt.
+      // Linux build containers also need Chromium's system libraries.
       const install = spawnSync(
         process.execPath,
         [
@@ -168,6 +171,7 @@ export async function generateThumbnails() {
           "install",
           "chromium",
           "--only-shell",
+          ...(process.platform === "linux" ? ["--with-deps"] : []),
         ],
         { stdio: "inherit", timeout: 180_000 },
       );
