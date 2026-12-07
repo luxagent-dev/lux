@@ -3,6 +3,14 @@
    Each color holds its light and dark value; data-mode sets color-scheme. */
 :root {
   --lux-radius: var(--radius-md);
+  /* Chart series: one hue each, readable on the chart surface. */
+  --chart-people: light-dark(#2f6fe4, #4f8ff7);
+  --chart-automated: light-dark(#a1a1aa, #71717a);
+  --chart-client: light-dark(#e09b12, #f5b63f);
+  --chart-server: light-dark(#e5364f, #f6566f);
+  --chart-runs: light-dark(#a1a1aa, #8b8b93);
+  --chart-pass: light-dark(#12a36b, #22c58b);
+  --chart-latency: light-dark(#7c5cf0, #9d85ff);
   --mobile-menu-height: 64px;
   --font-sans:
     "SF Pro Text", "SF Pro Display", -apple-system, BlinkMacSystemFont,
@@ -19,6 +27,9 @@
   --font-weight-medium: 500;
   --font-weight-semibold: 500;
   --font-weight-bold: 500;
+  /* Hairlines between tiles and sparkline bars, not layout spacing. */
+  --space-px: 1px;
+  --space-half: 2px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

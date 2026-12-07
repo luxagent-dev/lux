@@ -1,3 +1,4 @@
+import { overviewQuery } from "./operational-log-inputs.ts";
 import {
   billingBindingInput,
   billingProfileUpdateInput,
@@ -171,6 +172,7 @@ const webhookKindQuery = z
 // as JSON and send them as query strings; each route still parses its own URL.
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /workspace/usage": projectUsageQuery,
+  "GET /operator/overview": overviewQuery,
   "GET /workspace/billing/invoices": invoicesQuery,
   "GET /workspace/audit": auditQuery,
   "GET /workspace/audit/export": auditQuery,
