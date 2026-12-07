@@ -40,7 +40,7 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const { page, context } = await app.page(user, owner, width, theme);
-      await app.openSettings(page, width, "Data controls");
+      await app.openSettings(page, width, "Data and retention");
       await page
         .getByRole("button", { name: "Save data controls", exact: true })
         .waitFor();

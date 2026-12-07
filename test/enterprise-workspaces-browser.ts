@@ -1,16 +1,20 @@
+// Failure cases: the switcher hides a workspace, creating one strands the user
+// outside it, invitations are created without a shareable link, the join page
+// lets the wrong account in or hides who invited them, switching workspaces
+// loses the page, or a screen fails the UI policy at phone or desktop width.
+// Browser uses the built app and real PostgreSQL handlers. Only Clerk identity
+// is supplied by this fixture; no provider calls or customer resources are used.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { createLux } from "./local-server.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { sessionRequest } from "../src/customer-requests.ts";
 import { checkPage } from "./ui-audit.ts";
 
-// Browser uses the built app and real PostgreSQL handlers. Only Clerk identity
-// is supplied by this fixture; no provider calls or customer resources are used.
 assert(process.env.DATABASE_URL?.includes("/lux_test_"));
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 await migrate(pool);
@@ -29,126 +33,227 @@ Object.assign(process.env, {
   AWS_REGION: "us-east-1",
   CRON_SECRET: "offline",
 });
-const userId = `user_browser_${randomUUID().replaceAll("-", "")}`;
-const actor = `clerk:${userId}`;
+const run = randomUUID().replaceAll("-", "").slice(0, 8);
+const person = (name: string) => ({
+  userId: `user_${name}_${run}`,
+  email: `${name}-${run}@example.test`,
+});
+const owner = person("owner");
+const teammate = person("teammate");
+const outsider = person("outsider");
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch();
 const reports: unknown[] = [];
+
+async function open(
+  identity: { userId: string; email: string },
+  width: number,
+  colorScheme: "light" | "dark",
+) {
+  const context = await browser.newContext({
+    viewport: { width, height: width === 390 ? 844 : 960 },
+    colorScheme,
+    reducedMotion: "reduce",
+    hasTouch: width === 390,
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (error) =>
+    console.error("Browser error", error.message),
+  );
+  const actor = `clerk:${identity.userId}`;
+  await page.route("**/api/**", async (route) => {
+    const incoming = route.request();
+    const request = new Request(incoming.url(), {
+      method: incoming.method(),
+      headers: await incoming.allHeaders(),
+      body: incoming.postData() || undefined,
+    });
+    let response: Response;
+    try {
+      response = await sessionRequest(request, actor, (buffered, store) =>
+        hostedAPI(buffered, actor, undefined, store, identity),
+      );
+    } catch (error) {
+      response = failure(error);
+    }
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: await response.text(),
+    });
+  });
+  return { context, page };
+}
+
+// An open popup's report is kept but not asserted: contrast behind a popup
+// cannot be measured. Every closed state uses the strict audit.
+async function audit(page: Page, label: string, strict = true) {
+  const report = await checkPage(page, policy);
+  const screenshot = `${output}/${label}.png`;
+  await page.screenshot({ path: screenshot });
+  await writeFile(`${output}/${label}.json`, JSON.stringify(report, null, 2));
+  reports.push({ label, screenshot, strict, findings: report.findings });
+  if (strict) assert.deepEqual(report.findings, [], label);
+}
+
+const switcher = (page: Page) =>
+  page.locator(
+    page.viewportSize()!.width <= 900
+      ? ".mobile-topbar .workspace-switcher"
+      : ".lux-sidebar .workspace-switcher",
+  );
+
 try {
   for (const width of [1440, 390])
     for (const colorScheme of ["light", "dark"] as const) {
-      const context = await browser.newContext({
-        viewport: { width, height: width === 390 ? 844 : 960 },
-        colorScheme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-      });
-      const page = await context.newPage();
-      page.on("pageerror", (error) =>
-        console.error("Browser error", error.message),
-      );
-      await page.route("**/api/**", async (route) => {
-        const incoming = route.request();
-        const request = new Request(incoming.url(), {
-          method: incoming.method(),
-          headers: await incoming.allHeaders(),
-          body: incoming.postData() || undefined,
-        });
-        let response: Response;
-        try {
-          response = await sessionRequest(request, actor, (buffered, store) =>
-            hostedAPI(buffered, actor, undefined, store, {
-              userId,
-              email: "owner@example.test",
-            }),
-          );
-        } catch (error) {
-          response = failure(error);
-        }
-        await route.fulfill({
-          status: response.status,
-          headers: Object.fromEntries(response.headers),
-          body: await response.text(),
-        });
-      });
-      const open = async () => {
-        const settings =
-          width === 390
-            ? page
-                .getByRole("navigation", { name: "Mobile navigation" })
-                .getByRole("button", { name: "Settings", exact: true })
-            : page.getByRole("button", { name: "Settings", exact: true });
-        await settings.click();
-        await page
-          .getByRole(width === 390 ? "button" : "menuitem", {
-            name: "Workspace",
-            exact: true,
-          })
-          .click();
-        await page
-          .getByRole("combobox", { name: "Current workspace", exact: true })
-          .waitFor();
-      };
-      await page.goto(app.origin);
-      await open();
+      const state = `${width}-${colorScheme}`;
+      const name = `Northwind ${width} ${colorScheme}`;
+
+      // The owner creates a company workspace from the switcher.
+      const owned = await open(owner, width, colorScheme);
+      const page = owned.page;
+      await page.goto(`${app.origin}/#runs`);
+      await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+      await audit(page, `${state}-personal`);
+      await switcher(page).click();
       await page
-        .getByLabel("New company workspace", { exact: true })
-        .fill(`Acme ${width} ${colorScheme}`);
-      const navigation = page.waitForNavigation({
+        .getByRole("menuitem", { name: "Create company workspace" })
+        .waitFor();
+      await audit(page, `${state}-switcher`, false);
+      await page
+        .getByRole("menuitem", { name: "Create company workspace" })
+        .click();
+      await page
+        .getByRole("heading", { name: "Create a company workspace" })
+        .waitFor();
+      await page.getByLabel("Workspace name", { exact: true }).fill(name);
+      await audit(page, `${state}-create`);
+      const created = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await created;
+      assert.equal(new URL(page.url()).hash, "#new-workspace/invite");
+      await page.getByRole("heading", { name: "Invite your team" }).waitFor();
+      await page
+        .getByLabel("Email 1", { exact: true })
+        .fill(teammate.email.toUpperCase());
+      await audit(page, `${state}-invite`);
+      const invitation = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/workspace/invitations") &&
+          response.request().method() === "POST",
+      );
+      await page
+        .getByRole("button", { name: "Create invitation link", exact: true })
+        .click();
+      const { inviteUrl } = (await (await invitation).json()) as {
+        inviteUrl: string;
+      };
+      await page
+        .getByRole("heading", { name: "Share invitation links" })
+        .waitFor();
+      await page
+        .getByRole("button", { name: `Copy link for ${teammate.email}` })
+        .waitFor();
+      await audit(page, `${state}-links`);
+      await page.getByRole("button", { name: `Open ${name}` }).click();
+      await page.getByRole("heading", { name: "Fixes", exact: true }).waitFor();
+      assert.equal(await switcher(page).innerText(), name);
+
+      // Pending invitations show the role and who sent them.
+      await page.goto(`${app.origin}/#workspace/members`);
+      await page
+        .getByRole("heading", { name: "Members", exact: true })
+        .waitFor();
+      const pending = page
+        .getByRole("list", { name: "Pending invitations" })
+        .getByRole("listitem");
+      await pending.filter({ hasText: teammate.email }).waitFor();
+      assert.match(
+        await pending.innerText(),
+        new RegExp(`Invited by ${owner.email}`),
+      );
+      assert.match(await pending.innerText(), /Operator/);
+      await audit(page, `${state}-members`);
+
+      // Someone signed in with another email sees why they can't join.
+      if (state === "1440-light") {
+        const other = await open(outsider, width, colorScheme);
+        await other.page.goto(inviteUrl);
+        await other.page
+          .getByText(`This invitation is for ${teammate.email}.`)
+          .waitFor();
+        assert.equal(
+          await other.page
+            .getByRole("button", { name: `Join ${name}` })
+            .count(),
+          0,
+        );
+        await other.context.close();
+      }
+
+      // The teammate joins from the link and lands in the workspace.
+      const joined = await open(teammate, width, colorScheme);
+      await joined.page.goto(inviteUrl);
+      await joined.page
+        .getByRole("heading", { name: `Join ${name}` })
+        .waitFor();
+      await joined.page
+        .getByText(`${owner.email} invited you as an operator.`)
+        .waitFor();
+      await audit(joined.page, `${state}-join`);
+      const entered = joined.page.waitForNavigation({
         waitUntil: "domcontentloaded",
       });
-      await page
-        .getByRole("button", { name: "Create workspace", exact: true })
-        .click();
-      await navigation;
-      await page.waitForFunction(() =>
-        document.cookie.includes("lux_workspace=workspace:"),
+      await joined.page.getByRole("button", { name: `Join ${name}` }).click();
+      await entered;
+      await joined.page
+        .getByRole("heading", { name: "Fixes", exact: true })
+        .waitFor();
+      await joined.page.waitForFunction(
+        (label) =>
+          [...document.querySelectorAll(".workspace-switcher")].some(
+            (node) => (node as HTMLElement).innerText.trim() === label,
+          ),
+        name,
       );
-      await page.screenshot({ path: `${output}/selected-debug.png` });
-      await open();
-      await page.getByLabel("Workspace name", { exact: true }).waitFor();
-      assert.equal(
-        await page.getByLabel("Workspace name", { exact: true }).inputValue(),
-        `Acme ${width} ${colorScheme}`,
-      );
-      await page
-        .getByLabel("Invite member", { exact: true })
-        .fill("engineer@example.test");
-      await page
-        .getByRole("button", { name: "Create invitation", exact: true })
+
+      // Switching workspaces keeps the page.
+      await joined.page.goto(`${app.origin}/#runs`);
+      await joined.page
+        .getByRole("heading", { name: "Runs", exact: true })
+        .waitFor();
+      await switcher(joined.page).click();
+      const switched = joined.page.waitForNavigation({
+        waitUntil: "domcontentloaded",
+      });
+      await joined.page
+        .getByRole("menuitemradio", { name: /^Personal/ })
         .click();
-      await page.getByLabel("Invitation link", { exact: true }).waitFor();
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll("button")].some(
-          (button) =>
-            button.textContent?.trim() === "Create invitation" &&
-            !button.disabled,
+      await switched;
+      assert.equal(new URL(joined.page.url()).hash, "#runs");
+      await joined.page.waitForFunction(() =>
+        [...document.querySelectorAll(".workspace-switcher")].some(
+          (node) => (node as HTMLElement).innerText.trim() === "Personal",
         ),
       );
-      const screenshot = `${output}/${width}-${colorScheme}.png`;
-      await page.screenshot({ path: screenshot });
-      const report = await checkPage(
-        page,
-        JSON.parse(await readFile("ui-policy.json", "utf8")),
+      await joined.context.close();
+
+      // The owner sees the new member with the invited role.
+      await page.reload();
+      const members = page.getByRole("list", { name: "Members" });
+      await members.getByText(teammate.email).waitFor();
+      assert.equal(
+        await page.getByRole("list", { name: "Pending invitations" }).count(),
+        0,
       );
-      await writeFile(
-        `${output}/${width}-${colorScheme}.json`,
-        JSON.stringify(report, null, 2),
-      );
-      reports.push({
-        width,
-        colorScheme,
-        screenshot,
-        findings: report.findings,
-      });
-      assert.deepEqual(report.findings, []);
-      await context.close();
+      await owned.context.close();
     }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
       {
         identity:
-          "Fixture Clerk identity; real workspace handlers and PostgreSQL",
+          "Fixture Clerk identities; built app, real workspace handlers and PostgreSQL",
         reports,
       },
       null,

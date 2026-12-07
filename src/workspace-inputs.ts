@@ -6,7 +6,7 @@ export const workspaceInput = z
   .strict();
 export const workspaceInvitationInput = z
   .object({
-    role: z.enum(workspaceRoles).default("viewer"),
+    role: z.enum(workspaceRoles).default("operator"),
     email: z
       .email()
       .max(320)
@@ -36,5 +36,20 @@ export type WorkspaceDetails = {
   role: string;
   permissions: string[];
   members: { id: string; actor: string; email: string | null; role: string }[];
-  invitations: { id: string; email: string; expiresAt: string }[];
+  invitations: {
+    id: string;
+    email: string;
+    role: string;
+    expiresAt: string;
+    invitedBy: string | null;
+  }[];
+};
+export type WorkspaceInvitationPreview = {
+  workspaceName: string;
+  email: string;
+  role: string;
+  invitedBy: string | null;
+  expiresAt: string;
+  status: "pending" | "joined" | "accepted" | "expired";
+  emailMatches: boolean;
 };

@@ -113,6 +113,38 @@ export async function workspaceAPI(
       return respond({ owner, name }, 201);
     });
   }
+  if (path === "/api/workspace/invitations/preview" && method === "POST") {
+    const { token } = workspaceAcceptInput.parse(await jsonBody(request));
+    const invitation = (
+      await store.query(
+        `SELECT w.name,i.email,i.role,i.expires_at,i.accepted_at,i.accepted_by,i.revoked_at,w.deleted_at,
+          (SELECT m.email FROM lux_workspace_members m WHERE m.owner=i.owner AND m.actor=i.created_by LIMIT 1) AS inviter
+         FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1`,
+        [digest(token)],
+      )
+    ).rows[0];
+    ensure(
+      invitation && !invitation.revoked_at && !invitation.deleted_at,
+      "Invitation is unavailable.",
+      404,
+    );
+    const status = invitation.accepted_at
+      ? invitation.accepted_by === actor
+        ? "joined"
+        : "accepted"
+      : new Date(invitation.expires_at).getTime() <= Date.now()
+        ? "expired"
+        : "pending";
+    return respond({
+      workspaceName: invitation.name,
+      email: invitation.email,
+      role: invitation.role,
+      invitedBy: invitation.inviter,
+      expiresAt: invitation.expires_at,
+      status,
+      emailMatches: invitation.email === email?.toLowerCase(),
+    });
+  }
   if (path === "/api/workspace/invitations/accept" && method === "POST") {
     ensure(
       !context.serviceAccountId,
@@ -210,7 +242,9 @@ export async function workspaceAPI(
       [store.owner],
     );
     const invitations = await store.query(
-      'SELECT id,email,expires_at AS "expiresAt" FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 100',
+      `SELECT i.id,i.email,i.role,i.expires_at AS "expiresAt",
+        (SELECT m.email FROM lux_workspace_members m WHERE m.owner=i.owner AND m.actor=i.created_by LIMIT 1) AS "invitedBy"
+       FROM lux_workspace_invitations i WHERE i.owner=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() ORDER BY i.created_at DESC LIMIT 100`,
       [store.owner],
     );
     return respond({

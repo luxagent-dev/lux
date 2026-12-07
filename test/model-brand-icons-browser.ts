@@ -104,14 +104,14 @@ try {
             .tap();
           await page
             .locator("#mobile-menu-panel")
-            .getByRole("button", { name: "Workspace", exact: true })
+            .getByRole("button", { name: "Workspace settings", exact: true })
             .tap();
         } else {
           await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
           await page
-            .getByRole("menuitem", { name: "Workspace", exact: true })
+            .getByRole("menuitem", { name: "Workspace settings", exact: true })
             .click();
         }
         await page.locator("#workspace-dialog").waitFor();
@@ -148,7 +148,10 @@ try {
         }
         const option = page.getByRole("option", { name: label, exact: true });
         await option.scrollIntoViewIfNeeded();
-        assert.equal(await page.getByRole("option").count(), MODEL_IDS.length);
+        assert.equal(
+          await page.getByRole("listbox").getByRole("option").count(),
+          MODEL_IDS.length,
+        );
         if (!before) {
           const icons = await option.locator("img:visible").count();
           assert.equal(icons, 1);
