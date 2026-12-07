@@ -28,6 +28,7 @@ import { Loader } from "@cloudflare/kumo/components/loader";
 import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/collapsible";
 import {
   DownIcon,
+  UpDownIcon,
   CloseIcon as XIcon,
   MinusIcon,
   NextIcon,
@@ -145,16 +146,20 @@ export function SessionNotice() {
   );
 }
 
-/** A native select for compact forms. It keeps the platform picker on touch devices. */
+/**
+ * A native select for compact forms. It keeps the platform picker on touch
+ * devices and draws the same up-down icon as Kumo's Select, inset from the edge.
+ * `className` styles the outer box, which page rules may size.
+ */
 export function NativeSelect({
   className,
   ...props
 }: ComponentProps<"select">) {
   return (
-    <select
-      {...props}
-      className={className ? `lux-select ${className}` : "lux-select"}
-    />
+    <span className={className ? `lux-select ${className}` : "lux-select"}>
+      <select {...props} />
+      <UpDownIcon />
+    </span>
   );
 }
 

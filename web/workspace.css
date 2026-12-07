@@ -2463,19 +2463,38 @@ nav[aria-label="Pagination"] [data-slot="input-group"] > button {
 }
 /* NativeSelect in web/ui.tsx owns this style. Page rules may set only layout. */
 .lux-select {
+  display: inline-grid;
+  align-items: center;
+  min-width: 0;
+  vertical-align: middle;
+}
+.lux-select > select {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
   min-height: 36px;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-8) 0 var(--space-3);
   border: 1px solid var(--color-kumo-line);
   border-radius: var(--radius-lg);
   color: var(--text-color-kumo-default);
   background: var(--color-kumo-control);
   font: inherit;
+  appearance: none;
+  cursor: pointer;
 }
-.lux-select:focus-visible {
+/* The icon sits over the select's right padding; clicks pass to the select. */
+.lux-select > .lux-icon {
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin-right: var(--space-2);
+  color: var(--color-subtle);
+  pointer-events: none;
+}
+.lux-select > select:focus-visible {
   outline: 2px solid var(--color-kumo-focus);
   outline-offset: 1px;
 }
-.lux-select:disabled {
+.lux-select > select:disabled {
   color: var(--color-subtle);
   cursor: not-allowed;
 }
@@ -3114,7 +3133,8 @@ ol.reproduction-steps li {
   display: grid;
   gap: var(--space-2);
 }
-.review-source-menu select {
+.review-source-menu select,
+.review-source-menu .lux-select {
   width: 100%;
 }
 .review-source-results {
@@ -4412,7 +4432,8 @@ ol.reproduction-steps li {
   gap: var(--space-2);
   margin: var(--space-4) 0 var(--space-2);
 }
-.model-choice select {
+.model-choice select,
+.model-choice .lux-select {
   width: 100%;
 }
 
@@ -5002,7 +5023,8 @@ ol.reproduction-steps li {
   min-width: 180px;
 }
 .admin-main input,
-.admin-main select {
+.admin-main select,
+.admin-main .lux-select {
   width: 100%;
   min-width: 0;
 }
