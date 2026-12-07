@@ -300,7 +300,12 @@ async function dispatchCurrent(
     }
   }
   const jobs = await rotatingSelection(
-    "SELECT * FROM lux_jobs j WHERE state NOT IN ('retired','blocked') OR (state='retired' AND EXISTS(SELECT 1 FROM lux_reservations r WHERE r.attempt_id=j.attempt_id AND r.settled_at IS NULL))",
+    // Live jobs, plus retired jobs whose reservation is still open. Two
+    // branches let each use its partial index instead of reading every job.
+    `SELECT * FROM lux_jobs WHERE state NOT IN ('retired','blocked')
+     UNION ALL
+     SELECT j.* FROM lux_reservations r JOIN lux_jobs j ON j.run_id=r.run_id AND j.attempt_id=r.attempt_id
+     WHERE r.settled_at IS NULL AND j.state='retired'`,
     "created_at,run_id",
     Math.floor(started / 60000),
     50,
