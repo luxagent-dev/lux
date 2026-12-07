@@ -1,4 +1,13 @@
 import { requiredScope } from "./customer-access.ts";
+
+// Listing workspaces and reading or accepting an invitation act for the
+// signed-in person, whichever workspace they have open. Everything else acts
+// in the open workspace and is checked against the person's role there.
+export function actsForPerson(path: string) {
+  return /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/(?:accept|preview)$)/.test(
+    path,
+  );
+}
 export function workspacePermission(
   method: string,
   rawPath: string,

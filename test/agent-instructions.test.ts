@@ -58,15 +58,13 @@ test("hosted SDK session receives the shared prompt and private login environmen
     undefined,
     "Focus on checkout.",
     {
-      credentials: {
-        APP_TOKEN: "private-app-token",
-        MCP_TOKEN: "private-mcp-token",
-      },
+      credentials: { APP_TOKEN: "private-app-token" },
+      connectionTokens: { support: "private-mcp-token" },
       mcps: [
         {
           name: "support",
           url: "https://support.example.com/mcp",
-          credentialEnv: "MCP_TOKEN",
+          apiToken: "Support token",
           tools: ["read", "delete"],
           readOnlyTools: ["read"],
         },

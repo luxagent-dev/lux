@@ -5,6 +5,7 @@ import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { DialogFrame } from "./ui.tsx";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import type { RequestFn } from "./model.ts";
+import { ServiceLogo } from "./icons.tsx";
 import {
   githubIssueDraft,
   githubIssueRepository,
@@ -73,6 +74,7 @@ export function FindingGithubIssueDialog({
       <DialogFrame
         id="finding-github-issue"
         title="GitHub issue"
+        headingIcon={<ServiceLogo service="github" />}
         onClose={close}
         footer={
           <>

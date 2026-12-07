@@ -117,12 +117,11 @@ test(
         "project",
         projectSchema.parse({
           origin: "https://shop.example",
-          credentialEnv: "LUX_TARGET_SHOP_TOKEN",
           mcps: [
             {
               name: "inbox",
               url: "https://mcp.example/mcp",
-              credentialEnv: "LUX_TARGET_INBOX_TOKEN",
+              apiToken: "Inbox token",
               tools: ["read"],
             },
           ],
@@ -277,7 +276,6 @@ test(
       assert.equal(repair.snapshot.agent.execution, "openai_hosted");
       assert.equal(repair.snapshot.agent.apiCredentials, undefined);
       assert.equal(repair.snapshot.agent.inputFiles, undefined);
-      assert.equal(repair.snapshot.project.credentialEnv, "");
       assert.deepEqual(repair.snapshot.project.mcps, []);
       assert.equal(repair.model, "gpt-6.2-sol");
       assert(repair.prompts!.explore.includes("fix one confirmed bug"));

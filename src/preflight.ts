@@ -49,25 +49,16 @@ export async function preflight(
   const overlapping = active.find((run) =>
     scopeOverlap({ agent, project }, run.snapshot),
   );
-  const credentialNames = [
-    ...(agent.apiCredentials || []).map((name) => `api:${name}`),
-    ...(agent.mode === "vanilla"
+  // Hosted Lux checks API tokens separately; they have their own rules.
+  const credentialNames =
+    agent.mode === "vanilla"
       ? []
       : [
-          project.credentialEnv,
           ...(usesLogin(agent.task) ? [LOGIN_CREDENTIAL] : []),
           ...(agent.software?.credentials.map((item) =>
             softwareSecretName(item.variable),
           ) ?? []),
-          ...project.mcps
-            .filter((connection) =>
-              connection.tools.some((tool) =>
-                agent.mcpTools.includes(`${connection.name}/${tool}`),
-              ),
-            )
-            .map((connection) => connection.credentialEnv),
-        ].filter((name): name is string => Boolean(name))),
-  ];
+        ];
   const policyError = hostedServer
     ? hostedPolicyError(agent)
     : agent.execution === "openai_hosted" ||
@@ -83,15 +74,6 @@ export async function preflight(
             label: "Access restrictions",
             status: "fail" as const,
             detail: policyError,
-          },
-        ]
-      : []),
-    ...(agent.apiCredentials?.length && agent.execution === "local_worker"
-      ? [
-          {
-            label: "API tokens",
-            status: "fail" as const,
-            detail: "Saved API tokens require OpenAI-hosted execution.",
           },
         ]
       : []),

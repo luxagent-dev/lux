@@ -1,6 +1,7 @@
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import type { Storage } from "./storage.ts";
 import { Store } from "./sqlite-store.ts";
+import { nativeApiTokens } from "./native-api-tokens.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -115,12 +116,17 @@ async function main() {
             ? []
             : ["run", runId],
         );
-    if (process.env.LUX_TEST_USERNAME && process.env.LUX_TEST_PASSWORD)
-      executor.login = {
-        projectId: initial.snapshot.project.id,
-        username: process.env.LUX_TEST_USERNAME,
-        password: process.env.LUX_TEST_PASSWORD,
-      };
+    executor.useRunAccess(initial.snapshot.project.id, {
+      ...(process.env.LUX_TEST_USERNAME && process.env.LUX_TEST_PASSWORD
+        ? {
+            login: {
+              username: process.env.LUX_TEST_USERNAME,
+              password: process.env.LUX_TEST_PASSWORD,
+            },
+          }
+        : {}),
+      apiTokens: nativeApiTokens(process.env),
+    });
     if (!startup.ready) {
       await mkdir(outputDirectory, { recursive: true });
       startup.error = executor.redact(

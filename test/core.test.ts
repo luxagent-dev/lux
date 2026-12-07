@@ -1543,7 +1543,6 @@ test("real MCP client enforces the per-agent tool list", async () => {
             {
               name: "logs",
               url: `http://127.0.0.1:${address.port}/mcp`,
-              credentialEnv: "",
               tools: ["inspect", "delete_all"],
               readOnlyTools: ["inspect"],
             },

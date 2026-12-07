@@ -1223,7 +1223,6 @@ export function createServer(db: Db, onChange: () => void) {
         ? (input.references as string[])
         : [],
       allowLocal: false,
-      credentialEnv: "",
       mcps: [],
     };
     db.projects.push(track(db, created));
@@ -2424,7 +2423,6 @@ export function createServer(db: Db, onChange: () => void) {
           notes: "",
           references,
           allowLocal: false,
-          credentialEnv: "",
           mcps: [],
         },
         agent: { ...agent, model: db.launchDefaults.model },
