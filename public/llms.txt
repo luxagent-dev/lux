@@ -1,0 +1,27 @@
+# Lux
+
+> Lux runs scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs. Each agent stays inside the scope and limits you set. A bug counts only after a separate session reproduces it, and each confirmed finding includes its evidence: requests, screenshots, recordings, and reproduction steps.
+
+You can use Lux from the web dashboard, the REST API, the MCP server, Slack, Discord, or the command line. Runs use your own model provider key (OpenAI, Anthropic, or Google), and that provider bills you directly for model use.
+
+## Use Lux from an agent
+
+- MCP server: https://luxagent.dev/mcp uses Streamable HTTP with OAuth. It exposes each API operation as a `lux_*` tool, limited to the token's scopes. Call `lux_get_guide` first for setup details.
+- REST API: https://luxagent.dev/api/v1 accepts a scoped API token, which you create in Lux settings.
+
+## Main features
+
+- Scoped agents: set an assignment, a method and path scope, a stop rule, and limits on cost, time, actions, and findings.
+- Verified findings: a finding needs a failing assertion on observed evidence, and an independent session must reproduce it.
+- Findings inbox: triage, grouping of repeat reports, fix checks, and saved regression tests.
+- Schedules: interval or cron schedules with run and budget caps.
+- Integrations: signed webhooks, Slack, Discord, Linear, Jira, and GitHub.
+- Draft fixes: Lux can open a draft pull request with a fix and a regression check for a confirmed bug.
+
+## Pages
+
+- [Home](https://luxagent.dev/): what Lux does, with an example run
+- [Pricing](https://luxagent.dev/pricing): how model and sandbox usage is billed
+- [Privacy](https://luxagent.dev/privacy): what Lux stores and which providers process it
+- [Terms](https://luxagent.dev/terms)
+- [Support](https://luxagent.dev/support)
