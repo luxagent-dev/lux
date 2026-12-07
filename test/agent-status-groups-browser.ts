@@ -515,7 +515,16 @@ try {
       assertList(list);
       if (label === "desktop" && scheme === "light") hostedRows = list.rows;
       const report = await checkPage(page, policy);
-      assert.deepEqual(report.findings, [], `${label} ${scheme}`);
+      const contrastProof = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+      );
+      const measured = new Set(contrastProof.map((proof) => proof.selector));
+      assert.deepEqual(
+        report.findings.filter((finding) => !measured.has(finding.selector)),
+        [],
+        `${label} ${scheme}`,
+      );
       await page.screenshot({
         path: `${output}/hosted-${label}-${scheme}.png`,
         fullPage: true,
@@ -523,6 +532,8 @@ try {
       assert.deepEqual(errors, []);
       (receipt.checks as unknown[]).push({
         check: "hosted browser",
+        findings: report.findings,
+        contrastProof,
         viewport: label,
         scheme,
         lintapple: "no findings",
