@@ -7,17 +7,26 @@
 // the database password reaches the receipt or logs; the uploaded file does not
 // restore on its own; a check database is left behind; a backup is uploaded
 // without an Object Lock retention date, so a leaked or mistaken delete could
-// remove it before its 35 days end.
+// remove it before its 35 days end; the provisioned backup role cannot read
+// every table, or can write, so a leaked backup credential could change data.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
+import { directDatabaseUrl } from "../src/database-permissions.ts";
 import { seal, unseal } from "../src/secrets.ts";
 process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 
@@ -30,6 +39,7 @@ const names = {
   source: `lux_test_backup_source_${suffix}`,
   restored: `lux_test_backup_restored_${suffix}`,
 };
+const backupRole = `lux_backup_${suffix}`;
 const url = (name: string) =>
   Object.assign(new URL(admin), { pathname: `/${name}` }).toString();
 const control = new Pool({ connectionString: admin.toString(), max: 1 });
@@ -121,7 +131,61 @@ try {
     await source.end();
   }
 
-  const { stdout, stderr } = await backup(url(names.source));
+  // Back up through the read-only role the provisioning command creates.
+  const roleFile = join(directory, "backup.env");
+  const provision = () =>
+    run(
+      process.execPath,
+      [
+        "scripts/provision-database.ts",
+        "--backup",
+        "--output",
+        roleFile,
+        "--role",
+        backupRole,
+      ],
+      {
+        env: { ...process.env, LUX_MIGRATION_DATABASE_URL: url(names.source) },
+      },
+    );
+  const provisioned = await provision();
+  const saved = await readFile(roleFile, "utf8");
+  const backupUrl = parseEnv(saved).LUX_BACKUP_DATABASE_URL!;
+  assert.equal(new URL(backupUrl).username, backupRole);
+  assert(
+    !(provisioned.stdout + provisioned.stderr).includes(
+      new URL(backupUrl).password,
+    ),
+  );
+  assert.equal((await stat(roleFile)).mode & 0o777, 0o600);
+  await provision();
+  assert.equal(await readFile(roleFile, "utf8"), saved);
+  // Neon's pooler cannot share the dump's snapshot, so save the direct host.
+  assert.equal(
+    directDatabaseUrl(
+      "postgresql://lux:secret@ep-quiet-sun-a1b2c3-pooler.us-east-2.aws.neon.tech/lux?sslmode=require",
+    ),
+    "postgresql://lux:secret@ep-quiet-sun-a1b2c3.us-east-2.aws.neon.tech/lux?sslmode=require",
+  );
+  const reader = new Pool({ connectionString: backupUrl, max: 1 });
+  try {
+    const denied = (error: unknown) =>
+      ["42501", "25006"].includes((error as { code?: string }).code || "");
+    for (const sql of [
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES('x','project',gen_random_uuid(),'{}')",
+      "BEGIN READ WRITE; DELETE FROM lux_records; COMMIT",
+      "BEGIN READ WRITE; UPDATE lux_openai_keys SET value='x'; COMMIT",
+      "BEGIN READ WRITE; TRUNCATE lux_records; COMMIT",
+      "CREATE TABLE public.lux_escape(value text)",
+    ]) {
+      await assert.rejects(reader.query(sql), denied, sql);
+      await reader.query("ROLLBACK").catch(() => {});
+    }
+  } finally {
+    await reader.end();
+  }
+
+  const { stdout, stderr } = await backup(backupUrl);
   const receipt = JSON.parse(stdout);
   assert.equal(receipt.passed, true);
   assert.match(
@@ -242,6 +306,8 @@ try {
         sequenceRestored: true,
         failedDumpUploaded: false,
         objectLock: lock,
+        backupRoleProvisioned: true,
+        backupRoleWritesDenied: true,
         checkDatabasesLeft: 0,
       },
       null,
@@ -254,6 +320,7 @@ try {
 } finally {
   for (const name of Object.values(names))
     await control.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  await control.query(`DROP ROLE IF EXISTS ${backupRole}`);
   await control.end();
   s3.close();
   await rm(directory, { recursive: true, force: true });
