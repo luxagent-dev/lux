@@ -1,3 +1,4 @@
+import { FindingTagList } from "./finding-tags.tsx";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { date } from "./model.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -27,6 +28,7 @@ import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 export type BugFeedItem = Pick<
   Finding,
   | "id"
+  | "tags"
   | "title"
   | "impact"
   | "suggestedFix"
@@ -360,6 +362,7 @@ export function FindingReports({
                             : "Reported"}
                         </span>
                       ) : null}
+                      <FindingTagList tags={item.tags} />
                     </div>
                     <div className="finding-report-tools">
                       {workflowState ? (

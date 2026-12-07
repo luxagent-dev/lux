@@ -237,6 +237,7 @@ export type FindingQueue = {
     category: "open" | "done" | "canceled";
   }[];
   projects: { id: string; name: string; origin: string }[];
+  tags: string[];
 };
 export type FindingQueueHistoryItem = Pick<
   Finding,

@@ -1,3 +1,9 @@
+import {
+  findingTagsSchema,
+  hasFindingTag,
+  normalizeFindingTags,
+  sameFindingTags,
+} from "../../src/finding-tags.ts";
 import type { Agent, Finding, Project, Run } from "../../src/domain.ts";
 import { displayActivity } from "../../src/activity.ts";
 import { sortAgents } from "../../src/agent-order.ts";
@@ -407,6 +413,7 @@ export function createServer(db: Db, onChange: () => void) {
         if (query.priority && (item.priority || "normal") !== query.priority)
           return false;
         if (query.severity && item.severity !== query.severity) return false;
+        if (query.tag && !hasFindingTag(item.tags, query.tag)) return false;
         if (
           query.assigneeId !== undefined &&
           (item.assigneeId || "") !== query.assigneeId
@@ -487,6 +494,9 @@ export function createServer(db: Db, onChange: () => void) {
         name,
         origin,
       })),
+      tags: normalizeFindingTags(db.findings.flatMap((item) => item.tags || []))
+        .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+        .slice(0, 200),
     };
   }
 
@@ -543,10 +553,15 @@ export function createServer(db: Db, onChange: () => void) {
       );
       changes.assigneeId = assignee || undefined;
     }
+    if (input.tags !== undefined) {
+      const tags = findingTagsSchema.parse(input.tags);
+      if (!sameFindingTags(tags, item.tags))
+        changes.tags = tags.length ? tags : undefined;
+    }
     const now = new Date().toISOString();
     for (const [key, value] of Object.entries(changes)) {
       const before = item[key as keyof Finding];
-      if (before === value) continue;
+      if (key !== "tags" && before === value) continue;
       db.activity.unshift({
         id: uid(),
         findingId: id,

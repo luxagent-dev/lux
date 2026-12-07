@@ -10022,3 +10022,52 @@ body:has(.agent-list-resizer[data-dragging]) {
   font-size: var(--text-2xl);
   font-weight: var(--font-weight-medium);
 }
+.finding-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.finding-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 20px;
+  max-width: 160px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--color-default);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.finding-tags-field {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+.finding-tags-label {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+.finding-tags-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.finding-tags-editor .finding-tag {
+  padding-right: 0;
+}
+.finding-tag-input {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+.finding-tags-editor .finding-tag {
+  min-height: 28px;
+  max-width: 220px;
+}
