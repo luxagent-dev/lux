@@ -13048,7 +13048,7 @@
       "number": 999,
       "head": "c26c0ea0c1c7a8ba89fd6640c3d7c9023efd7fbb",
       "devSha": "c26c0ea0c1c7a8ba89fd6640c3d7c9023efd7fbb",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-07T04:50:54.209Z",
       "requestedAt": "2026-12-07T04:50:39.000Z",
       "separateRelease": true,
@@ -13060,7 +13060,77 @@
         "base": "5f44c84fa3fc58ef181e10becbd1aaa5c8f9431d",
         "head": "c26c0ea0c1c7a8ba89fd6640c3d7c9023efd7fbb",
         "branch": "lux-queue/candidate/999-c26c0ea0c1c7-5f44c84fa3fc"
-      }
+      },
+      "integrationRunId": 47752122968,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "a4087141a179a369bac8ba33e45242298a3fbd60",
+        "runId": "47752122968",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 507482712,
+              "files": [
+                "test/api-credentials.test.ts",
+                "test/billing-configuration.test.ts",
+                "test/browser-network.test.ts",
+                "test/card-start.test.ts",
+                "test/chat-fix-action.test.ts",
+                "test/ci-browser-lanes.test.ts",
+                "test/ci-vercel-build.test.ts",
+                "test/cli-selection.test.ts",
+                "test/database-disconnect.test.ts",
+                "test/discord-failure-summary.test.ts",
+                "test/discord-image-preparation.test.ts",
+                "test/discord-run-threads.test.ts",
+                "test/discord-suggestion-cancellation.test.ts",
+                "test/discord-suggestions.test.ts",
+                "test/evidence-deletion.test.ts",
+                "test/finding-queue-contracts.test.ts",
+                "test/fly.test.ts",
+                "test/generated-files.test.ts",
+                "test/google-trace-snapshot.test.ts",
+                "test/mini-backup.test.ts",
+                "test/model-selection.test.ts",
+                "test/offline-openai.test.ts",
+                "test/operational-logs.test.ts",
+                "test/persistent-exploration.test.ts",
+                "test/prepaid-usage.test.ts",
+                "test/provider-key-lifecycle.test.ts",
+                "test/queue-worker.test.ts",
+                "test/queued-start.test.ts",
+                "test/release-diagnostics.test.ts",
+                "test/release-optional-preflight.test.ts",
+                "test/release-setup-recovery.test.ts",
+                "test/repair-feedback-budget.test.ts",
+                "test/run-bookkeeping.test.ts",
+                "test/run-diagnostics.test.ts",
+                "test/run-list.test.ts",
+                "test/schedule.test.ts",
+                "test/service-errors.test.ts",
+                "test/software-lifetime.test.ts",
+                "test/sqlite-transaction-ownership.test.ts",
+                "test/vault-delivery.test.ts",
+                "test/worker-lifecycle.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/browser-network.test.ts",
+                  "name": "Chromium trusts the certificate authority the sandbox gives Node"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47752122968 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
