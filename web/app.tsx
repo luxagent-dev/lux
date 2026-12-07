@@ -42,6 +42,7 @@ import {
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
+import { FindingFixStatus } from "./finding-fix-status.tsx";
 import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import {
   FindingReportActions,
@@ -117,6 +118,7 @@ import {
   TrashIcon,
   CopyIcon,
   ServiceLogo,
+  CheckIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import {
@@ -4216,6 +4218,10 @@ function queueActivityLabel(
       return value ? `Snoozed until ${date(value)}` : "Snooze ended";
     case "note":
       return value ? "Note updated" : "Note removed";
+    case "fix_requested":
+      return "Marked fixed";
+    case "fix_request_canceled":
+      return "Mark fixed undone";
     case "tags": {
       const tags = Array.isArray(event.toValue) ? event.toValue : [];
       return tags.length ? `Tags set to ${tags.join(", ")}` : "Tags removed";
@@ -4241,8 +4247,15 @@ function FindingView({
   id: string;
   queueFinding: FindingQueueDetail;
 }) {
-  const { finding, activity, workflow, workspaceOwner, canVerify } =
-    queueFinding;
+  const {
+    finding,
+    activity,
+    workflow,
+    workspaceOwner,
+    canVerify,
+    fixStatus,
+    fixDeploys,
+  } = queueFinding;
   useEffect(() => {
     void request(`/api/findings/${id}/read`, "PUT", {}).catch((cause) =>
       notify(
@@ -4356,6 +4369,30 @@ function FindingView({
     !finding.note || canSnooze || finding.status === "confirmed";
   const focusActions = () =>
     requestAnimationFrame(() => actionsTrigger.current?.focus());
+  // A settled check can be followed by another fix attempt.
+  const canMarkFixed =
+    canVerify &&
+    canSnooze &&
+    !finding.duplicateOf &&
+    ["confirmed", "suspected"].includes(finding.status) &&
+    (!fixStatus ||
+      fixStatus.state === "still_broken" ||
+      fixStatus.state === "check_failed");
+  const [markingFixed, setMarkingFixed] = useState(false);
+  const markFixed = async () => {
+    setMarkingFixed(true);
+    setError("");
+    try {
+      await request(`/api/findings/${id}/fix-request`, "POST", {});
+      await refresh(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not mark it fixed.",
+      );
+    } finally {
+      setMarkingFixed(false);
+    }
+  };
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
@@ -4382,6 +4419,16 @@ function FindingView({
                 onResumeHandled={clearResumeLinearFinding}
               />
             </DeferredContent>
+          ) : null}
+          {canMarkFixed ? (
+            <Button
+              variant="secondary"
+              icon={<CheckIcon size={14} />}
+              loading={markingFixed}
+              onClick={() => void markFixed()}
+            >
+              Mark fixed
+            </Button>
           ) : null}
           {hasMoreActions ? (
             <Collapsible.Root
@@ -4490,6 +4537,16 @@ function FindingView({
             </Collapsible.Root>
           ) : null}
         </header>
+        {fixStatus ? (
+          <FindingFixStatus
+            findingId={finding.id}
+            status={fixStatus}
+            deploys={fixDeploys}
+            deployed={!!finding.fixRequest?.deploymentId}
+            request={request}
+            refresh={() => refresh(true)}
+          />
+        ) : null}
         <FindingTagList tags={finding.tags} />
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">

@@ -280,6 +280,8 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /runs/{id}/control": runControlSchema,
   "POST /runs/{id}/continue": continuationSchema,
   "POST /findings/{id}/verify-fix": verifyFixInputSchema,
+  "POST /findings/{id}/fix-request": empty,
+  "POST /findings/{id}/fix-request/check": empty,
   "POST /findings/{id}/repair": repairRequestSchema,
   "PUT /agents/{id}/verification-defaults": agentVerificationDefaultSchema,
   "PUT /projects/{id}/verification": verificationSettingsSchema,

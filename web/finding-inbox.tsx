@@ -44,7 +44,12 @@ const FindingQueueSettingsDialog = lazy(() =>
     default: m.FindingQueueSettingsDialog,
   })),
 );
-import type { FindingQueue, FindingWorkspace, RequestFn } from "./model.ts";
+import type {
+  FindingQueue,
+  FindingQueueItem,
+  FindingWorkspace,
+  RequestFn,
+} from "./model.ts";
 
 type Filters = FindingDates & {
   state: string;
@@ -539,6 +544,28 @@ export function FindingInbox({
     else closePanel();
     void loadNotifications().catch(() => undefined);
   };
+  // Fix checks bill the reader's own account, so this is offered only there.
+  const markFixed = async (item: FindingQueueItem) => {
+    if (busy) return;
+    setMutation({ state: "running" });
+    setError("");
+    try {
+      await request(`/api/findings/${item.id}/fix-request`, "POST", {});
+      setMutation({
+        state: "settled",
+        message: "Marked fixed. Lux checks it after the next deploy.",
+        failed: 0,
+      });
+    } catch (cause) {
+      setMutation({
+        state: "settled",
+        message:
+          cause instanceof Error ? cause.message : "Could not mark it fixed.",
+        failed: 1,
+      });
+    }
+    refresh();
+  };
   const openNotification = async (item: Notification) => {
     try {
       if (!item.readAt)
@@ -892,6 +919,7 @@ export function FindingInbox({
             disabled: busy,
             assign: (item, e) => beginManage([item.id], "assign", e),
             manage: (item, e) => beginManage([item.id], "manage", e),
+            markFixed: selectedWorkspace?.current ? markFixed : undefined,
           }}
           selection={
             selecting

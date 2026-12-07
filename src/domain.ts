@@ -912,12 +912,24 @@ export interface Finding extends RecordBase {
   assigneeId?: string;
   // Team labels, unique without regard to case. See finding-tags.ts.
   tags?: string[];
+  // Set when a person marks the finding fixed. See fix-request.ts.
+  fixRequest?: FixRequest;
   closeReason?: string;
   // A team member's free-text context. Shown to people, not to agents.
   note?: string;
   // Set when the team closes the finding as intended behavior. Agents read it
   // through known findings and stop reporting matching behavior.
   notABugReason?: string;
+}
+export interface FixRequest {
+  requestedAt: string;
+  requestedBy: string;
+  // The one automatic check a deploy may start for this request.
+  autoCheckedAt?: string;
+  deploymentId?: string;
+  settledAt?: string;
+  outcome?: "passed" | "still_broken" | "check_failed";
+  runId?: string;
 }
 export interface Coverage extends RecordBase {
   runId: string;

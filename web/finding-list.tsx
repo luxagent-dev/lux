@@ -8,6 +8,16 @@ import { date, type FindingQueue, type FindingQueueItem } from "./model.ts";
 
 type WorkflowState = FindingQueue["workflow"][number];
 
+// Findings marked fixed whose check has not settled. They leave their workflow
+// group until Lux confirms or rejects the fix.
+const CHECKING_FIX = {
+  key: "checking-fix",
+  name: "Checking fix",
+  category: "open" as const,
+};
+const checkingFix = (item: FindingQueueItem) =>
+  !!item.fixRequest && !item.fixRequest.settledAt;
+
 // "2h", "3d", "5w": enough to compare rows. The exact time is in the tooltip.
 export function findingAge(value: string, now = Date.now()) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(value)) / 60000));
@@ -30,6 +40,8 @@ export function FindingStateMark({
   state?: WorkflowState;
   workflow: FindingQueue["workflow"];
 }) {
+  if (state?.key === CHECKING_FIX.key)
+    return <span className="finding-state-mark" data-category="checking" />;
   if (state?.category === "done")
     return (
       <span className="finding-state-mark" data-category="done">
@@ -90,19 +102,35 @@ export function FindingList({
       item: FindingQueueItem,
       event: { currentTarget: HTMLElement },
     ) => void;
+    // Present only where the reader can start fix checks.
+    markFixed?: (item: FindingQueueItem) => void;
     disabled: boolean;
   };
 }) {
   const groups = new Map<string, FindingQueueItem[]>();
   for (const item of items) {
-    const key = item.queueState || "triage";
+    const key = checkingFix(item)
+      ? CHECKING_FIX.key
+      : item.queueState || "triage";
     groups.set(key, [...(groups.get(key) || []), item]);
   }
+  const open = workflow.filter(
+    (state) => state.category === "open" && groups.has(state.key),
+  );
+  const unknown = [...groups.keys()]
+    .filter(
+      (key) =>
+        key !== CHECKING_FIX.key &&
+        !workflow.some((state) => state.key === key),
+    )
+    .map((key) => ({ key, name: key, category: "open" as const }));
   const ordered = [
-    ...workflow.filter((state) => groups.has(state.key)),
-    ...[...groups.keys()]
-      .filter((key) => !workflow.some((state) => state.key === key))
-      .map((key) => ({ key, name: key, category: "open" as const })),
+    ...open,
+    ...unknown,
+    ...(groups.has(CHECKING_FIX.key) ? [CHECKING_FIX] : []),
+    ...workflow.filter(
+      (state) => state.category !== "open" && groups.has(state.key),
+    ),
   ];
   return (
     <div className="finding-list">
@@ -214,6 +242,26 @@ export function FindingList({
                       </time>
                     </div>
                     <div className="finding-list-actions">
+                      {actions.markFixed &&
+                      state.category === "open" &&
+                      state.key !== CHECKING_FIX.key &&
+                      !item.duplicateOf &&
+                      ["confirmed", "suspected"].includes(item.status) ? (
+                        <ControlTooltip label="Mark fixed">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<CheckIcon size={14} />}
+                            aria-label={`Mark fixed: ${item.title}`}
+                            disabled={actions.disabled}
+                            onClick={() => actions.markFixed!(item)}
+                          >
+                            <span className="finding-list-action-label">
+                              Mark fixed
+                            </span>
+                          </Button>
+                        </ControlTooltip>
+                      ) : null}
                       <ControlTooltip label="Assign">
                         <Button
                           variant="secondary"

@@ -38,6 +38,7 @@ export function policyOperation(
   if (
     method !== "GET" &&
     (/\/(?:runs|continue|budget|verify-fix|repair)$/.test(path) ||
+      path.endsWith("/fix-request/check") ||
       (path === "/account" && method === "PUT") ||
       path.startsWith("/workspace/usage/projects/"))
   )

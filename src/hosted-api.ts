@@ -149,6 +149,7 @@ import {
   quickstartApprovalSchema,
   deploymentRuleChangeSchema,
   findingReadSchema,
+  customerInputSchemas,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
@@ -300,6 +301,12 @@ import {
   storeForFindingMember,
   updateFindingQueue,
 } from "./finding-queue.ts";
+import {
+  cancelFixRequest,
+  findingFixStatus,
+  markFindingFixed,
+  projectWatchesDeploys,
+} from "./fix-request.ts";
 
 // A run changes when its record, related records, usage, worker, reservation
 // or evidence retention changes. Clients poll this instead of the full detail.
@@ -1347,11 +1354,31 @@ async function handleHostedAPI(
           ),
         activity,
         workflow: workflow.states,
+        fixStatus: await findingFixStatus(workspace, finding),
+        fixDeploys: await projectWatchesDeploys(workspace, finding.projectId),
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
       return send(await findingQueueActivity(workspace, id));
   }
+  // Fix checks bill the signed-in account, so like verify-fix this works only
+  // on findings in that account.
+  const fixRequest = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/fix-request(\/check)?$/,
+  );
+  const fixRequestId = fixRequest?.[1];
+  if (fixRequestId && method === "POST") {
+    customerInputSchemas[
+      fixRequest[2]
+        ? "POST /findings/{id}/fix-request/check"
+        : "POST /findings/{id}/fix-request"
+    ]!.parse(await jsonBody(request));
+    return send(
+      await markFindingFixed(store, fixRequestId, userId, !!fixRequest[2]),
+    );
+  }
+  if (fixRequestId && !fixRequest[2] && method === "DELETE")
+    return send(await cancelFixRequest(store, fixRequestId, userId));
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
