@@ -173,7 +173,8 @@ export async function listFindingQueue(
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
          AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}`,
+         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}
+         AND (NOT $20::boolean OR coalesce(data->>'assigneeId','')=$11)`,
       [
         store.owner,
         query.projectId || "",
@@ -194,6 +195,7 @@ export async function listFindingQueue(
         dates.to,
         query.timeZone,
         query.tag || null,
+        query.assignedToMe,
       ],
     ),
     store.query(
@@ -208,6 +210,7 @@ export async function listFindingQueue(
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
        AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)} ${dateFilter(18)} ${tagFilter(21)}
+       AND (NOT $22::boolean OR coalesce(data->>'assigneeId','')=$13)
      ORDER BY ${order}
      LIMIT $10 OFFSET $11`,
       [
@@ -232,6 +235,7 @@ export async function listFindingQueue(
         dates.to,
         query.timeZone,
         query.tag || null,
+        query.assignedToMe,
       ],
     ),
     store

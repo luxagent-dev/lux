@@ -414,6 +414,7 @@ export function createServer(db: Db, onChange: () => void) {
           return false;
         if (query.severity && item.severity !== query.severity) return false;
         if (query.tag && !hasFindingTag(item.tags, query.tag)) return false;
+        if (query.assignedToMe && item.assigneeId !== userId) return false;
         if (
           query.assigneeId !== undefined &&
           (item.assigneeId || "") !== query.assigneeId

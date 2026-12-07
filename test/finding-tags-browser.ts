@@ -155,7 +155,7 @@ try {
       await page.goto(app.origin + "/#findings");
       const row = page.locator(`[data-finding-id="${first.id}"]`);
       await row.getByText("Checkout", { exact: true }).waitFor();
-      await row.getByText("Payments", { exact: true }).waitFor();
+      await row.getByText("+1", { exact: true }).waitFor();
       await audit("list");
       await page.getByRole("button", { name: /^Filters/ }).click();
       await page.getByLabel("Filter by tag").click();
