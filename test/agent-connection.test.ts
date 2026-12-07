@@ -32,6 +32,7 @@ import { hostedAPI, csrf } from "../src/hosted-api.ts";
 import { requestAccountDeletion } from "../src/account-openai.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import { UserError } from "../src/domain.ts";
+import { checkLastUsed } from "./last-used-fixture.ts";
 
 process.env.APP_ORIGIN = "https://lux.example.test";
 process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
@@ -590,6 +591,13 @@ test(
         token: fourth.access_token,
       });
       await assert.rejects(refresh(fourth.refresh_token));
+      const polling = await exchange(await code());
+      await checkLastUsed(
+        pool,
+        "lux_agent_connections",
+        (await authenticateOAuth(request(polling.access_token))).id,
+        () => authenticateOAuth(request(polling.access_token)),
+      );
       const fifth = await exchange(await code());
       const writer = await authenticateOAuth(request(fifth.access_token));
       const key = randomUUID();
