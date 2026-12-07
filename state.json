@@ -12398,7 +12398,7 @@
       "number": 972,
       "head": "98ea136ca3c8d90b40cc6655542ee03d938f99c0",
       "devSha": "98ea136ca3c8d90b40cc6655542ee03d938f99c0",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-07T00:52:45.660Z",
       "requestedAt": "2026-12-07T00:52:31.000Z",
       "separateRelease": true,
@@ -12410,7 +12410,87 @@
         "base": "84f45404b2cb997921ba610b1ff24bbafa1cf095",
         "head": "98ea136ca3c8d90b40cc6655542ee03d938f99c0",
         "branch": "lux-queue/candidate/972-98ea136ca3c8-84f45404b2cb"
-      }
+      },
+      "integrationRunId": 47725324715,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "032142883bafa9f3ccfc23e0ccb17903582c2fe8",
+        "runId": "47725324715",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 480684459,
+              "files": [
+                "test/agent-page-browser.ts",
+                "test/bug-feed-filter-browser.ts",
+                "test/design-explorer-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/first-test-browser.ts",
+                "test/fix-review-context-browser.ts",
+                "test/integration-screens-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-description-browser.ts",
+                "test/schedule-browser.ts",
+                "test/session-expiry-browser.ts",
+                "test/theme-switch-browser.ts",
+                "test/ui-audit-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/theme-switch-browser.ts",
+                  "name": "test/theme-switch-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 480684459,
+              "files": [
+                "test/fix-feed-api.ts",
+                "test/deletion-webhook-http.ts",
+                "test/operational-health-http.ts",
+                "test/request-alerts-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-views-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/enterprise-audit.ts",
+                "test/enterprise-billing-controls.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-directory.ts",
+                "test/enterprise-private-connectors-browser.ts",
+                "test/enterprise-roles.ts",
+                "test/enterprise-run-admission-browser.ts",
+                "test/enterprise-security-policies-browser.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/enterprise-sso-browser.ts",
+                "test/enterprise-workspaces-browser.ts",
+                "test/synthetics-report-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/enterprise-private-connectors-browser.ts",
+                  "name": "test/enterprise-private-connectors-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47725324715 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
