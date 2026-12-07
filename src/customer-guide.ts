@@ -1165,7 +1165,7 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/report",
       "read",
-      "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private.",
+      "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private. A company workspace's evidence export policy applies.",
     ],
     [
       "PUT",
