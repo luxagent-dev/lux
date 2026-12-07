@@ -81,6 +81,7 @@ export function workerDependencyInputs(sha, cwd = process.cwd()) {
       "e9acd921a995ddc357e15e6bd04349ca06d184aa4d69872f50cf157099130fc2",
       "320cdf323c524e21436685abd45acec4e281e036c07f07796abe2c43b18aca29",
       "5fc9bcc14e059f1bda5ffb4de6f732213f03d0ea6574362c8498af33e7d92156",
+      "6c68b718632bb3266a71962bde1f949bb5454a51d34e9aa59a773cf7eb1d6ae5",
     ].includes(createHash("sha256").update(recipe).digest("hex"))
   )
     delete manifest.scripts;
