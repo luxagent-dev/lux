@@ -41,6 +41,6 @@ export const config = {
     "/sign-up(.*)",
     "/finding-invite(.*)",
     "/__clerk(.*)",
-    "/api/((?!worker(?:/|$)|connector(?:/|$)|cron(?:/|$)|health(?:/|$)|release/migrate(?:/|$)|v1(?:/|$)|clerk-webhook(?:/|$)|integrations/github/webhook(?:/|$)|integrations/(?:slack/(?:actions|events)|discord/(?:actions|runs|logs))(?:/|$)).*)",
+    "/api/((?!worker(?:/|$)|connector(?:/|$)|cron(?:/|$)|health(?:/|$)|release/migrate(?:/|$)|v1(?:/|$)|clerk-webhook(?:/|$)|integrations/(?:github|linear)/webhook(?:/|$)|integrations/(?:slack/(?:actions|events)|discord/(?:actions|runs|logs))(?:/|$)).*)",
   ],
 };

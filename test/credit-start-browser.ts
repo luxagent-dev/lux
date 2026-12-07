@@ -1,0 +1,270 @@
+// Failure cases: a Claude agent without a saved key opens the key dialog
+// instead of offering Lux credits, the run starts without paymentMethod
+// prepaid, a short balance hides how to buy credits, the purchase sends the
+// wrong amount or skips Stripe, the return from Stripe shows no result,
+// switching to your own key keeps sending credits, an OpenAI agent is offered
+// credits, and the dialogs break at phone width or in either color scheme.
+// Real app and dialogs; hosted account, billing and run responses are
+// intercepted, so no provider, Stripe or run work starts.
+// Evidence: test-results/credit-start/*.png, requests.json and ui.json.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright";
+import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+
+const output = "test-results/credit-start";
+await rm(output, { recursive: true, force: true });
+await mkdir(output, { recursive: true });
+const directory = await mkdtemp(join(tmpdir(), "lux-credit-start-"));
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const reports: unknown[] = [];
+const requests: {
+  width: number;
+  theme: string;
+  path: string;
+  body: unknown;
+}[] = [];
+
+const project = app.store.insert(
+  "project",
+  projectSchema.parse({ name: "Shop", origin: "https://shop.example.test" }),
+);
+const agent = (name: string, model: string) =>
+  app.store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name,
+      task: "Buy a product as a new customer and check the order total.",
+      maxMinutes: 15,
+      maxCostCents: 200,
+      model,
+    }),
+  );
+const claude = agent("Checkout on Claude", "claude-sonnet-5-5");
+const openai = agent("Checkout on GPT", "gpt-6-luna");
+
+async function audit(page: Page, state: string, width: number, theme: string) {
+  await page.mouse.move(0, 0);
+  const report = await checkPage(page, policy);
+  const contrast = await reviewUnmeasuredContrast(page, report.findings);
+  reports.push({ width, theme, state, ...report, contrast });
+  await writeFile(`${output}/ui.json`, JSON.stringify(reports, null, 2));
+  assert.deepEqual(
+    report.findings.filter(
+      (f) => !(f.rule === "text-contrast" && f.status === "unresolved"),
+    ),
+    [],
+    `${state} at ${width}px ${theme}`,
+  );
+  await page.screenshot({
+    path: `${output}/${width}-${theme}-${state}.png`,
+    fullPage: false,
+  });
+}
+
+try {
+  for (const [width, theme] of [
+    [1440, "dark"],
+    [1440, "light"],
+    [390, "dark"],
+    [390, "light"],
+  ] as const) {
+    const context = await browser.newContext({
+      viewport: { width, height: width === 390 ? 844 : 1000 },
+      colorScheme: theme,
+      hasTouch: width === 390,
+      isMobile: width === 390,
+      deviceScaleFactor: 2,
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let balanceCents = 100;
+    const record = (path: string, body: unknown) =>
+      requests.push({ width, theme, path, body });
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        json: {
+          ...(await response.json()),
+          hosted: true,
+          ready: true,
+          prepaid: true,
+          keyPresent: false,
+          billingKeys: [],
+          providerKeys: {
+            openai: { configured: false, validated: false },
+            anthropic: { configured: false, validated: false },
+            google: { configured: false, validated: false },
+          },
+        },
+      });
+    });
+    await page.route("**/api/account", (route) =>
+      route.fulfill({
+        json: {
+          limits: { concurrent_runs: 2, monthly_minutes: 300 },
+          allowance: { concurrent_runs: 2, monthly_minutes: 300 },
+          usedMinutes: 0,
+          reservedMinutes: 0,
+          evidenceRetention: { days: 30 },
+        },
+      }),
+    );
+    await page.route("**/api/tests", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/agents/*/preflight", async (route) => {
+      const body = route.request().postDataJSON();
+      record("preflight", body);
+      const needed = 200;
+      const credits = body.paymentMethod === "prepaid";
+      const enough = balanceCents >= needed;
+      const checks = credits
+        ? [
+            {
+              label: "Credits",
+              status: enough ? "pass" : "fail",
+              detail: enough
+                ? `This run holds $2.00 of your $${(balanceCents / 100).toFixed(2)} in credits. Lux refunds what it doesn't use.`
+                : `This run needs $2.00 in credits. You have $${(balanceCents / 100).toFixed(2)}. Buy credits or lower the cost limit.`,
+            },
+          ]
+        : [
+            {
+              label: "Model access",
+              status: "fail",
+              detail:
+                'Anthropic billing key "default" is unavailable. Choose a saved, validated key in account settings.',
+            },
+          ];
+      await route.fulfill({
+        json: {
+          ready: credits && enough,
+          model: "claude-sonnet-5-5",
+          checks,
+          reservation: { minutes: 25, actions: 200, maxCostCents: needed },
+        },
+      });
+    });
+    await page.route("**/api/agents/*/runs", async (route) => {
+      record("runs", route.request().postDataJSON());
+      await route.fulfill({
+        status: 202,
+        json: { queued: true, agentId: claude.id },
+      });
+    });
+    await page.route("**/api/account/billing", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          currency: "usd",
+          markupPercent: 30,
+          minimumCents: 100,
+          maximumCents: 50000,
+          availableUsdMicros: balanceCents * 10000,
+          paymentBlocked: false,
+          purchases:
+            balanceCents > 100
+              ? [{ id: "p2", amount_cents: 2500, state: "paid" }]
+              : [],
+        },
+      }),
+    );
+    await page.route("**/api/account/billing/checkout", async (route) => {
+      const body = route.request().postDataJSON();
+      record("checkout", body);
+      balanceCents += body.amountCents;
+      // Stripe returns the person to Lux after payment.
+      await route.fulfill({
+        json: { url: `${app.origin}/?billing=success` },
+      });
+    });
+
+    const runNow = async (id: string) => {
+      await page.goto(`${app.origin}/#agent/${id}`);
+      await page
+        .getByRole("heading", { name: "This agent", exact: true })
+        .waitFor();
+      await page.getByRole("button", { name: "Run now" }).first().click();
+    };
+    const preflight = page.locator("#preflight-dialog");
+    const payWith = page.getByLabel("Pay with", { exact: true });
+
+    // An OpenAI agent without a key asks for a key, not credits.
+    const before = requests.length;
+    await runNow(openai.id);
+    await page.getByRole("dialog", { name: "AI provider keys" }).waitFor();
+    assert.equal(requests.length, before, "No run check without a key.");
+    await page.keyboard.press("Escape");
+
+    // A Claude agent without a key starts with Lux credits selected.
+    await runNow(claude.id);
+    await preflight.getByText("Cannot start run").waitFor();
+    assert.equal(await payWith.inputValue(), "prepaid");
+    await preflight.getByText("This run needs $2.00 in credits.").waitFor();
+    assert.deepEqual(requests.at(-1), {
+      width,
+      theme,
+      path: "preflight",
+      body: { paymentMethod: "prepaid" },
+    });
+    await audit(page, "short", width, theme);
+
+    // Buy credits through Stripe checkout and come back.
+    await preflight.getByRole("button", { name: "Buy credits" }).click();
+    const billing = page.locator("#billing-dialog");
+    await billing.getByText("Balance: $1.00").waitFor();
+    await billing.getByLabel("Amount in dollars").fill("25");
+    await audit(page, "buy", width, theme);
+    await billing.getByRole("button", { name: "Buy credits" }).click();
+    await page.waitForURL((url) => !url.search.includes("billing"));
+    await billing.getByText("Payment received.").waitFor();
+    await billing.getByText("Balance: $26.00").waitFor();
+    assert.deepEqual(
+      requests.filter((r) => r.path === "checkout").at(-1)?.body,
+      { amountCents: 2500 },
+    );
+    await audit(page, "paid", width, theme);
+    await billing.getByRole("button", { name: "Close" }).first().click();
+
+    // With enough credits the run is ready and starts on credits.
+    await runNow(claude.id);
+    await preflight.getByText("This run holds $2.00").waitFor();
+    await audit(page, "ready", width, theme);
+    // Your own key is still a choice, and it stops sending credits.
+    await payWith.selectOption("customer_key");
+    await preflight.getByText(/billing key "default" is unavailable/).waitFor();
+    assert.deepEqual(requests.at(-1)?.body, {});
+    await payWith.selectOption("prepaid");
+    await preflight.getByText("This run holds $2.00").waitFor();
+    await page.locator("#confirm-start").click();
+    await preflight.waitFor({ state: "hidden" });
+    assert.deepEqual(requests.at(-1), {
+      width,
+      theme,
+      path: "runs",
+      body: { paymentMethod: "prepaid" },
+    });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  await writeFile(`${output}/requests.json`, JSON.stringify(requests, null, 2));
+  console.log(
+    `Credit start browser checks passed: ${reports.length} audited states, ${requests.length} intercepted requests.`,
+  );
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}

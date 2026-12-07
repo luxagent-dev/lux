@@ -139,7 +139,9 @@ export async function findingFeatureFixture() {
                 scopes:
                   credential === "read"
                     ? ["read"]
-                    : ["read", "write", "credentials"],
+                    : credential === "runner"
+                      ? ["read", "write", "run"]
+                      : ["read", "write", "credentials"],
               }
             : undefined,
           new PostgresStore(account, database.pool),

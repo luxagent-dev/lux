@@ -1,8 +1,8 @@
 // Failure cases: a selected API token is not sent to its host on a local
 // worker; it is sent to a host it does not list; useCredentials:false or a
 // custom Authorization header does not win; its value reaches saved evidence;
-// a tool connection does not receive its token; two selected tokens claim one
-// host; a project without local network access saves a local host; a hosted
+// a tool connection does not receive its token; a pair of tokens for one host,
+// such as a client ID and secret, blocks the run or sends either one by itself; a project without local network access saves a local host; a hosted
 // run selects a token it cannot use; an outdated worker receives tokens; the
 // removed project token survives in the API or in stored data.
 // Public API, real PostgreSQL, real worker broker over HTTP and real target
@@ -282,7 +282,8 @@ test(
       );
       receipt.localHostsNeedLocalProject = true;
 
-      // Two selected tokens may not claim the same host.
+      // An API can need two tokens for one host, such as a client ID and a
+      // client secret. Selecting both does not block the run.
       const agent = await ok("/agents", "POST", {
         projectId: project.id,
         name: "Token checks",
@@ -296,17 +297,8 @@ test(
         maxCostCents: 100,
       });
       const preflight = await ok(`/agents/${agent.id}/preflight`, "POST", {});
-      assert.match(
-        JSON.stringify(preflight),
-        /Target.*Second.*localhost|both list localhost/,
-      );
-      await refused(
-        `/agents/${agent.id}/runs`,
-        "POST",
-        {},
-        /both list localhost/,
-      );
-      receipt.overlappingTokensRefused = true;
+      assert.doesNotMatch(JSON.stringify(preflight), /both list|Select one/);
+      receipt.pairedTokensAdmitted = true;
 
       // A tool connection needs its token to list the connection host.
       await ok(`/projects/${project.id}/api-tokens`, "PUT", {
@@ -428,6 +420,41 @@ test(
         headers: { Authorization: "Bearer invalid-value" },
       });
       assert.equal(seen.at(-1)!.authorization, "Bearer invalid-value");
+      // With two selected tokens for one host, Lux cannot tell which one the
+      // request needs, so it sends neither.
+      executor.useRunAccess(boot.run.snapshot.project.id, {
+        apiTokens: [
+          ...boot.apiTokens,
+          {
+            name: "Second",
+            hosts: ["localhost"],
+            value: "second-secret-value",
+          },
+        ],
+      });
+      await executor.http(
+        {
+          ...running,
+          snapshot: {
+            ...running.snapshot,
+            agent: {
+              ...running.snapshot.agent,
+              apiCredentials: ["Target", "Second"],
+            },
+          },
+        },
+        schemas.http_request.parse({
+          url: `${site}/paired`,
+          method: "GET",
+          identity: "api",
+        }),
+      );
+      assert.equal(seen.at(-1)!.path, "/paired");
+      assert.equal(seen.at(-1)!.authorization, null);
+      executor.useRunAccess(boot.run.snapshot.project.id, {
+        apiTokens: boot.apiTokens,
+      });
+      receipt.pairedTokensNotGuessed = true;
       const saved = await pool.query(
         "SELECT data::text FROM lux_records WHERE owner=$1 AND kind IN ('evidence','event','run')",
         [store.owner],

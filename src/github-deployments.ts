@@ -10,6 +10,7 @@ import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError } from "./domain.ts";
 import { enqueue } from "./hosted-runs.ts";
+import { checkFixesAfterDeploy } from "./fix-request.ts";
 import { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
@@ -690,6 +691,7 @@ export async function receiveGithubWebhook(
   );
   for (const rule of rules.rows) {
     const account = new PostgresStore(rule.owner, store.pool);
+    let deployedProject: string | undefined;
     await account.transaction(async () => {
       const current = (
         await account.query(
@@ -759,6 +761,7 @@ export async function receiveGithubWebhook(
           },
         });
         await account.query("RELEASE SAVEPOINT deployment_admission");
+        deployedProject = agent.projectId;
         await account.query(
           "UPDATE lux_deployment_events SET run_id=$3,result='queued' WHERE rule_id=$1 AND deployment_id=$2",
           [rule.id, event.deployment.id, run.id],
@@ -783,6 +786,14 @@ export async function receiveGithubWebhook(
         );
       }
     });
+    // Findings someone marked fixed get one check after this deploy. Each
+    // check starts in its own transaction, after the deploy run is saved.
+    if (deployedProject)
+      await checkFixesAfterDeploy(
+        account,
+        deployedProject,
+        String(event.deployment.id),
+      );
   }
 }
 

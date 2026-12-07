@@ -207,9 +207,43 @@ export async function findingJira(store: PostgresStore, findingId: string) {
   const issue = await jiraLink(store, findingId);
   const row = await connection(store);
   return {
-    issue,
+    issue:
+      issue && row
+        ? { ...issue, status: await issueStatus(store, row, issue.key) }
+        : issue,
     project: row ? { key: row.project_key, name: row.project_name } : null,
   };
+}
+
+const issueStatusSchema = z.object({
+  fields: z.object({
+    status: z.object({
+      name: z.string(),
+      statusCategory: z.object({ key: z.string() }),
+    }),
+  }),
+});
+
+// Jira does not send issue updates to API token connections, so Lux reads the
+// status only when someone opens the finding. A failed read shows no status.
+async function issueStatus(store: PostgresStore, row: Connection, key: string) {
+  try {
+    const value = issueStatusSchema.parse(
+      await jiraRequest(
+        row.site_url,
+        row.email,
+        unseal(row.token_box, `${store.owner}:jira:token`),
+        "GET",
+        `/rest/api/3/issue/${encodeURIComponent(key)}?fields=status`,
+      ),
+    );
+    return {
+      name: value.fields.status.name,
+      category: value.fields.status.statusCategory.key,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const paragraph = (text: string) => ({

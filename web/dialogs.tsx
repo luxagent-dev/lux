@@ -112,7 +112,9 @@ export function ConfirmDialog({
 export function PreflightDialog({
   agentId,
   review = false,
-  prepaid = false,
+  credits = false,
+  preferCredits = false,
+  buyCredits,
   onProgress,
   request,
   close,
@@ -120,7 +122,9 @@ export function PreflightDialog({
 }: {
   agentId: string;
   review?: boolean;
-  prepaid?: boolean;
+  credits?: boolean;
+  preferCredits?: boolean;
+  buyCredits?: () => void;
   onProgress: (phase: RunStartPhase) => void;
   request: RequestFn;
   close: () => void;
@@ -133,7 +137,10 @@ export function PreflightDialog({
       navigate(`agent/${agentId}`);
     } else navigate(`run/${started.id}`);
   };
-  const paymentMethod: PaymentMethod = prepaid ? "prepaid" : "customer_key";
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    credits && preferCredits ? "prepaid" : "customer_key",
+  );
+  const prepaid = paymentMethod === "prepaid";
   const [result, setResult] = useState<Preflight>();
   const [providerKeyId, setProviderKeyId] = useState<string>();
   const [error, setError] = useState("");
@@ -148,10 +155,11 @@ export function PreflightDialog({
       setOpen(true);
       onProgress("review");
     }
-    const input = {
-      ...(prepaid ? { paymentMethod } : {}),
-      ...(providerKeyId ? { providerKeyId } : {}),
-    };
+    const input = prepaid
+      ? { paymentMethod }
+      : providerKeyId
+        ? { providerKeyId }
+        : {};
     request<Preflight>(`/api/agents/${agentId}/preflight`, "POST", input)
       .then(async (value) => {
         if (!active) return;
@@ -208,34 +216,38 @@ export function PreflightDialog({
       const started = await request<StartResponse>(
         `/api/agents/${agentId}/runs`,
         "POST",
-        {
-          ...(prepaid ? { paymentMethod } : {}),
-          ...(result?.billingAccount
+        prepaid
+          ? { paymentMethod }
+          : result?.billingAccount
             ? {
                 providerKeyId: result.billingAccount.id,
                 providerKeyRevision: result.billingAccount.revision,
               }
-            : {}),
-        },
+            : {},
       );
       finish(started);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "The agent could not start.",
       );
-      if (result?.billingAccount) {
-        const latest = await request<Preflight>(
-          `/api/agents/${agentId}/preflight`,
-          "POST",
-          { providerKeyId: result.billingAccount.id },
-        ).catch(() => undefined);
-        if (latest) setResult(latest);
-      }
+      const latest = await request<Preflight>(
+        `/api/agents/${agentId}/preflight`,
+        "POST",
+        prepaid
+          ? { paymentMethod }
+          : result?.billingAccount
+            ? { providerKeyId: result.billingAccount.id }
+            : {},
+      ).catch(() => undefined);
+      if (latest) setResult(latest);
     } finally {
       setStarting(false);
       onProgress("review");
     }
   };
+  const shortCredits = result?.checks.some(
+    (check) => check.label === "Credits" && check.status === "fail",
+  );
   return (
     <Dialog.Root
       open={open}
@@ -259,21 +271,38 @@ export function PreflightDialog({
             <Button variant="secondary" onClick={close}>
               Cancel
             </Button>
-            <Button
-              id="confirm-start"
-              disabled={!result?.ready || starting}
-              onClick={() => void start()}
-            >
-              {starting ? "Starting…" : "Start run"}
-            </Button>
+            {prepaid && shortCredits && buyCredits ? (
+              <Button onClick={buyCredits}>Buy credits</Button>
+            ) : (
+              <Button
+                id="confirm-start"
+                disabled={!result?.ready || starting}
+                onClick={() => void start()}
+              >
+                {starting ? "Starting…" : "Start run"}
+              </Button>
+            )}
           </>
         }
       >
-        {prepaid ? (
-          <section className="setup-section">
-            <p>Lux credits pay for model and compute use, plus 30%.</p>
-          </section>
+        {credits ? (
+          <label className="model-choice">
+            Pay with
+            <NativeSelect
+              id="payment-method"
+              aria-label="Pay with"
+              value={paymentMethod}
+              disabled={starting}
+              onChange={(event) =>
+                setPaymentMethod(event.target.value as PaymentMethod)
+              }
+            >
+              <option value="prepaid">Lux credits</option>
+              <option value="customer_key">My Anthropic key</option>
+            </NativeSelect>
+          </label>
         ) : null}
+        {prepaid ? <p className="hint">Anthropic’s price plus 30%.</p> : null}
         {!result && !error ? (
           <div className="loading-line">
             <Loader /> Checking the run…
@@ -302,13 +331,14 @@ export function PreflightDialog({
                 .filter(
                   (check) =>
                     check.status === "fail" ||
-                    (prepaid && check.status === "warning"),
+                    (prepaid && check.label === "Credits"),
                 )
                 .map((check) => {
                   return (
                     <div
                       className={`preflight-check ${check.status}`}
                       key={check.label}
+                      data-check={check.label}
                     >
                       <div>
                         <strong>{check.label}</strong>
@@ -326,18 +356,6 @@ export function PreflightDialog({
                 View usage and billing
               </a>
             )}
-            {prepaid ? (
-              <LayerCard className="reservation">
-                <strong>Reserved usage</strong>
-                <p>{`${result.reservation.minutes} minutes · ${result.reservation.actions} actions`}</p>
-                {result.reservation.remainingAfterRun === undefined ? null : (
-                  <p>{`${result.reservation.remainingAfterRun} monthly minutes remaining`}</p>
-                )}
-                {result.reservation.maxCostCents ? (
-                  <p>{`${prepaid && paymentMethod === "prepaid" ? "Total run budget" : "Projected cost limit"}: $${(result.reservation.maxCostCents / 100).toFixed(2)}.${prepaid && paymentMethod === "prepaid" ? "" : ` ${COST_LIMIT_NOTICE}`}`}</p>
-                ) : null}
-              </LayerCard>
-            ) : null}
           </>
         ) : null}
         {error ? (
@@ -1146,29 +1164,69 @@ export function ContinueRunDialog({
   );
 }
 
+const PURCHASE_STATES: Record<string, string> = {
+  pending: "Waiting for payment",
+  paid: "Added",
+  failed: "Not completed",
+};
+
 export function BillingDialog({
   request,
   close,
+  returned,
 }: {
   request: RequestFn;
   close: () => void;
+  returned?: string;
 }) {
   const [status, setStatus] = useState<{
+    enabled: boolean;
     availableUsdMicros: number;
-    purchases: { id: string; amount_cents: number; state: string }[];
+    minimumCents?: number;
+    maximumCents?: number;
+    paymentBlocked?: boolean;
+    purchases: {
+      id: string;
+      amount_cents: number;
+      state: string;
+    }[];
   }>();
   const [error, setError] = useState("");
+  const [amount, setAmount] = useState("20");
+  const [buying, setBuying] = useState(false);
   useEffect(() => {
     void request<typeof status>("/api/account/billing")
       .then(setStatus)
       .catch((cause) =>
         setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load past credits.",
+          cause instanceof Error ? cause.message : "Could not load credits.",
         ),
       );
   }, [request]);
+  const min = (status?.minimumCents || 100) / 100;
+  const max = (status?.maximumCents || 50000) / 100;
+  const buy = async () => {
+    const dollars = Number(amount);
+    if (!Number.isInteger(dollars) || dollars < min || dollars > max) {
+      setError(`Enter a whole dollar amount from $${min} to $${max}.`);
+      return;
+    }
+    setBuying(true);
+    setError("");
+    try {
+      const { url } = await request<{ url: string }>(
+        "/api/account/billing/checkout",
+        "POST",
+        { amountCents: dollars * 100 },
+      );
+      window.location.assign(url);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not start checkout.",
+      );
+      setBuying(false);
+    }
+  };
   return (
     <Dialog.Root
       open
@@ -1178,36 +1236,73 @@ export function BillingDialog({
     >
       <DialogFrame
         id="billing-dialog"
-        title="Past credits"
-        description="New runs use your OpenAI key."
+        title="Credits"
+        description={
+          status?.enabled
+            ? "Credits pay for runs on Claude models at Anthropic’s price plus 30%."
+            : "New runs use your own provider key."
+        }
         onClose={close}
         footer={
-          <Button variant="secondary" onClick={close}>
-            Close
-          </Button>
+          status?.enabled ? (
+            <>
+              <Button variant="secondary" onClick={close}>
+                Close
+              </Button>
+              <Button
+                id="buy-credits"
+                disabled={buying || status.paymentBlocked}
+                onClick={() => void buy()}
+              >
+                {buying ? "Opening checkout…" : "Buy credits"}
+              </Button>
+            </>
+          ) : (
+            <Button variant="secondary" onClick={close}>
+              Close
+            </Button>
+          )
         }
       >
+        {returned === "success" ? (
+          <Banner variant="default" title="Payment received." />
+        ) : null}
         {status ? (
           <>
-            <p>
-              Credit balance: $
-              {(status.availableUsdMicros / 1000000).toFixed(2)}
+            <p id="credit-balance">
+              Balance: ${(status.availableUsdMicros / 1000000).toFixed(2)}
             </p>
+            {status.enabled ? (
+              <Input
+                label="Amount in dollars"
+                type="number"
+                inputMode="numeric"
+                min={min}
+                max={max}
+                step={1}
+                value={amount}
+                disabled={buying || status.paymentBlocked}
+                onValueChange={setAmount}
+                description={
+                  status.paymentBlocked
+                    ? "A past payment needs review before you can buy more."
+                    : `From $${min} to $${max}.`
+                }
+              />
+            ) : null}
             {status.purchases.length ? (
-              <ul>
+              <ul className="credit-purchases">
                 {status.purchases.map((purchase) => (
                   <li key={purchase.id}>
                     ${(purchase.amount_cents / 100).toFixed(2)} ·{" "}
-                    {purchase.state}
+                    {PURCHASE_STATES[purchase.state] || purchase.state}
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p>No past purchases.</p>
-            )}
+            ) : null}
           </>
         ) : !error ? (
-          <p>Loading past credits…</p>
+          <p>Loading credits…</p>
         ) : null}
         {error ? (
           <p className="form-error" role="alert">

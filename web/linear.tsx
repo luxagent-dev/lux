@@ -13,10 +13,17 @@ import { SettingsIcon, ServiceLogo } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
 import type { ReportSummary } from "./connection-summary.ts";
 
-type Status = { connected: boolean; workspace?: string };
+type Status = {
+  connected: boolean;
+  workspace?: string;
+  // False for connections made before status sync; they must reconnect.
+  syncsStatus?: boolean;
+};
 type Team = { id: string; name: string; key: string };
 type Issue = { id: string; identifier: string; title: string; url: string };
-type Link = Pick<Issue, "id" | "identifier" | "url">;
+type Link = Pick<Issue, "id" | "identifier" | "url"> & {
+  state?: { name: string; type: string } | null;
+};
 
 function LinearMark() {
   return <ServiceLogo service="linear" size={14} />;
@@ -68,11 +75,24 @@ export function LinearConnection({
   return (
     <div className="connection-panel-body">
       <p>
-        {status?.connected
-          ? `Lux can create and link issues in ${status.workspace}.`
-          : "Create or link Linear issues from confirmed findings."}
+        {!status?.connected
+          ? "Create or link Linear issues from confirmed findings, and keep their status in sync."
+          : status.syncsStatus
+            ? `Lux keeps linked issues in ${status.workspace} in sync. Moving an issue to Done marks its finding fixed, and Lux posts the fix check result back to the issue.`
+            : `Lux can create and link issues in ${status.workspace}. Reconnect to keep their status in sync.`}
       </p>
       <div className="chat-actions">
+        {status?.connected && !status.syncsStatus ? (
+          <Button
+            icon={<LinearMark />}
+            disabled={busy}
+            onClick={() => {
+              leaveFor("/api/integrations/linear/start");
+            }}
+          >
+            Reconnect Linear
+          </Button>
+        ) : null}
         {status?.connected ? (
           <Button
             variant="secondary-destructive"
@@ -96,8 +116,8 @@ export function LinearConnection({
       </div>
       {!status?.connected ? (
         <p className="hint">
-          Lux asks for read access and permission to create issues. It checks
-          for matches only when you open a finding.
+          Lux asks for read and write access so it can create issues, move
+          linked issues when a fix check settles, and comment with the result.
         </p>
       ) : null}
       {error ? (
@@ -205,7 +225,16 @@ export function LinearFindingAction({
             <LinearMark />
             Open {context.link.identifier}
           </a>
-        ) : (
+        ) : null}
+        {context?.link?.state ? (
+          <span
+            className="linear-issue-state"
+            data-type={context.link.state.type}
+          >
+            {context.link.state.name}
+          </span>
+        ) : null}
+        {context?.link ? null : (
           <Button
             variant="secondary"
             icon={<LinearMark />}

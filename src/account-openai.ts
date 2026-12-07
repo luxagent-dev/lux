@@ -22,7 +22,11 @@ import {
 } from "./account-status.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
-import { runBillingMode, selectedPaymentMethod } from "./prepaid.ts";
+import {
+  hostedCreditKey,
+  providerBudgetCents,
+  runBillingMode,
+} from "./prepaid.ts";
 import { removeFindingTeamMember } from "./finding-queue.ts";
 import {
   captureSessionTrace,
@@ -181,14 +185,19 @@ export async function accountProvider(
     return api;
   }
   const provider = modelProvider(run?.model);
+  const prepaid = run
+    ? runBillingMode(run) === "prepaid"
+    : paymentMethod === "prepaid";
   if (provider !== "openai") {
-    const key = await providerKey(
-      store,
-      provider,
-      cleanup,
-      run ? run.providerKeyId || "default" : providerKeyId,
-      run ? run.providerKeyRevision || 1 : providerKeyRevision,
-    );
+    const key = prepaid
+      ? creditKey(provider)
+      : await providerKey(
+          store,
+          provider,
+          cleanup,
+          run ? run.providerKeyId || "default" : providerKeyId,
+          run ? run.providerKeyRevision || 1 : providerKeyRevision,
+        );
     const api =
       provider === "google"
         ? new GoogleAgentsAPI(
@@ -219,17 +228,17 @@ export async function accountProvider(
           );
         },
       };
-    api.budgetCents =
+    const limit =
       run?.continuation?.maxCostCents ||
+      run?.prepaidBudgetCents ||
       run?.snapshot.agent.maxCostCents ||
       100;
+    api.budgetCents = prepaid ? providerBudgetCents(limit) : limit;
     return traced(api);
   }
-  if (
-    run
-      ? runBillingMode(run) === "prepaid"
-      : selectedPaymentMethod(paymentMethod) === "prepaid"
-  ) {
+  // New credit runs use Anthropic. Earlier OpenAI credit runs keep Lux's
+  // OpenAI key so cleanup and settlement can finish.
+  if (run && prepaid) {
     ensure(
       process.env.OPENAI_API_KEY,
       "OpenAI service key is unavailable.",
@@ -250,6 +259,15 @@ export async function accountProvider(
   );
   return traced(new AgentsAPI(key.apiKey, cleanup ? 10000 : 30000));
 }
+function creditKey(provider: string) {
+  const key = hostedCreditKey(provider);
+  ensure(
+    key,
+    `Lux ${PROVIDERS[provider as keyof typeof PROVIDERS] || provider} access is unavailable.`,
+    503,
+  );
+  return key;
+}
 export async function checkModelAccess(
   store: PostgresStore,
   model: string,
@@ -261,7 +279,9 @@ export async function checkModelAccess(
   if (provider !== "openai")
     return validateProviderKey(
       provider,
-      await providerKey(store, provider, false, providerKeyId, revision),
+      paymentMethod === "prepaid"
+        ? creditKey(provider)
+        : await providerKey(store, provider, false, providerKeyId, revision),
       model,
     );
   const api = await accountProvider(

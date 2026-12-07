@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { findingDateFields, validFindingDates } from "./finding-dates.ts";
+import { findingTagSchema } from "./finding-tags.ts";
 
 export const findingQueueQueryBaseSchema = z
   .object({
@@ -14,6 +15,9 @@ export const findingQueueQueryBaseSchema = z
     projectId: z.string().uuid().optional(),
     site: z.string().trim().min(1).max(300).optional(),
     assigneeId: z.string().max(200).optional(),
+    tag: findingTagSchema.optional(),
+    // Findings assigned to the person reading the list.
+    assignedToMe: z.boolean().default(false),
     page: z.number().int().min(1).max(10000).default(1),
     pageSize: z.number().int().min(1).max(100).default(50),
     includeClosed: z.boolean().default(false),
