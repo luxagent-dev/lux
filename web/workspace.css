@@ -6429,6 +6429,14 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* Beside the agents list, settings move under the results until the pane is
+   wide enough for both columns. */
+@container (max-width: 1040px) {
+  .agent-split-page .agent-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+}
 @container (max-width: 800px) {
   .agent-detail-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -6589,6 +6597,86 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 .agent-groups {
   display: grid;
   gap: var(--space-4);
+}
+/* Wide screens: the agents list stays beside an open agent. */
+.agent-split-page {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
+}
+.agent-navigator {
+  position: sticky;
+  top: 0;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-3) var(--space-6);
+  border-right: 1px solid var(--color-kumo-line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.agent-navigator > h2 {
+  margin: 0;
+  padding: 0 var(--space-3);
+  font-size: var(--text-xl);
+}
+.agent-navigator > .search-field {
+  margin-bottom: var(--space-1);
+}
+.agent-navigator .agent-list {
+  border-top: 0;
+}
+.agent-navigator .agent-groups {
+  gap: var(--space-3);
+}
+.agent-navigator .agent-group-header {
+  padding: 0 var(--space-1);
+}
+.agent-list-row.agent-nav-row {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.agent-nav-row a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "name name"
+    "outcome detail";
+  column-gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  color: inherit;
+  text-decoration: none;
+}
+.agent-nav-row a:hover {
+  background: var(--color-kumo-tint);
+}
+.agent-nav-row a[aria-current="page"] {
+  background: var(--color-bg-selected);
+}
+.agent-nav-row a:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+}
+.agent-nav-row .name {
+  grid-area: name;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-nav-row .agent-list-detail {
+  grid-area: detail;
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.agent-nav-row .agent-list-outcome {
+  grid-area: outcome;
+  font-size: var(--text-xs);
+  line-height: 16px;
 }
 .agent-group-header {
   display: flex;
