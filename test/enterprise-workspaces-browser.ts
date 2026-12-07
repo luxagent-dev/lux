@@ -117,6 +117,13 @@ try {
         .getByRole("button", { name: "Create invitation", exact: true })
         .click();
       await page.getByLabel("Invitation link", { exact: true }).waitFor();
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("button")].some(
+          (button) =>
+            button.textContent?.trim() === "Create invitation" &&
+            !button.disabled,
+        ),
+      );
       const screenshot = `${output}/${width}-${colorScheme}.png`;
       await page.screenshot({ path: screenshot });
       const report = await checkPage(
