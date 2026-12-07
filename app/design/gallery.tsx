@@ -8,9 +8,19 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
-import { FilterTabs, NativeSelect, useClientReady } from "../../web/ui.tsx";
+import { Select } from "@cloudflare/kumo/components/select";
+import { ControlTooltip, FilterTabs, useClientReady } from "../../web/ui.tsx";
+import {
+  ArrowLeftIcon,
+  LinkIcon,
+  NextIcon,
+  OpenIcon,
+  PreviousIcon,
+  RestoreIcon,
+  SearchIcon,
+} from "../../web/icons.tsx";
 import { setColorScheme, useColorScheme } from "../../web/color-scheme.ts";
 import {
   devices,
@@ -37,6 +47,18 @@ const groups = [
   "All screens",
   ...new Set(screens.map((screen) => screen.group)),
 ];
+const stateNames: Record<SampleState, string> = {
+  populated: "Populated",
+  empty: "Empty",
+  loading: "Loading",
+  error: "Error",
+};
+const modifiedClick = (event: React.MouseEvent) =>
+  event.metaKey ||
+  event.ctrlKey ||
+  event.shiftKey ||
+  event.altKey ||
+  event.button !== 0;
 type FrameState =
   | { name: "loading" }
   | { name: "ready" }
@@ -203,6 +225,24 @@ export default function DesignGallery() {
       clearInterval(timer);
     };
   }, []);
+  useEffect(() => {
+    if (!screen) return;
+    // Escape leaves the screen unless a menu, field, or tooltip owns it.
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as Element | null;
+      if (
+        target?.closest(
+          'input, textarea, [contenteditable="true"], [role="listbox"], [role="combobox"][aria-expanded="true"]',
+        ) ||
+        document.querySelector('[role="listbox"]')
+      )
+        return;
+      update({ screen: undefined, state: undefined });
+    };
+    document.addEventListener("keydown", leave);
+    return () => document.removeEventListener("keydown", leave);
+  }, [screen]);
   useLayoutEffect(() => {
     if (!screen) {
       if (!firstLoad.current) {
@@ -287,45 +327,77 @@ export default function DesignGallery() {
     query.delete("state");
     return `/design${query.size ? `?${query}` : ""}`;
   })();
-  const goBack = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey ||
-      event.button !== 0
-    )
-      return;
+  const groupHref = (value: string) => {
+    const query = new URLSearchParams(allHref.split("?")[1]);
+    query.set("group", value);
+    query.delete("q");
+    return `/design?${query}`;
+  };
+  const goBack = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    values: Record<string, string | undefined> = {},
+  ) => {
+    if (modifiedClick(event)) return;
     event.preventDefault();
-    update({ screen: undefined, state: undefined });
+    update({ screen: undefined, state: undefined, ...values });
   };
   const open = (event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
-    if (
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey ||
-      event.button !== 0
-    )
-      return;
+    if (modifiedClick(event)) return;
     event.preventDefault();
     scroll.current = window.scrollY;
     update({ screen: id, state: undefined });
     window.scrollTo(0, 0);
   };
+  const position = screen ? screens.indexOf(screen) : -1;
+  const step = (offset: number) => {
+    const next = screens[position + offset];
+    if (next) update({ screen: next.id, state: undefined });
+  };
+  const counts = new Map<string, number>();
+  for (const item of screens)
+    if (
+      `${item.title} ${item.group}`
+        .toLowerCase()
+        .includes(selected.search.toLowerCase())
+    ) {
+      counts.set(item.group, (counts.get(item.group) ?? 0) + 1);
+      counts.set("All screens", (counts.get("All screens") ?? 0) + 1);
+    }
   return (
     <main className="design-gallery">
       <header className="design-header">
-        <div className="design-heading">
-          {screen || selected.missing ? (
-            <a className="design-back" href={allHref} onClick={goBack}>
-              All screens
+        {screen || selected.missing ? (
+          <nav className="design-heading" aria-label="Breadcrumb">
+            <a
+              className="design-back"
+              href={allHref}
+              onClick={(event) => goBack(event)}
+            >
+              <ArrowLeftIcon />
+              Screens
             </a>
-          ) : null}
-          <h1>
-            {selected.missing ? "Screen not found" : screen?.title || "Screens"}
-          </h1>
-        </div>
+            {screen ? (
+              <>
+                <span className="design-crumb-separator" aria-hidden="true">
+                  /
+                </span>
+                <a
+                  className="design-crumb"
+                  href={groupHref(screen.group)}
+                  onClick={(event) => goBack(event, { group: screen.group })}
+                >
+                  {screen.group}
+                </a>
+              </>
+            ) : null}
+            <span className="design-crumb-separator" aria-hidden="true">
+              /
+            </span>
+            <h1>{selected.missing ? "Screen not found" : screen?.title}</h1>
+          </nav>
+        ) : (
+          <h1 className="design-heading">Screens</h1>
+        )}
         <div className="design-controls">
           <FilterTabs
             label="Preview theme"
@@ -337,6 +409,7 @@ export default function DesignGallery() {
             ]}
             onChange={setColorScheme}
             variant="pills"
+            className="design-segmented"
           />
           <FilterTabs
             label="Preview size"
@@ -348,6 +421,7 @@ export default function DesignGallery() {
             ]}
             onChange={(value) => update({ device: value }, true)}
             variant="pills"
+            className="design-segmented"
           />
         </div>
       </header>
@@ -356,56 +430,98 @@ export default function DesignGallery() {
       ) : screen ? (
         <>
           <div className="design-preview-toolbar">
-            <label className="design-state">
-              State
-              <NativeSelect
+            <div className="design-state">
+              <Select
                 aria-label="State"
                 value={state}
-                onChange={(event) =>
-                  update({ state: event.target.value }, true)
+                onValueChange={(value) =>
+                  update({ state: String(value) }, true)
                 }
-              >
-                {screen.states.map((value) => (
-                  <option key={value} value={value}>
-                    {value === "populated"
-                      ? "Populated"
-                      : value === "empty"
-                        ? "Empty"
-                        : value === "loading"
-                          ? "Loading"
-                          : "Error"}
-                  </option>
-                ))}
-              </NativeSelect>
-            </label>
+                renderValue={(value) => (
+                  <>
+                    <span className="design-select-label">State</span>
+                    {stateNames[value as SampleState]}
+                  </>
+                )}
+                items={Object.fromEntries(
+                  screen.states.map((value) => [value, stateNames[value]]),
+                )}
+              />
+            </div>
             <div className="design-actions">
-              <Button
-                variant="secondary"
-                onClick={() => setReset((value) => value + 1)}
-              >
-                Reset preview
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  void navigator.clipboard.writeText(location.href).then(
-                    () => setMessage("Link copied"),
-                    () =>
-                      setMessage(
-                        "Could not copy the link. Copy the URL from your browser.",
-                      ),
-                  );
-                }}
-              >
-                Copy link
-              </Button>
-              <a
-                href={previewUrl(screen.id, mode, state)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open screen
-              </a>
+              <div className="design-stepper">
+                <ControlTooltip label="Previous screen">
+                  <Button
+                    variant="ghost"
+                    className="design-step"
+                    aria-label="Previous screen"
+                    disabled={position <= 0}
+                    onClick={() => step(-1)}
+                  >
+                    <PreviousIcon />
+                    <span className="design-action-label">Previous</span>
+                  </Button>
+                </ControlTooltip>
+                <span className="design-position">
+                  {position + 1} of {screens.length}
+                </span>
+                <ControlTooltip label="Next screen">
+                  <Button
+                    variant="ghost"
+                    className="design-step"
+                    aria-label="Next screen"
+                    disabled={position >= screens.length - 1}
+                    onClick={() => step(1)}
+                  >
+                    <span className="design-action-label">Next</span>
+                    <NextIcon />
+                  </Button>
+                </ControlTooltip>
+              </div>
+              <span className="design-divider" aria-hidden="true" />
+              <ControlTooltip label="Reset preview">
+                <Button
+                  variant="secondary"
+                  className="design-action"
+                  aria-label="Reset preview"
+                  onClick={() => setReset((value) => value + 1)}
+                >
+                  <RestoreIcon />
+                  <span className="design-action-label">Reset</span>
+                </Button>
+              </ControlTooltip>
+              <ControlTooltip label="Copy link">
+                <Button
+                  variant="secondary"
+                  className="design-action"
+                  aria-label="Copy link"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(location.href).then(
+                      () => setMessage("Link copied"),
+                      () =>
+                        setMessage(
+                          "Could not copy the link. Copy the URL from your browser.",
+                        ),
+                    );
+                  }}
+                >
+                  <LinkIcon />
+                  <span className="design-action-label">Copy link</span>
+                </Button>
+              </ControlTooltip>
+              <ControlTooltip label="Open in new tab">
+                <LinkButton
+                  variant="secondary"
+                  className="design-action"
+                  aria-label="Open in new tab"
+                  href={previewUrl(screen.id, mode, state)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <OpenIcon />
+                  <span className="design-action-label">Open</span>
+                </LinkButton>
+              </ControlTooltip>
             </div>
           </div>
           <div className="design-feedback" role="status" aria-live="polite">
@@ -448,35 +564,34 @@ export default function DesignGallery() {
       ) : (
         <>
           <div className="design-filters">
-            <Input
-              ref={searchInput}
-              aria-label="Search screens"
-              placeholder="Search screens"
-              value={selected.search}
-              onChange={(event) => update({ q: event.target.value }, true)}
+            <div className="design-search">
+              <SearchIcon />
+              <Input
+                ref={searchInput}
+                aria-label="Search screens"
+                placeholder="Search screens"
+                value={selected.search}
+                onChange={(event) => update({ q: event.target.value }, true)}
+              />
+            </div>
+            <FilterTabs
+              label="Section"
+              className="design-sections"
+              value={group}
+              options={groups.map((value) => [
+                value,
+                <>
+                  {value === "All screens" ? "All" : value}
+                  <span>{counts.get(value) ?? 0}</span>
+                </>,
+              ])}
+              onChange={(value) =>
+                update(
+                  { group: value === "All screens" ? undefined : value },
+                  true,
+                )
+              }
             />
-            <label className="design-group">
-              Section
-              <NativeSelect
-                aria-label="Section"
-                value={group}
-                onChange={(event) =>
-                  update(
-                    {
-                      group:
-                        event.target.value === "All screens"
-                          ? undefined
-                          : event.target.value,
-                    },
-                    true,
-                  )
-                }
-              >
-                {groups.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </NativeSelect>
-            </label>
             <a className="design-manifest" href="/design/screens.json">
               Screen index
             </a>
