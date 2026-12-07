@@ -216,6 +216,58 @@ try {
       .name,
     "Checkout",
   );
+  // The join page reads an invitation while another company workspace is open.
+  // A viewer there must still see and accept invitations to other workspaces.
+  const globex = (
+    await call(outsider, "/workspaces", "POST", { name: "Globex" })
+  ).data.owner as string;
+  const viewerInvite = await call(
+    outsider,
+    "/workspace/invitations",
+    "POST",
+    { email: `${bob}@example.test`, role: "viewer" },
+    globex,
+  );
+  assert.equal(
+    (
+      await call(bob, "/workspace/invitations/accept", "POST", {
+        token: viewerInvite.data.token,
+      })
+    ).status,
+    200,
+  );
+  const initech = (
+    await call(alice, "/workspaces", "POST", { name: "Initech" })
+  ).data.owner as string;
+  const nextInvite = await call(
+    alice,
+    "/workspace/invitations",
+    "POST",
+    { email: `${bob}@example.test` },
+    initech,
+  );
+  const previewFromViewer = await call(
+    bob,
+    "/workspace/invitations/preview",
+    "POST",
+    { token: nextInvite.data.token },
+    globex,
+  );
+  assert.equal(previewFromViewer.status, 200, previewFromViewer.data.error);
+  assert.equal(previewFromViewer.data.workspaceName, "Initech");
+  assert.equal(previewFromViewer.data.status, "pending");
+  assert.equal(
+    (
+      await call(
+        bob,
+        "/workspace/invitations/accept",
+        "POST",
+        { token: nextInvite.data.token },
+        globex,
+      )
+    ).status,
+    200,
+  );
   await mkdir("test-results/enterprise", { recursive: true });
   await writeFile(
     "test-results/enterprise/workspaces.json",

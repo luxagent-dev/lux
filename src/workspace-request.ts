@@ -52,8 +52,10 @@ export async function withWorkspaceRequest<T>(
     cookie ||
     access?.owner ||
     actor;
+  // Listing workspaces and reading or accepting an invitation act for the
+  // person, whichever workspace they have open.
   const identityOperation =
-    /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/accept$)/.test(
+    /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/(?:accept|preview)$)/.test(
       url.pathname,
     );
   const owner =
