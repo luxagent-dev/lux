@@ -1,6 +1,7 @@
 // Failure cases: a thumbnail drifts from its registered screen; previews reach
 // real APIs; reset keeps edits; links lose state; late messages ready the wrong
-// frame; a phone cannot open controls; unknown screens silently render another.
+// frame; a phone cannot open controls; unknown screens silently render another;
+// the way back or to the next screen is missing or loses the list's filters.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { startDesignServer } from "./design-server.ts";
@@ -71,13 +72,10 @@ try {
       await page.getByRole("heading", { name: "No screens found" }).waitFor();
       assert.deepEqual((await checkPage(page, policy)).findings, []);
       await page.getByRole("button", { name: "Clear filters" }).click();
-      await page
-        .getByLabel("Section", { exact: true })
-        .selectOption("Settings");
+      const sections = page.getByRole("group", { name: "Section" });
+      await sections.getByRole("button", { name: /^Settings/ }).click();
       assert.equal(await page.locator(".design-section").count(), 1);
-      await page
-        .getByLabel("Section", { exact: true })
-        .selectOption("All screens");
+      await sections.getByRole("button", { name: /^All/ }).click();
       await page
         .getByRole("textbox", { name: "Search screens" })
         .fill("Agents");
@@ -117,13 +115,13 @@ try {
         .frameLocator("iframe")
         .locator('[data-design-ready="true"]')
         .waitFor();
-      await page.getByLabel("State", { exact: true }).selectOption("empty");
+      await chooseState(page, "Empty");
       await page
         .frameLocator("iframe")
         .locator('[data-design-ready="true"][data-design-state="empty"]')
         .waitFor();
       await page.frameLocator("iframe").locator("#quickstart-form").waitFor();
-      await page.getByLabel("State", { exact: true }).selectOption("populated");
+      await chooseState(page, "Populated");
       await page
         .frameLocator("iframe")
         .locator('[data-design-ready="true"][data-design-state="populated"]')
@@ -153,14 +151,50 @@ try {
       await page.screenshot({
         path: `${directory}/preview-${width}-${mode}.png`,
       });
+      await chooseState(page, "Empty");
+      await page.screenshot({
+        path: `${directory}/state-menu-${width}-${mode}.png`,
+      });
+      await page.getByRole("combobox", { name: "State" }).click();
+      const stateMenu = await checkPage(page, policy);
+      await writeFile(
+        `${directory}/state-menu-${width}-${mode}.json`,
+        JSON.stringify(stateMenu, null, 2),
+      );
+      // While a Kumo Select menu is open, axe reports its hidden focus guards
+      // and cannot resolve its aria-controls ID. These come from Kumo, not this
+      // page; the report is kept for review. Any other finding fails.
+      assert.ok(
+        stateMenu.findings.every((finding) =>
+          ["aria-hidden-focus", "aria-valid-attr-value"].includes(
+            finding.sourceRule,
+          ),
+        ),
+        JSON.stringify(stateMenu.findings),
+      );
+      await page.screenshot({
+        path: `${directory}/state-menu-open-${width}-${mode}.png`,
+      });
+      // Escape closes the menu without leaving the screen.
+      await page.keyboard.press("Escape");
+      await page.getByRole("listbox").waitFor({ state: "detached" });
+      await page.getByRole("heading", { name: "Agents", level: 1 }).waitFor();
+      await page.getByRole("button", { name: "Next screen" }).click();
+      await page.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
+      await page
+        .frameLocator('iframe[title="Runs preview"]')
+        .locator('[data-design-ready="true"]')
+        .waitFor();
+      await page.getByRole("button", { name: "Previous screen" }).click();
+      await page.getByRole("heading", { name: "Agents", level: 1 }).waitFor();
       await page.reload();
       await page
         .frameLocator("iframe")
         .locator('[data-design-ready="true"]')
         .waitFor();
-      await page
-        .getByRole("link", { name: "All screens", exact: true })
-        .click();
+      if (width === 390)
+        await page.getByRole("link", { name: "Screens", exact: true }).tap();
+      else await page.keyboard.press("Escape");
       await page
         .getByRole("heading", { name: "Screens", exact: true })
         .waitFor();
@@ -174,7 +208,7 @@ try {
       receipts.push({
         width,
         mode,
-        flow: "browse, search, open, change state, interact, reset, copy, reload, return",
+        flow: "browse, search, open, change state, interact, reset, copy, step to the next screen and back, reload, return",
         realApiRequests: api,
       });
       await page.close();
@@ -314,6 +348,13 @@ try {
   );
   await browser?.close();
   await app.close();
+}
+async function chooseState(
+  page: Awaited<ReturnType<NonNullable<typeof browser>["newPage"]>>,
+  name: string,
+) {
+  await page.getByRole("combobox", { name: "State" }).click();
+  await page.getByRole("option", { name, exact: true }).click();
 }
 function deviceOpposite(width: number) {
   return width === 390 ? "Desktop" : "Phone";

@@ -20,14 +20,52 @@
   justify-content: space-between;
   margin-bottom: var(--space-6);
 }
-.design-heading h1 {
+.design-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
   margin: 0;
   font-size: var(--text-2xl);
   font-weight: var(--font-weight-medium);
 }
-.design-back {
-  display: inline-block;
-  margin-bottom: var(--space-2);
+.design-heading h1 {
+  min-width: 0;
+  margin: 0 0 0 var(--space-2);
+  overflow: hidden;
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-gallery .design-back,
+.design-gallery .design-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  margin-left: calc(-1 * var(--space-2));
+  border-radius: var(--radius-md);
+  color: var(--color-default);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-normal);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.design-gallery .design-crumb {
+  margin-left: 0;
+}
+.design-gallery .design-back:hover,
+.design-gallery .design-crumb:hover {
+  color: var(--color-strong);
+  background: var(--color-kumo-tint);
+  text-decoration: none;
+}
+.design-crumb-separator {
+  color: var(--color-subtle);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-normal);
 }
 .design-gallery a {
   color: var(--color-strong);
@@ -43,18 +81,42 @@
 .design-filters {
   margin-bottom: var(--space-8);
 }
-.design-filters > div:first-child {
+.design-search {
+  position: relative;
   width: 280px;
   max-width: 100%;
 }
-.design-group,
-.design-state {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.design-search > .lux-icon {
+  position: absolute;
+  top: 50%;
+  left: var(--space-3);
+  color: var(--color-subtle);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
-.design-manifest {
+.design-search input {
+  width: 100%;
+  padding-left: var(--space-9);
+}
+.design-sections {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.design-sections > button {
+  flex: none;
+  white-space: nowrap;
+}
+.design-gallery .design-manifest {
   margin-left: auto;
+  color: var(--color-default);
+}
+.design-state [role="combobox"] {
+  min-width: 180px;
+}
+.design-select-label {
+  margin-right: var(--space-2);
+  color: var(--color-subtle);
 }
 .design-section {
   margin-bottom: var(--space-8);
@@ -79,8 +141,21 @@
   font-size: var(--text-md);
   font-weight: var(--font-weight-medium);
 }
-.design-controls .lux-filter-pills {
+.design-segmented.lux-filter-pills {
+  flex-wrap: nowrap;
   gap: var(--space-2);
+  padding: var(--space-1);
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-kumo-recessed, transparent);
+}
+.design-segmented.lux-filter-pills > button {
+  min-height: var(--space-6);
+  padding: 0 var(--space-3);
+}
+.design-segmented.lux-filter-pills > button:hover:not([aria-pressed="true"]) {
+  color: var(--color-strong);
+  background: transparent;
 }
 .design-controls button:disabled {
   opacity: 0.5;
@@ -111,8 +186,38 @@
 .design-actions {
   gap: var(--space-2);
 }
-.design-actions a {
-  margin-left: var(--space-2);
+.design-stepper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.design-position {
+  min-width: 56px;
+  color: var(--color-default);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.design-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-1);
+  background: var(--color-kumo-line);
+}
+.design-gallery .design-step,
+.design-gallery .design-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.design-gallery a.design-action:hover {
+  text-decoration: none;
+}
+.design-action-label {
+  display: none;
 }
 .design-feedback {
   min-height: 32px;
@@ -121,9 +226,7 @@
 }
 .design-stage {
   overflow: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-selected);
+  padding-bottom: var(--space-4);
 }
 .design-stage iframe {
   display: block;
@@ -134,6 +237,10 @@
 }
 .design-frame {
   margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-tooltip);
 }
 .design-stage-phone {
   max-width: 390px;
@@ -170,17 +277,53 @@
   .design-filters {
     gap: var(--space-3);
   }
-  .design-filters > div:first-child {
-    width: 100%;
-  }
-  .design-manifest {
-    margin-left: 0;
-  }
-  .design-actions {
+  .design-heading {
     flex-wrap: wrap;
   }
-  .design-actions button,
-  .design-actions a {
-    min-height: 40px;
+  .design-preview-toolbar,
+  .design-state,
+  .design-state [role="combobox"] {
+    width: 100%;
+  }
+  .design-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+  .design-stepper {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+  .design-divider {
+    display: none;
+  }
+  .design-actions > .control-tooltip,
+  .design-gallery .design-action {
+    width: 100%;
+  }
+  .design-gallery .design-action {
+    height: 44px;
+  }
+  /* Labels show on phones, so the toolbar needs no hover or focus help.
+     This matches the shared hover and focus rules and loads after them. */
+  .design-actions .control-tooltip:not([data-dismissed]) > [role="tooltip"] {
+    display: none;
+  }
+  .design-action-label {
+    display: inline;
+  }
+  .design-gallery .design-step {
+    width: auto;
+    height: 44px;
+    padding: 0 var(--space-3);
+  }
+  .design-search {
+    width: 100%;
+  }
+  .design-sections {
+    width: 100%;
+  }
+  .design-gallery .design-manifest {
+    margin-left: 0;
   }
 }
