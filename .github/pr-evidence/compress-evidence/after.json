@@ -1,0 +1,14 @@
+{
+  "screenshot": {
+    "jsonBytes": 86448,
+    "storedBytes": 48696
+  },
+  "pageInspection": {
+    "jsonBytes": 7057,
+    "storedBytes": 1299
+  },
+  "httpResponse": {
+    "jsonBytes": 12199,
+    "storedBytes": 1324
+  }
+}
