@@ -450,12 +450,47 @@ test(
         createdAt: "2020-01-01T00:00:00.000Z",
       });
       assert.equal((await rpc(expired, "get", ["run", run.id])).status, 401);
-      await store.update("run", run.id, { nativeBrowserRequests: 10000 });
+      // Counting a browser call must not write a new copy of the run record.
+      const runVersion = async () =>
+        (
+          await pool.query(
+            "SELECT xmin::text AS version, data ? 'nativeBrowserRequests' AS counted FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2",
+            [store.owner, run.id],
+          )
+        ).rows[0];
+      const browserCalls = async () =>
+        (
+          await pool.query(
+            "SELECT count FROM lux_browser_requests WHERE owner=$1 AND run_id=$2",
+            [store.owner, run.id],
+          )
+        ).rows[0]?.count;
+      const before = await runVersion();
+      assert.equal((await rpc(token, "get", ["run", run.id])).status, 200);
+      assert.deepEqual(await runVersion(), before);
+      assert.equal(before.counted, false);
+      assert((await browserCalls()) > 1, "Browser calls are counted per run.");
+      await pool.query(
+        "UPDATE lux_browser_requests SET count=10000 WHERE owner=$1 AND run_id=$2",
+        [store.owner, run.id],
+      );
       assert.equal((await rpc(token, "get", ["run", run.id])).status, 429);
-      await store.update("run", run.id, {
-        nativeBrowserRequests: 0,
-        sessionAttempt: randomUUID(),
+      // A new browser session starts with a fresh allowance.
+      const attempt = randomUUID();
+      const restarted = await store.update("run", run.id, {
+        sessionAttempt: attempt,
       });
+      assert.equal(
+        (
+          await rpc(nativeBrowserToken(store.owner, restarted), "get", [
+            "run",
+            run.id,
+          ])
+        ).status,
+        200,
+      );
+      assert.equal(await browserCalls(), 1);
+      await store.update("run", run.id, { sessionAttempt: randomUUID() });
       assert.equal((await rpc(token, "get", ["run", run.id])).status, 401);
       await mkdir("test-results/queue/native-browser", { recursive: true });
       await writeFile(
@@ -477,6 +512,8 @@ test(
             cleanupVerified: true,
             browserClosed: true,
             requestLimitEnforced: true,
+            requestLimitResetsPerSession: true,
+            runRecordUnchangedByBrowserCall: before.version,
             failedSetupInspectable: true,
           },
           null,
