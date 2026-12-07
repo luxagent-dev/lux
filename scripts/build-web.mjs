@@ -36,6 +36,12 @@ const options = {
 if (watching) {
   const builder = await context(options);
   await builder.watch();
+  // One watcher owns captures for the whole dev session, with coalesced work.
+  const thumbnails = spawn(
+    process.execPath,
+    ["scripts/design-thumbnails.ts", "--watch"],
+    { stdio: "inherit" },
+  );
   const next = spawn(
     process.execPath,
     [
@@ -50,6 +56,7 @@ if (watching) {
     if (closed) return;
     closed = true;
     void builder.dispose();
+    thumbnails.kill(signal || "SIGTERM");
     if (signal) next.kill(signal);
   };
   process.on("SIGINT", () => close("SIGINT"));
