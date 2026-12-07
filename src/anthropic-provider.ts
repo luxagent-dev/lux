@@ -6,6 +6,7 @@ import type {
   ManagedUsage,
 } from "./managed-session.ts";
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
+import { ANTHROPIC_SESSION_HOUR_MICROS } from "./pricing.ts";
 import type {
   BetaManagedAgentsSession,
   BetaManagedAgentsSessionUsage,
@@ -46,7 +47,9 @@ export function anthropicUsage(
     cache_write_1h_tokens: hour,
     provider_tool_micros:
       (usage.server_tool_use?.web_search_requests || 0) * 10000,
-    runtime_micros: Math.ceil(((usage.active_seconds || 0) * 80000) / 3600),
+    runtime_micros: Math.ceil(
+      ((usage.active_seconds || 0) * ANTHROPIC_SESSION_HOUR_MICROS) / 3600,
+    ),
   };
 }
 export class AnthropicAgentsAPI extends AgentsAPI {

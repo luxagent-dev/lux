@@ -389,25 +389,34 @@ async function verify() {
     await route.continue();
   });
   await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
-  // Pricing shows the markup that billing charges, and the plan switch
-  // changes the rates table between hosted and provider prices.
-  await page.getByText(`Usage + ${HOSTED_MARKUP_PERCENT}%`).waitFor();
+  // Your own key has no markup. Lux credits run Claude models and add the
+  // markup that billing charges, so only Anthropic rates offer that plan.
+  await page.getByText("No markup with your key").waitFor();
   const defaultRate = modelRates(DEFAULT_MODEL);
   const defaultRow = page
     .getByRole("row")
     .filter({ hasText: MODELS[DEFAULT_MODEL].name });
   const ratesTable = page.getByRole("region", { name: "Model rates" });
-  await ratesTable
-    .getByRole("button", {
-      name: `Hosted +${HOSTED_MARKUP_PERCENT}%`,
-      exact: true,
-    })
-    .waitFor();
-  await ratesTable
-    .getByRole("button", { name: "Self-hosted", exact: true })
-    .click();
   await defaultRow
     .getByText(`$${(defaultRate.input / 1e6).toFixed(2)}`, { exact: true })
+    .waitFor();
+  const creditsPlan = ratesTable.getByRole("button", {
+    name: `Lux credits +${HOSTED_MARKUP_PERCENT}%`,
+    exact: true,
+  });
+  assert.equal(await creditsPlan.count(), 0);
+  await ratesTable
+    .getByRole("button", { name: "Anthropic", exact: true })
+    .click();
+  await creditsPlan.click();
+  const claudeRate = modelRates("claude-sonnet-5-5");
+  await ratesTable
+    .getByRole("row")
+    .filter({ hasText: MODELS["claude-sonnet-5-5"].name })
+    .getByText(
+      `$${((claudeRate.input * (100 + HOSTED_MARKUP_PERCENT)) / 100 / 1e6).toFixed(2)}`,
+      { exact: true },
+    )
     .waitFor();
   await page.getByRole("link", { name: "Lux home", exact: true }).click();
   await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
