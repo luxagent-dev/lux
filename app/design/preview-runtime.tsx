@@ -97,6 +97,14 @@ export default function DesignPreview() {
     const advance = () => {
       if (finished) return;
       clearTimeout(settle);
+      // The workspace frame is interactive before its data has loaded.
+      // Sample actions need the populated controls, not that initial frame.
+      if (
+        selection.state !== "loading" &&
+        selection.state !== "error" &&
+        document.querySelector('main[aria-busy="true"]')
+      )
+        return;
       const action = screen.steps?.[step];
       if (action) {
         const target = [
@@ -117,9 +125,9 @@ export default function DesignPreview() {
       }
       const special =
         selection.state === "loading"
-          ? ".boot-screen"
+          ? 'main[aria-busy="true"]'
           : selection.state === "error"
-            ? ".boot-screen:has(button)"
+            ? 'main[aria-busy="true"] .load-failure'
             : screen.ready;
       const target = [...document.querySelectorAll(special)].find(visible);
       const loading =

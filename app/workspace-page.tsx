@@ -1,13 +1,23 @@
+import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { sessionRequest } from "../src/customer-requests";
 import { auth } from "@clerk/nextjs/server";
-import Workspace from "./workspace";
+import Workspace, { WorkspaceLoading } from "./workspace";
 import type { State } from "../web/model";
 import type { BugFeedResult } from "../web/bug-feed.tsx";
 
+// Sends the workspace frame at once, then the workspace when its data is read.
+export default function WorkspacePage({ feed }: { feed: boolean }) {
+  return (
+    <Suspense fallback={<WorkspaceLoading />}>
+      <SignedInWorkspace feed={feed} />
+    </Suspense>
+  );
+}
+
 // Server-renders the signed-in workspace. Only the Fixes feed route needs the
 // first feed page, so other routes skip that query.
-export default async function WorkspacePage({ feed }: { feed: boolean }) {
+async function SignedInWorkspace({ feed }: { feed: boolean }) {
   const { userId, sessionId } = await auth();
   if (!userId) throw new Error("A signed-in user is required.");
   const { hostedAPI, failure, csrf } = await import("../src/hosted-api");

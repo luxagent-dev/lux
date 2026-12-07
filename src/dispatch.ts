@@ -222,14 +222,31 @@ async function dispatchCurrent(
     log.error("Evidence retention needs another attempt.", error);
   }
   const defaultWorkers = host || (await workerHost());
-  await pool.query(
-    "DELETE FROM lux_connection_requests WHERE id IN (SELECT id FROM lux_connection_requests WHERE expires_at<=now() LIMIT 100)",
-  );
-  await pool.query(
-    "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
-  );
-  await removeOldRequestReceipts(pool);
-  await removeOldActionApprovals(pool);
+  // Each cleanup is retried next minute. A failure must not stop the job
+  // reconciliation below, which retires silent workers and removes Machines.
+  for (const [name, cleanup] of [
+    [
+      "connection requests",
+      () =>
+        pool.query(
+          "DELETE FROM lux_connection_requests WHERE id IN (SELECT id FROM lux_connection_requests WHERE expires_at<=now() LIMIT 100)",
+        ),
+    ],
+    [
+      "agent connections",
+      () =>
+        pool.query(
+          "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
+        ),
+    ],
+    ["request receipts", () => removeOldRequestReceipts(pool)],
+    ["action approvals", () => removeOldActionApprovals(pool)],
+  ] as const)
+    try {
+      await cleanup();
+    } catch (error) {
+      log.error(`Expired ${name} cleanup needs another attempt.`, error);
+    }
   const scheduled = startWork
     ? await pool.query(
         "SELECT owner,id FROM lux_records WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
@@ -250,7 +267,13 @@ async function dispatchCurrent(
   if (startWork) await processRunAdmissions(20, started + 10000);
   if (startWork) {
     const tick = Math.floor(started / 60000);
-    for (const owner of await automationOwners("verification", tick)) {
+    const owners = await automationOwners("verification", tick).catch(
+      (error) => {
+        log.error("Automatic verification owners need another attempt.", error);
+        return [];
+      },
+    );
+    for (const owner of owners) {
       if (Date.now() - started > 10000) break;
       try {
         await enqueueAutomaticVerification(new PostgresStore(owner));
@@ -261,7 +284,11 @@ async function dispatchCurrent(
   }
   if (startWork) {
     const tick = Math.floor(started / 60000);
-    for (const owner of await automationOwners("repair", tick)) {
+    const owners = await automationOwners("repair", tick).catch((error) => {
+      log.error("Automatic repair owners need another attempt.", error);
+      return [];
+    });
+    for (const owner of owners) {
       if (Date.now() - started > 10000) break;
       try {
         const repairStore = new PostgresStore(owner);

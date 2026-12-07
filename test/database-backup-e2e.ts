@@ -5,17 +5,28 @@
 // restored copy is missing rows or migrations; a dump of the wrong database is
 // accepted; a backup overwrites an earlier one; a failed dump still uploads;
 // the database password reaches the receipt or logs; the uploaded file does not
-// restore on its own; a check database is left behind.
+// restore on its own; a check database is left behind; a backup is uploaded
+// without an Object Lock retention date, so a leaked or mistaken delete could
+// remove it before its 35 days end; the provisioned backup role cannot read
+// every table, or can write, so a leaked backup credential could change data.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
+import { directDatabaseUrl } from "../src/database-permissions.ts";
 import { seal, unseal } from "../src/secrets.ts";
 process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 
@@ -28,12 +39,14 @@ const names = {
   source: `lux_test_backup_source_${suffix}`,
   restored: `lux_test_backup_restored_${suffix}`,
 };
+const backupRole = `lux_backup_${suffix}`;
 const url = (name: string) =>
   Object.assign(new URL(admin), { pathname: `/${name}` }).toString();
 const control = new Pool({ connectionString: admin.toString(), max: 1 });
 
 // A minimal S3 endpoint that keeps uploaded objects and honors If-None-Match.
 const objects = new Map<string, Buffer>();
+const retention = new Map<string, { mode: string; until: string }>();
 const s3 = createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -43,6 +56,15 @@ const s3 = createServer((request, response) => {
     if (request.headers["if-none-match"] !== "*")
       return response.writeHead(400).end("If-None-Match is required");
     if (objects.has(key)) return response.writeHead(412).end();
+    // S3 requires a checksum algorithm header for uploads with a retention date.
+    const mode = String(request.headers["x-amz-object-lock-mode"] || "");
+    const until = String(
+      request.headers["x-amz-object-lock-retain-until-date"] || "",
+    );
+    if (!mode || !until)
+      return response.writeHead(400).end("Object Lock retention is required");
+    if (request.headers["x-amz-sdk-checksum-algorithm"] !== "SHA256")
+      return response.writeHead(400).end("Checksum algorithm is required");
     const body = Buffer.concat(chunks);
     if (
       request.headers["x-amz-checksum-sha256"] !==
@@ -50,6 +72,7 @@ const s3 = createServer((request, response) => {
     )
       return response.writeHead(400).end("Checksum mismatch");
     objects.set(key, body);
+    retention.set(key, { mode, until });
     response.writeHead(200, { etag: '"fixture"' }).end();
   });
 });
@@ -108,7 +131,61 @@ try {
     await source.end();
   }
 
-  const { stdout, stderr } = await backup(url(names.source));
+  // Back up through the read-only role the provisioning command creates.
+  const roleFile = join(directory, "backup.env");
+  const provision = () =>
+    run(
+      process.execPath,
+      [
+        "scripts/provision-database.ts",
+        "--backup",
+        "--output",
+        roleFile,
+        "--role",
+        backupRole,
+      ],
+      {
+        env: { ...process.env, LUX_MIGRATION_DATABASE_URL: url(names.source) },
+      },
+    );
+  const provisioned = await provision();
+  const saved = await readFile(roleFile, "utf8");
+  const backupUrl = parseEnv(saved).LUX_BACKUP_DATABASE_URL!;
+  assert.equal(new URL(backupUrl).username, backupRole);
+  assert(
+    !(provisioned.stdout + provisioned.stderr).includes(
+      new URL(backupUrl).password,
+    ),
+  );
+  assert.equal((await stat(roleFile)).mode & 0o777, 0o600);
+  await provision();
+  assert.equal(await readFile(roleFile, "utf8"), saved);
+  // Neon's pooler cannot share the dump's snapshot, so save the direct host.
+  assert.equal(
+    directDatabaseUrl(
+      "postgresql://lux:secret@ep-quiet-sun-a1b2c3-pooler.us-east-2.aws.neon.tech/lux?sslmode=require",
+    ),
+    "postgresql://lux:secret@ep-quiet-sun-a1b2c3.us-east-2.aws.neon.tech/lux?sslmode=require",
+  );
+  const reader = new Pool({ connectionString: backupUrl, max: 1 });
+  try {
+    const denied = (error: unknown) =>
+      ["42501", "25006"].includes((error as { code?: string }).code || "");
+    for (const sql of [
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES('x','project',gen_random_uuid(),'{}')",
+      "BEGIN READ WRITE; DELETE FROM lux_records; COMMIT",
+      "BEGIN READ WRITE; UPDATE lux_openai_keys SET value='x'; COMMIT",
+      "BEGIN READ WRITE; TRUNCATE lux_records; COMMIT",
+      "CREATE TABLE public.lux_escape(value text)",
+    ]) {
+      await assert.rejects(reader.query(sql), denied, sql);
+      await reader.query("ROLLBACK").catch(() => {});
+    }
+  } finally {
+    await reader.end();
+  }
+
+  const { stdout, stderr } = await backup(backupUrl);
   const receipt = JSON.parse(stdout);
   assert.equal(receipt.passed, true);
   assert.match(
@@ -127,6 +204,12 @@ try {
   const uploaded = objects.get(`/lux-evidence/${receipt.key}`);
   assert(uploaded, "The backup was not uploaded.");
   assert.equal(uploaded.length, receipt.bytes);
+  const lock = retention.get(`/lux-evidence/${receipt.key}`)!;
+  assert.equal(lock.mode, "GOVERNANCE");
+  const lockedDays =
+    (Date.parse(lock.until) - Date.parse(receipt.startedAt)) / 86400000;
+  assert(lockedDays >= 35 && lockedDays < 36, `Locked for ${lockedDays} days`);
+  assert.equal(receipt.retainUntil, new Date(lock.until).toISOString());
   assert.equal(
     createHash("sha256").update(uploaded).digest("hex"),
     receipt.sha256,
@@ -222,6 +305,9 @@ try {
         encryptionContextRestored: true,
         sequenceRestored: true,
         failedDumpUploaded: false,
+        objectLock: lock,
+        backupRoleProvisioned: true,
+        backupRoleWritesDenied: true,
         checkDatabasesLeft: 0,
       },
       null,
@@ -234,6 +320,7 @@ try {
 } finally {
   for (const name of Object.values(names))
     await control.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  await control.query(`DROP ROLE IF EXISTS ${backupRole}`);
   await control.end();
   s3.close();
   await rm(directory, { recursive: true, force: true });
