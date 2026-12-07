@@ -1,0 +1,10 @@
+import type { MetadataRoute } from "next";
+import { publicPages } from "./public-links";
+import { siteOrigin } from "./site-origin";
+
+// No lastModified: a made-up date is worse than none.
+export default function sitemap(): MetadataRoute.Sitemap {
+  return ["", ...Object.keys(publicPages)].map((path) => ({
+    url: `${siteOrigin}/${path}`,
+  }));
+}
