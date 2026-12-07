@@ -2,10 +2,36 @@ import PublicLinks from "./public-links";
 import styles from "./homepage.module.css";
 import HomepageDemo from "./homepage-demo";
 import HomepageEye from "./homepage-eye";
+import { siteOrigin } from "./site-origin";
+
+const description =
+  "Scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs.";
+
+// "/" and "/home" show the same page, so both point search engines at "/".
+export const homepageMetadata = {
+  title:
+    "Lux · Test agents that find bugs in web apps, APIs, MCP tools, and CLIs",
+  description,
+  alternates: { canonical: "/" },
+};
+
+const structuredData = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Lux",
+  url: `${siteOrigin}/`,
+  description,
+  applicationCategory: "DeveloperApplication",
+  operatingSystem: "Web",
+}).replaceAll("<", "\\u003c");
 
 export default function Homepage() {
   return (
     <main className={styles.home} data-mode="dark">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: structuredData }}
+      />
       <HomepageEye />
       <header className={styles.topBar}>
         <a className={styles.logo} href="/" aria-label="Lux home">

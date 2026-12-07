@@ -1,7 +1,8 @@
 // Failure cases: a selected workspace bypasses membership, idempotency receipts
 // cross tenants, invitations go to an unverified identity, repeated acceptance
-// duplicates membership, transfer removes the last owner, or user deletion
-// destroys company data. Exercise real HTTP handlers and PostgreSQL throughout.
+// duplicates membership, an invitation demotes a member, transfer removes the
+// last owner, or user deletion destroys company data. Exercise real HTTP
+// handlers and PostgreSQL throughout.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
 import { sessionRequest } from "../src/customer-requests.ts";
+import { digest } from "../src/secrets.ts";
 
 assert(
   process.env.DATABASE_URL?.includes("/lux_test_"),
@@ -215,6 +217,109 @@ try {
     (await new PostgresStore(workspace, pool).get("project", project.data.id))
       .name,
     "Checkout",
+  );
+  // The join page reads an invitation while another company workspace is open.
+  // A viewer there must still see and accept invitations to other workspaces.
+  const globex = (
+    await call(outsider, "/workspaces", "POST", { name: "Globex" })
+  ).data.owner as string;
+  const viewerInvite = await call(
+    outsider,
+    "/workspace/invitations",
+    "POST",
+    { email: `${bob}@example.test`, role: "viewer" },
+    globex,
+  );
+  assert.equal(
+    (
+      await call(bob, "/workspace/invitations/accept", "POST", {
+        token: viewerInvite.data.token,
+      })
+    ).status,
+    200,
+  );
+  const initech = (
+    await call(alice, "/workspaces", "POST", { name: "Initech" })
+  ).data.owner as string;
+  const nextInvite = await call(
+    alice,
+    "/workspace/invitations",
+    "POST",
+    { email: `${bob}@example.test` },
+    initech,
+  );
+  const previewFromViewer = await call(
+    bob,
+    "/workspace/invitations/preview",
+    "POST",
+    { token: nextInvite.data.token },
+    globex,
+  );
+  assert.equal(previewFromViewer.status, 200, previewFromViewer.data.error);
+  assert.equal(previewFromViewer.data.workspaceName, "Initech");
+  assert.equal(previewFromViewer.data.status, "pending");
+  assert.equal(
+    (
+      await call(
+        bob,
+        "/workspace/invitations/accept",
+        "POST",
+        { token: nextInvite.data.token },
+        globex,
+      )
+    ).status,
+    200,
+  );
+  // An invitation never changes an existing member's role. Otherwise the
+  // owner could accept a viewer invitation and leave no administrators.
+  const ownerInvite = await call(
+    alice,
+    "/workspace/invitations",
+    "POST",
+    { email: `${alice}@example.test`, role: "viewer" },
+    initech,
+  );
+  assert.equal(ownerInvite.status, 409);
+  assert.match(ownerInvite.data.error, /already a member/);
+  assert.equal(
+    (
+      await call(
+        alice,
+        "/workspace/invitations",
+        "POST",
+        { email: `${bob}@example.test`, role: "admin" },
+        initech,
+      )
+    ).status,
+    409,
+  );
+  // An invitation sent before someone joined, or to another address on the
+  // same account, can still reach an existing member.
+  const staleToken = randomBytes(32).toString("base64url");
+  await pool.query(
+    "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,$5,now()+interval '7 days','viewer')",
+    [
+      randomUUID(),
+      initech,
+      `${alice}@example.test`,
+      digest(staleToken),
+      `clerk:${alice}`,
+    ],
+  );
+  assert.equal(
+    (
+      await call(alice, "/workspace/invitations/accept", "POST", {
+        token: staleToken,
+      })
+    ).status,
+    200,
+  );
+  const afterStale = await call(alice, "/workspace", "GET", undefined, initech);
+  assert.equal(afterStale.data.role, "admin");
+  assert.equal(
+    (await call(alice, "/workspace", "PUT", { name: "Initech" }, initech))
+      .status,
+    200,
   );
   await mkdir("test-results/enterprise", { recursive: true });
   await writeFile(

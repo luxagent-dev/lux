@@ -345,13 +345,13 @@ export const customerGuide = {
       "POST",
       "/workspace/invitations",
       "admin",
-      "Invite a member by verified email with a role (default operator). Lux does not send email: share the returned invitation link. Invitations expire after 7 days.",
+      "Invite a member by verified email with a role (default operator). Lux does not send email: share the returned invitation link. Invitations expire after 7 days. Inviting a current member returns 409; change roles with PATCH /workspace/members/{id}.",
     ],
     [
       "POST",
       "/workspace/invitations/accept",
       "write",
-      "Accept an invitation addressed to your verified email.",
+      "Accept an invitation addressed to your verified email. A current member keeps their role; a removed member rejoins with the invitation's role.",
     ],
     [
       "POST",
@@ -1165,7 +1165,7 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/report",
       "read",
-      "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private.",
+      "Download a finding report with selected attachments only. Network records omit headers, bodies, query strings, and fragments. Full evidence remains private. A company workspace's evidence export policy applies.",
     ],
     [
       "PUT",
