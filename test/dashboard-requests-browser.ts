@@ -9,7 +9,8 @@ import { seedRunState } from "./run-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
 
 // Failure cases: a read error restarts itself through a changed callback;
-// visibility refresh bypasses revisions or misses changes; navigation during
+// visibility refresh or navigation bypasses revisions or misses changes; an
+// unchanged workspace skips the agent page's own read; navigation during
 // a state/agent read starts obsolete dependent reads or loses workspace data.
 const directory = await mkdtemp(join(tmpdir(), "lux-dashboard-requests-"));
 const output = "test-results/dashboard-requests";
@@ -112,6 +113,45 @@ try {
         conditional: new URL(stateUrls[0]!).searchParams.has("revision"),
         unchanged: unchanged.unchanged === true,
       });
+
+      // Navigation reuses the workspace revision. The agent page still reads
+      // its agent, and a change made before navigating still appears.
+      stateUrls.length = 0;
+      const navigationState = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === "/api/state",
+      );
+      const agentRead = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/agents/${agent.id}`,
+      );
+      await page.evaluate((id) => {
+        location.hash = `agent/${id}`;
+      }, agent.id);
+      const navigation = await (await navigationState).json();
+      await agentRead;
+      await page.locator(".agent-detail-grid").waitFor();
+      app.store.update("agent", agent.id, { name: "Renamed checkout" });
+      const renamedState = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === "/api/state",
+      );
+      await page.evaluate(() => {
+        location.hash = "agents";
+      });
+      await renamedState;
+      await page
+        .getByText("Renamed checkout", { exact: true })
+        .first()
+        .waitFor();
+      app.store.update("agent", agent.id, { name: agent.name });
+      receipts.push({
+        case: "unchanged navigation",
+        width,
+        colorScheme,
+        conditional: stateUrls.every((url) =>
+          new URL(url).searchParams.has("revision"),
+        ),
+        unchanged: navigation.unchanged === true,
+      });
       app.store.update("agent", agent.id, { name: "Updated checkout" });
       const changedResponse = page.waitForResponse(
         (response) => new URL(response.url()).pathname === "/api/state",
@@ -177,7 +217,10 @@ try {
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts) {
     if (receipt.case === "read failure") assert.equal(receipt.reads, 1);
-    if (receipt.case === "unchanged visibility") {
+    if (
+      receipt.case === "unchanged visibility" ||
+      receipt.case === "unchanged navigation"
+    ) {
       assert.equal(receipt.conditional, true);
       assert.equal(receipt.unchanged, true);
     }
