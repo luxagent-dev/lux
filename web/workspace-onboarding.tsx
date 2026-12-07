@@ -34,24 +34,42 @@ function Brand() {
   );
 }
 
+function OnboardingProgress({ step }: { step: 1 | 2 }) {
+  return (
+    <div
+      className="onboarding-progress"
+      role="img"
+      aria-label={`Step ${step} of 2`}
+    >
+      <span data-done="true" />
+      <span data-done={step === 2} />
+    </div>
+  );
+}
+
 function OnboardingFrame({
   children,
   onCancel,
   label,
+  step,
 }: {
   children: ReactNode;
   onCancel?: () => void;
   label: string;
+  step?: 1 | 2;
 }) {
   return (
     <div className="onboarding">
       <header className="onboarding-top">
         <Brand />
-        {onCancel ? (
-          <Button variant="ghost" icon={<CloseIcon />} onClick={onCancel}>
-            Cancel
-          </Button>
-        ) : null}
+        {step ? <OnboardingProgress step={step} /> : null}
+        <div className="onboarding-top-action">
+          {onCancel ? (
+            <Button variant="ghost" icon={<CloseIcon />} onClick={onCancel}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
       </header>
       <main className="onboarding-body" aria-label={label}>
         {children}
@@ -87,11 +105,12 @@ export function CreateWorkspace({
   const open = () => navigate("feed");
   if (step === "invite")
     return (
-      <OnboardingFrame label="Invite your team">
-        <p className="onboarding-step">Step 2 of 2</p>
-        <h1>
-          {created.length ? "Share invitation links" : "Invite your team"}
-        </h1>
+      <OnboardingFrame label="Invite people" step={2}>
+        {created.length ? (
+          <h1>Share invitation links</h1>
+        ) : workspace ? (
+          <h1>Invite people to {workspace.name}</h1>
+        ) : null}
         {error ? <Banner variant="error">{error}</Banner> : null}
         {created.length ? (
           <>
@@ -100,7 +119,7 @@ export function CreateWorkspace({
               to join.
             </p>
             <InvitationLinks invitations={created} />
-            <div className="onboarding-actions">
+            <div className="onboarding-actions stack">
               <Button className="primary-action" onClick={open}>
                 Open {workspace?.name}
               </Button>
@@ -112,28 +131,23 @@ export function CreateWorkspace({
               <p className="onboarding-text">
                 Your company directory manages members.
               </p>
-              <div className="onboarding-actions">
+              <div className="onboarding-actions stack">
                 <Button className="primary-action" onClick={open}>
                   Open {workspace.name}
                 </Button>
               </div>
             </>
           ) : (
-            <>
-              <p className="onboarding-text">
-                Add the people you work with. You can change roles later.
-              </p>
-              <InviteForm
-                request={request}
-                workspaceName={workspace.name}
-                onCreated={setCreated}
-                secondary={
-                  <Button variant="ghost" onClick={open}>
-                    Skip for now
-                  </Button>
-                }
-              />
-            </>
+            <InviteForm
+              request={request}
+              workspaceName={workspace.name}
+              onCreated={setCreated}
+              secondary={
+                <Button variant="ghost" onClick={open}>
+                  Skip for now
+                </Button>
+              }
+            />
           )
         ) : !error ? (
           <p role="status">Loading…</p>
@@ -141,13 +155,12 @@ export function CreateWorkspace({
       </OnboardingFrame>
     );
   return (
-    <OnboardingFrame label="Create a company workspace" onCancel={leave}>
-      <p className="onboarding-step">Step 1 of 2</p>
+    <OnboardingFrame
+      label="Create a company workspace"
+      onCancel={leave}
+      step={1}
+    >
       <h1>Create a company workspace</h1>
-      <p className="onboarding-text">
-        Members share its agents, projects, findings and billing. Your personal
-        workspace stays separate.
-      </p>
       {error ? <Banner variant="error">{error}</Banner> : null}
       <form
         className="onboarding-form"
@@ -169,27 +182,23 @@ export function CreateWorkspace({
             });
         }}
       >
-        <div className="workspace-name-field">
-          <WorkspaceTile name={name} size="large" />
-          <Input
-            label="Workspace name"
-            placeholder="Your company or team"
-            value={name}
-            onValueChange={setName}
-            maxLength={100}
-            required
-            autoFocus
-            disabled={busy}
-          />
-        </div>
-        <div className="onboarding-submit">
-          <p className="onboarding-note">
-            You’ll be the owner and an administrator.
-          </p>
-          <Button type="submit" className="primary-action" disabled={busy}>
-            Continue
-          </Button>
-        </div>
+        <Input
+          label="Name"
+          placeholder="Your company or team"
+          value={name}
+          onValueChange={setName}
+          maxLength={100}
+          required
+          autoFocus
+          disabled={busy}
+        />
+        <Button
+          type="submit"
+          className="primary-action"
+          disabled={busy || !name.trim()}
+        >
+          Continue
+        </Button>
       </form>
     </OnboardingFrame>
   );

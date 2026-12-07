@@ -9623,11 +9623,29 @@ body:has(.agent-list-resizer[data-dragging]) {
   background: var(--color-kumo-canvas);
 }
 .onboarding-top {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   height: 64px;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-3);
   padding: 0 var(--space-6);
+}
+.onboarding-top-action {
+  display: flex;
+  justify-content: flex-end;
+}
+.onboarding-progress {
+  display: flex;
+  gap: var(--space-1);
+}
+.onboarding-progress > span {
+  width: 24px;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--color-kumo-line);
+}
+.onboarding-progress > span[data-done="true"] {
+  background: var(--color-kumo-default);
 }
 .onboarding-brand {
   display: inline-flex;
@@ -9638,7 +9656,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .onboarding-body {
   width: 100%;
-  max-width: 480px;
+  max-width: 408px;
   margin: 0 auto;
   padding: var(--space-12) var(--space-4) var(--space-12);
 }
@@ -9646,11 +9664,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   margin: 0 0 var(--space-2);
   font-size: var(--text-2xl);
   font-weight: var(--font-weight-medium);
-}
-.onboarding-step {
-  margin: 0 0 var(--space-3);
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-sm);
 }
 .onboarding-text {
   margin: 0 0 var(--space-6);
@@ -9662,23 +9675,18 @@ body:has(.agent-list-resizer[data-dragging]) {
   display: grid;
   gap: var(--space-4);
 }
-.workspace-name-field {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: end;
-  gap: var(--space-3);
+.onboarding-body > h1 + .onboarding-form,
+.onboarding-body > h1 + .invite-form {
+  margin-top: var(--space-4);
 }
-.onboarding-submit {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+.onboarding-form > button,
+.onboarding .invite-actions > button {
+  width: 100%;
+  justify-content: center;
 }
-.onboarding-note {
-  margin: 0;
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-sm);
+.onboarding .invite-actions {
+  flex-direction: column-reverse;
+  align-items: stretch;
 }
 .onboarding-actions {
   display: flex;
