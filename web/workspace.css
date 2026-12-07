@@ -9,6 +9,7 @@
 .lux-sidebar [data-sidebar="header"] {
   padding: var(--space-3) var(--space-2) 0;
   border: 0;
+  gap: var(--space-2);
 }
 .app-brand {
   width: 100%;

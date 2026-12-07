@@ -447,7 +447,18 @@ try {
   await lightPage.goto(`${origin}/admin?window=6h`);
   await headline(lightPage)
     .filter({ hasText: "Everything is working." })
-    .waitFor({ timeout: 70000 });
+    .waitFor({ timeout: 70000 })
+    .catch(async (error) => {
+      console.error(
+        "recovery headline:",
+        await headline(lightPage).textContent(),
+      );
+      console.error(
+        "recovery live:",
+        await lightPage.locator(".overview-live").textContent(),
+      );
+      throw error;
+    });
   await lightPage.waitForTimeout(800);
   await shot(lightPage, "desktop-light");
   passed("desktop light", "6 hour window");

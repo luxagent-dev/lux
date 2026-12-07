@@ -133,6 +133,7 @@ try {
       const page = owned.page;
       await page.goto(`${app.origin}/#runs`);
       await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+      await switcher(page).waitFor();
       await audit(page, `${state}-personal`);
       await switcher(page).click();
       await page
