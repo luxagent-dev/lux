@@ -128,7 +128,7 @@ try {
                     exact: true,
                   })
                 : page.getByRole("heading", {
-                    name: "Find your first bug.",
+                    name: "Lux tests your app and drafts the fixes",
                     exact: true,
                   })
               : page.getByRole("button", { name: "Run example", exact: true })

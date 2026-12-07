@@ -42,7 +42,25 @@ export default function Admin({
   const [filters, setFilters] = useState(false);
   const [range, setRange] = useState("15");
   const pending = useRef<AbortController | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const text = useRef<HTMLInputElement>(null);
   useEffect(() => () => pending.current?.abort(), []);
+  // The overview links a problem here as ?text=...&minutes=...; search it.
+  const [linked, setLinked] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const value = params.get("text");
+    const minutes = params.get("minutes");
+    if (minutes && ["15", "60", "360", "1440"].includes(minutes))
+      setRange(minutes);
+    if (value) setLinked(value.slice(0, 200));
+  }, []);
+  useEffect(() => {
+    if (linked === null || !text.current) return;
+    text.current.value = linked;
+    if (logs.searchConfigured) form.current?.requestSubmit();
+    setLinked(null);
+  }, [linked, range, logs.searchConfigured]);
   // Idle/ready/failed -> submit -> loading; one request at a time.
   // Loading -> response -> ready, rejection -> failed. Unmount aborts it.
   async function search(form: HTMLFormElement) {
@@ -132,6 +150,7 @@ export default function Admin({
         </p>
       )}
       <form
+        ref={form}
         onSubmit={(event) => {
           event.preventDefault();
           void search(event.currentTarget);
@@ -140,7 +159,7 @@ export default function Admin({
         <div className="admin-search">
           <label className="admin-text">
             Search text
-            <Input name="text" type="search" maxLength={200} />
+            <Input ref={text} name="text" type="search" maxLength={200} />
           </label>
           <label>
             Time range

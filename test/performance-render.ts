@@ -48,7 +48,10 @@ try {
     assert.equal(response?.status(), 200);
     const html = await response.text();
     await page
-      .getByRole("heading", { name: "Find your first bug.", exact: true })
+      .getByRole("heading", {
+        name: "Lux tests your app and drafts the fixes",
+        exact: true,
+      })
       .waitFor();
     await page
       .getByRole("button", { name: "Start testing", exact: true })

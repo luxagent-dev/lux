@@ -156,6 +156,17 @@ test(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES('clerk:fixture','run',$1,jsonb_build_object('id',$1::uuid::text,'execution','openai_hosted','state','blocked','completedAt',$2::text,'createdAt',$2::text,'apiVault',jsonb_build_object('operationId',$3::text,'state','creating')))",
         [vaultRun, old, randomUUID()],
       );
+      // A finished run still needs cleanup while one of its resources is
+      // unfinished. A run that matches twice is counted once.
+      const resourceRun = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES('clerk:fixture','run',$1,jsonb_build_object('id',$1::uuid::text,'state','completed','completedAt',$2::text,'createdAt',$2::text))",
+        [resourceRun, old],
+      );
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) SELECT 'clerk:fixture','resource',gen_random_uuid(),jsonb_build_object('runId',run_id::text,'state',state) FROM (VALUES($1::uuid,'pending'),($1::uuid,'complete'),($2::uuid,'failed')) x(run_id,state)",
+        [resourceRun, vaultRun],
+      );
       const workerRun = randomUUID();
       await pool.query(
         "INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,state,attempt_id,created_at,expires_at,heartbeat_at) VALUES($1,'clerk:fixture','hash','encrypted','blocked',$2,$3,now(),$3)",
@@ -188,7 +199,14 @@ test(
       const report = await operationalHealth(store);
       assert.equal(report.status, "degraded");
       assert.equal(stage(report, "run_reconciliation").overdue, 4);
-      assert.equal(stage(report, "stop_cleanup").overdue, 3);
+      assert.equal(stage(report, "stop_cleanup").overdue, 4);
+      assert.equal(stage(report, "stop_cleanup").pending, 4);
+      assert(
+        stage(report, "stop_cleanup").samples.some(
+          (sample) => sample.runId === resourceRun,
+        ),
+        "A finished run cannot hide an unfinished resource",
+      );
       assert(
         stage(report, "stop_cleanup").samples.some(
           (sample) => sample.runId === vaultRun,
@@ -222,6 +240,9 @@ test(
       await pool.query(
         "UPDATE lux_records SET data=jsonb_set(data,'{apiVault,state}','\"deleted\"') WHERE id=$1",
         [vaultRun],
+      );
+      await pool.query(
+        "UPDATE lux_records SET data=data||jsonb_build_object('state','complete') WHERE kind='resource'",
       );
       await pool.query("UPDATE lux_jobs SET state='retired'");
       await pool.query("UPDATE lux_webhook_deliveries SET status='delivered'");

@@ -36,20 +36,37 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/dependencies
-      - name: Install PostgreSQL for the dump and restore check
+      # The runners have Podman but no sudo. The PostgreSQL image supplies both
+      # the disposable restore server and matching pg_dump and pg_restore.
+      - name: Start PostgreSQL for the dump and restore check
         run: |
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends "postgresql-$POSTGRES_VERSION"
-          bin="/usr/lib/postgresql/$POSTGRES_VERSION/bin"
-          echo "$bin" >> "$GITHUB_PATH"
-          "$bin/initdb" -D "$RUNNER_TEMP/check" -A trust -U backup --no-locale >/dev/null
-          "$bin/pg_ctl" -D "$RUNNER_TEMP/check" -o "-p 54329 -k $RUNNER_TEMP/check" -l "$RUNNER_TEMP/check.log" -w start
+          image="docker.io/library/postgres:$POSTGRES_VERSION-bookworm"
+          podman pull -q "$image" >/dev/null
+          podman run -d --rm --name "lux-backup-check-$GITHUB_RUN_ID" \
+            --label lux_role=backup-check -p 127.0.0.1:54329:5432 \
+            -e POSTGRES_USER=backup -e POSTGRES_HOST_AUTH_METHOD=trust \
+            "$image" >/dev/null
+          mkdir -p "$RUNNER_TEMP/bin"
+          for tool in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec podman run --rm --network host -v "$RUNNER_TEMP:$RUNNER_TEMP" %s %s "$@"\n' \
+              "$image" "$tool" > "$RUNNER_TEMP/bin/$tool"
+            chmod +x "$RUNNER_TEMP/bin/$tool"
+          done
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          for attempt in $(seq 60); do
+            podman exec "lux-backup-check-$GITHUB_RUN_ID" pg_isready -q -h 127.0.0.1 -U backup && exit 0
+            sleep 1
+          done
+          echo "::error::The restore check database did not start."
+          exit 1
       - name: Back up, check the restore, and upload
         run: |
           mkdir -p test-results
           node scripts/backup-database.mjs > test-results/database-backup.json
           cat test-results/database-backup.json
         env:
+          # Keep the dump where the pg_dump and pg_restore containers can see it.
+          TMPDIR: ${{ runner.temp }}
           LUX_BACKUP_DATABASE_URL: ${{ secrets.LUX_BACKUP_DATABASE_URL }}
           LUX_BACKUP_CHECK_SERVER_URL: postgres://backup@127.0.0.1:54329/postgres
           S3_BUCKET: ${{ vars.LUX_BACKUP_S3_BUCKET }}
@@ -74,6 +91,9 @@ jobs:
             || echo "::warning::The backup failure ping failed."
         env:
           HEARTBEAT_URL: ${{ secrets.LUX_BACKUP_HEARTBEAT_URL }}
+      - name: Remove the restore check database
+        if: always()
+        run: podman rm --force --ignore "lux-backup-check-$GITHUB_RUN_ID" >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

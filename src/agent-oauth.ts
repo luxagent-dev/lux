@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { digest, seal, unseal } from "./secrets.ts";
 import { database, PostgresStore } from "./postgres.ts";
-import { scopes } from "./customer-permissions.ts";
+import { recordCredentialUse, scopes } from "./customer-permissions.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 
@@ -488,9 +488,11 @@ export async function authenticateOAuth(
   const path = new URL(request.url).pathname;
   const resource = `${appOrigin()}${path === "/mcp" ? "/mcp" : "/api/v1"}`;
   const result = await database().query(
-    `UPDATE lux_agent_connections SET last_used_at=now()
-    WHERE access_hash=$1 AND resource=$2 AND revoked_at IS NULL AND expires_at>now() AND access_expires_at>now()
-    RETURNING id,owner,scopes`,
+    `WITH credential AS (
+      SELECT id,owner,scopes,last_used_at FROM lux_agent_connections
+      WHERE access_hash=$1 AND resource=$2 AND revoked_at IS NULL AND expires_at>now() AND access_expires_at>now()
+    ), ${recordCredentialUse("lux_agent_connections")}
+    SELECT id,owner,scopes FROM credential`,
     [digest(token), resource],
   );
   ensure(

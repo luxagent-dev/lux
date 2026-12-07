@@ -3,6 +3,7 @@ import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { enterpriseFixture } from "./enterprise-fixture.ts";
 
 export async function enterpriseBrowser(
@@ -89,8 +90,23 @@ export async function enterpriseBrowser(
         `${output}/${label}.json`,
         JSON.stringify(report, null, 2),
       );
-      reports.push({ label, screenshot, findings: report.findings });
-      return report;
+      const contrastProof = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+      );
+      const measured = new Set(contrastProof.map((proof) => proof.selector));
+      reports.push({
+        label,
+        screenshot,
+        findings: report.findings,
+        contrastProof,
+      });
+      return {
+        ...report,
+        findings: report.findings.filter(
+          (finding) => !measured.has(finding.selector),
+        ),
+      };
     },
     async close() {
       await writeFile(

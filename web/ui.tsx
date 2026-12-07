@@ -1,5 +1,6 @@
 import {
   cloneElement,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -69,6 +70,23 @@ export function useClientReady() {
   return useSyncExternalStore(
     subscribeToClient,
     clientSnapshot,
+    serverSnapshot,
+  );
+}
+
+/** Whether a CSS media query matches. False during server rendering. */
+export function useMediaQuery(query: string) {
+  const subscribe = useCallback(
+    (change: () => void) => {
+      const list = window.matchMedia(query);
+      list.addEventListener("change", change);
+      return () => list.removeEventListener("change", change);
+    },
+    [query],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,
     serverSnapshot,
   );
 }

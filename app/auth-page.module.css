@@ -4,6 +4,14 @@
   --auth-field: #16223a;
   --auth-muted: #cbd4e3;
   --auth-border: #ffffff30;
+  --auth-line: #ffffff14;
+  --auth-footer: #16203a;
+  --auth-shadow: #00000026;
+  --auth-placeholder: #1a2740;
+  --auth-placeholder-sheen: #243453;
+  /* Clerk's card heights at this appearance, measured in production. */
+  --auth-card-sign-in: 472px;
+  --auth-card-sign-up: 554px;
   min-height: 100svh;
   display: flex;
   flex-direction: column;
@@ -71,4 +79,165 @@
   color: var(--auth-text);
   font-size: var(--text-md);
   font-weight: var(--font-weight-medium);
+}
+
+/* Placeholder card. Its height matches Clerk's card, so nothing moves. */
+.page {
+  --placeholder: var(--auth-placeholder);
+  --placeholder-sheen: var(--auth-placeholder-sheen);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  min-height: var(--auth-card-sign-in);
+  overflow: hidden;
+  border: 1px solid var(--auth-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: 0 12px 32px var(--auth-shadow);
+}
+.card[data-flow="sign-up"] {
+  min-height: var(--auth-card-sign-up);
+}
+.cardBody {
+  flex: 1;
+  padding: var(--space-8) var(--space-10) var(--space-6);
+}
+.cardTitle {
+  margin: 0;
+  color: var(--auth-text);
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-normal);
+  line-height: 30px;
+  text-align: center;
+}
+.cardSubtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--auth-muted);
+  line-height: 20px;
+  text-align: center;
+}
+.providerButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 34px;
+  margin-top: var(--space-8);
+  border: 1px solid var(--auth-line);
+  border-radius: var(--radius-lg);
+}
+.providerMark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--placeholder);
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-5) 0;
+  color: var(--auth-muted);
+  line-height: 20px;
+}
+.divider::before,
+.divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--auth-line);
+}
+.fieldLabel {
+  margin: 0;
+  color: var(--auth-text);
+  font-weight: var(--font-weight-medium);
+  line-height: 20px;
+}
+.field {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--auth-field);
+}
+.field + .fieldLabel {
+  margin-top: var(--space-5);
+}
+.submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  margin-top: var(--space-8);
+  border-radius: var(--radius-lg);
+  background: var(--auth-line);
+}
+.cardFooter {
+  height: 100px;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--auth-line);
+  background: var(--auth-footer);
+  color: var(--auth-muted);
+  text-align: center;
+}
+.cardFooter p {
+  margin: 0;
+  line-height: 20px;
+}
+.cardFooter a {
+  color: var(--auth-text);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.cardFooter a:focus-visible,
+.secondary:focus-visible,
+.primary:focus-visible {
+  outline: 2px solid var(--auth-text);
+  outline-offset: 2px;
+}
+.failure {
+  margin-top: var(--space-8);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--auth-line);
+  text-align: center;
+}
+.failure h2 {
+  margin: 0;
+  color: var(--auth-text);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-medium);
+}
+.failure p {
+  margin: var(--space-1) 0 0;
+  color: var(--auth-muted);
+}
+.failureActions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-lg);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+}
+.primary {
+  border: 0;
+  background: var(--auth-text);
+  color: var(--auth-bg);
+}
+.secondary {
+  border: 1px solid var(--auth-border);
+  color: var(--auth-text);
 }

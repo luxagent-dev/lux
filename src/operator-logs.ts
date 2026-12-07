@@ -46,7 +46,7 @@ export function logConsoleUrl() {
     return "https://app.axiom.co/";
   }
 }
-function configuration() {
+export function configuration() {
   const dataset = process.env.LUX_AXIOM_DATASET || "vercel";
   ensure(
     /^[A-Za-z0-9_-]{1,128}$/.test(dataset),
@@ -96,9 +96,89 @@ export function operatorLogsStatus() {
     counterScope: "process",
   };
 }
+// Runs one fixed, server-built APL query. Bounded time, response size and rows.
+// Callers never pass user-written APL; they build it from validated input.
+export async function queryAxiom(
+  apl: string,
+  start: number,
+  end: number,
+  maxRows: number,
+) {
+  const { origin } = configuration();
+  ensure(
+    process.env.AXIOM_QUERY_TOKEN,
+    "Log queries are not configured. Set AXIOM_QUERY_TOKEN.",
+    503,
+  );
+  const response = await fetch(
+    new URL("/v1/query/_apl?format=tabular", origin),
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.AXIOM_QUERY_TOKEN}`,
+      },
+      body: JSON.stringify({
+        apl,
+        startTime: new Date(start).toISOString(),
+        endTime: new Date(end).toISOString(),
+      }),
+    },
+  );
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error(`Axiom returned ${response.status}.`);
+  }
+  // Bound response memory even if a provider returns too much data.
+  const reader = response.body!.getReader();
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 2097152) throw Error("Axiom response is too large.");
+      parts.push(value);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  const body = JSON.parse(Buffer.concat(parts).toString()) as {
+    status?: { isPartial?: boolean };
+    tables?: { fields: { name: string }[]; columns: unknown[][] }[];
+  };
+  ensure(
+    Array.isArray(body.tables),
+    "Axiom returned an invalid response.",
+    502,
+  );
+  const rows = body.tables
+    .flatMap((table) => {
+      ensure(
+        Array.isArray(table.fields) && Array.isArray(table.columns),
+        "Axiom returned an invalid response.",
+        502,
+      );
+      return Array.from(
+        { length: Math.min(table.columns[0]?.length || 0, maxRows) },
+        (_, row) =>
+          Object.fromEntries(
+            table.fields.map((field, col) => [
+              field.name,
+              table.columns[col]?.[row],
+            ]),
+          ),
+      );
+    })
+    .slice(0, maxRows);
+  return { rows, partial: !!body.status?.isPartial };
+}
 export async function searchOperationalLogs(raw: unknown) {
   const input = logSearchSchema.parse(raw);
-  const { origin, dataset, projectId } = configuration();
+  const { dataset, projectId } = configuration();
   ensure(
     process.env.AXIOM_QUERY_TOKEN,
     "Log search is not configured. Open Axiom or configure AXIOM_QUERY_TOKEN.",
@@ -128,75 +208,13 @@ export async function searchOperationalLogs(raw: unknown) {
       apl += ` | where coalesce(tostring(lux.${key}), tostring(column_ifexists(${JSON.stringify(key)}, ""))) == ${JSON.stringify(input[key])}`;
   apl += ` | order by _time desc | take ${input.limit}`;
   try {
-    const response = await fetch(
-      new URL("/v1/query/_apl?format=tabular", origin),
-      {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.AXIOM_QUERY_TOKEN}`,
-        },
-        body: JSON.stringify({
-          apl,
-          startTime: new Date(start).toISOString(),
-          endTime: new Date(end).toISOString(),
-        }),
-      },
+    const result = await queryAxiom(apl, start, end, input.limit);
+    const events = result.rows.map(
+      (row) => logDetail(row) as Record<string, unknown>,
     );
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw Error();
-    }
-    // Bound response memory even if a provider returns too much data.
-    const reader = response.body!.getReader();
-    const parts: Uint8Array[] = [];
-    let bytes = 0;
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        bytes += value.byteLength;
-        if (bytes > 2097152) throw Error();
-        parts.push(value);
-      }
-    } finally {
-      await reader.cancel();
-    }
-    const body = JSON.parse(Buffer.concat(parts).toString()) as {
-      status?: { isPartial?: boolean; rowsMatched?: number };
-      tables?: { fields: { name: string }[]; columns: unknown[][] }[];
-    };
-    ensure(
-      Array.isArray(body.tables),
-      "Log search returned an invalid response.",
-      502,
-    );
-    const events = body.tables
-      .flatMap((table) => {
-        ensure(
-          Array.isArray(table.fields) && Array.isArray(table.columns),
-          "Log search returned an invalid response.",
-          502,
-        );
-        return Array.from(
-          { length: Math.min(table.columns[0]?.length || 0, input.limit) },
-          (_, row) =>
-            logDetail(
-              Object.fromEntries(
-                table.fields.map((field, col) => [
-                  field.name,
-                  table.columns[col]?.[row],
-                ]),
-              ),
-            ) as Record<string, unknown>,
-        );
-      })
-      .slice(0, input.limit);
     return {
       events,
-      partial: !!body.status?.isPartial,
+      partial: result.partial,
       limitReached: events.length >= input.limit,
       limit: input.limit,
       start: new Date(start).toISOString(),

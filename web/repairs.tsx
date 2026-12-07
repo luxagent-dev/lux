@@ -8,6 +8,8 @@ import type {
   RepairResult,
 } from "../src/repair-plan.ts";
 import { SettingsRow, StatusBadge } from "./ui.tsx";
+import { Pending, Placeholder } from "./loading.tsx";
+import { FixPlaceholder } from "./repairs-placeholder.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
@@ -255,7 +257,9 @@ export function Repairs({
           ) : error ? (
             <span role="alert">{error}</span>
           ) : (
-            <span role="status">Loading…</span>
+            <Pending inline label="Loading automatic fixes">
+              <Placeholder width={88} />
+            </Pending>
           )
         }
       />
@@ -362,7 +366,7 @@ export function Repairs({
           ) : null}
         </div>
       ) : !error ? (
-        <p>Loading fix settings…</p>
+        <FixPlaceholder />
       ) : null}
       {latest && phase === "ended" ? (
         <div className="repair-result">
