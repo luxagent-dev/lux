@@ -181,7 +181,7 @@ test(
             [owner, id, randomUUID()],
           );
           await store.query(
-            "INSERT INTO lux_provider_resources(owner,run_id,attempt_id,kind,resource_id) VALUES($1,$2,'fixture','sandbox',$3)",
+            "INSERT INTO lux_provider_resources(owner,run_id,attempt_id,kind,resource_id) VALUES($1,$2,'fixture','browser',$3)",
             [owner, id, randomUUID()],
           );
           assert.equal(
@@ -210,7 +210,7 @@ test(
             );
           if (kind === "resource")
             await store.query(
-              "INSERT INTO lux_provider_resources(owner,run_id,attempt_id,kind,resource_id) VALUES($1,$2,'fixture','sandbox',$3)",
+              "INSERT INTO lux_provider_resources(owner,run_id,attempt_id,kind,resource_id) VALUES($1,$2,'fixture','browser',$3)",
               [owner, id, randomUUID()],
             );
           const blocked = kind !== "legacy" || provider === "openai";
