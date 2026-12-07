@@ -12533,7 +12533,112 @@
       "12d4c8ecaa5261a665dbfa0906d9c0f095516eda"
     ],
     "selectedAt": "2026-12-07T01:30:48.437Z",
-    "phase": "selected"
+    "phase": "selected",
+    "receipt": {
+      "sha": "195ded21192aa07db3c8994c1f5deba67a1970fb",
+      "execution": "openai_hosted",
+      "url": "https://lux-aahkzff0f-gholtzaps-projects.vercel.app",
+      "checkRunId": 47727563255,
+      "promoted": true,
+      "canonicalVerified": true,
+      "mainSha": "94dc9cb2f59012dc7e6876b9cd09c89af7b487b3",
+      "queueOwner": "47729477155",
+      "tree": "22eb9cc55124f26bdc1b52b866f682c4f2fe23e3",
+      "buildArtifact": {
+        "sha": "195ded21192aa07db3c8994c1f5deba67a1970fb",
+        "tree": "22eb9cc55124f26bdc1b52b866f682c4f2fe23e3",
+        "runId": "47727563255",
+        "runAttempt": "1",
+        "nodeMajor": 24,
+        "passed": true,
+        "buildId": "build-TfctsWXpff2fKS",
+        "publicConfiguration": {
+          "clerkPublishableKey": "pk_live_Y2xlcmsubHV4YWdlbnQuZGV2JA"
+        },
+        "projectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+        "orgId": "team_jU5U85eXdzKVCnRfWZ9U5qXl",
+        "environment": "production",
+        "outputSha256": "1f3db8df4cd688228f20f43f8588cd8ef5613ab6330f2c5608a54d2d34ed5748",
+        "publicEnvironmentSha256": "0def527ad89a8bb5140478e4e791bbe9f9e9351624d83204baae64f1ea8a22ad",
+        "buildSeconds": 210.826,
+        "archiveSha256": "8e04d2dabde2e895c274ed5ce64baa021470e76f9bf40447ef40242763ae2ba7"
+      },
+      "publishSeconds": 26.295,
+      "deploymentId": "dpl_CtGNuLBMtWiJpbJ1KseFLM5rgiDs",
+      "discordPrepared": {
+        "sha": "195ded21192aa07db3c8994c1f5deba67a1970fb",
+        "tree": "22eb9cc55124f26bdc1b52b866f682c4f2fe23e3",
+        "runId": "47727563255",
+        "runAttempt": "1",
+        "nodeMajor": 24,
+        "kind": "discord",
+        "inputs": "e8c5a3ae5922d075c0134affd061c78f5d1c4f7dc405777c1c9855d6996bff39",
+        "platform": "linux/amd64",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:ac186c2276a323e17454ad1194867a26f928b41e726b4eb43f8acff4ee7417b6",
+        "cacheHit": false,
+        "machineId": "8654062a92dd08",
+        "mounts": [
+          {
+            "encrypted": true,
+            "path": "/data",
+            "size_gb": 1,
+            "volume": "vol_vz8mmyj68zkn019v",
+            "name": "lux_discord"
+          }
+        ]
+      },
+      "restoreWindow": {
+        "checked": false
+      },
+      "migration": {
+        "passed": true,
+        "sha": "195ded21192aa07db3c8994c1f5deba67a1970fb",
+        "schemaVersion": 70,
+        "migration": {
+          "applied": [
+            66,
+            67,
+            68,
+            69,
+            70
+          ],
+          "restorePoint": {
+            "lsn": "0/B256DEA8",
+            "capturedAt": "2026-12-07T01:31:55.604Z"
+          }
+        },
+        "storage": {
+          "passed": true
+        },
+        "runId": "47729477155",
+        "runAttempt": "1",
+        "completedAt": "2026-12-07T01:31:55.700Z"
+      },
+      "promotedAt": "2026-12-07T01:31:58.062Z",
+      "canonicalURL": "https://luxagent.dev",
+      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+      "canonicalDeploymentId": "dpl_CtGNuLBMtWiJpbJ1KseFLM5rgiDs",
+      "canonicalStatus": 200,
+      "devSha": "12d4c8ecaa5261a665dbfa0906d9c0f095516eda",
+      "discord": {
+        "commit": "195ded21192aa07db3c8994c1f5deba67a1970fb",
+        "machineId": "8654062a92dd08",
+        "image": "registry.fly.io/lux-gholtzap-workers@sha256:ac186c2276a323e17454ad1194867a26f928b41e726b4eb43f8acff4ee7417b6",
+        "sourceSha256": "461335318af461ee89285412622af4baece9828d62ab14c2352a28df63120516",
+        "sameMachine": true,
+        "sameVolume": true,
+        "cardVerified": true
+      }
+    },
+    "outcome": {
+      "owner": "47729477155",
+      "sha": "195ded21192aa07db3c8994c1f5deba67a1970fb",
+      "mainSha": "94dc9cb2f59012dc7e6876b9cd09c89af7b487b3",
+      "tree": "22eb9cc55124f26bdc1b52b866f682c4f2fe23e3",
+      "attempt": 1,
+      "phase": "promoting",
+      "at": "2026-12-07T01:31:49.084Z"
+    }
   },
   "deployed": {
     "requestedAt": "2026-12-06T21:26:15.000Z",
