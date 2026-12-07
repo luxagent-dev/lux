@@ -658,34 +658,47 @@ export function Dashboard({
               ? "/api/state"
               : `/api/state?revision=${encodeURIComponent(revision)}`,
           );
-          if (!("unchanged" in next)) {
-            stateRevision.current = next.revision;
-            csrf.current = next.csrf;
-            if (
-              route.name === "agent" &&
-              !stateOnly &&
-              routeRef.current === route
-            ) {
-              const agent = await request<Agent>(`/api/agents/${route.id}`);
-              if (routeRef.current === route) {
-                const project = await request<State["projects"][number]>(
-                  `/api/projects/${agent.projectId}`,
-                );
-                if (routeRef.current === route) {
-                  next.agents = [
-                    ...next.agents.filter((item) => item.id !== agent.id),
-                    agent,
-                  ];
-                  next.projects = [
-                    ...next.projects.filter((item) => item.id !== project.id),
-                    project,
-                  ];
-                }
-              }
-            }
-            // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
-            setState(next);
+          const changed = "unchanged" in next ? undefined : next;
+          if (changed) {
+            stateRevision.current = changed.revision;
+            csrf.current = changed.csrf;
           }
+          // The agent page reads its full agent even when the workspace is
+          // unchanged, because navigation reuses the workspace revision.
+          let routeAgent:
+            | { agent: Agent; project: State["projects"][number] }
+            | undefined;
+          if (
+            route.name === "agent" &&
+            !stateOnly &&
+            routeRef.current === route
+          ) {
+            const agent = await request<Agent>(`/api/agents/${route.id}`);
+            if (routeRef.current === route) {
+              const project = await request<State["projects"][number]>(
+                `/api/projects/${agent.projectId}`,
+              );
+              if (routeRef.current === route) routeAgent = { agent, project };
+            }
+          }
+          if (changed || routeAgent)
+            // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
+            setState((current) => {
+              const base = changed ?? current;
+              if (!base || !routeAgent) return base;
+              const { agent, project } = routeAgent;
+              return {
+                ...base,
+                agents: [
+                  ...base.agents.filter((item) => item.id !== agent.id),
+                  agent,
+                ],
+                projects: [
+                  ...base.projects.filter((item) => item.id !== project.id),
+                  project,
+                ],
+              };
+            });
           if (stateOnly || routeRef.current !== route) return;
           if (route.name === "finding") {
             setDetail(undefined);
@@ -873,7 +886,8 @@ export function Dashboard({
       initialRead.current = false;
       return;
     }
-    void refresh(false, false, false);
+    // Navigation only needs the workspace when it changed.
+    void refresh(false, false, true);
   }, [refresh]);
 
   useEffect(() => {
