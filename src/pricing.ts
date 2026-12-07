@@ -8,3 +8,5 @@ export const DEFAULT_ACCOUNT_LIMITS = {
 } as const;
 // OpenAI's hosted container: $0.03 per started 20-minute block.
 export const OPENAI_CONTAINER_BLOCK = { micros: 30000, ms: 1200000 } as const;
+// Anthropic's managed agent sandbox: $0.08 per active session hour.
+export const ANTHROPIC_SESSION_HOUR_MICROS = 80000;

@@ -283,21 +283,6 @@ async function hasBillingCard(customerId?: string) {
   return result.data?.some((method) => method.type === "card") ?? false;
 }
 
-export async function requireBillingCard(store: PostgresStore) {
-  if (!prepaidMode()) return;
-  const account = (
-    await store.query(
-      "SELECT stripe_customer_id FROM lux_prepaid_accounts WHERE owner=$1",
-      [store.owner],
-    )
-  ).rows[0];
-  ensure(
-    await hasBillingCard(account?.stripe_customer_id),
-    "Add a card and credits in Billing and credits before starting a run.",
-    402,
-  );
-}
-
 export async function createCheckout(store: PostgresStore, input: unknown) {
   ensure(prepaidMode(), "Prepaid billing is not enabled.", 404);
   ensure(process.env.APP_ORIGIN, "App origin is unavailable.", 503);

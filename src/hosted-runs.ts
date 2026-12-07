@@ -51,8 +51,7 @@ import {
 import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
 import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
-  requirePrepaidRunAvailability,
-  fundedRunMinutes,
+  reservePrepaid,
   selectedPaymentMethod,
   runBillingMode,
 } from "./prepaid.ts";
@@ -377,8 +376,6 @@ export async function enqueue(
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
   return store.transaction(async () => {
-    const method = selectedPaymentMethod(paymentMethod);
-    requirePrepaidRunAvailability(method);
     const fix = repairRequest
       ? await prepareRepair(store, repairRequest)
       : findingId
@@ -409,7 +406,13 @@ export async function enqueue(
       currentWorkspaceRequest()?.role || automation?.role,
     );
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
+    const method = selectedPaymentMethod(paymentMethod, agent.model);
     const local = agent.execution === "local_worker";
+    ensure(
+      !local || method !== "prepaid",
+      "Lux credits run in the hosted sandbox. Use your own key for a local worker.",
+      409,
+    );
     // Fix checks and repairs prepare their own execution; this guards agent runs.
     if (!fix) requireHostedPolicy(agent, 409);
     await requireAgentExecution(store, agent, fix?.snapshot.project, true);
@@ -452,10 +455,7 @@ export async function enqueue(
         409,
       );
     }
-    const reservedMinutes =
-      (method === "prepaid"
-        ? fundedRunMinutes(agent.maxMinutes, agent.maxCostCents)
-        : agent.maxMinutes) + 10;
+    const reservedMinutes = agent.maxMinutes + 10;
     await requireProjectAllowance(store, agent.projectId, reservedMinutes);
     await requireWorkspaceCapacity(store);
     const selectedKey =
@@ -480,12 +480,15 @@ export async function enqueue(
       false,
       method,
     );
-    let run = await new Runner(store).startRun(
-      agent.id,
-      scheduled,
-      fix,
-      source,
-      method,
+    let run = await reservePrepaid(
+      store,
+      await new Runner(store).startRun(
+        agent.id,
+        scheduled,
+        fix,
+        source,
+        method,
+      ),
     );
     run = await store.update("run", run.id, {
       startedBy:

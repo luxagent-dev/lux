@@ -226,7 +226,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, unfunded.id, false, undefined, undefined, "prepaid"),
-        /prepaid.*unavailable|spending limit/i,
+        /credits are unavailable|Claude model/i,
       );
       assert.equal(requests, 0);
       let run = await savedPrepaidRun(store, agent.id);

@@ -145,7 +145,10 @@ export function OAuthConsent({
           <aside className="consent-spending" aria-label="Run costs">
             <p>
               Runs use{" "}
-              {prepaid ? "your prepaid credits" : "your selected provider key"}.
+              {prepaid
+                ? "your selected provider key or Lux credits"
+                : "your selected provider key"}
+              .
             </p>
             <p>Lux account limits apply.</p>
           </aside>

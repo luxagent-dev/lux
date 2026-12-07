@@ -11,12 +11,17 @@ import { accountProvider } from "../src/account-openai.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { enqueue } from "../src/hosted-runs.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
+import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
+import { recordModelUsage } from "../src/costs.ts";
+import { settlePrepaid } from "../src/prepaid.ts";
 import { customerInputSchemas } from "../src/customer-inputs.ts";
 
-// Failure paths: implicit key fallback, wrong payer, missing card/key/credits,
-// leaked keys, invalid method, changed run payer, and a duplicate reservation.
+// Failure paths: implicit key fallback, wrong payer, missing key/credits, credits
+// while disabled, credits for a provider without an in-turn limit, credits on a
+// local worker, the daily platform limit, a failed start keeping its hold, the
+// customer's key used for a credit run, and settlement that charges past the hold.
 test(
-  "prepaid starts stop before reservation and customer-key starts use managed agents",
+  "credit runs use Lux's Anthropic key within a held budget and own-key runs are unchanged",
   {
     skip: !process.env.LUX_TEST_DATABASE_URL,
   },
@@ -60,6 +65,7 @@ test(
     await migrate(pool);
     const store = new PostgresStore(`clerk:payment-${randomUUID()}`);
     let card = false;
+    const anthropicKeys = new Set<string>();
     t.mock.method(
       globalThis,
       "fetch",
@@ -69,6 +75,23 @@ test(
           return Response.json({
             data: card ? [{ id: "pm_test", type: "card" }] : [],
           });
+        if (new URL(request.url).origin === "https://api.anthropic.com") {
+          anthropicKeys.add(
+            request.headers.get("x-api-key") ||
+              request.headers.get("authorization")?.replace(/^Bearer /, "") ||
+              "",
+          );
+          const path = new URL(request.url).pathname;
+          if (path.startsWith("/v1/models/"))
+            return Response.json({
+              id: path.split("/").at(-1),
+              type: "model",
+              display_name: "Claude",
+              created_at: "2026-01-01T00:00:00Z",
+            });
+          assert.equal(path, "/v1/sessions");
+          return Response.json({ data: [], has_more: false });
+        }
         assert.equal(new URL(request.url).origin, "https://api.openai.com");
         assert.equal(
           request.headers.get("authorization"),
@@ -149,17 +172,46 @@ test(
         "UPDATE lux_prepaid_accounts SET available_usd_micros=1000000 WHERE owner=$1",
         [store.owner],
       );
-      for (const cardPresent of [false, true]) {
-        card = cardPresent;
-        await assert.rejects(
-          () => api(runPath, { paymentMethod: "prepaid" }),
-          /prepaid.*unavailable|spending limit/i,
+      type Check = { label: string; status: string; detail: string };
+      const check = (body: { checks: Check[] }, label: string) =>
+        body.checks.find((item) => item.label === label)!;
+      const balance = async () =>
+        Number(
+          (
+            await store.query(
+              "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+              [store.owner],
+            )
+          ).rows[0].available_usd_micros,
         );
-      }
+      const claudeAgent = async (origin: string) =>
+        store.insert(
+          "agent",
+          agentSchema.parse({
+            mode: "first",
+            projectId: (
+              await store.insert("project", projectSchema.parse({ origin }))
+            ).id,
+            maxMinutes: 1,
+            maxActions: 5,
+            maxCostCents: 100,
+            model: "claude-sonnet-5-5",
+          }),
+        );
+      const claude = await claudeAgent("https://claude.example.com");
+      const claudeRuns = `/agents/${claude.id}/runs`;
+      const claudeCheck = `/agents/${claude.id}/preflight`;
+      // Credits stay off until Lux has its own Anthropic key.
+      await assert.rejects(
+        () => api(claudeRuns, { paymentMethod: "prepaid" }),
+        /credits are unavailable/i,
+      );
+      process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-service";
+      // OpenAI sessions stop only between turns, so credits refuse OpenAI models.
       for (const scheduled of [false, true]) {
         await assert.rejects(
           enqueue(store, agent.id, scheduled, undefined, undefined, "prepaid"),
-          /prepaid.*unavailable|spending limit/i,
+          /Claude model/,
         );
         await assert.rejects(
           new Runner(store).startRun(
@@ -169,46 +221,151 @@ test(
             undefined,
             "prepaid",
           ),
-          /prepaid.*unavailable|spending limit/i,
+          /Claude model/,
         );
       }
-      const check = await (await api(checkPath)).json();
-      assert.equal(check.ready, true);
+      await assert.rejects(
+        () => api(runPath, { paymentMethod: "prepaid" }),
+        /Claude model/,
+      );
+      const openaiCredit = await (
+        await api(checkPath, { paymentMethod: "prepaid" })
+      ).json();
+      assert.equal(openaiCredit.ready, false);
+      assert.match(check(openaiCredit, "OpenAI access").detail, /Claude model/);
+      await store.update("agent", claude.id, { execution: "local_worker" });
+      await assert.rejects(
+        enqueue(store, claude.id, false, undefined, undefined, "prepaid"),
+        /local worker/,
+      );
+      await store.update("agent", claude.id, { execution: undefined });
+      // Too little credit: preflight says why, and a start holds nothing.
+      await store.query(
+        "UPDATE lux_prepaid_accounts SET available_usd_micros=500000 WHERE owner=$1",
+        [store.owner],
+      );
+      const short = await (
+        await api(claudeCheck, { paymentMethod: "prepaid" })
+      ).json();
+      assert.equal(short.ready, false);
+      assert.equal(check(short, "Credits").status, "fail");
+      assert.match(check(short, "Credits").detail, /\$1\.00.*\$0\.50/);
+      await assert.rejects(
+        () => api(claudeRuns, { paymentMethod: "prepaid" }),
+        /Add prepaid credits/,
+      );
       assert.equal((await store.list("run")).length, 0);
-      assert.equal(
-        (
-          await store.query("SELECT * FROM lux_jobs WHERE owner=$1", [
-            store.owner,
-          ])
-        ).rowCount,
-        0,
+      assert.equal(await balance(), 500000);
+      await store.query(
+        "UPDATE lux_prepaid_accounts SET available_usd_micros=10000000 WHERE owner=$1",
+        [store.owner],
       );
-      assert.equal(
-        (
-          await store.query(
-            "SELECT * FROM lux_prepaid_reservations WHERE owner=$1",
-            [store.owner],
-          )
-        ).rowCount,
-        0,
+      const ready = await (
+        await api(claudeCheck, { paymentMethod: "prepaid" })
+      ).json();
+      assert.equal(ready.ready, true, JSON.stringify(ready.checks));
+      assert.equal(check(ready, "Anthropic access").status, "pass");
+      assert.equal(check(ready, "Credits").status, "pass");
+      const creditRun = await (
+        await api(claudeRuns, { paymentMethod: "prepaid" })
+      ).json();
+      assert.equal(creditRun.billing.mode, "prepaid");
+      assert.equal(creditRun.billing.usageVersion, 3);
+      assert.equal(creditRun.billing.markupPercent, 30);
+      assert.equal(creditRun.prepaidBudgetCents, 100);
+      assert.equal(creditRun.execution, "openai_hosted");
+      assert.equal(creditRun.providerKeyId, undefined);
+      assert.equal(await balance(), 9000000);
+      const hold = (
+        await store.query(
+          "SELECT reserved_usd_micros FROM lux_prepaid_reservations WHERE run_id=$1",
+          [creditRun.id],
+        )
+      ).rows[0];
+      assert.equal(Number(hold.reserved_usd_micros), 1000000);
+      // Only Lux's key reached Anthropic, and the session budget leaves room
+      // for the markup: $1.00 holds $0.76 of provider spending.
+      assert.deepEqual([...anthropicKeys], ["sk-ant-lux-service"]);
+      const creditProvider = await accountProvider(
+        store,
+        false,
+        await store.get("run", creditRun.id),
       );
-      assert.equal(
-        Number(
-          (
-            await store.query(
-              "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
-              [store.owner],
-            )
-          ).rows[0].available_usd_micros,
-        ),
-        1000000,
+      assert(creditProvider instanceof AnthropicAgentsAPI);
+      assert.equal(creditProvider.budgetCents, 76);
+      assert.equal(creditProvider.anthropic.apiKey, "sk-ant-lux-service");
+      // The platform-wide daily limit counts held credit before a start.
+      process.env.LUX_HOSTED_DAILY_LIMIT_CENTS = "150";
+      const second = await claudeAgent("https://second.example.com");
+      await assert.rejects(
+        () => api(`/agents/${second.id}/runs`, { paymentMethod: "prepaid" }),
+        /today's limit/,
       );
+      assert.equal(await balance(), 9000000);
+      assert.equal((await store.list("run")).length, 1);
+      delete process.env.LUX_HOSTED_DAILY_LIMIT_CENTS;
+      // Settle $0.50 of provider usage: charge $0.65 and return $0.35.
+      const run = await store.get("run", creditRun.id);
+      const attempt = randomUUID();
+      await store.query(
+        "INSERT INTO lux_sessions(session_id,owner,run_id,phase,closed) VALUES('sesn_credit',$1,$2,'explore',true)",
+        [store.owner, run.id],
+      );
+      await recordModelUsage(
+        store,
+        run,
+        attempt,
+        "sesn_credit",
+        "__session__",
+        "idle",
+        {
+          input_tokens: 250000,
+          input_tokens_details: { cached_tokens: 0 },
+          output_tokens: 0,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 250000,
+        },
+      );
+      await store.query(
+        "UPDATE lux_reservations SET settled_at=now(),charged_minutes=1 WHERE run_id=$1",
+        [run.id],
+      );
+      const finished = await store.update("run", run.id, {
+        state: "completed",
+        completedAt: new Date().toISOString(),
+      });
+      await settlePrepaid(store, finished);
+      await settlePrepaid(store, finished);
+      const receipt = (
+        await store.query(
+          "SELECT charged_usd_micros,uncovered_usd_micros,settled_at FROM lux_prepaid_reservations WHERE run_id=$1",
+          [run.id],
+        )
+      ).rows[0];
+      assert(receipt.settled_at);
+      assert.equal(Number(receipt.charged_usd_micros), 650000);
+      assert.equal(Number(receipt.uncovered_usd_micros), 0);
+      assert.equal(await balance(), 9350000);
+      const usageEvents = (
+        await store.query(
+          "SELECT event FROM lux_metronome_usage_events WHERE run_id=$1",
+          [run.id],
+        )
+      ).rows;
+      assert.equal(usageEvents.length, 1);
+      assert.equal(usageEvents[0].event.properties.charged_usd_micros, 650000);
+      const credits = await (
+        await api("/account/billing", undefined, "GET")
+      ).json();
+      assert.equal(credits.enabled, true);
+      assert.equal(credits.availableUsdMicros, 9350000);
+      delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       process.env.LUX_BILLING_MODE = "";
       const history = await (
         await api("/account/billing", undefined, "GET")
       ).json();
       assert.equal(history.enabled, false);
-      assert.equal(history.availableUsdMicros, 1000000);
+      assert.equal(history.availableUsdMicros, 9350000);
       await assert.rejects(
         hostedAPI(
           new Request("https://lux.test/api/account/billing/checkout", {
@@ -224,7 +381,7 @@ test(
           undefined,
           store,
         ),
-        /removed/,
+        /credits are unavailable/i,
       );
       const ownKeyRun = await (
         await api(runPath, { paymentMethod: "customer_key" })
@@ -256,8 +413,8 @@ test(
       assert.equal(
         (
           await store.query(
-            "SELECT * FROM lux_prepaid_reservations WHERE owner=$1",
-            [store.owner],
+            "SELECT * FROM lux_prepaid_reservations WHERE run_id=$1",
+            [ownKeyRun.id],
           )
         ).rowCount,
         0,
@@ -273,9 +430,16 @@ test(
             ownKeyExecution: ownKeyRun.execution,
             luxPaidWorkers: 0,
             luxWorkerCostMicros: Number(allocation.worker_estimated_usd_micros),
-            prepaidStartsBlocked: true,
-            scheduledStartsBlocked: true,
-            creditReservationMicros: 0,
+            creditsOffWithoutLuxKey: true,
+            openaiCreditStartsBlocked: true,
+            localWorkerCreditStartsBlocked: true,
+            shortBalanceHoldsNothing: true,
+            creditRunKeys: [...anthropicKeys],
+            creditHoldMicros: Number(hold.reserved_usd_micros),
+            providerBudgetCents: creditProvider.budgetCents,
+            dailyLimitBlocksStart: true,
+            settledChargeMicros: Number(receipt.charged_usd_micros),
+            balanceAfterSettlementMicros: 9350000,
             automaticFallback: false,
           },
           null,
