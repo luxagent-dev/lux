@@ -9,6 +9,7 @@ import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createLux } from "./local-server.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { digest } from "../src/secrets.ts";
@@ -586,6 +587,55 @@ try {
         "By status hides Move up",
         "Review opens the latest run",
       ],
+    });
+    await context.close();
+  }
+
+  // An open agent keeps the server-paged list beside it on wide screens.
+  {
+    const { page, errors, context } = await hostedPage(desktop, "dark");
+    await page.locator(".agent-groups").waitFor();
+    await page
+      .locator("li.agent-list-row")
+      .filter({ hasText: "Checkout and refunds" })
+      .locator(".row-link")
+      .click();
+    await page.waitForURL(/#agent\//);
+    const navigator = page.getByRole("navigation", { name: "Agents" });
+    await navigator.locator(".agent-groups").waitFor();
+    const rows = await navigator
+      .locator("li.agent-list-row")
+      .evaluateAll((items) =>
+        items.map((item) => ({
+          name: item.querySelector(".name")!.textContent,
+          label: item.querySelector(".agent-list-outcome")!.textContent,
+        })),
+      );
+    assert.deepEqual(
+      rows,
+      hostedRows.map(({ name, label }) => ({ name, label })),
+    );
+    assert.equal(
+      await navigator.locator('a[aria-current="page"] .name').textContent(),
+      "Checkout and refunds",
+    );
+    // The agent pane's measured-by-pixel text is reviewed the same way as on
+    // the agent page.
+    const report = await checkPage(page, policy);
+    const contrastProof = await reviewUnmeasuredContrast(page, report.findings);
+    const measured = new Set(contrastProof.map((proof) => proof.selector));
+    assert.deepEqual(
+      report.findings.filter((finding) => !measured.has(finding.selector)),
+      [],
+      "hosted agent with list",
+    );
+    await page.screenshot({ path: `${output}/hosted-agent-with-list.png` });
+    assert.deepEqual(errors, []);
+    (receipt.checks as unknown[]).push({
+      check: "hosted agent with list",
+      lintapple: "no findings",
+      contrastProof,
+      screenshot: `${output}/hosted-agent-with-list.png`,
     });
     await context.close();
   }

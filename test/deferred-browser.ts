@@ -99,11 +99,11 @@ try {
               `${app.origin}/?notification=connected#agent/${agent.id}`,
             );
             await page
-              .getByRole("button", { name: "Close Loading", exact: true })
+              .getByRole("button", { name: "Close Connections", exact: true })
               .waitFor();
             await audit("pending");
             await page
-              .getByRole("button", { name: "Close Loading", exact: true })
+              .getByRole("button", { name: "Close Connections", exact: true })
               .click();
             release();
             await page
@@ -173,7 +173,11 @@ try {
                   });
             await control.waitFor();
             await page
-              .locator('#content [role=status][aria-label="Loading"]')
+              .getByRole("status", {
+                name:
+                  view === "agent" ? "Loading automatic fixes" : "Loading fix",
+                exact: true,
+              })
               .first()
               .waitFor();
             await audit("pending");

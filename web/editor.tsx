@@ -72,6 +72,7 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS, type Execution } from "../src/execution.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { editorTitle } from "./editor-title.ts";
 
 export type EditorKind = "setup" | "agent" | "project" | "credential";
 export interface EditorState {
@@ -255,21 +256,6 @@ function draftFor(editor: EditorState, state: State): Draft {
     loginUsername: "",
   };
 }
-
-const titleFor = (editor: EditorState) =>
-  editor.type === "setup"
-    ? "Create agent"
-    : editor.type === "project"
-      ? "Add project"
-      : editor.type === "credential"
-        ? "Save target credential"
-        : editor.rerun
-          ? "Edit and rerun"
-          : editor.copy
-            ? "Copy agent"
-            : editor.id
-              ? "Agent settings"
-              : "Create agent";
 
 const actionFor = (editor: EditorState) =>
   editor.type === "setup"
@@ -771,7 +757,7 @@ export function EditorDialog({
     >
       <DialogFrame
         id="editor"
-        title={titleFor(editor)}
+        title={editorTitle(editor)}
         onClose={close}
         closeDisabled={saving}
         wide={editor.type === "agent" || editor.type === "setup"}

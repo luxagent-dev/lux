@@ -25,8 +25,13 @@ export function referenceUrls(prompt: string) {
 }
 
 export async function planQuickstart(store: PostgresStore, input: unknown) {
-  const { prompt } = quickstartInput.parse(input);
   await requireBillingCard(store);
+  return quickstartDraft(input);
+}
+
+// The draft project and agent for a prompt. Saves nothing.
+export function quickstartDraft(input: unknown) {
+  const { prompt } = quickstartInput.parse(input);
   const references = referenceUrls(prompt);
   ensure(
     references.length,

@@ -1,0 +1,217 @@
+// Failure cases: the empty Fixes page keeps filters that do nothing, a bare
+// host is rejected instead of being completed to https, an invalid address
+// loses focus or starts a plan, the optional instructions are dropped or sent
+// while hidden, the plan review is skipped, the page keeps showing the first
+// test after an agent exists, and the layout breaks at phone width or in
+// either color scheme. All requests use an offline fixture.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright";
+import { createLux } from "./local-server.ts";
+import { checkPage } from "./ui-audit.ts";
+import { reviewBoxlessControlContrast } from "./ui-contrast.ts";
+
+const directory = await mkdtemp(join(tmpdir(), "lux-first-test-"));
+const output = "test-results/first-test";
+await mkdir(output, { recursive: true });
+await rm(join(output, "receipt.json"), { force: true });
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const reports: unknown[] = [];
+const checks: unknown[] = [];
+
+const heading = (page: Page) =>
+  page.getByRole("heading", {
+    name: "Lux tests your app and drafts the fixes",
+    exact: true,
+  });
+
+async function audit(
+  page: Page,
+  name: string,
+  width: number,
+  colorScheme: string,
+) {
+  await page.mouse.move(0, 0);
+  const report = await checkPage(page, policy);
+  const contrastProof = await reviewBoxlessControlContrast(
+    page,
+    report.findings,
+  );
+  reports.push({ width, colorScheme, state: name, ...report, contrastProof });
+  await writeFile(`${output}/ui.json`, JSON.stringify(reports, null, 2));
+  const proved = new Set(contrastProof.map((proof) => proof.selector));
+  assert.deepEqual(
+    report.findings.filter((finding) => !proved.has(finding.selector)),
+    [],
+  );
+  await page.screenshot({
+    path: `${output}/${width}-${colorScheme}-${name}.png`,
+    fullPage: true,
+  });
+}
+
+try {
+  // Layout and validation at each width and scheme, before any agent exists.
+  for (const [width, colorScheme] of [
+    [1440, "dark"],
+    [1440, "light"],
+    [390, "dark"],
+    [390, "light"],
+  ] as const) {
+    const page = await browser.newPage({
+      viewport: { width, height: width <= 390 ? 844 : 900 },
+      colorScheme,
+      hasTouch: width <= 390,
+      deviceScaleFactor: 2,
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(10000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let plans = 0;
+    await page.route("**/api/quickstart/plan", async (route) => {
+      plans++;
+      await route.continue();
+    });
+    try {
+      await page.goto(app.origin + "/#feed");
+      await heading(page).waitFor();
+      assert.equal(
+        await page.getByRole("tab", { name: "Needs review" }).count(),
+        0,
+      );
+      assert.equal(await page.getByLabel("Search fixes").isVisible(), false);
+      assert.equal(await page.locator("#first-test-task").count(), 0);
+      await audit(page, "empty", width, colorScheme);
+
+      await page.getByLabel("App address").fill("not an address");
+      await page.getByRole("button", { name: "Start testing" }).click();
+      await page
+        .getByText("Enter an address like https://staging.example.com.")
+        .waitFor();
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.id),
+        "first-test-url",
+      );
+      assert.equal(plans, 0);
+      await audit(page, "invalid", width, colorScheme);
+
+      await page.getByLabel("App address").fill("staging.example.test");
+      await page.getByRole("button", { name: "Tell Lux what to test" }).click();
+      await page.getByLabel("What should Lux test?").waitFor();
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.id),
+        "first-test-task",
+      );
+      await audit(page, "instructions", width, colorScheme);
+      assert.deepEqual(errors, []);
+      checks.push({ width, colorScheme, passed: true });
+    } finally {
+      await page.close();
+    }
+  }
+
+  // The full path: address and instructions, plan review, approval.
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "dark",
+    deviceScaleFactor: 2,
+    reducedMotion: "reduce",
+  });
+  page.setDefaultTimeout(10000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const prompts: string[] = [];
+  await page.route("**/api/quickstart/plan", async (route) => {
+    prompts.push(JSON.parse(route.request().postData() || "{}").prompt);
+    await route.continue();
+  });
+  try {
+    await page.goto(app.origin + "/#feed");
+    await heading(page).waitFor();
+    await page.getByLabel("App address").fill("staging.example.test");
+    await page.getByRole("button", { name: "Tell Lux what to test" }).click();
+    await page
+      .getByLabel("What should Lux test?")
+      .fill("Check that a returning customer can check out.");
+    // Closing the instructions must keep them out of the plan.
+    await page.getByRole("button", { name: "Tell Lux what to test" }).click();
+    await page.getByLabel("App address").press("Enter");
+    const review = page.getByRole("dialog", { name: "Review test plan" });
+    await review.waitFor();
+    assert.deepEqual(prompts, ["https://staging.example.test"]);
+    assert(
+      (await review.innerText()).includes("staging.example.test"),
+      "The review names the site.",
+    );
+    await review.getByRole("button", { name: "Cancel" }).click();
+    await review.waitFor({ state: "detached" });
+    assert.equal(app.store.list("agent").length, 0);
+
+    await page.getByRole("button", { name: "Tell Lux what to test" }).click();
+    await page.getByRole("button", { name: "Start testing" }).click();
+    await review.waitFor();
+    assert.equal(
+      prompts[1],
+      "https://staging.example.test Check that a returning customer can check out.",
+    );
+    assert(
+      (await review.innerText()).includes(
+        "Check that a returning customer can check out.",
+      ),
+      "The review shows the instructions.",
+    );
+    await review.screenshot({ path: `${output}/1440-dark-review.png` });
+    await review.getByRole("button", { name: "Start run" }).click();
+    await review.waitFor({ state: "detached" });
+    const agents = app.store.list("agent");
+    assert.equal(agents.length, 1);
+    assert.equal(
+      agents[0]!.task,
+      "https://staging.example.test Check that a returning customer can check out.",
+    );
+    await page.goto(app.origin + "/#feed");
+    await page.locator(".bug-feed").waitFor();
+    await page.locator("[data-bug-feed-empty]").waitFor();
+    assert.equal(await heading(page).count(), 0);
+    assert.deepEqual(errors, []);
+    checks.push({ flow: "plan-review-approve", passed: true });
+  } finally {
+    await page.close();
+  }
+
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        passed: true,
+        command:
+          "node --import ./test/offline-openai.ts test/first-test-browser.ts",
+        synthetic: true,
+        noPaidCalls: true,
+        scenarios: [
+          "empty-page-hides-fix-filters",
+          "invalid-address-keeps-focus-and-sends-nothing",
+          "bare-host-completed-to-https",
+          "closed-instructions-are-not-sent",
+          "plan-review-before-run",
+          "approval-creates-one-agent",
+          "first-test-gone-after-agent-exists",
+        ],
+        checks,
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}

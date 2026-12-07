@@ -1,0 +1,393 @@
+import { isOperator } from "./account-allowances.ts";
+import { ACTIVE, ensure, UserError } from "./domain.ts";
+import { operationalHealth } from "./operation-backlog.ts";
+import {
+  admitOperationalUsage,
+  configuration,
+  logConsoleUrl,
+  queryAxiom,
+} from "./operator-logs.ts";
+import type { PostgresStore } from "./postgres.ts";
+import {
+  OVERVIEW_WINDOWS,
+  overviewQuery,
+  type OverviewWindow,
+} from "./operational-log-inputs.ts";
+
+// Requests from Lux's own checks and cron. Charted apart from people.
+const AUTOMATED = `ua in ("lux-synthetics", "vercel-cron/1.0") or ua contains "HeadlessChrome"`;
+// A stopped every-minute check is itself a problem.
+const QUICK_STALE_MS = 3 * 60000;
+const FULL_STALE_MS = 40 * 60000;
+const RECENT_MS = 15 * 60000;
+
+type Section<T> = { data: T } | { error: string };
+interface Check {
+  at: string;
+  tier: "quick" | "full";
+  passed: boolean;
+  failed: string[];
+  reason?: string;
+  durationMs?: number;
+}
+
+function synthetics() {
+  const dataset = process.env.LUX_SYNTHETICS_DATASET || "lux-synthetics";
+  ensure(
+    /^[A-Za-z0-9_-]{1,128}$/.test(dataset),
+    "Synthetic check dataset configuration is invalid.",
+    503,
+  );
+  return dataset;
+}
+const number = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+const optional = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.round(value)
+    : null;
+function slot(value: unknown, start: number, bucket: number) {
+  const time = Date.parse(String(value));
+  return Number.isFinite(time)
+    ? Math.floor((time - start) / (bucket * 1000))
+    : -1;
+}
+async function section<T>(work: () => Promise<T>): Promise<Section<T>> {
+  try {
+    return { data: await work() };
+  } catch (error) {
+    // Messages from ensure() are written for operators; others may not be.
+    const message =
+      error instanceof UserError
+        ? error.message
+        : "This data is temporarily unavailable.";
+    return { error: message };
+  }
+}
+
+async function traffic(start: number, end: number, bucket: number, n: number) {
+  const { dataset, projectId } = configuration();
+  const apl = `[${JSON.stringify(dataset)}]
+    | where coalesce(tostring(column_ifexists("vercel.projectId", "")), tostring(column_ifexists("projectId", ""))) == ${JSON.stringify(projectId)}
+    | where isnotnull(['request.statusCode']) and tostring(['vercel.source']) != "lambda-log"
+    | extend s = toint(['request.statusCode']), ua = tostring(['request.userAgent'])
+    | extend auto = ${AUTOMATED}
+    | summarize people = countif(not(auto) and s < 400), automated = countif(auto and s < 500),
+        clientErrors = countif(not(auto) and s >= 400 and s < 500), serverErrors = countif(s >= 500),
+        p50 = percentileif(['report.durationMs'], 50, not(auto)), p95 = percentileif(['report.durationMs'], 95, not(auto))
+        by bin(_time, ${bucket}s)`;
+  const { rows } = await queryAxiom(apl, start, end, n + 2);
+  const buckets = Array.from({ length: n }, () => ({
+    people: 0,
+    automated: 0,
+    clientErrors: 0,
+    serverErrors: 0,
+    p50: null as number | null,
+    p95: null as number | null,
+  }));
+  for (const row of rows) {
+    const target = buckets[slot(row._time, start, bucket)];
+    if (!target) continue;
+    target.people = number(row.people);
+    target.automated = number(row.automated);
+    target.clientErrors = number(row.clientErrors);
+    target.serverErrors = number(row.serverErrors);
+    target.p50 = optional(row.p50);
+    target.p95 = optional(row.p95);
+  }
+  return buckets;
+}
+
+async function problems(start: number, end: number, n: number) {
+  const { dataset, projectId } = configuration();
+  // A dozen sparkline buckets keep the row count small for every window.
+  const bucket = Math.ceil((end - start) / 12000);
+  // Group repeated events: request IDs and query strings vary per event.
+  const apl = `[${JSON.stringify(dataset)}]
+    | where coalesce(tostring(column_ifexists("vercel.projectId", "")), tostring(column_ifexists("projectId", ""))) == ${JSON.stringify(projectId)}
+    | where isnotempty(tostring(message)) and (level in ("error", "warning") or toint(['request.statusCode']) >= 500)
+    | extend j = parse_json(tostring(message))
+    | extend t = coalesce(tostring(j.message), tostring(message))
+    | extend t = iff(isnotempty(tostring(j.detail.status)), strcat(t, " ", tostring(j.method), " ", tostring(j.detail.status)), t)
+    | extend t = replace_regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "{id}", t)
+    | extend t = replace_regex("[?][^ ]*", "", t)
+    | extend severity = iff(level == "error" or toint(['request.statusCode']) >= 500, "error", "warning")
+    | summarize count = count(), last = max(_time) by text = substring(t, 0, 240), severity, bin(_time, ${bucket}s)
+    | take 3000`;
+  const { rows } = await queryAxiom(apl, start, end, 3000);
+  const groups = new Map<
+    string,
+    {
+      text: string;
+      severity: "error" | "warning";
+      count: number;
+      lastSeen: string;
+      series: number[];
+    }
+  >();
+  for (const row of rows) {
+    const text = String(row.text || "").trim();
+    if (!text) continue;
+    const severity = row.severity === "error" ? "error" : "warning";
+    const key = `${severity}\n${text}`;
+    const group = groups.get(key) || {
+      text,
+      severity,
+      count: 0,
+      lastSeen: "",
+      series: Array.from({ length: 12 }, () => 0),
+    };
+    const count = number(row.count);
+    group.count += count;
+    const last = String(row.last || "");
+    if (last > group.lastSeen) group.lastSeen = last;
+    const index = slot(row._time, start, bucket);
+    if (group.series[index] !== undefined) group.series[index] += count;
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .sort(
+      (a, b) =>
+        Number(b.severity === "error") - Number(a.severity === "error") ||
+        b.lastSeen.localeCompare(a.lastSeen) ||
+        b.count - a.count,
+    )
+    .slice(0, n);
+}
+
+async function checks(start: number, end: number, bucket: number, n: number) {
+  const dataset = `[${JSON.stringify(synthetics())}]`;
+  const [series, recent] = await Promise.all([
+    queryAxiom(
+      `${dataset} | summarize passed = countif(passed == true), failed = countif(passed == false) by tier, bin(_time, ${bucket}s)`,
+      start,
+      end,
+      n * 2 + 4,
+    ),
+    // The latest result per tier and the failures in this window.
+    queryAxiom(
+      `${dataset} | where passed == false or _time > ago(${Math.ceil(FULL_STALE_MS / 60000)}m)
+        | project _time, tier, passed, failed, reason, durationMs | order by _time desc | take 80`,
+      Math.min(start, end - FULL_STALE_MS),
+      end,
+      80,
+    ),
+  ]);
+  const lanes = {
+    quick: Array.from({ length: n }, () => ({ passed: 0, failed: 0 })),
+    full: Array.from({ length: n }, () => ({ passed: 0, failed: 0 })),
+  };
+  for (const row of series.rows) {
+    const lane = row.tier === "full" ? lanes.full : lanes.quick;
+    const target = lane[slot(row._time, start, bucket)];
+    if (!target) continue;
+    target.passed += number(row.passed);
+    target.failed += number(row.failed);
+  }
+  const results: Check[] = recent.rows.map((row) => ({
+    at: String(row._time),
+    tier: row.tier === "full" ? "full" : "quick",
+    passed: row.passed === true,
+    failed: String(row.failed || "")
+      .split(",")
+      .map((step) => step.trim())
+      .filter(Boolean),
+    ...(typeof row.reason === "string" && row.reason
+      ? { reason: row.reason.slice(0, 2000) }
+      : {}),
+    ...(typeof row.durationMs === "number"
+      ? { durationMs: Math.round(row.durationMs) }
+      : {}),
+  }));
+  return {
+    lanes,
+    latest: {
+      quick: results.find((item) => item.tier === "quick") || null,
+      full: results.find((item) => item.tier === "full") || null,
+    },
+    failures: results
+      .filter((item) => !item.passed && Date.parse(item.at) >= start)
+      .slice(0, 10),
+  };
+}
+
+async function work(
+  store: PostgresStore,
+  start: number,
+  bucket: number,
+  n: number,
+) {
+  const [health, runs, current] = await Promise.all([
+    operationalHealth(store),
+    store.query(
+      `SELECT floor((extract(epoch FROM (data->>'createdAt')::timestamptz)*1000-$2)/($1*1000))::int slot,
+        count(*)::int started,count(*) FILTER(WHERE data->>'state'='failed')::int failed
+      FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($2/1000.0)
+      GROUP BY 1`,
+      [bucket, start],
+    ),
+    store.query(
+      "SELECT count(*)::int active FROM lux_records WHERE kind='run' AND data->>'state'=ANY($1)",
+      [ACTIVE],
+    ),
+  ]);
+  const started = Array.from({ length: n }, () => ({ started: 0, failed: 0 }));
+  for (const row of runs.rows) {
+    const target = started[row.slot];
+    if (target) {
+      target.started = row.started;
+      target.failed = row.failed;
+    }
+  }
+  return {
+    status: health.status,
+    reconciliation: health.reconciliation,
+    backlogs: health.backlogs
+      .filter((item) => item.pending > 0)
+      .map(({ stage, pending, overdue, oldestAgeSeconds }) => ({
+        stage,
+        pending,
+        overdue,
+        oldestAgeSeconds,
+      })),
+    runs: { active: current.rows[0]?.active || 0, buckets: started },
+  };
+}
+
+type Overview = Awaited<ReturnType<typeof buildOverview>>;
+async function buildOverview(store: PostgresStore, window: OverviewWindow) {
+  const { minutes, bucket } = OVERVIEW_WINDOWS[window];
+  // Buckets end at the current bucket, so the newest one is still filling.
+  const bucketMs = bucket * 1000;
+  const n = Math.round((minutes * 60) / bucket);
+  const end = (Math.floor(Date.now() / bucketMs) + 1) * bucketMs;
+  const start = end - n * bucketMs;
+  const now = Date.now();
+  const axiom = !!process.env.AXIOM_QUERY_TOKEN;
+  const unavailable = {
+    error: "Set AXIOM_QUERY_TOKEN in the deployment to load this.",
+  };
+  const [requests, issues, synthetic, background] = await Promise.all([
+    axiom
+      ? section(() => traffic(start, end, bucket, n))
+      : Promise.resolve(unavailable),
+    axiom
+      ? section(() => problems(start, end, 8))
+      : Promise.resolve(unavailable),
+    axiom
+      ? section(() => checks(start, end, bucket, n))
+      : Promise.resolve(unavailable),
+    section(() => work(store, start, bucket, n)),
+  ]);
+  return {
+    window,
+    start: new Date(start).toISOString(),
+    end: new Date(end).toISOString(),
+    bucketSeconds: bucket,
+    generatedAt: new Date(now).toISOString(),
+    refreshSeconds: OVERVIEW_WINDOWS[window].ttl,
+    status: assess(now, start, bucket, requests, synthetic, background),
+    traffic: requests,
+    problems: issues,
+    synthetics: synthetic,
+    work: background,
+    consoleUrl: logConsoleUrl(),
+  };
+}
+
+// One owner for "is Lux healthy?" so the page and agents agree.
+function assess(
+  now: number,
+  start: number,
+  bucket: number,
+  requests: Section<Awaited<ReturnType<typeof traffic>>>,
+  synthetic: Section<Awaited<ReturnType<typeof checks>>>,
+  background: Section<Awaited<ReturnType<typeof work>>>,
+) {
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  if ("data" in synthetic) {
+    const { quick, full } = synthetic.data.latest;
+    if (!quick || now - Date.parse(quick.at) > QUICK_STALE_MS)
+      problems.push("Synthetic checks stopped reporting.");
+    for (const check of [quick, full])
+      if (check && !check.passed)
+        problems.push(
+          `Synthetic check failing: ${check.failed.join(", ") || "time limit"}.`,
+        );
+    if (full && now - Date.parse(full.at) > FULL_STALE_MS)
+      warnings.push("The 30-minute check is late.");
+  }
+  if ("data" in requests) {
+    const recentFrom = Math.floor((now - RECENT_MS - start) / (bucket * 1000));
+    let recent = 0;
+    let earlier = 0;
+    requests.data.forEach((item, index) => {
+      if (index >= recentFrom) recent += item.serverErrors;
+      else earlier += item.serverErrors;
+    });
+    if (recent)
+      problems.push(
+        `${recent} server ${recent === 1 ? "error" : "errors"} in the last 15 minutes.`,
+      );
+    else if (earlier)
+      warnings.push(
+        `${earlier} server ${earlier === 1 ? "error" : "errors"} earlier in this period.`,
+      );
+  }
+  if ("data" in background && background.data.status !== "healthy")
+    warnings.push(
+      background.data.backlogs.some((item) => item.overdue)
+        ? "Background work is behind."
+        : "Background reconciliation has not finished recently.",
+    );
+  const missing = [requests, synthetic, background].some(
+    (item) => "error" in item,
+  );
+  const level = problems.length
+    ? "problem"
+    : warnings.length
+      ? "warning"
+      : missing
+        ? "unknown"
+        : "ok";
+  return {
+    level,
+    headline:
+      problems[0] ||
+      warnings[0] ||
+      (missing ? "Some data is unavailable." : "Everything is working."),
+    details: [...problems, ...warnings].slice(1),
+  } as const;
+}
+
+// Shared by every viewer of a window. A rejected build is not cached.
+const cache = new Map<
+  OverviewWindow,
+  { expires: number; value: Promise<Overview> }
+>();
+export async function readOperatorOverview(
+  store: PostgresStore,
+  raw: unknown,
+  access?: { owner: string; scopes: string[] },
+) {
+  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  ensure(
+    !access ||
+      (access.owner === store.owner && access.scopes.includes("observe")),
+    "An observe scope is required.",
+    403,
+  );
+  const { window } = overviewQuery.parse(raw);
+  const hit = cache.get(window);
+  if (hit && hit.expires > Date.now()) return hit.value;
+  // Every miss spends quota, so a runaway client stops at the daily limit.
+  await admitOperationalUsage(store, "overview", 1, 20, 4000);
+  const value = buildOverview(store, window);
+  cache.set(window, {
+    expires: Date.now() + OVERVIEW_WINDOWS[window].ttl * 1000,
+    value,
+  });
+  value.catch(() => cache.delete(window));
+  return value;
+}

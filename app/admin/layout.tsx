@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { adminOwner } from "./access.ts";
+import AdminNav from "../../web/admin-nav.tsx";
 import "@cloudflare/kumo/styles/standalone";
 import "../../web/workspace.css";
 
@@ -19,11 +20,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
         <a href="/">Back to workspace</a>
       </header>
       <div className="admin-layout">
-        <nav aria-label="Admin tools">
-          <a href="/admin" aria-current="page">
-            Logs
-          </a>
-        </nav>
+        <AdminNav />
         {children}
       </div>
     </div>

@@ -7,6 +7,7 @@ import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { seedRunState } from "./run-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
 // Failure cases: the workspace ignores the system color scheme or misses a
 // live change; a token resolves to unreadable contrast in one theme; a page
@@ -92,8 +93,16 @@ try {
           `${name} follows the ${colorScheme} system scheme`,
         );
         const report = await checkPage(page, policy);
+        const contrastProof = await reviewUnmeasuredContrast(
+          page,
+          report.findings,
+        );
+        const measured = new Set(contrastProof.map((proof) => proof.selector));
         const file = `${output}/${name}-${width}-${colorScheme}`;
-        await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
+        await writeFile(
+          `${file}.json`,
+          JSON.stringify({ ...report, contrastProof }, null, 2),
+        );
         await page.screenshot({ path: `${file}.png`, fullPage: true });
         receipts.push({
           page: name,
@@ -104,7 +113,7 @@ try {
           findings: report.findings.length,
         });
         assert.deepEqual(
-          report.findings,
+          report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
           `${name} at ${width}px in ${colorScheme} has UI findings; see ${file}.json`,
         );
