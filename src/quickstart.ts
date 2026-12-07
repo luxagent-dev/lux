@@ -1,6 +1,5 @@
 import { ensure, projectSchema, agentDraftSchema } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { requireBillingCard } from "./billing.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
 
 export function referenceUrls(prompt: string) {
@@ -24,8 +23,7 @@ export function referenceUrls(prompt: string) {
   ].slice(0, 5);
 }
 
-export async function planQuickstart(store: PostgresStore, input: unknown) {
-  await requireBillingCard(store);
+export async function planQuickstart(_store: PostgresStore, input: unknown) {
   return quickstartDraft(input);
 }
 

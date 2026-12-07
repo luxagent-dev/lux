@@ -500,6 +500,7 @@ export function Dashboard({
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has("billing")) {
+      setBillingReturn(url.searchParams.get("billing") || undefined);
       setDialog("billing");
       url.searchParams.delete("billing");
       url.hash = "usage";
@@ -522,6 +523,11 @@ export function Dashboard({
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
+  const [preflightCredits, setPreflightCredits] = useState({
+    offered: false,
+    preferred: false,
+  });
+  const [billingReturn, setBillingReturn] = useState<string>();
   const preflightRef = useRef("");
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -1038,27 +1044,33 @@ export function Dashboard({
     setEditor(next);
   };
   const start = (agentId: string, review = false) => {
-    const provider = modelProvider(
-      state?.agents.find((a) => a.id === agentId)?.model,
-    );
+    const agent = state?.agents.find((a) => a.id === agentId);
+    const provider = modelProvider(agent?.model);
     const ready = state?.providerKeys?.[provider];
-    if (
+    // Lux credits pay for hosted runs on Claude models.
+    const creditsOffered =
+      !!state?.hosted &&
+      !!state.prepaid &&
+      provider === "anthropic" &&
+      agent?.execution !== "local_worker";
+    const missingKey =
       state?.hosted &&
-      !state.agents.find((a) => a.id === agentId)?.providerKeyId &&
+      !agent?.providerKeyId &&
       !state.billingKeys?.some(
         (k) => k.provider === provider && k.configured,
       ) &&
       !(ready
         ? ready.configured && ready.validated
-        : provider === "openai" && state.keyPresent)
-    ) {
+        : provider === "openai" && state.keyPresent);
+    if (missingKey && !creditsOffered) {
       setKeyProvider(provider);
-      setDialog(state.prepaid ? "billing" : "openai");
+      setDialog("openai");
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
       setStartPhase("checking");
       setReviewBillingKey(review);
+      setPreflightCredits({ offered: creditsOffered, preferred: !!missingKey });
       setPreflightAgent(agentId);
     }
   };
@@ -1663,10 +1675,20 @@ export function Dashboard({
       ) : null}
       {dialog === "billing" ? (
         <DeferredContent
-          title="Past credits"
-          close={() => setDialog(undefined)}
+          title="Credits"
+          close={() => {
+            setBillingReturn(undefined);
+            setDialog(undefined);
+          }}
         >
-          <BillingDialog request={request} close={() => setDialog(undefined)} />
+          <BillingDialog
+            request={request}
+            returned={billingReturn}
+            close={() => {
+              setBillingReturn(undefined);
+              setDialog(undefined);
+            }}
+          />
         </DeferredContent>
       ) : null}
       {dialog === "integrations" ? (
@@ -1712,7 +1734,13 @@ export function Dashboard({
           <PreflightDialog
             agentId={preflightAgent}
             review={reviewBillingKey}
-            prepaid={!!state.hosted && !!state.prepaid}
+            credits={preflightCredits.offered}
+            preferCredits={preflightCredits.preferred}
+            buyCredits={() => {
+              preflightRef.current = "";
+              setPreflightAgent("");
+              setDialog("billing");
+            }}
             onProgress={setStartPhase}
             request={request}
             close={() => {

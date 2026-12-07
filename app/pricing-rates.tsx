@@ -12,7 +12,7 @@ export type Rate = {
   output: number;
   isDefault: boolean;
 };
-type Plan = "hosted" | "self";
+type Plan = "key" | "credits";
 
 const usd = (dollars: number) =>
   `$${(Math.round(dollars * 100 + 1e-6) / 100).toFixed(2)}`;
@@ -25,8 +25,11 @@ export default function PricingRates({
   markupPercent: number;
 }) {
   const [provider, setProvider] = useState<ProviderId>("openai");
-  const [plan, setPlan] = useState<Plan>("hosted");
-  const factor = plan === "hosted" ? (100 + markupPercent) / 100 : 1;
+  const [plan, setPlan] = useState<Plan>("key");
+  // Lux credits run Claude models only.
+  const credits = provider === "anthropic";
+  const factor =
+    credits && plan === "credits" ? (100 + markupPercent) / 100 : 1;
   const shown = rates
     .filter((rate) => rate.provider === provider)
     .sort((a, b) => a.input - b.input || a.output - b.output);
@@ -41,21 +44,24 @@ export default function PricingRates({
           options={Object.entries(PROVIDERS) as [ProviderId, string][]}
           onChange={setProvider}
         />
-        <FilterTabs
-          label="Plan"
-          variant="pills"
-          value={plan}
-          options={[
-            [
-              "hosted",
-              <>
-                Hosted <span className={styles.markup}>+{markupPercent}%</span>
-              </>,
-            ],
-            ["self", "Self-hosted"],
-          ]}
-          onChange={setPlan}
-        />
+        {credits ? (
+          <FilterTabs
+            label="Plan"
+            variant="pills"
+            value={plan}
+            options={[
+              ["key", "Your key"],
+              [
+                "credits",
+                <>
+                  Lux credits{" "}
+                  <span className={styles.markup}>+{markupPercent}%</span>
+                </>,
+              ],
+            ]}
+            onChange={setPlan}
+          />
+        ) : null}
       </div>
       <table className={styles.table}>
         <thead>

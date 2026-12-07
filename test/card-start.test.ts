@@ -9,7 +9,6 @@ import { hostedAPI } from "../src/hosted-api.ts";
 import { customerRequest } from "../src/customer-requests.ts";
 import { enqueue, continueRun } from "../src/hosted-runs.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
-import { requireBillingCard } from "../src/billing.ts";
 import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { MODEL } from "../src/domain.ts";
 
@@ -123,7 +122,6 @@ test(
         "INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros) VALUES($1,'cus_test',$2,$3,1000000)",
         [owner, randomUUID(), randomUUID()],
       );
-      await assert.rejects(requireBillingCard(store), /card/i);
       assert.equal((await store.list("run")).length, 0);
       card = true;
       await pool.query(

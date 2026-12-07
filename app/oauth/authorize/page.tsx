@@ -11,6 +11,7 @@ import {
 import { requireActiveAccount } from "../../../src/customer-account";
 import { csrf } from "../../../src/hosted-api";
 import { OAuthConsent } from "../../../web/agent-connection";
+import { hostedCreditsEnabled } from "../../../src/prepaid";
 export const dynamic = "force-dynamic";
 export default async function Page({
   searchParams,
@@ -57,7 +58,7 @@ export default async function Page({
   return (
     <AuthProvider>
       <OAuthConsent
-        prepaid={process.env.LUX_BILLING_MODE === "prepaid"}
+        prepaid={hostedCreditsEnabled()}
         account={account}
         expiresInDays={OAUTH_CONNECTION_DAYS}
         name={authorization.name}
