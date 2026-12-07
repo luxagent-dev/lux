@@ -533,7 +533,9 @@ try {
   });
   const plainPage = await newPage({ viewport: { width: 390, height: 844 } });
   await plainPage.goto(`${app.origin}/#finding/${plainFinding.id}`);
-  await plainPage.locator(".queue-detail-heading").waitFor();
+  await plainPage
+    .getByRole("button", { name: "Copy report", exact: true })
+    .waitFor();
   assert.equal(
     await plainPage
       .getByRole("button", { name: "Copy link", exact: true })

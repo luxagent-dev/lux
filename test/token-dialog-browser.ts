@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chromium, type Locator } from "playwright";
 import { createLux } from "./local-server.ts";
 import { checkPage } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import type { TokenRecord } from "../web/model.ts";
 
 // Controlled token endpoints exercise the real dashboard without credentials,
@@ -166,15 +167,20 @@ try {
       };
       const inspect = async (state: string) => {
         const report = await checkPage(page, policy);
+        const contrastProof = await reviewUnmeasuredContrast(
+          page,
+          report.findings,
+        );
+        const measured = new Set(contrastProof.map((proof) => proof.selector));
         await writeFile(
           `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify(report, null, 2),
+          JSON.stringify({ ...report, contrastProof }, null, 2),
         );
         await page.screenshot({
           path: `${output}/${width}-${theme}-${state}.png`,
         });
         assert.deepEqual(
-          report.findings,
+          report.findings.filter((finding) => !measured.has(finding.selector)),
           [],
           `${state}: ${JSON.stringify(report.findings)}`,
         );

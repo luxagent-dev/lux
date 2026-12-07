@@ -108,6 +108,7 @@ try {
       await call("/account", "PUT", { monthlyMinutes: 200, concurrentRuns: 1 });
       await page.reload();
       await page
+        .locator("#queued-start")
         .getByText("Waiting to retry the start", { exact: true })
         .waitFor();
       assert.deepEqual(
