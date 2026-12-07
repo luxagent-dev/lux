@@ -51,6 +51,7 @@ type Filters = FindingDates & {
   priority: string;
   severity: string;
   assignee: string;
+  tag: string;
   unreadOnly: boolean;
 };
 const noFilters: Filters = {
@@ -60,6 +61,7 @@ const noFilters: Filters = {
   priority: "",
   severity: "",
   assignee: "",
+  tag: "",
   unreadOnly: false,
 };
 type Changes = {
@@ -115,6 +117,7 @@ function listQuery(
     severity: filters.severity || undefined,
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    tag: filters.tag || undefined,
     unreadOnly: filters.unreadOnly,
     feedStatus: status === "all" || status === "snoozed" ? undefined : status,
     snooze:
@@ -211,6 +214,7 @@ export function FindingInbox({
       priority: query.priority || "",
       severity: query.severity || "",
       assignee: query.assigneeId === "" ? "unassigned" : query.assigneeId || "",
+      tag: query.tag || "",
       unreadOnly: query.unreadOnly,
     });
     setStatus(
@@ -258,6 +262,7 @@ export function FindingInbox({
     severity: filters.severity || undefined,
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    tag: filters.tag || undefined,
     unreadOnly: filters.unreadOnly,
     feedStatus: status === "all" || status === "snoozed" ? undefined : status,
     snooze:
@@ -460,7 +465,9 @@ export function FindingInbox({
         ? assignees[String(value)] || String(value)
         : key === "unreadOnly"
           ? "Unread"
-          : String(value)[0]!.toUpperCase() + String(value).slice(1);
+          : key === "tag"
+            ? String(value)
+            : String(value)[0]!.toUpperCase() + String(value).slice(1);
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -1149,6 +1156,31 @@ export function FindingInbox({
                     })
                   }
                 />
+                {queue?.tags.length || panel.draft.tag ? (
+                  <Select
+                    label="Tag"
+                    aria-label="Filter by tag"
+                    value={panel.draft.tag || null}
+                    placeholder="Any tag"
+                    items={{
+                      "": "Any tag",
+                      ...Object.fromEntries(
+                        [
+                          ...new Set([
+                            ...(queue?.tags || []),
+                            ...(panel.draft.tag ? [panel.draft.tag] : []),
+                          ]),
+                        ].map((tag) => [tag, tag]),
+                      ),
+                    }}
+                    onValueChange={(v) =>
+                      setPanel({
+                        ...panel,
+                        draft: { ...panel.draft, tag: String(v || "") },
+                      })
+                    }
+                  />
+                ) : null}
                 <Checkbox
                   label="Unread only"
                   checked={panel.draft.unreadOnly}

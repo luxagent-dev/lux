@@ -42,6 +42,7 @@ import {
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
+import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import {
   FindingReportActions,
   ExternalLink,
@@ -4187,6 +4188,10 @@ function queueActivityLabel(
       return value ? `Snoozed until ${date(value)}` : "Snooze ended";
     case "note":
       return value ? "Note updated" : "Note removed";
+    case "tags": {
+      const tags = Array.isArray(event.toValue) ? event.toValue : [];
+      return tags.length ? `Tags set to ${tags.join(", ")}` : "Tags removed";
+    }
     default:
       return "Queue updated";
   }
@@ -4457,6 +4462,7 @@ function FindingView({
             </Collapsible.Root>
           ) : null}
         </header>
+        <FindingTagList tags={finding.tags} />
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
@@ -4656,6 +4662,10 @@ function FindingView({
                 }
               />
             </div>
+            <FindingTagsField
+              tags={finding.tags || []}
+              save={(tags) => update({ tags })}
+            />
             {error ? (
               <p className="error-text" role="alert">
                 {error}

@@ -22,6 +22,7 @@ import {
 } from "./finding-team-inputs.ts";
 import { findingResolutionSql, findingResolutions } from "./fix-check.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
+import { findingTagsSchema, sameFindingTags } from "./finding-tags.ts";
 import {
   defaultWorkflow,
   workflowSchema,
@@ -46,6 +47,8 @@ export const findingQueueUpdateSchema = z
     assigneeId: z.string().max(200).nullable().optional(),
     reason: z.string().trim().max(2000).optional(),
     note: z.string().max(4000).nullable().optional(),
+    // Replaces the whole tag set, so a repeated request has the same result.
+    tags: findingTagsSchema.optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, "Choose a queue change.");
@@ -147,12 +150,18 @@ export async function listFindingQueue(
   }[query.sort];
   const snoozeFilter = (index: number) =>
     `AND ($${index}::text='all' OR (coalesce(data->>'snoozedUntil','') > $${index + 1}::text)=($${index}::text='snoozed'))`;
+  // Exact tag match without regard to case; "checkout" never matches
+  // "checkout-v2".
+  const tagFilter = (index: number) =>
+    `AND ($${index}::text IS NULL OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(coalesce(data->'tags','[]'::jsonb)) t
+      WHERE lower(t)=lower($${index}::text)))`;
   const siteFilter = (index: number) =>
     `AND ($${index}::text[] IS NULL OR data->>'projectId' IN (
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
-  const [countResult, result, projects] = await Promise.all([
+  const [countResult, result, projects, tags] = await Promise.all([
     store.query(
       `SELECT count(*)::int AS total FROM lux_records
        WHERE owner=$1 AND kind='finding'
@@ -164,7 +173,7 @@ export async function listFindingQueue(
          AND ($6::text IS NULL OR data->>'severity'=$6)
          AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
          AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)}`,
+         AND (NOT $10::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(11)} ${siteFilter(13)} ${snoozeFilter(14)} ${dateFilter(16)} ${tagFilter(19)}`,
       [
         store.owner,
         query.projectId || "",
@@ -184,6 +193,7 @@ export async function listFindingQueue(
         dates.from,
         dates.to,
         query.timeZone,
+        query.tag || null,
       ],
     ),
     store.query(
@@ -197,7 +207,7 @@ export async function listFindingQueue(
        AND ($6::text IS NULL OR data->>'severity'=$6)
        AND ($7::text IS NULL OR coalesce(data->>'assigneeId','')=$7)
        AND ($8::boolean OR NOT (coalesce(data->>'queueState','triage')=ANY($9::text[])))
-       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)} ${dateFilter(18)}
+       AND (NOT $12::boolean OR (${actionable})) ${feedFilter} ${unreadFilter(13)} ${siteFilter(15)} ${snoozeFilter(16)} ${dateFilter(18)} ${tagFilter(21)}
      ORDER BY ${order}
      LIMIT $10 OFFSET $11`,
       [
@@ -221,6 +231,7 @@ export async function listFindingQueue(
         dates.from,
         dates.to,
         query.timeZone,
+        query.tag || null,
       ],
     ),
     store
@@ -232,6 +243,15 @@ export async function listFindingQueue(
         (result) =>
           result.rows as { id: string; name: string; origin: string }[],
       ),
+    // Every tag in the workspace, for filters and suggestions.
+    store
+      .query(
+        `SELECT DISTINCT ON (lower(t)) t AS tag FROM lux_records,
+           jsonb_array_elements_text(coalesce(data->'tags','[]'::jsonb)) t
+         WHERE owner=$1 AND kind='finding' ORDER BY lower(t),t LIMIT 200`,
+        [store.owner],
+      )
+      .then((result) => result.rows.map((row) => String(row.tag))),
   ]);
   const projectNames = new Map(
     projects.map((project) => [project.id, project.name]),
@@ -317,6 +337,7 @@ export async function listFindingQueue(
     total: Number(countResult.rows[0]?.total || 0),
     workflow: states,
     projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
+    tags,
   };
 }
 
@@ -392,6 +413,8 @@ export async function updateFindingQueue(
     }
     if (input.note !== undefined)
       changes.note = input.note?.trim() || undefined;
+    if (input.tags && !sameFindingTags(input.tags, finding.tags))
+      changes.tags = input.tags.length ? input.tags : undefined;
     if (input.state && nextState.key !== currentState.key)
       changes.notABugReason = isNotABugState(nextState) ? reason : undefined;
     if (input.state && nextState.category !== "open")
@@ -411,8 +434,9 @@ export async function updateFindingQueue(
         : key === "priority"
           ? finding.priority || "normal"
           : finding[key as keyof Finding];
+    // Tags are only in changes when the set differs.
     const items = Object.entries(changes).filter(
-      ([key, value]) => previous(key) !== value,
+      ([key, value]) => key === "tags" || previous(key) !== value,
     );
     for (const [key, value] of items) {
       const before = previous(key);

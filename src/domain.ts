@@ -910,6 +910,8 @@ export interface Finding extends RecordBase {
   priority?: "urgent" | "high" | "normal" | "low";
   queueState?: string;
   assigneeId?: string;
+  // Team labels, unique without regard to case. See finding-tags.ts.
+  tags?: string[];
   closeReason?: string;
   // A team member's free-text context. Shown to people, not to agents.
   note?: string;
