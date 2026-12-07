@@ -122,6 +122,8 @@ try {
     403,
   );
   assert.equal((await call(`/runs/${randomUUID()}/export`)).status, 403);
+  // A finding report is a download with selected evidence attached.
+  assert.equal((await call(`/findings/${randomUUID()}/report`)).status, 403);
   assert.equal(
     (await call(`/agents/${agent.id}/runs`, "POST", {})).status,
     403,

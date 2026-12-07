@@ -30,7 +30,7 @@ export function policyOperation(
   if (workspacePermission(method, path, role) === "credentials")
     return "credentialRoles" as const;
   if (
-    /^\/(?:runs\/[^/]+\/export|findings\/export|evidence\/[^/]+\/file|workspace\/data\/export)$/.test(
+    /^\/(?:runs\/[^/]+\/export|findings\/export|findings\/[^/]+\/report|evidence\/[^/]+\/file|workspace\/data\/export)$/.test(
       path,
     )
   )
