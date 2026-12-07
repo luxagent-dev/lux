@@ -2133,7 +2133,7 @@ export function createServer(db: Db, onChange: () => void) {
       const link = db.linear.links[item.id];
       return json({
         ...(db.linear.connected
-          ? { connected: true, workspace: "Acme" }
+          ? { connected: true, workspace: "Acme", syncsStatus: true }
           : { connected: false }),
         link: link
           ? { id: link.identifier, identifier: link.identifier, url: link.url }
@@ -2292,7 +2292,7 @@ export function createServer(db: Db, onChange: () => void) {
       bump();
       return json(
         db.linear.connected
-          ? { connected: true, workspace: "Acme" }
+          ? { connected: true, workspace: "Acme", syncsStatus: true }
           : { connected: false },
       );
     }

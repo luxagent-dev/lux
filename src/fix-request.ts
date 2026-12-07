@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   findingFixRequestStatus,
   fixRequestStatus,
+  type FixRequestStatus,
 } from "./fix-request-status.ts";
 import { ensure } from "./domain.ts";
 import type { Finding, FixRequest, Run } from "./domain.ts";
@@ -221,13 +222,22 @@ export async function settleFixRequest(store: PostgresStore, id: string) {
         runId: status.runId,
       },
     });
-    return status.state;
+    return status;
   });
 }
 
 // Requests whose check may have finished, oldest first. Uses the
 // lux_findings_fix_request partial index.
-export async function settleFixRequests(limit = 20) {
+// `settled` runs after each settlement commits, for work outside Lux such as
+// reporting to a linked tracker. Its failure does not undo the settlement.
+export async function settleFixRequests(
+  limit = 20,
+  settled?: (
+    store: PostgresStore,
+    findingId: string,
+    status: FixRequestStatus,
+  ) => Promise<void>,
+) {
   const rows = (
     await database().query(
       `SELECT f.owner,f.id FROM lux_records f
@@ -242,16 +252,21 @@ export async function settleFixRequests(limit = 20) {
     )
   ).rows as { owner: string; id: string }[];
   for (const row of rows)
-    await settleFixRequest(new PostgresStore(row.owner), row.id).catch(
-      (error) =>
-        withLogContext({ owner: row.owner }, () =>
-          log.error(
-            "A fix request needs another settlement attempt.",
-            row.id,
-            error,
-          ),
-        ),
-    );
+    await withLogContext({ owner: row.owner }, async () => {
+      const store = new PostgresStore(row.owner);
+      const status = await settleFixRequest(store, row.id).catch((error) => {
+        log.error(
+          "A fix request needs another settlement attempt.",
+          row.id,
+          error,
+        );
+        return undefined;
+      });
+      if (status && settled)
+        await settled(store, row.id, status).catch((error) =>
+          log.error("A settled fix check was not reported.", row.id, error),
+        );
+    });
   return rows.length;
 }
 
