@@ -3,6 +3,7 @@ import { balancedTestShards } from "./test-shards.mjs";
 import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
@@ -114,7 +115,32 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
 if (kind !== "unit")
   orderedFiles = balancedTestShards(orderedFiles, executionDurations, 1)[0];
 const started = performance.now();
+// Prepare the checked production application once before browser processes
+// start. Concurrent gallery/theme fixtures must not launch competing dev servers.
+const checkedBrowserBuild =
+  kind === "browser" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  !!process.env.CANDIDATE &&
+  files.some((file) =>
+    [
+      "test/design-explorer-browser.ts",
+      "test/theme-switch-browser.ts",
+    ].includes(file),
+  );
+if (checkedBrowserBuild) {
+  for (const args of [
+    ["scripts/ci-artifact.mjs", "app"],
+    ["scripts/ci-production-build.mjs", "restore"],
+    // The archive also contains dist; retain this candidate's local web bundle.
+    ["scripts/build-web.mjs"],
+  ])
+    execFileSync(process.execPath, args, {
+      stdio: "inherit",
+      timeout: 240_000,
+    });
+}
 const environment = { ...process.env };
+if (checkedBrowserBuild) environment.LUX_CI_PRODUCTION_BUILD = "true";
 // Fixtures own their disposable connection strings. Never inherit the local
 // control server's dedicated runtime or migration credentials into test workers.
 delete environment.LUX_RUNTIME_DATABASE_URL;
