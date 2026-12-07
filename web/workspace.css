@@ -9286,6 +9286,7 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
   flex: 1;
   min-width: 0;
   text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .workspace-switcher > svg {

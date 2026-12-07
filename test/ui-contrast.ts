@@ -15,16 +15,25 @@ export async function reviewUnmeasuredContrast(
         continue;
       // At larger zoom, fixed navigation can cover otherwise scrollable text.
       // Measure it where a user can read it; persistent overlap still fails below.
-      await page.locator(finding.selector).evaluate((el) =>
-        el.scrollIntoView({
+      // Text in a display: contents element is laid out by its nearest boxed
+      // ancestor, such as a Kumo button's label inside the button.
+      const target = page.locator(finding.selector);
+      await target.evaluate((el) => {
+        let boxed = el;
+        while (boxed.getClientRects().length === 0 && boxed.parentElement)
+          boxed = boxed.parentElement;
+        boxed.scrollIntoView({
           block: "center",
           inline: "nearest",
           behavior: "instant",
-        }),
-      );
-      const measured = await page.locator(finding.selector).evaluate((el) => {
+        });
+      });
+      const measured = await target.evaluate((el) => {
+        let boxed = el;
+        while (boxed.getClientRects().length === 0 && boxed.parentElement)
+          boxed = boxed.parentElement;
         const style = getComputedStyle(el),
-          rect = el.getBoundingClientRect();
+          rect = boxed.getBoundingClientRect();
         const top = document.elementFromPoint(
           rect.left + Math.min(40, rect.width / 2),
           rect.top + Math.min(10, rect.height / 2),
@@ -80,7 +89,7 @@ export async function reviewUnmeasuredContrast(
           background,
           opaque,
           normal,
-          unobstructed: top === el || (!!top && el.contains(top)),
+          unobstructed: top === boxed || (!!top && boxed.contains(top)),
           ratio: (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05),
         };
       });
