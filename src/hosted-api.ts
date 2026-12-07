@@ -87,7 +87,11 @@ import {
   findingRecording,
   recordingResponse,
 } from "./finding-reproduction.ts";
-import { listApiCredentials, saveApiCredential } from "./api-credentials.ts";
+import {
+  listApiCredentials,
+  runApiTokens,
+  saveApiCredential,
+} from "./api-credentials.ts";
 import { workspaceHistory, workspaceByteLimit } from "./workspace-history.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -1979,7 +1983,6 @@ async function handleHostedAPI(
         !existing ||
           (!input.project.name &&
             !input.project.notes &&
-            !input.project.credentialEnv &&
             !input.project.mcps.length &&
             !input.project.references.length &&
             !input.project.allowLocal),
@@ -2044,11 +2047,6 @@ async function handleHostedAPI(
     return store.transaction(async () => {
       const existing = (await store.list("project")).find(
         (item) => item.origin === input.project.origin,
-      );
-      ensure(
-        !existing?.credentialEnv,
-        "This project already has a web credential. Use a separate project before testing software.",
-        409,
       );
       const project =
         existing ||
@@ -2144,18 +2142,15 @@ async function handleHostedAPI(
     const project = await store.get("project", secretMatch[1]!);
     const input = credentialSchema.parse(await jsonBody(request));
     ensure(
-      [
-        project.credentialEnv,
-        ...project.mcps.map((c) => c.credentialEnv),
-        ...(await store.list("agent"))
-          .filter((agent) => agent.projectId === project.id)
-          .flatMap(
-            (agent) =>
-              agent.software?.credentials.map((item) =>
-                softwareSecretName(item.variable),
-              ) ?? [],
-          ),
-      ].includes(input.name) && input.name,
+      (await store.list("agent"))
+        .filter((agent) => agent.projectId === project.id)
+        .flatMap(
+          (agent) =>
+            agent.software?.credentials.map((item) =>
+              softwareSecretName(item.variable),
+            ) ?? [],
+        )
+        .includes(input.name),
       "Credential is not configured for this project.",
     );
     await store.query(
@@ -2460,6 +2455,23 @@ async function handleHostedAPI(
       "Selected CLIs require hosted execution.",
       409,
     );
+    if (
+      result.agent.apiCredentials?.length ||
+      result.project.mcps.some((connection) => connection.apiToken)
+    ) {
+      let tokenError = "";
+      try {
+        await runApiTokens(store, result.project, result.agent);
+      } catch (error) {
+        if (!(error instanceof UserError)) throw error;
+        tokenError = error.message;
+      }
+      result.checks.push({
+        label: "API tokens",
+        status: tokenError ? "fail" : "pass",
+        detail: tokenError || "Selected API tokens are ready.",
+      });
+    }
     if (result.agent.inputFiles?.length) {
       let fileError =
         result.agent.execution === "local_worker"

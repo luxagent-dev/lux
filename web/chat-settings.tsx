@@ -3,26 +3,91 @@
 import {
   useCallback,
   useEffect,
-  useRef,
+  useMemo,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { RequestFn, WebhookStatus } from "./model.ts";
 import { LinearConnection } from "./linear.tsx";
 import { JiraConnection } from "./jira.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
-import { DialogFrame, Disclosure } from "./ui.tsx";
+import { DialogFrame } from "./ui.tsx";
+import {
+  LinkIcon,
+  MailIcon,
+  NextIcon,
+  PreviousIcon,
+  ServiceLogo,
+} from "./icons.tsx";
+import {
+  summaryDetail,
+  type ConnectionSummary,
+  type ReportSummary,
+} from "./connection-summary.ts";
 import { leaveFor } from "./leave.ts";
 
 type Kind = NonNullable<WebhookStatus["kind"]>;
 type ChatKind = "slack" | "discord";
 type Choice = "channel" | "me" | "other";
+type ServiceId =
+  | "slack"
+  | "discord"
+  | "email"
+  | "webhook"
+  | "linear"
+  | "jira"
+  | "deployments";
+type ReportedId = "email" | "linear" | "jira" | "deployments";
+
+const serviceNames: Record<ServiceId, string> = {
+  slack: "Slack",
+  discord: "Discord",
+  email: "Email",
+  webhook: "Webhook",
+  linear: "Linear",
+  jira: "Jira",
+  deployments: "GitHub",
+};
+const serviceGroups: { label: string; ids: ServiceId[] }[] = [
+  { label: "Bug alerts", ids: ["slack", "discord", "email", "webhook"] },
+  { label: "Issue trackers", ids: ["linear", "jira"] },
+  { label: "Deployment runs", ids: ["deployments"] },
+];
+const statusLabels: Partial<Record<ConnectionSummary["state"], string>> = {
+  connected: "Connected",
+  attention: "Needs attention",
+  off: "Not connected",
+};
+
+function ServiceMark({ id, size = 16 }: { id: ServiceId; size?: 16 | 20 }) {
+  if (id === "email") return <MailIcon size={size} aria-hidden="true" />;
+  if (id === "webhook") return <LinkIcon size={size} aria-hidden="true" />;
+  return (
+    <ServiceLogo service={id === "deployments" ? "github" : id} size={size} />
+  );
+}
+
+function chatSummary(
+  status: WebhookStatus | undefined,
+  loaded: boolean,
+  loadError: boolean,
+): ConnectionSummary {
+  if (loadError) return { state: "unavailable" };
+  if (!loaded) return { state: "loading" };
+  if (!status?.configured) return { state: "off", detail: "Not connected" };
+  const detail = status.channelName
+    ? `${status.channelName} in ${status.workspaceName}`
+    : (status.target ?? "Connected");
+  return status.lastError || status.needsReconnect
+    ? { state: "attention", detail }
+    : { state: "connected", detail };
+}
 
 function ChatDestination({
   kind,
@@ -76,170 +141,154 @@ function ChatDestination({
     if (agentId) params.set("agentId", agentId);
     leaveFor(`/api/integrations/notifications/${kind}/start?${params}`);
   };
-  return (
-    <LayerCard className="chat-destination">
-      <div>
-        <h3>{name}</h3>
-        <p>
-          {status?.configured
-            ? status.channelName
-              ? `${status.workspaceName} · ${status.channelName}`
-              : `Connected to ${status.target}.`
-            : loadError
-              ? "Connection status unavailable."
-              : loaded
-                ? `Not connected. Choose a ${name} channel for new confirmed bugs.`
-                : "Loading connection status..."}
-        </p>
-        {status?.lastDeliveryStatus ? (
-          <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
-        ) : null}
-        {status?.needsReconnect ? (
-          <p className="hint">
-            {status.oauthManaged ? "Reconnect" : "Connect"} Slack to enable run
-            threads and mentions.
-          </p>
-        ) : null}
-        {status?.lastError ? (
-          <p className="form-error">{status.lastError}</p>
-        ) : null}
-      </div>
-      {status?.configured ? (
-        <Disclosure
-          className="connection-controls"
-          label={`Manage ${name} alerts`}
-        >
-          {kind === "slack" && !status.needsReconnect ? (
-            <p>Mention Lux in this channel to run a saved agent.</p>
-          ) : null}
-          <Select
-            label="Notification choice"
-            value={choice}
-            disabled={busy}
-            onValueChange={(value) => {
-              const next = value as Choice;
-              const previous = choice;
-              setChoice(next);
-              if (next === "other") return;
-              void act(
-                async () => {
-                  await request("/api/account/webhook/mention", "PUT", {
-                    kind,
-                    mentionId: next === "me" ? "self" : null,
-                  });
-                  notify(`${name} notification choice saved.`);
-                },
-                () => setChoice(previous),
-              );
-            }}
-            items={{
+  const notificationChoice = (
+    <Select
+      label="Notification choice"
+      value={choice}
+      disabled={busy}
+      onValueChange={(value) => {
+        const next = value as Choice;
+        if (!status?.configured) return setChoice(next);
+        const previous = choice;
+        setChoice(next);
+        if (next === "other") return;
+        void act(
+          async () => {
+            await request("/api/account/webhook/mention", "PUT", {
+              kind,
+              mentionId: next === "me" ? "self" : null,
+            });
+            notify(`${name} notification choice saved.`);
+          },
+          () => setChoice(previous),
+        );
+      }}
+      items={
+        status?.configured
+          ? {
               channel: "Post in channel",
               ...(status.canMentionMe ? { me: "Mention me" } : {}),
               other: "Mention another person",
-            }}
-          />
+            }
+          : { channel: "Post in channel", me: "Mention me" }
+      }
+    />
+  );
+  return (
+    <div className="connection-panel-body">
+      <p>
+        {status?.configured
+          ? status.channelName
+            ? `New confirmed bugs post to ${status.channelName} in ${status.workspaceName}.`
+            : `New confirmed bugs go to ${status.target}.`
+          : loadError
+            ? "Connection status unavailable."
+            : loaded
+              ? `Choose a ${name} channel for new confirmed bugs.`
+              : "Loading connection status…"}
+      </p>
+      {status?.lastDeliveryStatus ? (
+        <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
+      ) : null}
+      {status?.needsReconnect ? (
+        <p className="hint">
+          {status.oauthManaged ? "Reconnect" : "Connect"} Slack to enable run
+          threads and mentions.
+        </p>
+      ) : null}
+      {status?.lastError ? (
+        <p className="form-error">{status.lastError}</p>
+      ) : null}
+      {kind === "slack" && status?.configured && !status.needsReconnect ? (
+        <p>Mention Lux in this channel to run a saved agent.</p>
+      ) : null}
+      {loaded ? notificationChoice : null}
+      {status?.configured && choice === "other" ? (
+        <Input
+          label={kind === "slack" ? "Slack member ID" : "Discord user ID"}
+          value={memberId}
+          onValueChange={setMemberId}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      ) : null}
+      {status?.configured ? (
+        <div className="chat-actions">
+          <Button disabled={busy || !loaded} onClick={connect}>
+            {status.needsReconnect
+              ? status.oauthManaged
+                ? "Reconnect Slack"
+                : "Connect Slack"
+              : "Choose another channel"}
+          </Button>
           {choice === "other" ? (
-            <Input
-              label={kind === "slack" ? "Slack member ID" : "Discord user ID"}
-              value={memberId}
-              onValueChange={setMemberId}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          ) : null}
-          <div className="chat-actions">
-            <Button disabled={busy || !loaded} onClick={connect}>
-              {status?.needsReconnect
-                ? status.oauthManaged
-                  ? "Reconnect Slack"
-                  : "Connect Slack"
-                : "Choose another channel"}
-            </Button>
-            {choice === "other" ? (
-              <Button
-                variant="secondary"
-                disabled={busy || !memberId.trim()}
-                onClick={() =>
-                  void act(async () => {
-                    await request("/api/account/webhook/mention", "PUT", {
-                      kind,
-                      mentionId: memberId,
-                    });
-                    notify(`${name} notification choice saved.`);
-                  })
-                }
-              >
-                Save person
-              </Button>
-            ) : null}
             <Button
               variant="secondary"
-              disabled={busy}
+              disabled={busy || !memberId.trim()}
               onClick={() =>
                 void act(async () => {
-                  await request(
-                    `/api/account/webhook/test?kind=${kind}`,
-                    "POST",
-                    {},
-                  );
-                  notify(`Test message sent to ${name}.`);
+                  await request("/api/account/webhook/mention", "PUT", {
+                    kind,
+                    mentionId: memberId,
+                  });
+                  notify(`${name} notification choice saved.`);
                 })
               }
             >
-              Send test message
+              Save person
             </Button>
-            <Button
-              variant="secondary-destructive"
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  await request(`/api/account/webhook?kind=${kind}`, "DELETE");
-                  notify(`${name} disconnected from Lux.`);
-                })
-              }
-            >
-              {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
-            </Button>
-          </div>
-          {status?.configurationUrl ? (
-            <p className="hint">
-              <a
-                href={status.configurationUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Manage this webhook in Slack
-              </a>
-              . Stopping Lux alerts does not remove the webhook from Slack.
-            </p>
           ) : null}
-        </Disclosure>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await request(
+                  `/api/account/webhook/test?kind=${kind}`,
+                  "POST",
+                  {},
+                );
+                notify(`Test message sent to ${name}.`);
+              })
+            }
+          >
+            Send test message
+          </Button>
+          <Button
+            variant="secondary-destructive"
+            className="connection-danger"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                await request(`/api/account/webhook?kind=${kind}`, "DELETE");
+                notify(`${name} disconnected from Lux.`);
+              })
+            }
+          >
+            {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
+          </Button>
+        </div>
       ) : (
-        <>
-          {loaded ? (
-            <Disclosure
-              className="connection-controls"
-              label="Notification options"
-            >
-              <Select
-                label="Notification choice"
-                value={choice}
-                onValueChange={(value) => setChoice(value as Choice)}
-                items={{ channel: "Post in channel", me: "Mention me" }}
-              />
-            </Disclosure>
-          ) : null}
+        <div className="chat-actions">
           <Button disabled={busy || !loaded} onClick={connect}>
             Connect {name}
           </Button>
-        </>
+        </div>
       )}
+      {status?.configurationUrl ? (
+        <p className="hint">
+          <a href={status.configurationUrl} target="_blank" rel="noreferrer">
+            Manage this webhook in Slack
+          </a>
+          . Stopping Lux alerts does not remove the webhook from Slack.
+        </p>
+      ) : null}
       {error ? (
         <p className="form-error" role="alert">
           {error}
         </p>
       ) : null}
-    </LayerCard>
+    </div>
   );
 }
 
@@ -250,11 +299,13 @@ function EmailDestination({
   request,
   refresh,
   notify,
+  onSummary,
 }: {
   status?: WebhookStatus;
   request: RequestFn;
   refresh: () => Promise<void>;
   notify: (message: string) => void;
+  onSummary: ReportSummary;
 }) {
   const [email, setEmail] = useState<{
     available: boolean;
@@ -269,6 +320,19 @@ function EmailDestination({
       .then(setEmail)
       .catch(() => setEmail({ available: false }));
   }, [request]);
+  useEffect(() => {
+    onSummary(
+      !email
+        ? { state: "loading" }
+        : !email.available
+          ? { state: "hidden" }
+          : status?.configured
+            ? status.lastError
+              ? { state: "attention", detail: status.target ?? "Connected" }
+              : { state: "connected", detail: status.target ?? "Connected" }
+            : { state: "off", detail: "Not connected" },
+    );
+  }, [email, status, onSummary]);
   if (!email?.available) return null;
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -285,23 +349,20 @@ function EmailDestination({
     }
   };
   return (
-    <LayerCard className="chat-destination">
-      <div>
-        <h3>Email</h3>
-        <p>
-          {status?.configured
-            ? `Sending new confirmed bugs to ${status.target}.`
-            : email.address
-              ? `Get new confirmed bugs at ${email.address}.`
-              : "Verify your sign-in email to get email alerts."}
-        </p>
-        {status?.lastDeliveryStatus ? (
-          <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
-        ) : null}
-        {status?.lastError ? (
-          <p className="form-error">{status.lastError}</p>
-        ) : null}
-      </div>
+    <div className="connection-panel-body">
+      <p>
+        {status?.configured
+          ? `Sending new confirmed bugs to ${status.target}.`
+          : email.address
+            ? `Get new confirmed bugs at ${email.address}.`
+            : "Verify your sign-in email to get email alerts."}
+      </p>
+      {status?.lastDeliveryStatus ? (
+        <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
+      ) : null}
+      {status?.lastError ? (
+        <p className="form-error">{status.lastError}</p>
+      ) : null}
       <div className="chat-actions">
         {status?.configured ? (
           <>
@@ -323,6 +384,7 @@ function EmailDestination({
             </Button>
             <Button
               variant="secondary-destructive"
+              className="connection-danger"
               disabled={busy}
               onClick={() =>
                 void act(async () => {
@@ -353,7 +415,7 @@ function EmailDestination({
           {error}
         </p>
       ) : null}
-    </LayerCard>
+    </div>
   );
 }
 
@@ -376,11 +438,28 @@ export function ConnectionsDialog({
   projects: Project[];
   hosted: boolean;
 }) {
-  const deployments = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (deploymentAgentId)
-      deployments.current?.scrollIntoView({ block: "start" });
-  }, [deploymentAgentId]);
+  const [activeService, setActiveService] = useState<ServiceId>(
+    deploymentAgentId && hosted ? "deployments" : "slack",
+  );
+  // On a phone the list and the selected service take turns on screen.
+  const [showDetail, setShowDetail] = useState(
+    Boolean(deploymentAgentId && hosted),
+  );
+  const [reported, setReported] = useState<
+    Partial<Record<ReportedId, ConnectionSummary>>
+  >({});
+  const report = useMemo(() => {
+    const reporter =
+      (id: ReportedId): ReportSummary =>
+      (summary) =>
+        setReported((current) => ({ ...current, [id]: summary }));
+    return {
+      email: reporter("email"),
+      linear: reporter("linear"),
+      jira: reporter("jira"),
+      deployments: reporter("deployments"),
+    };
+  }, []);
   const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -437,6 +516,178 @@ export function ConnectionsDialog({
     kind === "github"
       ? "Repository"
       : `${kind === "automation" ? "Webhook" : kind === "slack" ? "Slack" : "Discord"} URL`;
+  const summaries: Record<ServiceId, ConnectionSummary> = {
+    slack: chatSummary(
+      statuses.find((status) => status.kind === "slack"),
+      loaded,
+      loadError,
+    ),
+    discord: chatSummary(
+      statuses.find((status) => status.kind === "discord"),
+      loaded,
+      loadError,
+    ),
+    email: reported.email ?? { state: "loading" },
+    webhook: loadError
+      ? { state: "unavailable" }
+      : !loaded
+        ? { state: "loading" }
+        : otherStatuses.length
+          ? {
+              state: "connected",
+              detail:
+                otherStatuses.length === 1
+                  ? otherStatuses[0]?.kind === "github"
+                    ? "GitHub Actions"
+                    : "Your automation"
+                  : `${otherStatuses.length} destinations`,
+            }
+          : { state: "off", detail: "Not connected" },
+    linear: reported.linear ?? { state: "loading" },
+    jira: reported.jira ?? { state: "loading" },
+    deployments: hosted
+      ? (reported.deployments ?? { state: "loading" })
+      : { state: "hidden" },
+  };
+  const panels: Record<ServiceId, ReactNode> = {
+    slack: null,
+    discord: null,
+    email: (
+      <EmailDestination
+        status={statuses.find((status) => status.kind === "email")}
+        request={request}
+        refresh={refresh}
+        notify={notify}
+        onSummary={report.email}
+      />
+    ),
+    webhook: null,
+    linear: <LinearConnection request={request} onSummary={report.linear} />,
+    jira: <JiraConnection request={request} onSummary={report.jira} />,
+    deployments: hosted ? (
+      <GitHubDeployments
+        agentId={deploymentAgentId}
+        request={request}
+        agents={agents}
+        projects={projects}
+        notify={notify}
+        onSummary={report.deployments}
+      />
+    ) : null,
+  };
+  for (const chatKind of ["slack", "discord"] as const)
+    panels[chatKind] = (
+      <ChatDestination
+        kind={chatKind}
+        status={statuses.find((status) => status.kind === chatKind)}
+        loaded={loaded}
+        loadError={loadError}
+        request={request}
+        refresh={refresh}
+        notify={notify}
+        agentId={agentId}
+      />
+    );
+  panels.webhook = (
+    <div className="connection-panel-body">
+      {otherStatuses.map((status) => (
+        <p className="hint" key={status.kind}>
+          {status.kind === "github" ? "GitHub Actions" : "User automation"}:
+          connected to {status.target}.
+        </p>
+      ))}
+      <p className="hint">
+        Use a webhook URL you already made, GitHub Actions, or your own
+        automation.
+      </p>
+      <form id="outgoing-webhook-form" onSubmit={(event) => void save(event)}>
+        <Select
+          label="Destination"
+          value={kind}
+          onValueChange={(value) => {
+            setKind(value as Kind);
+            setTarget("");
+            setSecret("");
+          }}
+          items={{
+            automation: "User automation",
+            github: "GitHub Actions",
+            slack: "Slack URL",
+            discord: "Discord URL",
+          }}
+        />
+        <Input
+          label={label}
+          type={kind === "github" ? "text" : "url"}
+          required
+          maxLength={2048}
+          value={target}
+          onValueChange={setTarget}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={
+            kind === "github"
+              ? "owner/repository"
+              : kind === "slack"
+                ? "https://hooks.slack.com/services/..."
+                : kind === "discord"
+                  ? "https://discord.com/api/webhooks/..."
+                  : "https://automation.example.com/lux"
+          }
+        />
+        {kind === "automation" || kind === "github" ? (
+          <Input
+            label={kind === "github" ? "GitHub access token" : "Signing secret"}
+            type="password"
+            required
+            minLength={kind === "github" ? 20 : 16}
+            maxLength={512}
+            value={secret}
+            onValueChange={setSecret}
+            autoComplete="off"
+          />
+        ) : null}
+        {selected?.configured ? (
+          <p className="hint">Current destination: {selected.target}.</p>
+        ) : null}
+        <div className="chat-actions">
+          <Button type="submit" disabled={busy}>
+            Save destination
+          </Button>
+          {selected?.configured && kind !== "slack" && kind !== "discord" ? (
+            <Button
+              variant="secondary-destructive"
+              disabled={busy}
+              onClick={() =>
+                void (async () => {
+                  setBusy(true);
+                  try {
+                    await request(
+                      `/api/account/webhook?kind=${kind}`,
+                      "DELETE",
+                    );
+                    await refresh();
+                    notify("Destination removed.");
+                  } catch (cause) {
+                    setError(
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not remove destination.",
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                })()
+              }
+            >
+              Remove destination
+            </Button>
+          ) : null}
+        </div>
+      </form>
+    </div>
+  );
+  const visible = (id: ServiceId) => summaries[id].state !== "hidden";
   return (
     <Dialog.Root open onOpenChange={(open) => !open && !busy && close()}>
       <DialogFrame
@@ -445,151 +696,90 @@ export function ConnectionsDialog({
         description={
           agentId
             ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
-            : "Manage alerts, issue links, and deployment runs."
+            : undefined
         }
         onClose={close}
+        wide
       >
-        <div className="chat-destinations">
-          {(["slack", "discord"] as const).map((chatKind) => (
-            <ChatDestination
-              key={chatKind}
-              kind={chatKind}
-              status={statuses.find((status) => status.kind === chatKind)}
-              loaded={loaded}
-              loadError={loadError}
-              request={request}
-              refresh={refresh}
-              notify={notify}
-              agentId={agentId}
-            />
-          ))}
-          <EmailDestination
-            status={statuses.find((status) => status.kind === "email")}
-            request={request}
-            refresh={refresh}
-            notify={notify}
-          />
-          <LinearConnection request={request} />
-          <JiraConnection request={request} />
-          {hosted ? (
-            <div ref={deployments}>
-              <GitHubDeployments
-                agentId={deploymentAgentId}
-                request={request}
-                agents={agents}
-                projects={projects}
-                notify={notify}
-              />
-            </div>
-          ) : null}
-        </div>
-        <Disclosure
-          className="chat-advanced"
-          label={`Other destinations${otherStatuses.length ? ` · ${otherStatuses.length} connected` : ""}`}
+        <div
+          className={`connections-split${showDetail ? " connections-show-detail" : ""}`}
         >
-          {otherStatuses.map((status) => (
-            <p className="hint" key={status.kind}>
-              {status.kind === "github" ? "GitHub Actions" : "User automation"}:
-              connected to {status.target}.
-            </p>
-          ))}
-          <p className="hint">
-            Use a webhook URL you already made, GitHub Actions, or your own
-            automation.
-          </p>
-          <form
-            id="outgoing-webhook-form"
-            onSubmit={(event) => void save(event)}
-          >
-            <Select
-              label="Destination"
-              value={kind}
-              onValueChange={(value) => {
-                setKind(value as Kind);
-                setTarget("");
-                setSecret("");
-              }}
-              items={{
-                automation: "User automation",
-                github: "GitHub Actions",
-                slack: "Slack URL",
-                discord: "Discord URL",
-              }}
-            />
-            <Input
-              label={label}
-              type={kind === "github" ? "text" : "url"}
-              required
-              maxLength={2048}
-              value={target}
-              onValueChange={setTarget}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={
-                kind === "github"
-                  ? "owner/repository"
-                  : kind === "slack"
-                    ? "https://hooks.slack.com/services/..."
-                    : kind === "discord"
-                      ? "https://discord.com/api/webhooks/..."
-                      : "https://automation.example.com/lux"
-              }
-            />
-            {kind === "automation" || kind === "github" ? (
-              <Input
-                label={
-                  kind === "github" ? "GitHub access token" : "Signing secret"
-                }
-                type="password"
-                required
-                minLength={kind === "github" ? 20 : 16}
-                maxLength={512}
-                value={secret}
-                onValueChange={setSecret}
-                autoComplete="off"
-              />
-            ) : null}
-            {selected?.configured ? (
-              <p className="hint">Current destination: {selected.target}.</p>
-            ) : null}
-            <div className="chat-actions">
-              <Button type="submit" disabled={busy}>
-                Save destination
-              </Button>
-              {selected?.configured &&
-              kind !== "slack" &&
-              kind !== "discord" ? (
-                <Button
-                  variant="secondary-destructive"
-                  disabled={busy}
-                  onClick={() =>
-                    void (async () => {
-                      setBusy(true);
-                      try {
-                        await request(
-                          `/api/account/webhook?kind=${kind}`,
-                          "DELETE",
-                        );
-                        await refresh();
-                        notify("Destination removed.");
-                      } catch (cause) {
-                        setError(
-                          cause instanceof Error
-                            ? cause.message
-                            : "Could not remove destination.",
-                        );
-                      } finally {
-                        setBusy(false);
-                      }
-                    })()
-                  }
-                >
-                  Remove destination
-                </Button>
-              ) : null}
-            </div>
-          </form>
-        </Disclosure>
+          <nav className="connections-nav" aria-label="Connections">
+            {serviceGroups.map((group) => {
+              const ids = group.ids.filter(visible);
+              return ids.length ? (
+                <div className="connections-group" key={group.label}>
+                  <p id={`connections-${group.ids[0]}-group`}>{group.label}</p>
+                  <ul aria-labelledby={`connections-${group.ids[0]}-group`}>
+                    {ids.map((id) => {
+                      const summary = summaries[id];
+                      const label = statusLabels[summary.state];
+                      return (
+                        <li key={id}>
+                          {/* design-system: native button: a list row with a mark, status and phone detail line. */}
+                          <button
+                            type="button"
+                            className="connections-item"
+                            aria-current={
+                              activeService === id ? "true" : undefined
+                            }
+                            onClick={() => {
+                              setActiveService(id);
+                              setShowDetail(true);
+                            }}
+                          >
+                            <ServiceMark id={id} />
+                            <span className="connections-item-text">
+                              <span>{serviceNames[id]}</span>
+                              <span className="connections-item-detail">
+                                {summaryDetail(summary)}
+                              </span>
+                            </span>
+                            {label ? (
+                              <span
+                                className={`connection-status connection-status-${summary.state}`}
+                                role="img"
+                                aria-label={label}
+                              />
+                            ) : null}
+                            <NextIcon
+                              className="connections-item-chevron"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null;
+            })}
+          </nav>
+          <div className="connections-pane">
+            <Button
+              variant="ghost"
+              className="connections-back"
+              icon={<PreviousIcon aria-hidden="true" />}
+              onClick={() => setShowDetail(false)}
+            >
+              All connections
+            </Button>
+            {(Object.keys(panels) as ServiceId[]).filter(visible).map((id) => (
+              <section
+                key={id}
+                className="connection-panel"
+                hidden={activeService !== id}
+                aria-labelledby={`connection-${id}-title`}
+              >
+                <h3 id={`connection-${id}-title`}>
+                  <ServiceMark id={id} size={20} />
+                  {serviceNames[id]}
+                </h3>
+                {panels[id]}
+              </section>
+            ))}
+          </div>
+        </div>
         {error ? (
           <p className="form-error" role="alert">
             {error}

@@ -5,7 +5,7 @@ import { resolveInputFiles } from "./project-files.ts";
 import { recordNativeProgress } from "./operation-backlog.ts";
 import { prepareRunVault, deleteRunVault } from "./run-vault.ts";
 import type { ApiCredentialMetadata } from "./api-credentials.ts";
-import { apiCredentialVariable } from "./api-credentials.ts";
+import { apiCredentialVariable, runApiTokens } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
@@ -166,24 +166,25 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const login = run.repair
     ? undefined
     : await readLogin(store, run.snapshot.project.id);
+  // Project runs keep saved access idle, so admission's token checks still hold.
+  const connectionTokens = run.repair
+    ? {}
+    : Object.fromEntries(
+        Object.entries(
+          (
+            await runApiTokens(store, run.snapshot.project, {
+              ...run.snapshot.agent,
+              execution: "openai_hosted",
+            })
+          ).connections,
+        ).map(([name, token]) => [name, token.value]),
+      );
   const credentials: Record<string, string> = {};
   const allowed = run.repair
     ? []
-    : [
-        run.snapshot.project.credentialEnv,
-        ...(run.snapshot.agent.software?.credentials.map((c) =>
-          softwareSecretName(c.variable),
-        ) || []),
-        ...run.snapshot.project.mcps
-          .filter((connection) =>
-            connection.tools.some((tool) =>
-              run.snapshot.agent.mcpTools.includes(
-                `${connection.name}/${tool}`,
-              ),
-            ),
-          )
-          .map((connection) => connection.credentialEnv),
-      ];
+    : (run.snapshot.agent.software?.credentials.map((c) =>
+        softwareSecretName(c.variable),
+      ) ?? []);
   for (const row of (
     await store.query(
       "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
@@ -209,7 +210,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     for (const name of run.snapshot.agent.apiCredentials || [])
       ensure(
         !Object.hasOwn(credentials, apiCredentialVariable(name)),
-        "A configured credential conflicts with a selected API token.",
+        "A software credential conflicts with a selected API token.",
         409,
       );
     return store.update("run", run.id, {
@@ -301,7 +302,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       : "",
     ...tokenAccess.map(
       (credential) =>
-        `API token ${JSON.stringify(credential.name)}: use $${credential.variable} unchanged in HTTPS headers to ${credential.hosts.join(", ")}. This is a provider placeholder, not signing material.`,
+        `API token ${JSON.stringify(credential.name)}: Lux http_request adds it as a Bearer token for ${credential.hosts.join(", ")}. In shell commands, use $${credential.variable} unchanged in HTTPS headers to those hosts. This is a provider placeholder, not signing material.`,
     ),
     prior.length ? `Previously saved findings: ${JSON.stringify(prior)}` : "",
     login
@@ -328,6 +329,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
           run.snapshot.project.id,
           run.snapshot.agent.inputFiles,
         ),
+        connectionTokens,
         credentials: {
           ...credentials,
           ...Object.fromEntries(
@@ -357,7 +359,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
           origin: process.env.APP_ORIGIN || "",
           runId: run.id,
           token: nativeBrowserToken(store.owner, run),
-          credentialEnv: run.snapshot.project.credentialEnv,
+          apiTokens: tokenAccess,
         },
       },
     );

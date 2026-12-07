@@ -2,11 +2,17 @@
 // Failure cases this catches:
 // - a script, workflow, or package script runs the Docker CLI instead of Podman;
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
-// - the dashboard calls an API path that agents cannot reach through MCP.
+// - the dashboard calls an API path that agents cannot reach through MCP;
+// - an operation has no recorded decision for company workspaces, or the
+//   server enforces something other than that decision.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { customerGuide } from "../src/customer-guide.ts";
+import {
+  workspaceAccess,
+  workspaceAccessContract,
+} from "../src/workspace-access.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const problems = [];
@@ -147,6 +153,30 @@ for (const path of Object.keys(DASHBOARD_ONLY))
   if (operations.has(path) || !used.has(path))
     problems.push(
       `scripts/check-repo-rules.mjs: remove ${path} from DASHBOARD_ONLY; it is no longer dashboard-only.`,
+    );
+
+// Consumer and enterprise parity: each operation states who may use it in a
+// company workspace, and the server must enforce exactly that.
+const contract = "src/workspace-access.ts";
+const published = new Set();
+for (const [method, path] of customerGuide.operations) {
+  const key = `${method} ${path}`;
+  published.add(key);
+  const actual = workspaceAccess(method, path);
+  const declared = workspaceAccessContract[key];
+  if (!declared)
+    problems.push(
+      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies. The server currently gives ${JSON.stringify(actual)}.`,
+    );
+  else if (JSON.stringify(declared) !== JSON.stringify(actual))
+    problems.push(
+      `${contract}: ${key} is declared ${JSON.stringify(declared)}, but the server enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
+    );
+}
+for (const key of Object.keys(workspaceAccessContract))
+  if (!published.has(key))
+    problems.push(
+      `${contract}: remove ${key}; it is not a published operation.`,
     );
 
 if (problems.length) {

@@ -11,7 +11,7 @@ import { launchDefaults } from "./launch-defaults.ts";
 import { selectedProviderKey } from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { requireSelectedInputFiles } from "./project-files.ts";
-import { requireSelectedApiCredentials } from "./api-credentials.ts";
+import { runApiTokens } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
@@ -422,20 +422,15 @@ export async function enqueue(
       );
     agentSchema.parse(agent);
     ensure(
-      !local || !agent.apiCredentials?.length,
-      "Saved API tokens require OpenAI-hosted execution.",
-      409,
-    );
-    ensure(
       !local || (!agent.inputFiles?.length && !agent.software?.clis?.length),
       "Uploaded files and selected CLIs require OpenAI-hosted execution.",
       409,
     );
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
-    await requireSelectedApiCredentials(
+    await runApiTokens(
       store,
-      agent.projectId,
-      agent.apiCredentials,
+      fix?.snapshot.project || (await store.get("project", agent.projectId)),
+      agent,
     );
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
@@ -895,11 +890,10 @@ export async function continueRun(
       run.snapshot.project.id,
       run.snapshot.agent.inputFiles,
     );
-    await requireSelectedApiCredentials(
-      store,
-      run.snapshot.project.id,
-      run.snapshot.agent.apiCredentials,
-    );
+    await runApiTokens(store, run.snapshot.project, {
+      ...run.snapshot.agent,
+      execution: local ? "local_worker" : "openai_hosted",
+    });
     await store.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
     );

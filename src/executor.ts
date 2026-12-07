@@ -5,13 +5,21 @@ import {
   redactEvidence,
   redactRecord,
 } from "./finding-report.ts";
-import type { Browser, BrowserContext, Page, Route, Dialog } from "playwright";
+import type {
+  Browser,
+  BrowserContext,
+  Page,
+  Request,
+  Route,
+  Dialog,
+} from "playwright";
 import { Cookie, CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   ensure,
+  UserError,
   inScope,
   matches,
   redact,
@@ -26,11 +34,13 @@ import type {
   TraceStep,
 } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
-import { safeRequest } from "./network.ts";
+import { checkedAddress, safeRequest } from "./network.ts";
+import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
+import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
-import type { LoginCredentials } from "./domain.ts";
+import type { LoginCredentials, RunApiToken } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import { softwareSurface } from "./software-plan.ts";
@@ -101,6 +111,7 @@ interface Identity {
   page?: Page;
   secrets: Map<string, string>;
   blocked: string[];
+  proxy?: BrowserProxy;
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
   pending: Set<Promise<void>>;
@@ -117,7 +128,34 @@ export class Executor {
   network = new Map<string, { requests: number; bytes: number }>();
   private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
   login?: LoginCredentials & { projectId: string };
+  apiTokens?: { projectId: string; tokens: RunApiToken[] };
   software = new SoftwareComputer();
+  // Workers receive a run's saved access once, for its project only.
+  useRunAccess(
+    projectId: string,
+    access: { login?: LoginCredentials; apiTokens?: RunApiToken[] },
+  ) {
+    this.login = access.login ? { projectId, ...access.login } : undefined;
+    this.apiTokens = access.apiTokens?.length
+      ? { projectId, tokens: access.apiTokens }
+      : undefined;
+  }
+  private projectTokens(run: Run) {
+    return this.apiTokens?.projectId === run.snapshot.project.id
+      ? this.apiTokens.tokens
+      : [];
+  }
+  // A selected token goes only to the hosts it lists. Admission refuses two
+  // selected tokens for one host; refuse it here too rather than pick one.
+  private requestToken(run: Run, url: string) {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    const selected = run.snapshot.agent.apiCredentials ?? [];
+    const matches = this.projectTokens(run).filter(
+      (token) => selected.includes(token.name) && token.hosts.includes(host),
+    );
+    ensure(matches.length <= 1, `More than one API token lists ${host}.`);
+    return matches[0];
+  }
   private currentRun(runId: string, fresh: boolean) {
     const cached = this.runChecks.get(runId);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
@@ -134,14 +172,10 @@ export class Executor {
     return value;
   }
   private loginSecrets() {
-    return this.login
-      ? secretVariants(
-          Object.values({
-            username: this.login.username,
-            password: this.login.password,
-          }),
-        )
-      : [];
+    return secretVariants([
+      ...(this.login ? [this.login.username, this.login.password] : []),
+      ...(this.apiTokens?.tokens.map((token) => token.value) ?? []),
+    ]);
   }
   redact<T>(value: T) {
     return redact(value, [
@@ -157,6 +191,7 @@ export class Executor {
         ...(this.login?.projectId === run.snapshot.project.id
           ? [this.login.username, this.login.password]
           : []),
+        ...this.projectTokens(run).map((token) => token.value),
         ...[...this.identities.entries()]
           .filter(([key]) => key.startsWith(`${run.id}:`))
           .flatMap(([, identity]) => [...identity.secrets.values()]),
@@ -204,9 +239,9 @@ export class Executor {
         jar: new CookieJar(),
         secrets: new Map(),
         blocked: [],
+        pending: new Set(),
         assets: new Map(),
         assetBytes: 0,
-        pending: new Set(),
         redirects: 0,
         dialogs: new Map(),
       };
@@ -234,15 +269,8 @@ export class Executor {
         : this.login.password;
     }
     return value.replace(
-      /\{\{(secret|env):([A-Za-z0-9_-]+)\}\}/g,
-      (_match, kind: string, name: string) => {
-        if (kind === "env") {
-          ensure(
-            name === run.snapshot.project.credentialEnv && process.env[name],
-            "Target credential is unavailable for this project.",
-          );
-          return process.env[name];
-        }
+      /\{\{secret:([A-Za-z0-9_-]+)\}\}/g,
+      (_match, name: string) => {
         if (!identity.secrets.has(name))
           identity.secrets.set(name, randomBytes(20).toString("base64url"));
         return identity.secrets.get(name)!;
@@ -474,15 +502,11 @@ export class Executor {
       !Object.hasOwn(headers, "cookie")
     )
       headers.cookie = cookie;
-    const env = run.snapshot.project.credentialEnv;
-    if (
-      args.useCredentials !== false &&
-      env &&
-      !Object.hasOwn(headers, "authorization")
-    ) {
-      ensure(process.env[env], "Project credential is missing.");
-      headers.authorization = `Bearer ${process.env[env]}`;
-    }
+    const token =
+      args.useCredentials !== false && !Object.hasOwn(headers, "authorization")
+        ? this.requestToken(run, url)
+        : undefined;
+    if (token) headers.authorization = `Bearer ${token.value}`;
     if (args.body && !headers["content-type"])
       headers["content-type"] = "application/json";
     let resolvedBody: string | undefined;
@@ -584,16 +608,57 @@ export class Executor {
     if (!identity.page) {
       if (!this.browser) {
         const { chromium } = await import("playwright");
+        // Without the trust store, pages still load; only HTTPS requests
+        // Chromium sends itself fail, so the browser still starts.
+        let home: string | undefined;
+        try {
+          home = browserTrustHome();
+        } catch (error) {
+          console.warn(error instanceof Error ? error.message : error);
+        }
         this.browser = await chromium.launch({
           headless: true,
           chromiumSandbox: process.platform === "linux",
+          ...(home ? { env: { ...process.env, HOME: home } } : {}),
         });
       }
       executionSignal()?.throwIfAborted();
+      // Chromium sends background loads, their redirects and WebSockets itself.
+      // They all pass this proxy, which allows only the project's own hosts or,
+      // unless the agent limits the browser to them, other public hosts.
+      const blocked = async (message: string) => {
+        identity.blocked.push(message);
+        await this.store.event(run.id, `Browser request blocked: ${message}`);
+      };
+      identity.proxy ??= await startBrowserProxy(async (hostname, port) => {
+        const own = targetOrigins(run.snapshot).some((origin) => {
+          const u = new URL(origin);
+          return (
+            u.hostname.replace(/^\[|\]$/g, "") === hostname &&
+            (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
+          );
+        });
+        try {
+          ensure(
+            own || !run.snapshot.agent.strictBrowserScope,
+            `Outside scope: ${hostname}:${port}`,
+          );
+          return await checkedAddress(
+            hostname,
+            own && run.snapshot.project.allowLocal,
+          );
+        } catch (error) {
+          await blocked(
+            `${hostname}:${port}: ${error instanceof Error ? error.message : "Connection refused"}`,
+          );
+          throw error;
+        }
+      });
       const context = await this.browser.newContext({
         serviceWorkers: "block",
         acceptDownloads: false,
         viewport: { width: 1280, height: 720 },
+        proxy: { server: identity.proxy.server, bypass: "<-loopback>" },
       });
       identity.context = context;
       context.on("dialog", (dialog) => {
@@ -610,7 +675,82 @@ export class Executor {
         await context.grantPermissions(["clipboard-read", "clipboard-write"], {
           origin,
         });
-      await context.routeWebSocket("**/*", (route) => route.close());
+      await context.routeWebSocket("**/*", async (socket) => {
+        const target = new URL(socket.url());
+        target.protocol = target.protocol === "wss:" ? "https:" : "http:";
+        try {
+          ensure(
+            ++network.requests <= 100000,
+            "Browser request limit reached.",
+          );
+          await this.guard(run, target.href, "GET", false, true, false, "");
+          socket.connectToServer();
+        } catch (error) {
+          await blocked(
+            redact(
+              `WebSocket ${target.origin}${target.pathname}: ${error instanceof Error ? error.message : "Connection refused"}`,
+              this.loginSecrets(),
+            ),
+          );
+          await socket.close();
+        }
+      });
+      // Requests Chromium sends itself, saved as evidence once they finish.
+      // Chromium follows their redirects, so each hop is traced to the request
+      // Lux checked.
+      const native = new WeakMap<
+        Request,
+        { asset: boolean; parent: ReturnType<typeof activeTrace.get> }
+      >();
+      const checked = (request: Request) => {
+        for (let hop: Request | null = request; hop; hop = hop.redirectedFrom())
+          if (native.has(hop)) return native.get(hop);
+      };
+      const record = async (request: Request) => {
+        const sent = checked(request);
+        if (!sent) return;
+        try {
+          const response = await request.response();
+          if (!response) return;
+          const bytes = sent.asset
+            ? Buffer.alloc((await request.sizes()).responseBodySize)
+            : await response.body().catch(() => Buffer.alloc(0));
+          network.bytes += bytes.length;
+          if (sent.asset) return;
+          const url = request.url();
+          const body = bytes.toString("utf8");
+          const headers = await response.allHeaders();
+          const contractChecks = checkOpenApiResponse(
+            run.snapshot.agent.expectations,
+            targetOrigins(run.snapshot),
+            request.method(),
+            url,
+            { status: response.status(), headers, bytes },
+          );
+          await this.evidence(
+            run,
+            "browser_network",
+            { url, method: request.method() },
+            {
+              status: response.status(),
+              url,
+              body: body.slice(0, 15000),
+              bodyTruncated: body.length > 15000,
+              ...(contractChecks.length ? { contractChecks } : {}),
+            },
+            identity,
+            false,
+            sent.parent,
+          );
+        } catch {
+          // The page or run closed before the response could be read.
+        }
+      };
+      context.on("requestfinished", (request) => {
+        const pending = record(request);
+        identity.pending.add(pending);
+        void pending.finally(() => identity.pending.delete(pending));
+      });
       const handleRequest = async (route: Route) => {
         const parent = activeTrace.get(run.id);
         const request = route.request();
@@ -634,6 +774,47 @@ export class Executor {
             } catch {
               /* A new window has no frame yet; apply navigation scope. */
             }
+          }
+          // Background reads that cannot change state go out from Chromium, so
+          // long polls and streams stay open as long as the page needs them.
+          // Page loads, writes, and assets stay here: routing turns off
+          // Chromium's cache, so Lux caches assets. Requests to the project
+          // outside the agent's rules stay here too: they must not carry or set
+          // the project's cookies, and Chromium cannot leave its cookies out.
+          if (
+            background &&
+            !asset &&
+            ["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
+            (inScope(request.url(), request.method(), run.snapshot) ||
+              !targetOrigins(run.snapshot).includes(
+                new URL(request.url()).origin,
+              ))
+          ) {
+            ensure(
+              network.bytes <= 1_000_000_000,
+              "Browser transfer limit reached.",
+            );
+            const url = await this.guard(
+              run,
+              request.url(),
+              request.method(),
+              false,
+              true,
+              false,
+              "",
+            );
+            native.set(request, { asset, parent });
+            if (inScope(url, request.method(), run.snapshot))
+              return await route.continue();
+            ensure(
+              ![...this.loginSecrets(), ...identity.secrets.values()].some(
+                (secret) => request.url().includes(secret),
+              ),
+              "Private credentials cannot be sent to a page dependency.",
+            );
+            const headers = await request.allHeaders();
+            stripDependencyCredentials(headers);
+            return await route.continue({ headers });
           }
           // One request on the way to the page's response. A redirect repeats
           // it, so every step passes the same scope and credential checks.
@@ -676,27 +857,46 @@ export class Executor {
               identity.assets.delete(url);
               identity.assetBytes -= cached.response.bytes.length;
             }
+            if (cached && cached.expires > Date.now())
+              return { url, dependency, headers, response: cached.response };
             ensure(
-              network.bytes < 1_000_000_000 ||
-                (cached && cached.expires > Date.now()),
+              network.bytes < 1_000_000_000,
               "Browser transfer limit reached.",
             );
-            const response =
-              cached && cached.expires > Date.now()
-                ? cached.response
-                : await safeRequest(url, {
-                    method,
-                    headers,
-                    body,
-                    allowLocal: run.snapshot.project.allowLocal && !external,
-                    maxBytes: 20_000_000,
-                    signal: identity.signal,
-                  }).catch(async (error) => {
-                    if (!external) await this.uncertain(run, method);
-                    throw error;
-                  });
-            if (response !== cached?.response)
-              network.bytes += response.bytes.length;
+            const response = await safeRequest(url, {
+              method,
+              headers,
+              body,
+              allowLocal: run.snapshot.project.allowLocal && !external,
+              maxBytes: 20_000_000,
+              timeoutMs: 60000,
+              signal: identity.signal,
+            }).catch(async (error) => {
+              if (!external) await this.uncertain(run, method);
+              throw error;
+            });
+            network.bytes += response.bytes.length;
+            const cacheControl = response.headers["cache-control"] || "";
+            const maxAge = Number(
+              /(?:^|,)\s*max-age=(\d+)/i.exec(cacheControl)?.[1] || 0,
+            );
+            if (
+              asset &&
+              method === "GET" &&
+              response.status === 200 &&
+              maxAge > 0 &&
+              !/no-store|no-cache|private/i.test(cacheControl) &&
+              !response.cookies.length &&
+              !headers.cookie &&
+              !headers.authorization &&
+              identity.assetBytes + response.bytes.length <= 64_000_000
+            ) {
+              identity.assets.set(url, {
+                response,
+                expires: Date.now() + Math.min(maxAge, 3600) * 1000,
+              });
+              identity.assetBytes += response.bytes.length;
+            }
             ensure(
               network.bytes <= 1_000_000_000,
               "Browser transfer limit reached.",
@@ -751,28 +951,6 @@ export class Executor {
             ));
             location = redirectTarget(response, url);
           }
-          const cacheControl = response.headers["cache-control"] || "";
-          const maxAge = Number(
-            /(?:^|,)\s*max-age=(\d+)/i.exec(cacheControl)?.[1] || 0,
-          );
-          if (
-            asset &&
-            method === "GET" &&
-            response.status === 200 &&
-            maxAge > 0 &&
-            !/no-store|no-cache|private/i.test(cacheControl) &&
-            !response.cookies.length &&
-            !headers.cookie &&
-            !headers.authorization &&
-            !identity.assets.has(url) &&
-            identity.assetBytes + response.bytes.length <= 64_000_000
-          ) {
-            identity.assets.set(url, {
-              response,
-              expires: Date.now() + Math.min(maxAge, 3600) * 1000,
-            });
-            identity.assetBytes += response.bytes.length;
-          }
           if (dependency) delete response.headers["set-cookie"];
           if (!dependency && response.cookies.length)
             response.headers["set-cookie"] = response.cookies.join("\n");
@@ -816,8 +994,7 @@ export class Executor {
             `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
             this.loginSecrets(),
           );
-          identity.blocked.push(message);
-          await this.store.event(run.id, `Browser request blocked: ${message}`);
+          await blocked(message);
           // Route may already be handled; abort failure is harmless.
           await route.abort().catch(() => {});
         }
@@ -1364,12 +1541,13 @@ export class Executor {
         const headers = Object.fromEntries(
           new Headers(init?.headers).entries(),
         );
-        if (connection.credentialEnv) {
-          ensure(
-            process.env[connection.credentialEnv],
-            "MCP credential is missing.",
+        if (connection.apiToken) {
+          const token = this.projectTokens(run).find(
+            (item) => item.name === connection.apiToken,
           );
-          headers.authorization = `Bearer ${process.env[connection.credentialEnv]}`;
+          if (!token?.hosts.includes(url.hostname.replace(/^\[|\]$/g, "")))
+            throw new UserError("MCP credential is missing.");
+          headers.authorization = `Bearer ${token.value}`;
         }
         const response = await safeRequest(url.href, {
           method: init?.method,
@@ -1472,6 +1650,7 @@ export class Executor {
     for (const [key, identity] of this.identities)
       if (key.startsWith(runId + ":")) {
         await identity.context?.close();
+        await identity.proxy?.close();
         await Promise.all(identity.pending);
         this.identities.delete(key);
       }
@@ -1482,6 +1661,7 @@ export class Executor {
       this.browser?.close(),
       ...[...this.identities.values()].flatMap((identity) => [
         ...identity.pending,
+        ...(identity.proxy ? [identity.proxy.close()] : []),
       ]),
     ]);
     this.identities.clear();

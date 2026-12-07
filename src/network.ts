@@ -39,6 +39,20 @@ export function isPublicAddress(address: string): boolean {
   // Public unicast, excluding special-use and transition prefixes (IANA IPv6 registry).
   return isIP(ip) === 6 && /^[23]/.test(ip) && !specialIPv6.check(ip, "ipv6");
 }
+// The address to connect to for a hostname. Every address it resolves to must
+// be public unless the caller allows local addresses.
+export async function checkedAddress(hostname: string, allowLocal: boolean) {
+  const host = localTargetHostname(hostname, allowLocal);
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
+    : await lookup(host, { all: true });
+  ensure(
+    addresses.length &&
+      (allowLocal || addresses.every((a) => isPublicAddress(a.address))),
+    "Private network addresses require explicit project access.",
+  );
+  return addresses[0]!;
+}
 export interface HttpResult {
   status: number;
   headers: Record<string, string>;
@@ -54,6 +68,7 @@ export async function safeRequest(
     allowLocal: boolean;
     signal?: AbortSignal;
     maxBytes?: number;
+    timeoutMs?: number;
   },
 ): Promise<HttpResult> {
   const signal = options.signal || executionSignal();
@@ -64,17 +79,7 @@ export async function safeRequest(
     "Unsupported request URL.",
   );
   const originalHostname = u.hostname.replace(/^\[|\]$/g, "");
-  const hostname = localTargetHostname(originalHostname, options.allowLocal);
-  const addresses = isIP(hostname)
-    ? [{ address: hostname, family: isIP(hostname) }]
-    : await lookup(hostname, { all: true });
-  ensure(
-    addresses.length &&
-      (options.allowLocal ||
-        addresses.every((a) => isPublicAddress(a.address))),
-    "Private network addresses require explicit project access.",
-  );
-  const selected = addresses[0]!;
+  const selected = await checkedAddress(originalHostname, options.allowLocal);
   // Pin the checked address even for an IP-literal URL. TLS still verifies the original host.
   const tls = {
     servername: isIP(originalHostname) ? undefined : originalHostname,
@@ -116,7 +121,7 @@ export async function safeRequest(
       redirect: "manual",
       dispatcher,
       signal: AbortSignal.any([
-        AbortSignal.timeout(15000),
+        AbortSignal.timeout(options.timeoutMs ?? 15000),
         ...(signal ? [signal] : []),
       ]),
     });
