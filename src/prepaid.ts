@@ -1,44 +1,50 @@
 import { randomUUID } from "node:crypto";
-import { MODEL, ensure } from "./domain.ts";
+import { MODEL, UserError, ensure } from "./domain.ts";
+import { modelProvider, PROVIDERS } from "./models.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { workerEstimate, workerPrice, workerCharge } from "./costs.ts";
+import { workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 import { HOSTED_MARKUP_PERCENT } from "./pricing.ts";
 
-// Kept for historical settlement and webhook processing, never new run admission.
 export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
-export const PREPAID_RUN_UNAVAILABLE =
-  "Prepaid runs are unavailable because Lux cannot enforce a hard spending limit.";
+// Lux credits run only on providers whose sessions stop at a spending limit
+// partway through a turn. OpenAI's session limit applies between turns, and
+// one Lux test is usually one long turn, so OpenAI is not on this list.
+export const hostedCreditKey = (provider: string) =>
+  provider === "anthropic"
+    ? process.env.LUX_HOSTED_ANTHROPIC_API_KEY || undefined
+    : undefined;
+export const hostedCreditsEnabled = () =>
+  prepaidMode() && Boolean(hostedCreditKey("anthropic"));
 
-export function requirePrepaidRunAvailability(method: PaymentMethod) {
-  ensure(method !== "prepaid", PREPAID_RUN_UNAVAILABLE, 409);
+export function creditUnavailableReason(model?: string) {
+  if (!hostedCreditsEnabled())
+    return "Lux credits are unavailable. Use your own provider key.";
+  const provider = modelProvider(model);
+  if (!hostedCreditKey(provider))
+    return `Lux credits run ${PROVIDERS.anthropic} models. Choose a Claude model or use your own ${PROVIDERS[provider]} key.`;
 }
 
-export function selectedPaymentMethod(method?: PaymentMethod): PaymentMethod {
+export function selectedPaymentMethod(
+  method?: PaymentMethod,
+  model?: string,
+): PaymentMethod {
   const selected = method ?? "customer_key";
-  ensure(selected === "customer_key", PREPAID_RUN_UNAVAILABLE, 409);
+  if (selected === "prepaid") {
+    const reason = creditUnavailableReason(model);
+    if (reason) throw new UserError(reason, 409);
+  }
   return selected;
 }
 export const PREPAID_MARKUP_PERCENT = HOSTED_MARKUP_PERCENT;
-export function fundedRunMinutes(requested: number, budgetCents = 100) {
-  const price = workerPrice();
-  ensure(price, "Worker price is unavailable.", 503);
-  if (!price.nanos) return requested;
-  // Keep at least three quarters of the customer budget for model work.
-  const minutes = Math.min(
-    requested,
-    Math.floor(
-      (budgetCents * 10000 * 0.25) /
-        ((((1 + PREPAID_MARKUP_PERCENT / 100) * price.nanos) / 1000) * 60),
-    ) - 10,
+// Credits pay the provider before markup. Keep a small margin under the
+// customer's limit, because the provider stops a few steps after its limit.
+export function providerBudgetCents(maxCostCents: number) {
+  return Math.max(
+    1,
+    Math.floor((maxCostCents * 100) / (100 + PREPAID_MARKUP_PERCENT)),
   );
-  ensure(
-    minutes >= 1,
-    "Increase the prepaid budget to fund worker time and cleanup.",
-    402,
-  );
-  return minutes;
 }
 export const runBillingMode = (run: Run) =>
   run.billing?.mode || (run.prepaidBudgetCents ? "prepaid" : "customer_key");
@@ -56,20 +62,24 @@ export async function reservePrepaid(store: PostgresStore, run: Run) {
   const budget = run.snapshot.agent.maxCostCents || 100;
   const markup = run.billing?.budgetIncludesMarkup ? 0 : runMarkupPercent(run);
   const reserved = Math.ceil((budget * 10000 * (100 + markup)) / 100);
-  if (run.billing?.usageVersion) {
-    const price = workerPrice();
-    ensure(price, "Worker price is unavailable.", 503);
-    const maximum = workerEstimate(
-      new Date(0),
-      new Date((run.snapshot.agent.maxMinutes + 10) * 60000),
-      price.nanos,
-    )!;
-    ensure(
-      Math.ceil((maximum * (100 + runMarkupPercent(run))) / 100) <= reserved,
-      "The prepaid budget cannot fund the requested worker time and cleanup. Reduce the time limit or increase the budget.",
-      402,
-    );
-  }
+  // A platform-wide daily ceiling on credit-funded work, so a bug or abuse
+  // cannot run up Lux's provider bill. Callers hold the global admission lock.
+  const dailyCents = Number(process.env.LUX_HOSTED_DAILY_LIMIT_CENTS || 5000);
+  ensure(
+    Number.isSafeInteger(dailyCents) && dailyCents > 0,
+    "Invalid daily credit limit.",
+    503,
+  );
+  const today = await store.query(
+    `SELECT COALESCE(sum(COALESCE(charged_usd_micros,reserved_usd_micros)
+       +uncovered_usd_micros),0)::bigint AS micros
+     FROM lux_prepaid_reservations WHERE created_at > now()-interval '24 hours'`,
+  );
+  ensure(
+    Number(today.rows[0].micros) + reserved <= dailyCents * 10000,
+    "Lux credits have reached today's limit. Try again later or use your own provider key.",
+    503,
+  );
   const result = await store.query(
     `UPDATE lux_prepaid_accounts SET available_usd_micros=available_usd_micros-$2,
        updated_at=now()

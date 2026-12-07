@@ -691,6 +691,17 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     });
     return;
   }
+  // A fixed budget, such as a credit-funded run, cannot be raised. The
+  // provider stopped at its limit, so end the run like Lux's own cost stop.
+  if ("budgetReached" in session && session.budgetReached)
+    return finish(
+      store,
+      await store.update("run", run.id, {
+        state: "stopping",
+        stopReason: "Projected cost limit reached",
+      }),
+      api,
+    );
   const turn = ["idle", "failed"].includes(session.status)
     ? await api.latestTurn(run.sessionId)
     : null;

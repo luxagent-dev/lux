@@ -50,12 +50,7 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
 import { modelPrice } from "./models.ts";
-import {
-  selectedPaymentMethod,
-  requirePrepaidRunAvailability,
-  PREPAID_MARKUP_PERCENT,
-  fundedRunMinutes,
-} from "./prepaid.ts";
+import { selectedPaymentMethod, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { BrowserObservationPresenter } from "./browser-observation.ts";
 import { modelToolResult } from "./finding-report.ts";
@@ -120,9 +115,10 @@ export class Runner {
     paymentMethod?: PaymentMethod,
   ): Promise<Run> {
     return await this.store.transaction(async () => {
-      requirePrepaidRunAvailability(selectedPaymentMethod(paymentMethod));
       const savedAgent =
         fix?.snapshot.agent || (await this.store.get("agent", agentId));
+      const prepaid =
+        selectedPaymentMethod(paymentMethod, savedAgent.model) === "prepaid";
       ensure(
         !savedAgent.archivedAt,
         "Restore this agent before running it.",
@@ -162,11 +158,6 @@ export class Runner {
         : savedProject;
       if (agent.execution === "local_worker" && agent.mode === "vanilla")
         agent.mode = "coverage";
-      if (selectedPaymentMethod(paymentMethod) === "prepaid")
-        agent.maxMinutes = fundedRunMinutes(
-          agent.maxMinutes,
-          agent.maxCostCents,
-        );
       const now = Date.now();
       if (scheduled)
         ensure(
@@ -192,7 +183,6 @@ export class Runner {
         throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
       const repair = fix && "repair" in fix ? fix.repair : undefined;
       const replay = fix && "check" in fix ? fix : undefined;
-      const prepaid = selectedPaymentMethod(paymentMethod) === "prepaid";
       const model = agent.model || MODEL;
       const run = await this.store.insert("run", {
         agentId,

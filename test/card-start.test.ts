@@ -132,7 +132,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, saved.agent.id, false, undefined, undefined, "prepaid"),
-        /prepaid.*unavailable|spending limit/i,
+        /credits are unavailable|Claude model/i,
       );
       assert.equal((await store.list("run")).length, 0);
       await pool.query(
@@ -176,7 +176,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, saved.agent.id, false, undefined, undefined, "prepaid"),
-        /prepaid.*unavailable|spending limit/i,
+        /credits are unavailable|Claude model/i,
       );
       await pool.query(
         "INSERT INTO lux_sessions(session_id,owner,run_id,phase,closed) VALUES('sess_card',$1,$2,'explore',true)",
