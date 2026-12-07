@@ -95,9 +95,7 @@ export async function testReport(store: PostgresStore, id: string) {
     ])
   ).rows[0];
   ensure(row, "Test record not found.", 404);
-  const runs = (await store.list("run")).filter(
-    (r) => r.snapshot.project.id === row.project_id,
-  );
+  const runs = await store.listRuns({ projectId: row.project_id });
   const details = [];
   for (const run of runs) {
     details.push({
@@ -298,8 +296,8 @@ export async function customerLifecycle(
       kind = entity[1] === "projects" ? "project" : "agent";
     return store.transaction(async () => {
       await store.get(kind, id);
-      const runs = (await store.list("run")).filter((r) =>
-        kind === "project" ? r.snapshot.project.id === id : r.agentId === id,
+      const runs = await store.listRuns(
+        kind === "project" ? { projectId: id } : { agentId: id },
       );
       for (const run of runs) {
         ensure(
@@ -349,9 +347,7 @@ export async function customerLifecycle(
     );
     return store.transaction(async () => {
       await store.get("project", credential[1]!);
-      const runs = (await store.list("run")).filter(
-        (r) => r.snapshot.project.id === credential[1],
-      );
+      const runs = await store.listRuns({ projectId: credential[1]! });
       for (const run of runs) {
         ensure(
           (await runCleanup(store, run.id)).cleanupComplete,

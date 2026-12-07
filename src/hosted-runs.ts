@@ -452,9 +452,7 @@ export async function enqueue(
     const test = await validateTestAgent(store, agent);
     if (test) {
       ensure(
-        !(await store.list("run")).some(
-          (r) => r.snapshot.project.id === agent.projectId,
-        ),
+        !(await store.listRuns({ projectId: agent.projectId })).length,
         "Each test permits one run. Create a new test for another run.",
         409,
       );
