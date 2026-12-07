@@ -1,3 +1,4 @@
+import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
 import { workspaceBillingAPI } from "./workspace-billing.ts";
@@ -668,6 +669,14 @@ async function handleHostedAPI(
     );
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
+  if (path === "/api/operator/overview" && method === "GET")
+    return send(
+      await readOperatorOverview(
+        store,
+        Object.fromEntries(new URL(request.url).searchParams),
+        access,
+      ),
+    );
   const operatorAccount = path.match(
     /^\/api\/operator\/accounts\/(user_[A-Za-z0-9_-]+)\/allowance$/,
   );
