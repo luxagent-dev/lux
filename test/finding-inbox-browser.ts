@@ -406,10 +406,54 @@ try {
       .isDisabled(),
   );
 
+  await page.keyboard.press("Escape");
+  // Rows group by workflow state in workflow order; closed rows are crossed off.
+  assert.equal(
+    (
+      await page.request.put(
+        `${app.origin}/api/findings/${findings[2]!.id}/queue`,
+        { data: { state: "planned" } },
+      )
+    ).status(),
+    200,
+  );
+  await page.reload();
+  await page.locator('.finding-list-group[data-state="planned"]').waitFor();
+  assert.deepEqual(
+    await page
+      .locator(".finding-list-group")
+      .evaluateAll((groups) => groups.map((g) => g.getAttribute("data-state"))),
+    ["triage", "planned"],
+  );
   await page.screenshot({
     path: `${output}/triage-complete.png`,
     fullPage: true,
   });
+  assert.equal(
+    (
+      await page.request.put(
+        `${app.origin}/api/findings/${findings[2]!.id}/queue`,
+        { data: { state: "invalid", reason: "Expected for archived orders" } },
+      )
+    ).status(),
+    200,
+  );
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  const closed = page.locator(
+    `[data-finding-id="${findings[2]!.id}"][data-closed]`,
+  );
+  await closed.waitFor();
+  assert.match(
+    await closed
+      .getByRole("link", { name: titles[2], exact: true })
+      .evaluate((link) => getComputedStyle(link).textDecorationLine),
+    /line-through/,
+  );
+  await page.screenshot({ path: `${output}/done.png`, fullPage: true });
+  await page.request.put(
+    `${app.origin}/api/findings/${findings[2]!.id}/queue`,
+    { data: { state: "triage", reason: "Reopened for the phone check" } },
+  );
   assert.deepEqual(errors, []);
   receipts.push(
     `${width}px: real hosted filtering, assigned-to-me, read persistence, draft cancellation, partial bulk failure and retry, search recovery and focus passed.`,
