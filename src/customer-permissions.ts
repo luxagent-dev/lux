@@ -82,3 +82,11 @@ export function accessLevelFor(
     sameScopes(level.scopes, tokenScopes),
   );
 }
+
+// A CTE that records when the credential row in `credential` was last used.
+// Every request still checks the credential, but its row is written at most
+// once a minute, so polling does not turn each read into a write.
+export const recordCredentialUse = (
+  table: "lux_customer_tokens" | "lux_agent_connections",
+) => `used AS (UPDATE ${table} t SET last_used_at=now() FROM credential c
+  WHERE t.id=c.id AND (c.last_used_at IS NULL OR c.last_used_at<now()-interval '1 minute'))`;
