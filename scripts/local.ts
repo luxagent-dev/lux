@@ -148,9 +148,6 @@ export function localEnvironment(
     AWS_ENDPOINT_URL: "",
     AWS_EC2_METADATA_DISABLED: "true",
     S3_BUCKET: "lux-evidence",
-    FLY_APP: "",
-    FLY_API_TOKEN: "",
-    FLY_IMAGE: "",
     LUX_BILLING_MODE: clerk.LUX_BILLING_MODE || "",
     OPENAI_API_KEY:
       clerk.LUX_BILLING_MODE === "prepaid" ? clerk.OPENAI_API_KEY || "" : "",

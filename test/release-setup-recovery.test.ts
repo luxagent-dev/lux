@@ -159,8 +159,6 @@ for (const mode of ["rejected", "paid", "unknown", "foreign"])
           env: {
             ...process.env,
             GITHUB_RUN_ID: "audit",
-            FLY_APP: "lux-test",
-            FLY_API_TOKEN: "fake",
             VERCEL_TOKEN: "fake",
             VERCEL_ORG_ID: "team",
             VERCEL_PROJECT_ID: "project",

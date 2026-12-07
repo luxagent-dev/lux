@@ -40,7 +40,7 @@ const pages: Record<string, PublicPage> = {
         [
           "The provider of the model you choose hosts the agents that process test tasks, selected access credentials, and target data: OpenAI for GPT models, Anthropic for Claude models, and Google for Gemini models.",
           "OpenAI and Anthropic also host the sandboxes for their runs. For Gemini runs, Vercel hosts the isolated browser, which receives the target data and selected access credentials.",
-          "Fly.io hosts the Discord gateway and supports cleanup of historical workers.",
+          "Fly.io hosts the Discord gateway.",
           "Vercel serves the app.",
           "AWS S3 stores evidence.",
         ],

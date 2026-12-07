@@ -42,9 +42,6 @@ test(
       CLERK_SECRET_KEY: "test",
       CLERK_WEBHOOK_SIGNING_SECRET: "test",
       CRON_SECRET: "test",
-      FLY_APP: "",
-      FLY_API_TOKEN: "",
-      FLY_IMAGE: "",
     });
     const pool = database();
     const store = new PostgresStore(`clerk:journey_${randomUUID()}`);

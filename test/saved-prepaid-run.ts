@@ -3,14 +3,13 @@ import type { PostgresStore } from "../src/postgres.ts";
 import { MODEL } from "../src/domain.ts";
 import { modelPrice } from "../src/models.ts";
 import { reservePrepaid } from "../src/prepaid.ts";
-import { workerPrice } from "../src/costs.ts";
 import { recordReservation } from "../src/account-allowances.ts";
 
 // Version 2 runs capped their worker minutes so three quarters of the budget
-// stayed for model work. Saved runs keep that cap.
+// stayed for model work. Saved runs keep that cap, funded at the retired
+// hosted worker rate in nanodollars per second.
 function fundedRunMinutes(requested: number, budgetCents = 100) {
-  const nanos = workerPrice()!.nanos;
-  if (!nanos) return requested;
+  const nanos = 8570;
   return Math.min(
     requested,
     Math.floor((budgetCents * 10000 * 0.25) / (((1.3 * nanos) / 1000) * 60)) -

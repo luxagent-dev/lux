@@ -5,7 +5,7 @@ import { runFinished } from "./run-transitions.ts";
 import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
-import { workerEstimate, workerPrice } from "./costs.ts";
+import { workerEstimate, LOCAL_WORKER_PRICE } from "./costs.ts";
 
 import { allowanceChangeSchema } from "./allowance-inputs.ts";
 export {
@@ -125,7 +125,7 @@ export async function recordReservation(
               version: "hosted-sandbox-separate",
               nanos: 0,
             }
-          : workerPrice();
+          : LOCAL_WORKER_PRICE;
   await store.query(
     `INSERT INTO lux_reservations
       (attempt_id,run_id,owner,month,reserved_minutes,worker_region,worker_app,
@@ -136,16 +136,11 @@ export async function recordReservation(
       runId,
       store.owner,
       minutes,
-      price?.region ?? null,
-      price &&
-      !["local", "private", "openai", "anthropic", "google"].includes(
-        price.region,
-      )
-        ? process.env.FLY_APP
-        : null,
-      price?.size ?? null,
-      price?.version ?? null,
-      price?.nanos ?? null,
+      price.region,
+      null,
+      price.size,
+      price.version,
+      price.nanos,
       execution === "hosted" && !googleBrowser ? 0 : null,
     ],
   );

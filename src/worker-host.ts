@@ -1,4 +1,4 @@
-import { Fly } from "./fly.ts";
+import { UserError } from "./domain.ts";
 import { localRuntime } from "./runtime.ts";
 
 export interface WorkerMachine {
@@ -32,10 +32,23 @@ export interface WorkerHost {
     attempt: string,
   ): Promise<void>;
 }
+// Hosted Lux runs in provider sandboxes and private connectors. It owns no
+// worker compute, so it has no machines to inspect or remove.
+export const noHostedWorkers: WorkerHost = {
+  list: async () => [],
+  get: async () => null,
+  create: async () => {
+    throw new UserError(
+      "Hosted Lux has no worker compute. Use a provider-hosted run or a private connector.",
+      409,
+    );
+  },
+  destroy: async () => {},
+};
 export async function workerHost(): Promise<WorkerHost> {
   if (localRuntime()) {
     const { Podman } = await import("./podman.ts");
     return new Podman();
   }
-  return new Fly();
+  return noHostedWorkers;
 }

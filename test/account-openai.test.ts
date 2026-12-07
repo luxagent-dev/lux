@@ -17,7 +17,7 @@ import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { enqueue as nativeEnqueue } from "../src/hosted-runs.ts";
 import { workerAPI } from "../src/worker-api.ts";
 import { dispatch } from "../src/dispatch.ts";
-import { Fly } from "../src/fly.ts";
+import { noHostedWorkers } from "../src/worker-host.ts";
 import { seal, unseal } from "../src/secrets.ts";
 import { agentSchema, projectSchema, MODEL } from "../src/domain.ts";
 import type { Run } from "../src/domain.ts";
@@ -145,9 +145,6 @@ test(
       "CLERK_SECRET_KEY",
       "CLERK_WEBHOOK_SIGNING_SECRET",
       "CRON_SECRET",
-      "FLY_APP",
-      "FLY_API_TOKEN",
-      "FLY_IMAGE",
       "S3_BUCKET",
       "AWS_REGION",
     ])
@@ -355,8 +352,9 @@ test(
         code: "openai_key_required",
       });
       let removed = false;
-      class TestFly extends Fly {
-        override async get() {
+      const workers = {
+        ...noHostedWorkers,
+        async get() {
           return {
             id: "fake-machine",
             state: "started",
@@ -365,12 +363,12 @@ test(
               metadata: { lux_run: run.id, lux_attempt: job.attempt_id },
             },
           };
-        }
-        override async destroy() {
+        },
+        async destroy() {
           removed = true;
-        }
-      }
-      await dispatch(new TestFly());
+        },
+      };
+      await dispatch(workers);
       assert(removed);
       assert.equal(sent.at(-1), `Bearer ${keys.get(alice.owner)}`);
       assert.equal(

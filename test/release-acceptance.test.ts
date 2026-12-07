@@ -21,7 +21,6 @@ test("production acceptance stops one bounded customer-key run and cleans up on 
       "evidence",
       "execution",
       "session",
-      "workers",
       "heading",
       "screenshot",
       "blocker",
@@ -32,7 +31,6 @@ test("production acceptance stops one bounded customer-key run and cleans up on 
         "evidence",
         "execution",
         "session",
-        "workers",
         "heading",
         "screenshot",
         "blocker",
@@ -80,7 +78,6 @@ Date.now=()=>${now};
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(input),path=url.pathname.replace('/api/v1',''),body=options.body&&JSON.parse(options.body);
  const send=value=>Response.json(value);
- if(url.origin==='https://api.machines.dev')return send(${failure === "workers" ? "[{state:'stopped',config:{metadata:{lux_run:'legacy'}}}]" : "[]"});
  if(path==='/account/openai-key'){assert.equal(process.env.LUX_RELEASE_PAYMENT_METHOD,'customer_key');return send({configured:true,validated:true,managed:false});}
  if(path==='/tests'&&options.method==='POST')return send({id:'test',project:{id:'project'}});
  if(path==='/agents'&&options.method==='POST'){savedAgent=agentSchema.parse(body);assert.equal(nativePolicyError(savedAgent),undefined,'Acceptance must use the supported hosted policy');assert.equal(body.maxCostCents,25);assert.equal(body.maxMinutes,5);assert.equal(body.intervalMinutes,0);return send({id:'agent'});}
@@ -117,8 +114,6 @@ globalThis.fetch=async(input,options={})=>{
                 LUX_RELEASE_API_TOKEN: "lux_test",
                 LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: "25",
                 LUX_RELEASE_PAYMENT_METHOD: payment,
-                FLY_APP: "lux-test",
-                FLY_API_TOKEN: "fly_test",
               },
               timeout: 15000,
             },
