@@ -299,6 +299,8 @@ import {
 
 // A run changes when its record, related records, usage, worker, reservation
 // or evidence retention changes. Clients poll this instead of the full detail.
+// Events and evidence are never edited, so the newest sequence covers them and
+// related_updated reads only the kinds that can change after they are saved.
 async function runRevision(store: PostgresStore, owner: string, id: string) {
   const result = await store.query(
     `SELECT data->>'state' AS state, data->>'updatedAt' AS run_updated,
@@ -309,7 +311,7 @@ async function runRevision(store: PostgresStore, owner: string, id: string) {
          (kind IN ('event','evidence','finding','coverage','resource')
            AND data->>'runId'=$2::text))) AS last_record,
       (SELECT max(data->>'updatedAt') FROM lux_records
-       WHERE owner=$1 AND kind IN ('event','evidence','finding','coverage','resource')
+       WHERE owner=$1 AND kind IN ('finding','coverage','resource')
          AND data->>'runId'=$2::text) AS related_updated,
       (SELECT max(updated_at)::text FROM lux_model_usage
        WHERE owner=$1 AND run_id=$2) AS model_updated,
