@@ -830,6 +830,24 @@ export const customerGuide = {
       "run",
       "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
     ],
+    [
+      "POST",
+      "/findings/{id}/fix-request",
+      "write",
+      "Mark an open finding fixed. Body: {}. Lux starts one fix check after the next successful production deploy of the project, if a deployment rule watches it. A passing check moves the finding to the first done state; other results leave its state alone. Repeating the call while a request is unsettled changes nothing. The response includes fixStatus.state: waiting_for_deploy, checking, passed, still_broken or check_failed.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/fix-request/check",
+      "run",
+      "Mark the finding fixed if needed and start its fix check now. Body: {}. Returns 409 while a check is running.",
+    ],
+    [
+      "DELETE",
+      "/findings/{id}/fix-request",
+      "write",
+      "Undo Mark fixed before Lux settles the check. Settled requests stay in history.",
+    ],
     ["GET", "/", "read", "This guide"],
     [
       "GET",

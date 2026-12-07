@@ -12,6 +12,10 @@ import { findingDateBounds } from "../../src/finding-dates.ts";
 import { isFindingSnoozed } from "../../src/finding-snooze-status.ts";
 import { findingVerificationLabel } from "../../src/finding-reading.ts";
 import { workflowSchema } from "../../src/finding-workflow.ts";
+import {
+  findingFixRequestStatus,
+  fixRequestStatus,
+} from "../../src/fix-request-status.ts";
 import { initialScheduleTime } from "../../src/schedule.ts";
 import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
@@ -380,6 +384,7 @@ export function createServer(db: Db, onChange: () => void) {
   }
 
   function queue(raw: Record<string, unknown>) {
+    for (const item of db.findings) settleFix(item);
     const { workspaceOwner: _owner, ...input } = raw;
     const query = findingQueueQuerySchema.parse(input);
     const closed = new Set(
@@ -580,8 +585,83 @@ export function createServer(db: Db, onChange: () => void) {
     return item;
   }
 
+  // Mirrors settleFixRequest: a finished check settles the request, and a
+  // confirmed fix moves the finding to the first done state.
+  function settleFix(item: Finding) {
+    const request = item.fixRequest;
+    if (!request || request.settledAt) return;
+    const status = fixRequestStatus(request, db.runs, item.id);
+    if (status.state === "waiting_for_deploy" || status.state === "checking")
+      return;
+    const done = db.workflow.find((state) => state.category === "done");
+    const current = db.workflow.find(
+      (state) => state.key === (item.queueState || "triage"),
+    );
+    if (status.state === "passed" && done && current?.category === "open") {
+      db.activity.unshift({
+        id: uid(),
+        findingId: item.id,
+        actorUserId: "lux",
+        actor: "Lux",
+        kind: "state",
+        fromValue: current.key,
+        toValue: done.key,
+        createdAt: status.checkedAt,
+      });
+      item.queueState = done.key;
+    }
+    item.fixRequest = {
+      ...request,
+      settledAt: status.checkedAt,
+      outcome: status.state,
+      runId: status.runId,
+    };
+  }
+  function markFixed(id: string, checkNow: boolean) {
+    const item = finding(id);
+    const current = db.workflow.find(
+      (state) => state.key === (item.queueState || "triage"),
+    );
+    ensure(
+      !item.duplicateOf,
+      "Mark the original finding fixed instead of this duplicate.",
+      409,
+    );
+    ensure(
+      current?.category === "open",
+      "Reopen this finding before you mark it fixed.",
+      409,
+    );
+    if (!item.fixRequest?.requestedAt || item.fixRequest.settledAt) {
+      item.fixRequest = {
+        requestedAt: new Date().toISOString(),
+        requestedBy: userId,
+      };
+      db.activity.unshift({
+        id: uid(),
+        findingId: id,
+        actorUserId: userId,
+        actor: "Workspace owner",
+        kind: "fix_requested",
+        fromValue: null,
+        toValue: null,
+        createdAt: item.fixRequest.requestedAt,
+      });
+    }
+    if (checkNow) {
+      ensure(
+        fixRequestStatus(item.fixRequest, db.runs, id).state !== "checking",
+        "A fix check is already running.",
+        409,
+      );
+      verify(id);
+    }
+    bump();
+    return { finding: item };
+  }
   function queueDetail(id: string) {
     const item = finding(id);
+    settleFix(item);
     const related = db.findings.filter(
       (value) =>
         value.projectId === item.projectId &&
@@ -610,6 +690,10 @@ export function createServer(db: Db, onChange: () => void) {
       })),
       activity: db.activity.filter((value) => value.findingId === id),
       workflow: db.workflow,
+      fixStatus: item.fixRequest
+        ? findingFixRequestStatus(item.fixRequest, db.runs, item.id)
+        : undefined,
+      fixDeploys: false,
     };
   }
 
@@ -1857,6 +1941,24 @@ export function createServer(db: Db, onChange: () => void) {
     if ((m = is(/^\/api\/findings\/([a-f0-9-]{36})\/queue$/))) {
       if (method === "PUT") return json(updateQueue(m[1]!, input));
       return json(queueDetail(m[1]!));
+    }
+    if (
+      (m = is(/^\/api\/findings\/([a-f0-9-]{36})\/fix-request\/check$/)) &&
+      method === "POST"
+    )
+      return json(markFixed(m[1]!, true));
+    if ((m = is(/^\/api\/findings\/([a-f0-9-]{36})\/fix-request$/))) {
+      if (method === "POST") return json(markFixed(m[1]!, false));
+      const item = finding(m[1]!);
+      if (
+        method === "DELETE" &&
+        item.fixRequest &&
+        !item.fixRequest.settledAt
+      ) {
+        delete item.fixRequest;
+        bump();
+      }
+      return json({ finding: item });
     }
     if ((m = is(/^\/api\/findings\/([a-f0-9-]{36})\/activity$/)))
       return json(db.activity.filter((item) => item.findingId === m![1]));

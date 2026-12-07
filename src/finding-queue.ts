@@ -500,6 +500,7 @@ export async function findingQueueActivity(
   const result = await store.query(
     `SELECT a.id,a.actor_user_id AS "actorUserId",
        CASE WHEN a.actor_user_id=substring(a.owner from 7) THEN 'Workspace owner'
+            WHEN a.actor_user_id='lux' THEN 'Lux'
             ELSE coalesce(m.email,a.actor_user_id) END AS actor,
        a.kind,a.from_value AS "fromValue",
        a.to_value AS "toValue",a.reason,a.created_at AS "createdAt"

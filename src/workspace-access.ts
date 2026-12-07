@@ -213,6 +213,12 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     policy: "spending",
   },
   "GET /findings/{id}/verify-fix": { roles: ["admin", "operator", "viewer"] },
+  "POST /findings/{id}/fix-request": { roles: ["admin", "operator"] },
+  "DELETE /findings/{id}/fix-request": { roles: ["admin", "operator"] },
+  "POST /findings/{id}/fix-request/check": {
+    roles: ["admin", "operator"],
+    policy: "spending",
+  },
   "POST /findings/{id}/verify-fix": {
     roles: ["admin", "operator"],
     policy: "spending",

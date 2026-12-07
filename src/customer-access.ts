@@ -147,6 +147,9 @@ export function requiredScope(
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
     return "credentials";
   if (path.endsWith("/queued-start")) return "run";
+  // Marking fixed and undoing it are queue edits; a check now is a paid run.
+  if (/^\/findings\/[^/]+\/fix-request$/.test(path)) return "write";
+  if (/^\/findings\/[^/]+\/fix-request\/check$/.test(path)) return "run";
   if (method === "DELETE" || path.endsWith("/cleanup")) return "cleanup";
   if (
     /\/runs$|\/control$|\/verify-fix$|\/repair$|\/preflight$|\/continue$|\/runs\/[^/]+\/budget$/.test(
