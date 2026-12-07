@@ -1,0 +1,23 @@
+[
+  {
+    "workerReads": 150,
+    "statementsPerRead": 14,
+    "receiptRowsLeft": 151,
+    "walKilobytes": 348,
+    "walBytesPerRead": 2373
+  },
+  {
+    "workerReads": 150,
+    "statementsPerRead": 14,
+    "receiptRowsLeft": 151,
+    "walKilobytes": 348,
+    "walBytesPerRead": 2373
+  },
+  {
+    "workerReads": 150,
+    "statementsPerRead": 14,
+    "receiptRowsLeft": 151,
+    "walKilobytes": 348,
+    "walBytesPerRead": 2373
+  }
+]

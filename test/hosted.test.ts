@@ -1026,6 +1026,38 @@ test(
       );
       assert.equal((await alice.get("run", run.id)).candidateId, undefined);
 
+      // A worker checks its run about once a second. Reads have no effect to
+      // replay, so they keep no receipt and do not wait for the account lock
+      // that the account's own changes hold.
+      const receipts = async () =>
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM lux_rpc WHERE run_id=$1",
+            [run.id],
+          )
+        ).rows[0].n;
+      const receiptsBeforeRead = await receipts();
+      const accountLock = await pool.connect();
+      try {
+        await accountLock.query("BEGIN");
+        await accountLock.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [owner],
+        );
+        const read = await Promise.race([
+          remote.get("run", run.id),
+          new Promise((resolve) => setTimeout(resolve, 3000, "blocked")),
+        ]);
+        assert.notEqual(read, "blocked", "A worker read waited for the lock.");
+        assert.equal((read as { id: string }).id, run.id);
+        assert.equal((await remote.forRun("event", run.id)).length > 0, true);
+        assert.equal(typeof (await remote.countScreenshots(run.id)), "number");
+      } finally {
+        await accountLock.query("ROLLBACK");
+        accountLock.release();
+      }
+      assert.equal(await receipts(), receiptsBeforeRead);
+
       await assert.rejects(
         async () => remote.get("run", randomUUID()),
         /not found|outside/,
