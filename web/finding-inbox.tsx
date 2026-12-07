@@ -1285,7 +1285,14 @@ export function FindingInbox({
         ) : null}
       </Dialog.Root>
       {settings && selectedWorkspace ? (
-        <DeferredContent close={() => setSettings(false)}>
+        <DeferredContent
+          title={
+            selectedWorkspace.current
+              ? "Finding queue settings"
+              : selectedWorkspace.name
+          }
+          close={() => setSettings(false)}
+        >
           <FindingQueueSettingsDialog
             workspace={selectedWorkspace}
             request={request}

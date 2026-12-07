@@ -27,6 +27,12 @@ Resources:
       # app's policy has no s3:DeleteObjectVersion, so only S3 removes them.
       VersioningConfiguration:
         Status: Enabled
+      # Object Lock with no default rule: only database backups set a retention
+      # date when uploaded, so evidence can still be deleted when its retention
+      # ends. Once enabled, S3 cannot turn Object Lock off for the bucket.
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
       LifecycleConfiguration:
         Rules:
           - Id: DeletedObjectRecovery
@@ -48,7 +54,8 @@ Resources:
             Status: Enabled
             Prefix: evidence/
             ExpirationInDays: 730
-          # Keep five weekly database backups.
+          # Keep five weekly database backups. Each is locked until this
+          # expiry; S3 removes the old version 7 days later.
           - Id: DatabaseBackupExpiry
             Status: Enabled
             Prefix: backups/database/

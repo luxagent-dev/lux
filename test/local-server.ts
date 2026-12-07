@@ -77,6 +77,8 @@ import {
 import { preflight } from "../src/preflight.ts";
 import { themeScript } from "../web/theme-script.ts";
 import { guardLuxTestSchedule } from "../src/self-test.ts";
+import { quickstartDraft } from "../src/quickstart.ts";
+import { quickstartApprovalSchema } from "../src/customer-inputs.ts";
 import {
   initialScheduleTime,
   scheduleEnabled,
@@ -681,6 +683,32 @@ export async function createLux(
                 prepareProject(input, store.list("project")),
               ),
             ),
+          );
+        }
+        if (path === "/api/quickstart/plan" && request.method === "POST")
+          return send(response, 200, quickstartDraft(await body(request)));
+        if (path === "/api/quickstart/approve" && request.method === "POST") {
+          const input = quickstartApprovalSchema.parse(await body(request));
+          ensure(
+            !input.credentials.length,
+            "The local server does not store software credentials.",
+          );
+          return send(
+            response,
+            201,
+            await store.transaction(async () => {
+              const project =
+                store
+                  .list("project")
+                  .find((item) => item.origin === input.project.origin) ||
+                store.insert(
+                  "project",
+                  prepareProject(input.project, store.list("project")),
+                );
+              const agentInput = { ...input.agent, projectId: project.id };
+              validateAgentProject(agentInput, project);
+              return { project, agent: store.insert("agent", agentInput) };
+            }),
           );
         }
         if (path === "/api/setup" && request.method === "POST") {

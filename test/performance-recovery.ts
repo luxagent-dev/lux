@@ -69,11 +69,11 @@ try {
       });
       await page.locator("#new-agent").click();
       await page
-        .getByRole("button", { name: "Close Loading", exact: true })
+        .getByRole("button", { name: "Close Create agent", exact: true })
         .waitFor();
       await audit("loading");
       await page
-        .getByRole("button", { name: "Close Loading", exact: true })
+        .getByRole("button", { name: "Close Create agent", exact: true })
         .click();
       assert(
         await page
@@ -89,7 +89,7 @@ try {
       });
       assert(
         await page
-          .getByRole("button", { name: "Close Could not load", exact: true })
+          .getByRole("button", { name: "Close Create agent", exact: true })
           .isVisible(),
       );
       await page.unroute("**/chunks/editor-*.js");

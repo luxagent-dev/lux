@@ -1,10 +1,10 @@
 import { Component, Suspense, type ReactNode } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Loader } from "@cloudflare/kumo/components/loader";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DialogFrame } from "./ui.tsx";
 import { reportBrowserError } from "./browser-diagnostics.ts";
+import { Pending, Placeholder, PlaceholderButton } from "./loading.tsx";
 
 export function ViewFailure() {
   return (
@@ -16,8 +16,16 @@ export function ViewFailure() {
   );
 }
 
+// A dialog names itself while its code loads, so it never opens as "Loading".
+type DeferredProps = {
+  children: ReactNode;
+  suspend?: boolean;
+  /** Shown while the code loads, at the size of what it replaces. */
+  placeholder?: ReactNode;
+} & ({ close: () => void; title: string } | { close?: never; title?: never });
+
 export class DeferredContent extends Component<
-  { children: ReactNode; close?: () => void; suspend?: boolean },
+  DeferredProps,
   { failed: boolean }
 > {
   state = { failed: false };
@@ -32,7 +40,10 @@ export class DeferredContent extends Component<
 
   render() {
     const reload = (
-      <Button onClick={() => window.location.reload()}>Reload</Button>
+      <div className="load-failure">
+        <p>This didn’t load. Reload the page to try again.</p>
+        <Button onClick={() => window.location.reload()}>Reload</Button>
+      </div>
     );
     const fallback = this.state.failed ? (
       this.props.close ? (
@@ -41,9 +52,15 @@ export class DeferredContent extends Component<
         <ViewFailure />
       )
     ) : (
-      <div role="status" aria-label="Loading">
-        <Loader />
-      </div>
+      (this.props.placeholder ?? (
+        <Pending
+          label={this.props.title ? `Loading ${this.props.title}` : "Loading"}
+        >
+          <Placeholder width="64%" />
+          <Placeholder width="42%" />
+          {this.props.close ? <PlaceholderButton width={72} /> : null}
+        </Pending>
+      ))
     );
     const pending = this.props.close ? (
       <Dialog.Root
@@ -54,7 +71,7 @@ export class DeferredContent extends Component<
       >
         <DialogFrame
           id="view-loading"
-          title={this.state.failed ? "Could not load" : "Loading"}
+          title={this.props.title ?? ""}
           onClose={this.props.close}
         >
           {fallback}

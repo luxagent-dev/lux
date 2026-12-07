@@ -669,6 +669,12 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/operator/overview",
+      "observe",
+      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, background work and run activity. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
+    ],
+    [
+      "GET",
       "/operator/health",
       "observe",
       "Read bounded platform progress, backlog ages and affected run/attempt IDs. Enterprise admission, audit delivery, data erasure and private connector backlogs include recovery commands. Use a token authorized for the affected workspace when following a recovery command. Requires a platform operator and observe scope.",

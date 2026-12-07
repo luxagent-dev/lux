@@ -52,6 +52,8 @@ import { FilesIcon as Files } from "@phosphor-icons/react/dist/csr/Files";
 import { SparkleIcon as Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { CircleNotchIcon as CircleNotch } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { TrayIcon as Tray } from "@phosphor-icons/react/dist/csr/Tray";
+import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
+import { ArrowRightIcon as ArrowRight } from "@phosphor-icons/react/dist/csr/ArrowRight";
 
 type LuxIconProps = Omit<IconProps, "weight" | "size"> & { size?: number };
 
@@ -80,6 +82,8 @@ export const TokenIcon = icon(ShieldCheck);
 export const BillingIcon = icon(CreditCard);
 export const CopyIcon = icon(Copy);
 export const PullRequestIcon = icon(GitPullRequest);
+export const GlobeIcon = icon(Globe);
+export const ArrowRightIcon = icon(ArrowRight);
 export const DownloadIcon = icon(DownloadSimple);
 export const ConnectionIcon = icon(PlugsConnected);
 export const VerifyFixIcon = icon(ShieldCheck);

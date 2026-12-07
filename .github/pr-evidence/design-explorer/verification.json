@@ -1,0 +1,992 @@
+{
+  "sourceCommit": "ef8d56a34a8aebf3bee34481587c8bc7722f930c",
+  "commands": [
+    "bun run build",
+    "bun run check",
+    "bun run lint",
+    "bun run format:check",
+    "node --test test/ci-plan.test.ts test/ci-vercel-build.test.ts",
+    "LUX_DESIGN_URL=http://127.0.0.1:3198 bun run test:design"
+  ],
+  "browserCases": 134,
+  "relatedExistingTests": 11,
+  "uiPolicy": "ui-policy.json",
+  "reports": {
+    "gallery-390-light.json": {
+      "findings": 0
+    },
+    "preview-390-light.json": {
+      "findings": 0
+    },
+    "gallery-390-dark.json": {
+      "findings": 0
+    },
+    "preview-390-dark.json": {
+      "findings": 0
+    },
+    "gallery-1440-light.json": {
+      "findings": 0
+    },
+    "preview-1440-light.json": {
+      "findings": 0
+    },
+    "gallery-1440-dark.json": {
+      "findings": 0
+    },
+    "preview-1440-dark.json": {
+      "findings": 0
+    },
+    "preview-failure.json": {
+      "findings": 0
+    }
+  },
+  "autoUpdate": {
+    "command": "node test-results/design-explorer/watch-proof.mjs",
+    "input": "Temporarily set .agent-list opacity to 0.75 in web/style.css, then restore its original bytes.",
+    "expected": "The live frontend and gallery thumbnails update without a reload.",
+    "actual": "passed",
+    "before": "331b6f6bef308e06",
+    "changed": "63f69e75042375a3",
+    "livePreviewChanged": true,
+    "thumbnailChanged": true,
+    "galleryRefreshed": true,
+    "restored": true,
+    "repeat": "node .github/pr-evidence/design-explorer/watch-proof.mjs"
+  },
+  "browserReceipt": {
+    "command": "bun run build && bun run test:design",
+    "expected": "The gallery and all registered previews work without real API requests.",
+    "cases": [
+      {
+        "width": 390,
+        "mode": "light",
+        "flow": "browse, search, open, change state, interact, reset, copy, reload, return",
+        "realApiRequests": []
+      },
+      {
+        "width": 390,
+        "mode": "dark",
+        "flow": "browse, search, open, change state, interact, reset, copy, reload, return",
+        "realApiRequests": []
+      },
+      {
+        "width": 1440,
+        "mode": "light",
+        "flow": "browse, search, open, change state, interact, reset, copy, reload, return",
+        "realApiRequests": []
+      },
+      {
+        "width": 1440,
+        "mode": "dark",
+        "flow": "browse, search, open, change state, interact, reset, copy, reload, return",
+        "realApiRequests": []
+      },
+      {
+        "screen": "fixes",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "empty",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "loading",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "error",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "empty",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "loading",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "error",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "empty",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "loading",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "error",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "empty",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "loading",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "error",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "empty",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "usage",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agent",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "run",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "finding",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "create-agent",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "edit-agent",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fix-settings",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "workspace",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "connections",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agent-access",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "api-tokens",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "provider-keys",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "credentials",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "create-project",
+        "state": "populated",
+        "width": 390,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "empty",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "loading",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "error",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "empty",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "loading",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "error",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "empty",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "loading",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "error",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "empty",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "loading",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "error",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "empty",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "usage",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agent",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "run",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "finding",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "create-agent",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "edit-agent",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fix-settings",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "workspace",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "connections",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agent-access",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "api-tokens",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "provider-keys",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "credentials",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "create-project",
+        "state": "populated",
+        "width": 390,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "empty",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "loading",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "error",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "empty",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "loading",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "error",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "empty",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "loading",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "error",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "empty",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "loading",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "error",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "empty",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "usage",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agent",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "run",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "finding",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "create-agent",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "edit-agent",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fix-settings",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "workspace",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "connections",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "agent-access",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "api-tokens",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "provider-keys",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "credentials",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "create-project",
+        "state": "populated",
+        "width": 1440,
+        "mode": "light",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "empty",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "loading",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fixes",
+        "state": "error",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "empty",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "loading",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agents",
+        "state": "error",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "empty",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "loading",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "runs",
+        "state": "error",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "empty",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "loading",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "findings",
+        "state": "error",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "reviews",
+        "state": "empty",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "usage",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agent",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "run",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "finding",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "create-agent",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "edit-agent",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "fix-settings",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "workspace",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "connections",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "agent-access",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "api-tokens",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "provider-keys",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "credentials",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "screen": "create-project",
+        "state": "populated",
+        "width": 1440,
+        "mode": "dark",
+        "result": "ready"
+      },
+      {
+        "flow": "save a sample edit, reset, restore original data"
+      },
+      {
+        "flow": "failed frame, retry, ignore a late message"
+      }
+    ]
+  },
+  "limits": [
+    "Verified locally on macOS with Chromium. GitHub-hosted CI has not run.",
+    "The inventory covers the workspace screens listed in app/design/screens.ts. New screens and states need registration."
+  ]
+}

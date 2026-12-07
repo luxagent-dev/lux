@@ -1,4 +1,5 @@
 "use client";
+import { setColorScheme, useColorScheme } from "./color-scheme.ts";
 import { admissionDescription, admissionWait } from "../src/admission-view.ts";
 import { selectWorkspace } from "./workspace-selection.ts";
 import { isNotABugState } from "../src/finding-decision.ts";
@@ -76,7 +77,7 @@ import { Empty } from "@cloudflare/kumo/components/empty";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Link } from "@cloudflare/kumo/components/link";
-import { Loader, SkeletonLine } from "@cloudflare/kumo/components/loader";
+import { Loader } from "@cloudflare/kumo/components/loader";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
@@ -164,13 +165,29 @@ import {
   containTabFocus,
   useInertBackground,
   useClientReady,
+  useMediaQuery,
   type RunStartPhase,
   type RunStartProgress,
 } from "./ui.tsx";
 
-import { QuickStart } from "./quickstart.tsx";
+import { FirstTest, QuickStart } from "./quickstart.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
+import { editorTitle } from "./editor-title.ts";
+import {
+  AutomaticFixesPlaceholder,
+  FixPanelPlaceholder,
+} from "./repairs-placeholder.tsx";
+import {
+  Pending,
+  Placeholder,
+  PlaceholderButton,
+  PlaceholderChip,
+  PlaceholderRows,
+  SlowNotice,
+  useSlow,
+  Waiting,
+} from "./loading.tsx";
 import { leaveFor } from "./leave.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
@@ -375,6 +392,7 @@ export function Dashboard({
   initialError?: string;
   initialFeed?: BugFeedResult;
 }) {
+  const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
   const [detail, setDetail] = useState<Detail>();
   // Why the current run route has no detail, so the page can say so and retry.
@@ -407,6 +425,8 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
+  // Wide screens show the agents list beside an open agent.
+  const agentSplit = useMediaQuery("(min-width: 1100px)");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const [feedView, setFeedView] = useState(initialFixFeedView);
@@ -891,6 +911,7 @@ export function Dashboard({
     };
   }, [request, route, detail, setNotice]);
 
+  const bootSlow = useSlow(!state && !notice.message && session !== "expired");
   const confirmChoice = useCallback(
     (
       title: string,
@@ -1005,13 +1026,34 @@ export function Dashboard({
     }
   };
 
+  const section = sectionFor(route);
+  const backLink = backLinkFor(route, origin);
+  const frame = (
+    actions: SettingsAction[],
+    main: ReactNode,
+    overlays?: ReactNode,
+  ) => (
+    <WorkspaceFrame
+      csrf={state?.csrf}
+      session={session}
+      section={section}
+      actions={actions}
+      accountAction={accountAction}
+    >
+      {main}
+      {overlays}
+    </WorkspaceFrame>
+  );
+
+  // Before the workspace loads, show the frame and the route's own title.
   if (!state)
-    return (
-      <main className="boot-screen">
+    return frame(
+      [],
+      <BootPage route={route} backLink={backLink}>
         {session === "expired" ? (
           <SessionNotice />
         ) : notice.message ? (
-          <>
+          <div className="load-failure">
             <Banner title={notice.message} variant="error" />
             <Button
               onClick={() => {
@@ -1027,34 +1069,570 @@ export function Dashboard({
                 Open personal workspace
               </Button>
             ) : null}
-          </>
+          </div>
         ) : (
-          <>
-            <Loader />
-            <p>Loading your Lux workspace…</p>
-          </>
+          <WorkspaceBoot
+            route={route}
+            slow={bootSlow}
+            retry={() => window.location.reload()}
+          />
         )}
-      </main>
+      </BootPage>,
     );
 
-  const section =
-    route.name === "run"
-      ? "runs"
-      : route.name === "finding"
-        ? "feed"
-        : route.name === "agent"
-          ? "agents"
-          : route.name;
   const page =
     route.name === "finding" && queueFinding
       ? { title: queueFinding.finding.title }
       : pageCopy(route, state, detail);
+  // A run that failed to load keeps a plain heading above its error.
+  const title =
+    page.title ??
+    (route.name === "run" && detailError?.id === route.id ? "Run" : undefined);
   const canCreate =
     ["agents", "runs", "feed"].includes(route.name) &&
     (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
+  settings.push(
+    {
+      label: colorScheme === "dark" ? "Use light mode" : "Use dark mode",
+      separator: true,
+      select: () => setColorScheme(colorScheme === "dark" ? "light" : "dark"),
+    },
+    { label: "Use system theme", select: () => setColorScheme("system") },
+  );
+  const split = agentSplit && route.name === "agent";
+  const viewProps: Parameters<typeof WorkspaceView>[0] = {
+    route,
+    feedView,
+    setFeedView,
+    returnFindingId,
+    returnDisclosures,
+    state,
+    initialFeed:
+      initialRender &&
+      !search &&
+      !projectFilter &&
+      state.revision === initialState?.revision
+        ? initialFeed
+        : undefined,
+    detail,
+    detailError,
+    accountEmail,
+    signOut,
+    queueFinding,
+    search,
+    setSearch,
+    clearSearch: () => {
+      setSearch("");
+      setProjectFilter("");
+      setRunPage(1);
+      searchInput.current?.focus();
+    },
+    projectFilter,
+    setProjectFilter,
+    agentView,
+    agentSort,
+    runPage,
+    setRunPage,
+    runTab,
+    setRunTab,
+    request,
+    act,
+    refresh,
+    refreshSlot,
+    openEditor,
+    editorOpen: Boolean(editor),
+    start,
+    startProgress: preflightAgent
+      ? { agentId: preflightAgent, phase: startPhase }
+      : undefined,
+    notify,
+    confirmChoice,
+    openDeploymentConnection: (id) => {
+      void request<{
+        configured: boolean;
+        installations: { installation_id: number }[];
+      }>("/api/deployments/github")
+        .then((settings) => {
+          if (settings.configured && !settings.installations.length) {
+            leaveFor(
+              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+            );
+          } else {
+            setDeploymentAgentId(id);
+            setDialog("integrations");
+          }
+        })
+        .catch((cause) =>
+          setNotice(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load GitHub deployments.",
+          ),
+        );
+    },
+    openProjectFixSettings,
+    fixesRevision,
+    resumeLinearFindingId,
+    clearResumeLinearFinding: () => setResumeLinearFindingId(undefined),
+  };
+  return frame(
+    settings,
+    <main
+      data-session-expired={session === "expired" || undefined}
+      className={`${mainClassFor(route)}${split ? " agent-split-page" : ""}`}
+    >
+      {split ? (
+        <AgentNavigator
+          {...viewProps}
+          selectedId={route.id}
+          search={search}
+          setSearch={(value) => {
+            setSearch(value);
+            setRunPage(1);
+          }}
+        />
+      ) : null}
+      {backLink && !split ? (
+        <header className="app-header">{backLink}</header>
+      ) : null}
+      <div className="page-shell">
+        {session === "expired" ? (
+          <SessionNotice />
+        ) : notice.message ? (
+          <Banner id="notice" variant={notice.variant} title={notice.message} />
+        ) : null}
+        {route.name !== "reviews" && route.name !== "findings" && (
+          <section className="page-top">
+            <div>
+              {title ? (
+                <h1>{title}</h1>
+              ) : (
+                <Placeholder width={280} size="title" />
+              )}
+            </div>
+            {route.name === "agents" ? (
+              <a className="mobile-page-link" href="#runs">
+                Runs
+                <NextIcon />
+              </a>
+            ) : null}
+            {canCreate && !(route.name === "agents" && !state.agents.length) ? (
+              <Button
+                id="new-agent"
+                className="primary-action"
+                icon={<PlusIcon />}
+                onClick={() =>
+                  route.name === "agents"
+                    ? setQuickStartOpen(true)
+                    : openEditor({
+                        type: state.projects.length ? "agent" : "setup",
+                      })
+                }
+              >
+                Create agent
+              </Button>
+            ) : null}
+          </section>
+        )}
+        {route.name === "agents" && session === "ready" ? (
+          <QuickStart
+            request={request}
+            refresh={refresh}
+            sites={state.projects.map((project) => project.origin)}
+            start={start}
+            modal={
+              state.agents.length
+                ? {
+                    open: quickStartOpen,
+                    onOpenChange: (open) => {
+                      setQuickStartOpen(open);
+                      if (!open)
+                        requestAnimationFrame(() =>
+                          document.getElementById("new-agent")?.focus(),
+                        );
+                    },
+                  }
+                : undefined
+            }
+            manual={() => {
+              setQuickStartOpen(false);
+              openEditor({
+                type: state.projects.length ? "agent" : "setup",
+              });
+            }}
+          />
+        ) : null}
+        {(route.name === "agents" && state.agents.length > 0) ||
+        (route.name === "runs" && state.runs.length > 0) ? (
+          <div className="toolbar filter-toolbar">
+            <div className="search-field">
+              <SearchIcon />
+              <Input
+                ref={searchInput}
+                aria-label="Search"
+                maxLength={200}
+                type="search"
+                value={search}
+                onValueChange={(value) => {
+                  setSearch(value);
+                  setRunPage(1);
+                }}
+                placeholder={`Search ${section}`}
+              />
+            </div>
+            {state.bounded ? (
+              <HistorySelect
+                kind="project"
+                request={request}
+                label="Filter by project"
+                value={projectFilter}
+                onChange={setProjectFilter}
+                optional
+                initialItems={Object.fromEntries(
+                  state.projects.map((p) => [p.id, p.name]),
+                )}
+              />
+            ) : (
+              <Select
+                aria-label="Filter by project"
+                value={projectFilter || null}
+                onValueChange={(value) => {
+                  setProjectFilter(String(value ?? ""));
+                  setRunPage(1);
+                }}
+                placeholder="All projects"
+                items={{
+                  "": "All projects",
+                  ...Object.fromEntries(
+                    state.projects.map((project) => [project.id, project.name]),
+                  ),
+                }}
+              />
+            )}
+            {route.name === "agents" ? (
+              <AgentOrganizationControls
+                view={agentView}
+                sort={agentSort}
+                setView={(value) => {
+                  setAgentView(value);
+                  setRunPage(1);
+                }}
+                setSort={(value) => {
+                  setAgentSort(value);
+                  setRunPage(1);
+                }}
+              />
+            ) : null}
+            <span className="toolbar-refresh" ref={setRefreshSlot} />
+          </div>
+        ) : null}
+        <div id="content">
+          <DeferredContent
+            key={route.name}
+            suspend={!["agents", "runs"].includes(route.name)}
+            placeholder={<RoutePlaceholder route={route} />}
+          >
+            {route.name === "usage" ? (
+              <UsagePage
+                state={state}
+                request={request}
+                manageCredits={() => setDialog("billing")}
+                manageLimits={() => setDialog("workspace")}
+              />
+            ) : (
+              <WorkspaceView {...viewProps} />
+            )}
+          </DeferredContent>
+        </div>
+      </div>
+    </main>,
+    <>
+      {regressionEditorId &&
+      state.agents.find((agent) => agent.id === regressionEditorId) ? (
+        <DeferredContent
+          title="Regression test settings"
+          close={() => setRegressionEditorId(undefined)}
+        >
+          <RegressionSettingsDialog
+            agent={state.agents.find(
+              (agent) => agent.id === regressionEditorId,
+            )!}
+            request={request}
+            refresh={refresh}
+            close={() => setRegressionEditorId(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {editor ? (
+        <DeferredContent
+          title={editorTitle(editor)}
+          close={() => setEditor(undefined)}
+        >
+          <EditorDialog
+            key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
+            editor={editor}
+            state={state}
+            request={request}
+            close={() => setEditor(undefined)}
+            refresh={refresh}
+            start={start}
+            notify={notify}
+            confirmChoice={confirmChoice}
+            onCreated={(agentId) => {
+              void request<WebhookStatus[]>("/api/account/webhooks")
+                .then((statuses) => {
+                  if (
+                    statuses.some(
+                      (status) =>
+                        (status.kind === "slack" ||
+                          status.kind === "discord") &&
+                        status.configured,
+                    )
+                  )
+                    return;
+                  setAlertAgentId(agentId);
+                  setDialog("integrations");
+                })
+                .catch(() =>
+                  setNotice(
+                    "Agent saved. Open Connections to connect a channel.",
+                  ),
+                );
+            }}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "command" ? (
+        <DeferredContent title="Command" close={() => setDialog(undefined)}>
+          <AdvancedCommandDialog
+            request={request}
+            refresh={refresh}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "workspace" ? (
+        <DeferredContent title="Workspace" close={() => setDialog(undefined)}>
+          <WorkspaceDialog
+            openProjectFixSettings={openProjectFixSettings}
+            state={state}
+            request={request}
+            close={() => setDialog(undefined)}
+            refresh={refresh}
+            notify={notify}
+            confirmChoice={confirmChoice}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "connections" ? (
+        <DeferredContent
+          title="Agent access"
+          close={() => setDialog(undefined)}
+        >
+          <AgentConnectionDialog
+            request={request}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "security" ? (
+        <DeferredContent
+          title="Workspace security"
+          close={() => setDialog(undefined)}
+        >
+          <WorkspacePolicyDialog
+            refresh={refresh}
+            request={request}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "connectors" ? (
+        <DeferredContent
+          title="Private connectors"
+          close={() => setDialog(undefined)}
+        >
+          <ConnectorsDialog
+            request={request}
+            refresh={refresh}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "data" ? (
+        <DeferredContent
+          title="Data controls"
+          close={() => setDialog(undefined)}
+        >
+          <WorkspaceDataDialog
+            request={request}
+            refresh={refresh}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "audit" ? (
+        <DeferredContent title="Audit log" close={() => setDialog(undefined)}>
+          <WorkspaceAuditDialog
+            request={request}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "service-accounts" ? (
+        <DeferredContent
+          title="Service accounts"
+          close={() => setDialog(undefined)}
+        >
+          <ServiceAccountsDialog
+            request={request}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "tokens" ? (
+        <DeferredContent
+          title="Lux API tokens"
+          close={() => setDialog(undefined)}
+        >
+          <TokenDialog
+            operator={state.operator}
+            request={request}
+            close={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "openai" ? (
+        <DeferredContent
+          title="AI provider keys"
+          close={() => setDialog(undefined)}
+        >
+          <OpenAISettingsDialog
+            initialProvider={keyProvider}
+            model={state.model}
+            request={request}
+            close={() => setDialog(undefined)}
+            refresh={refresh}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "billing" ? (
+        <DeferredContent
+          title="Past credits"
+          close={() => setDialog(undefined)}
+        >
+          <BillingDialog request={request} close={() => setDialog(undefined)} />
+        </DeferredContent>
+      ) : null}
+      {dialog === "integrations" ? (
+        <DeferredContent title="Connections" close={closeConnections}>
+          <ConnectionsDialog
+            request={request}
+            agents={state?.agents || []}
+            projects={state?.projects || []}
+            hosted={!!state?.hosted}
+            close={closeConnections}
+            notify={notify}
+            agentId={alertAgentId}
+            deploymentAgentId={deploymentAgentId}
+          />
+        </DeferredContent>
+      ) : null}
+      {dialog === "fixes" && fixProjectId ? (
+        <DeferredContent
+          title="Automatic fixes"
+          close={() => setDialog(undefined)}
+        >
+          <FixSettingsDialog
+            projectId={fixProjectId}
+            projectName={
+              state.projects.find((project) => project.id === fixProjectId)
+                ?.name
+            }
+            request={request}
+            onSaved={() => setFixesRevision((value) => value + 1)}
+            onClose={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {preflightAgent ? (
+        <DeferredContent
+          title="Start run"
+          close={() => {
+            preflightRef.current = "";
+            setPreflightAgent("");
+            setNotice("");
+          }}
+        >
+          <PreflightDialog
+            agentId={preflightAgent}
+            review={reviewBillingKey}
+            prepaid={!!state.hosted && !!state.prepaid}
+            onProgress={setStartPhase}
+            request={request}
+            close={() => {
+              preflightRef.current = "";
+              setPreflightAgent("");
+              setNotice("");
+            }}
+            queued={() => void refresh()}
+          />
+        </DeferredContent>
+      ) : null}
+      {confirmation ? (
+        <DeferredContent
+          title={confirmation.title}
+          close={() => closeConfirmation(false)}
+        >
+          <ConfirmDialog
+            confirmation={confirmation}
+            close={closeConfirmation}
+          />
+        </DeferredContent>
+      ) : null}
+    </>,
+  );
+}
+
+function sectionFor(route: Route) {
+  return route.name === "run"
+    ? "runs"
+    : route.name === "finding"
+      ? "feed"
+      : route.name === "agent"
+        ? "agents"
+        : route.name;
+}
+
+function backLinkFor(route: Route, origin?: Route) {
+  if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
+  if (route.name === "agent")
+    return <BackLink href="#agents">All agents</BackLink>;
+  if (route.name !== "finding") return null;
+  const back = findingReturn(origin);
+  return <BackLink href={back.href}>{back.label}</BackLink>;
+}
+
+// Navigation and settings. Identical while loading and after, so the frame
+// never moves when data arrives.
+function WorkspaceFrame({
+  csrf,
+  session,
+  section,
+  actions,
+  accountAction,
+  children,
+}: {
+  csrf?: string;
+  session?: string;
+  section: string;
+  actions: SettingsAction[];
+  accountAction?: ReactElement;
+  children: ReactNode;
+}) {
   return (
-    <HistoryProvider scope={state?.csrf || "loading"}>
+    <HistoryProvider scope={csrf || "loading"}>
       <Sidebar.Provider
         key={session}
         className="lux-workspace"
@@ -1063,487 +1641,73 @@ export function Dashboard({
         style={{ "--sidebar-width": "204px" }}
       >
         <WorkspaceSidebar section={section}>
-          <WorkspaceSettings actions={settings} accountAction={accountAction} />
+          <WorkspaceSettings actions={actions} accountAction={accountAction} />
         </WorkspaceSidebar>
         <MobileNavigation
           section={section}
-          actions={settings}
+          actions={actions}
           accountAction={accountAction}
         />
-        <main
-          data-session-expired={session === "expired" || undefined}
-          className={`app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`}
-        >
-          {["run", "finding", "agent"].includes(route.name) ? (
-            <header className="app-header">
-              {route.name === "run" ? (
-                <BackLink href="#runs">All runs</BackLink>
-              ) : route.name === "finding" ? (
-                <BackLink href={findingReturn(origin).href}>
-                  {findingReturn(origin).label}
-                </BackLink>
-              ) : route.name === "agent" ? (
-                <BackLink href="#agents">All agents</BackLink>
-              ) : null}
-            </header>
-          ) : null}
-          <div className="page-shell">
-            {session === "expired" ? (
-              <SessionNotice />
-            ) : notice.message ? (
-              <Banner
-                id="notice"
-                variant={notice.variant}
-                title={notice.message}
-              />
-            ) : null}
-            {route.name !== "reviews" && route.name !== "findings" && (
-              <section className="page-top">
-                <div>
-                  <h1>{page.title}</h1>
-                </div>
-                {route.name === "agents" ? (
-                  <a className="mobile-page-link" href="#runs">
-                    Runs
-                    <NextIcon />
-                  </a>
-                ) : null}
-                {canCreate &&
-                !(route.name === "agents" && !state.agents.length) ? (
-                  <Button
-                    id="new-agent"
-                    className="primary-action"
-                    icon={<PlusIcon />}
-                    onClick={() =>
-                      route.name === "agents"
-                        ? setQuickStartOpen(true)
-                        : openEditor({
-                            type: state.projects.length ? "agent" : "setup",
-                          })
-                    }
-                  >
-                    Create agent
-                  </Button>
-                ) : null}
-              </section>
-            )}
-            {route.name === "agents" && session === "ready" ? (
-              <QuickStart
-                request={request}
-                refresh={refresh}
-                sites={state.projects.map((project) => project.origin)}
-                start={start}
-                modal={
-                  state.agents.length
-                    ? {
-                        open: quickStartOpen,
-                        onOpenChange: (open) => {
-                          setQuickStartOpen(open);
-                          if (!open)
-                            requestAnimationFrame(() =>
-                              document.getElementById("new-agent")?.focus(),
-                            );
-                        },
-                      }
-                    : undefined
-                }
-                manual={() => {
-                  setQuickStartOpen(false);
-                  openEditor({
-                    type: state.projects.length ? "agent" : "setup",
-                  });
-                }}
-              />
-            ) : null}
-            {(route.name === "agents" && state.agents.length > 0) ||
-            (route.name === "runs" && state.runs.length > 0) ? (
-              <div className="toolbar filter-toolbar">
-                <div className="search-field">
-                  <SearchIcon />
-                  <Input
-                    ref={searchInput}
-                    aria-label="Search"
-                    maxLength={200}
-                    type="search"
-                    value={search}
-                    onValueChange={(value) => {
-                      setSearch(value);
-                      setRunPage(1);
-                    }}
-                    placeholder={`Search ${section}`}
-                  />
-                </div>
-                {state.bounded ? (
-                  <HistorySelect
-                    kind="project"
-                    request={request}
-                    label="Filter by project"
-                    value={projectFilter}
-                    onChange={setProjectFilter}
-                    optional
-                    initialItems={Object.fromEntries(
-                      state.projects.map((p) => [p.id, p.name]),
-                    )}
-                  />
-                ) : (
-                  <Select
-                    aria-label="Filter by project"
-                    value={projectFilter || null}
-                    onValueChange={(value) => {
-                      setProjectFilter(String(value ?? ""));
-                      setRunPage(1);
-                    }}
-                    placeholder="All projects"
-                    items={{
-                      "": "All projects",
-                      ...Object.fromEntries(
-                        state.projects.map((project) => [
-                          project.id,
-                          project.name,
-                        ]),
-                      ),
-                    }}
-                  />
-                )}
-                {route.name === "agents" ? (
-                  <AgentOrganizationControls
-                    view={agentView}
-                    sort={agentSort}
-                    setView={(value) => {
-                      setAgentView(value);
-                      setRunPage(1);
-                    }}
-                    setSort={(value) => {
-                      setAgentSort(value);
-                      setRunPage(1);
-                    }}
-                  />
-                ) : null}
-                <span className="toolbar-refresh" ref={setRefreshSlot} />
-              </div>
-            ) : null}
-            <div id="content">
-              <DeferredContent
-                key={route.name}
-                suspend={!["agents", "runs"].includes(route.name)}
-              >
-                {route.name === "usage" ? (
-                  <UsagePage
-                    state={state}
-                    request={request}
-                    manageCredits={() => setDialog("billing")}
-                    manageLimits={() => setDialog("workspace")}
-                  />
-                ) : (
-                  <WorkspaceView
-                    route={route}
-                    feedView={feedView}
-                    setFeedView={setFeedView}
-                    returnFindingId={returnFindingId}
-                    returnDisclosures={returnDisclosures}
-                    state={state}
-                    initialFeed={
-                      initialRender &&
-                      !search &&
-                      !projectFilter &&
-                      state.revision === initialState?.revision
-                        ? initialFeed
-                        : undefined
-                    }
-                    detail={detail}
-                    detailError={detailError}
-                    accountEmail={accountEmail}
-                    signOut={signOut}
-                    queueFinding={queueFinding}
-                    search={search}
-                    setSearch={setSearch}
-                    clearSearch={() => {
-                      setSearch("");
-                      setProjectFilter("");
-                      setRunPage(1);
-                      searchInput.current?.focus();
-                    }}
-                    projectFilter={projectFilter}
-                    setProjectFilter={setProjectFilter}
-                    agentView={agentView}
-                    agentSort={agentSort}
-                    runPage={runPage}
-                    setRunPage={setRunPage}
-                    runTab={runTab}
-                    setRunTab={setRunTab}
-                    request={request}
-                    act={act}
-                    refresh={refresh}
-                    refreshSlot={refreshSlot}
-                    openEditor={openEditor}
-                    editorOpen={Boolean(editor)}
-                    start={start}
-                    startProgress={
-                      preflightAgent
-                        ? { agentId: preflightAgent, phase: startPhase }
-                        : undefined
-                    }
-                    notify={notify}
-                    confirmChoice={confirmChoice}
-                    openDeploymentConnection={(id) => {
-                      void request<{
-                        configured: boolean;
-                        installations: { installation_id: number }[];
-                      }>("/api/deployments/github")
-                        .then((settings) => {
-                          if (
-                            settings.configured &&
-                            !settings.installations.length
-                          ) {
-                            leaveFor(
-                              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
-                            );
-                          } else {
-                            setDeploymentAgentId(id);
-                            setDialog("integrations");
-                          }
-                        })
-                        .catch((cause) =>
-                          setNotice(
-                            cause instanceof Error
-                              ? cause.message
-                              : "Could not load GitHub deployments.",
-                          ),
-                        );
-                    }}
-                    openProjectFixSettings={openProjectFixSettings}
-                    fixesRevision={fixesRevision}
-                    resumeLinearFindingId={resumeLinearFindingId}
-                    clearResumeLinearFinding={() =>
-                      setResumeLinearFindingId(undefined)
-                    }
-                  />
-                )}
-              </DeferredContent>
-            </div>
-          </div>
-        </main>
-        {regressionEditorId &&
-        state.agents.find((agent) => agent.id === regressionEditorId) ? (
-          <DeferredContent close={() => setRegressionEditorId(undefined)}>
-            <RegressionSettingsDialog
-              agent={state.agents.find(
-                (agent) => agent.id === regressionEditorId,
-              )!}
-              request={request}
-              refresh={refresh}
-              close={() => setRegressionEditorId(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {editor ? (
-          <DeferredContent close={() => setEditor(undefined)}>
-            <EditorDialog
-              key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
-              editor={editor}
-              state={state}
-              request={request}
-              close={() => setEditor(undefined)}
-              refresh={refresh}
-              start={start}
-              notify={notify}
-              confirmChoice={confirmChoice}
-              onCreated={(agentId) => {
-                void request<WebhookStatus[]>("/api/account/webhooks")
-                  .then((statuses) => {
-                    if (
-                      statuses.some(
-                        (status) =>
-                          (status.kind === "slack" ||
-                            status.kind === "discord") &&
-                          status.configured,
-                      )
-                    )
-                      return;
-                    setAlertAgentId(agentId);
-                    setDialog("integrations");
-                  })
-                  .catch(() =>
-                    setNotice(
-                      "Agent saved. Open Connections to connect a channel.",
-                    ),
-                  );
-              }}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "command" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <AdvancedCommandDialog
-              request={request}
-              refresh={refresh}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "workspace" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <WorkspaceDialog
-              openProjectFixSettings={openProjectFixSettings}
-              state={state}
-              request={request}
-              close={() => setDialog(undefined)}
-              refresh={refresh}
-              notify={notify}
-              confirmChoice={confirmChoice}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "connections" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <AgentConnectionDialog
-              request={request}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "security" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <WorkspacePolicyDialog
-              refresh={refresh}
-              request={request}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "connectors" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <ConnectorsDialog
-              request={request}
-              refresh={refresh}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "data" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <WorkspaceDataDialog
-              request={request}
-              refresh={refresh}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "audit" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <WorkspaceAuditDialog
-              request={request}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "service-accounts" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <ServiceAccountsDialog
-              request={request}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "tokens" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <TokenDialog
-              operator={state.operator}
-              request={request}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "openai" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <OpenAISettingsDialog
-              initialProvider={keyProvider}
-              model={state.model}
-              request={request}
-              close={() => setDialog(undefined)}
-              refresh={refresh}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "billing" ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <BillingDialog
-              request={request}
-              close={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "integrations" ? (
-          <DeferredContent close={closeConnections}>
-            <ConnectionsDialog
-              request={request}
-              agents={state?.agents || []}
-              projects={state?.projects || []}
-              hosted={!!state?.hosted}
-              close={closeConnections}
-              notify={notify}
-              agentId={alertAgentId}
-              deploymentAgentId={deploymentAgentId}
-            />
-          </DeferredContent>
-        ) : null}
-        {dialog === "fixes" && fixProjectId ? (
-          <DeferredContent close={() => setDialog(undefined)}>
-            <FixSettingsDialog
-              projectId={fixProjectId}
-              projectName={
-                state.projects.find((project) => project.id === fixProjectId)
-                  ?.name
-              }
-              request={request}
-              onSaved={() => setFixesRevision((value) => value + 1)}
-              onClose={() => setDialog(undefined)}
-            />
-          </DeferredContent>
-        ) : null}
-        {preflightAgent ? (
-          <DeferredContent
-            close={() => {
-              preflightRef.current = "";
-              setPreflightAgent("");
-              setNotice("");
-            }}
-          >
-            <PreflightDialog
-              agentId={preflightAgent}
-              review={reviewBillingKey}
-              prepaid={!!state.hosted && !!state.prepaid}
-              onProgress={setStartPhase}
-              request={request}
-              close={() => {
-                preflightRef.current = "";
-                setPreflightAgent("");
-                setNotice("");
-              }}
-              queued={() => void refresh()}
-            />
-          </DeferredContent>
-        ) : null}
-        {confirmation ? (
-          <DeferredContent close={() => closeConfirmation(false)}>
-            <ConfirmDialog
-              confirmation={confirmation}
-              close={closeConfirmation}
-            />
-          </DeferredContent>
-        ) : null}
+        {children}
       </Sidebar.Provider>
     </HistoryProvider>
   );
 }
 
-function pageCopy(route: Route, state: State, detail?: Detail) {
+function mainClassFor(route: Route) {
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+}
+
+function BootPage({
+  route,
+  backLink,
+  children,
+}: {
+  route: Route;
+  backLink: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <main className={mainClassFor(route)} aria-busy="true">
+      {backLink ? <header className="app-header">{backLink}</header> : null}
+      <div className="page-shell">{children}</div>
+    </main>
+  );
+}
+
+/** The workspace frame while the server is still loading workspace data. */
+export function WorkspaceLoading() {
+  const [route, setRoute] = useState<Route>({ name: "feed" });
+  useEffect(() => {
+    const read = () => setRoute(routeFromLocation(window.location));
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const slow = useSlow(true);
+  return (
+    <WorkspaceFrame section={sectionFor(route)} actions={[]}>
+      <BootPage route={route} backLink={backLinkFor(route)}>
+        <WorkspaceBoot
+          route={route}
+          slow={slow}
+          retry={() => window.location.reload()}
+        />
+      </BootPage>
+    </WorkspaceFrame>
+  );
+}
+
+function pageCopy(
+  route: Route,
+  state: State,
+  detail?: Detail,
+): { title?: string } {
   if (route.name === "feed") return { title: "Fixes" };
   if (route.name === "finding")
     return {
-      title:
-        state.findings.find((finding) => finding.id === route.id)?.title ??
-        "Finding",
+      // Unknown until the finding loads when it is not on the first page.
+      title: state.findings.find((finding) => finding.id === route.id)?.title,
     };
   if (route.name === "reviews") return { title: "Reviews" };
   if (route.name === "usage") return { title: "Usage and billing" };
@@ -1557,7 +1721,9 @@ function pageCopy(route: Route, state: State, detail?: Detail) {
     };
   if (route.name === "run")
     return {
-      title: detail?.run.snapshot.agent.name ?? "Run",
+      title:
+        detail?.run.snapshot.agent.name ??
+        state.runs.find((run) => run.id === route.id)?.agentName,
     };
   if (route.name === "agent")
     return {
@@ -1956,12 +2122,23 @@ function WorkspaceView(props: {
         setView={props.setFeedView}
         revision={props.state.revision}
         initialFeed={props.initialFeed}
-        empty={<BugFeedEmpty {...props} />}
+        empty={
+          props.state.agents.length ||
+          props.state.runs.some((run) => !terminalRun(run.state)) ? (
+            <BugFeedEmpty {...props} />
+          ) : (
+            <FirstTest
+              request={props.request}
+              refresh={() => props.refresh()}
+              start={(id) => props.start(id)}
+            />
+          )
+        }
       />
     );
   if (props.route.name === "run")
     return props.detail ? (
-      <DetailPage>
+      <DetailPage placeholder={<RunPlaceholder />}>
         <RunView key={props.detail.run.id} {...props} detail={props.detail} />
       </DetailPage>
     ) : props.detailError?.id === props.route.id ? (
@@ -1973,17 +2150,19 @@ function WorkspaceView(props: {
         signOut={props.signOut}
       />
     ) : (
-      <SkeletonView />
+      <Waiting retry={() => props.refresh()}>
+        <RunPlaceholder />
+      </Waiting>
     );
   if (props.route.name === "agent")
     return (
-      <DetailPage>
+      <DetailPage placeholder={<AgentPlaceholder />}>
         <AgentView key={props.route.id} {...props} id={props.route.id} />
       </DetailPage>
     );
   if (props.route.name === "finding")
     return props.queueFinding?.finding.id === props.route.id ? (
-      <DetailPage>
+      <DetailPage placeholder={<FindingPlaceholder />}>
         <FindingView
           key={props.route.id}
           {...props}
@@ -1992,7 +2171,9 @@ function WorkspaceView(props: {
         />
       </DetailPage>
     ) : (
-      <SkeletonView />
+      <Waiting retry={() => props.refresh(true)}>
+        <FindingPlaceholder />
+      </Waiting>
     );
   if (props.route.name === "findings") return <FindingsView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
@@ -2049,11 +2230,17 @@ function RunUnavailable({
   );
 }
 
-// Run, agent and finding pages show the skeleton until their chunk is ready.
-function DetailPage({ children }: { children: ReactNode }) {
+// Run, agent and finding pages show their placeholder until their chunk is ready.
+function DetailPage({
+  placeholder,
+  children,
+}: {
+  placeholder: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <DeferredContent>
-      <Suspense fallback={<SkeletonView />}>
+      <Suspense fallback={placeholder}>
         <DetailPartsReady>{children}</DetailPartsReady>
       </Suspense>
     </DeferredContent>
@@ -2064,13 +2251,155 @@ function DetailPartsReady({ children }: { children: ReactNode }) {
   return children;
 }
 
-function SkeletonView() {
+const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
+  feed: "Fixes",
+  agents: "Agents",
+  runs: "Runs",
+  findings: "Findings",
+  reviews: "Reviews",
+  usage: "Usage and billing",
+};
+
+// Shown before the workspace loads. The frame around it is already real.
+function WorkspaceBoot({
+  route,
+  slow,
+  retry,
+}: {
+  route: Route;
+  slow: boolean;
+  retry: () => void;
+}) {
+  const title = STATIC_TITLES[route.name];
   return (
-    <LayerCard className="loading-card">
-      <SkeletonLine />
-      <SkeletonLine />
-      <SkeletonLine />
-    </LayerCard>
+    <>
+      <section className="page-top">
+        <div>
+          {title ? <h1>{title}</h1> : <Placeholder width={240} size="title" />}
+        </div>
+      </section>
+      {slow ? <SlowNotice retry={retry} /> : null}
+      <RoutePlaceholder route={route} />
+    </>
+  );
+}
+
+function RoutePlaceholder({ route }: { route: Route }) {
+  return route.name === "run" ? (
+    <RunPlaceholder />
+  ) : route.name === "finding" ? (
+    <FindingPlaceholder />
+  ) : route.name === "agent" ? (
+    <AgentPlaceholder />
+  ) : (
+    <PlaceholderRows label="Loading your workspace" />
+  );
+}
+
+const FINDING_FIELDS = [
+  ["Expected behavior", "58%"],
+  ["Observed behavior", "52%"],
+  ["Steps to reproduce", "74%"],
+] as const;
+
+function FindingFieldsPlaceholder() {
+  return (
+    <div className="placeholder-fields">
+      {FINDING_FIELDS.map(([label, width]) => (
+        <div key={label}>
+          <h3>{label}</h3>
+          <Placeholder width={width} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RunPlaceholder() {
+  return (
+    <Pending label="Loading run" className="run-placeholder">
+      <div className="detail-head">
+        <div>
+          <div className="run-outcome-heading">
+            <Placeholder width={150} size="heading" />
+            <PlaceholderChip />
+          </div>
+          <Placeholder width={140} />
+        </div>
+        <div className="actions">
+          <PlaceholderButton width={72} />
+          <PlaceholderButton width={70} />
+          <PlaceholderButton width={32} />
+        </div>
+      </div>
+      <div className="placeholder-tabs">
+        <span>Findings</span>
+        <span>Activity</span>
+      </div>
+      <div className="placeholder-split">
+        <div className="placeholder-card">
+          <Placeholder width="82%" />
+          <Placeholder width="54%" />
+        </div>
+        <div>
+          <Placeholder width="40%" size="heading" />
+          <div className="placeholder-chips">
+            <PlaceholderChip width={46} />
+            <PlaceholderChip width={40} />
+          </div>
+          <FindingFieldsPlaceholder />
+        </div>
+      </div>
+    </Pending>
+  );
+}
+
+function FindingPlaceholder() {
+  return (
+    <Pending label="Loading finding" className="finding-queue-detail">
+      <LayerCard className="queue-detail-card">
+        <header className="queue-detail-heading">
+          <Placeholder width={180} />
+          <div className="placeholder-actions">
+            <PlaceholderButton width={40} />
+          </div>
+        </header>
+        <div>
+          <div className="placeholder-chips">
+            <PlaceholderChip width={56} />
+            <PlaceholderChip width={46} />
+          </div>
+          <div className="placeholder-panel">
+            <h3>Fix this bug</h3>
+            <Placeholder width="38%" />
+            <PlaceholderButton width={64} />
+          </div>
+          <FindingFieldsPlaceholder />
+        </div>
+      </LayerCard>
+    </Pending>
+  );
+}
+
+function AgentPlaceholder() {
+  return (
+    <Pending label="Loading agent" className="placeholder-split agent">
+      <div className="placeholder-card">
+        <Placeholder width="30%" size="heading" />
+        <Placeholder width="22%" />
+        <Placeholder width="64%" size="heading" />
+        <Placeholder width="48%" />
+      </div>
+      <div>
+        <h2>Agent settings</h2>
+        {["44%", "58%", "50%", "36%", "62%", "40%"].map((width, index) => (
+          <div className="placeholder-setting" key={index}>
+            <Placeholder width={72} />
+            <Placeholder width={width} />
+          </div>
+        ))}
+      </div>
+    </Pending>
   );
 }
 
@@ -2227,6 +2556,30 @@ function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
   );
 }
 
+// The agents list beside an open agent on wide screens. It shares the search,
+// filters, and paging of the Agents page.
+function AgentNavigator(
+  props: Parameters<typeof WorkspaceView>[0] & { selectedId: string },
+) {
+  return (
+    <nav className="agent-navigator" aria-label="Agents">
+      <h2>Agents</h2>
+      <div className="search-field">
+        <SearchIcon />
+        <Input
+          aria-label="Search agents"
+          maxLength={200}
+          type="search"
+          value={props.search}
+          onValueChange={props.setSearch}
+          placeholder="Search agents"
+        />
+      </div>
+      <AgentsView {...props} compact />
+    </nav>
+  );
+}
+
 function AgentsView({
   state,
   agentView,
@@ -2243,7 +2596,13 @@ function AgentsView({
   act,
   confirmChoice,
   refreshSlot,
-}: Parameters<typeof WorkspaceView>[0]) {
+  compact = false,
+  selectedId,
+}: Parameters<typeof WorkspaceView>[0] & {
+  // A narrow list beside an open agent: names and latest results only.
+  compact?: boolean;
+  selectedId?: string;
+}) {
   const [organizing, setOrganizing] = useState(false);
   // Groups the user opened or closed. On phones, groups that need nothing
   // start closed when another group needs attention.
@@ -2299,6 +2658,8 @@ function AgentsView({
       projectOrigin={agent.projectOrigin}
       organize={(action) => void organize(agent, action)}
       organizationBusy={organizing}
+      compact={compact}
+      selected={agent.id === selectedId}
       reorder={agentSort === "custom" && agentView === "active"}
       canMoveUp={
         state.bounded
@@ -2414,7 +2775,7 @@ function AgentsView({
         <PagedHistory<AgentListItem>
           kind="agent"
           compactControls
-          refreshTarget={refreshSlot}
+          refreshTarget={compact ? null : refreshSlot}
           resetOnRevision
           revision={state.revision}
           request={request}
@@ -2538,7 +2899,11 @@ function AgentRow({
   reorder,
   canMoveUp,
   canMoveDown,
+  compact,
+  selected,
 }: {
+  compact?: boolean;
+  selected?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   organize: (action: AgentOrganizationAction) => void;
@@ -2565,6 +2930,21 @@ function AgentRow({
   const site = origin ? new URL(origin).hostname : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
   const startLabel = action === "retry" ? "Retry" : "Run now";
+  if (compact)
+    return (
+      <li className="agent-list-row agent-nav-row">
+        <a
+          href={`#agent/${agent.id}`}
+          aria-current={selected ? "page" : undefined}
+        >
+          <span className="name">{agent.name}</span>
+          <span className="agent-list-outcome" data-tone={tone}>
+            {label}
+          </span>
+          {detail ? <span className="agent-list-detail">{detail}</span> : null}
+        </a>
+      </li>
+    );
   return (
     <li className="agent-list-row">
       <div className="agent-list-copy">
@@ -2727,7 +3107,12 @@ function AgentView({
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
   const agent = state.agents.find((item) => item.id === id);
-  if (!agent) return <SkeletonView />;
+  if (!agent)
+    return (
+      <Waiting retry={() => window.location.reload()}>
+        <AgentPlaceholder />
+      </Waiting>
+    );
   const runs = state.runs.filter((run) => run.agentId === id);
   const settingsDisabled =
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
@@ -3014,7 +3399,7 @@ function AgentView({
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent>
+              <DeferredContent placeholder={<AutomaticFixesPlaceholder />}>
                 <Repairs
                   key={fixesRevision}
                   projectId={agent.projectId}
@@ -3712,7 +4097,13 @@ function FindingView({
             notify={notify}
           />
           {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
-            <DeferredContent>
+            <DeferredContent
+              placeholder={
+                <Pending inline label="Loading Linear">
+                  <PlaceholderButton width={56} />
+                </Pending>
+              }
+            >
               <LinearFindingAction
                 key={finding.id}
                 finding={finding}
@@ -3856,7 +4247,7 @@ function FindingView({
           evidenceExpired={runDetail?.evidenceExpired}
           fix={
             canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
-              <DeferredContent>
+              <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
                   key={`${finding.id}-${fixesRevision}`}
                   configure={() => openProjectFixSettings(finding.projectId)}
@@ -3913,7 +4304,10 @@ function FindingView({
           />
         ) : null}
         {githubIssueOpen ? (
-          <DeferredContent close={() => setGithubIssueOpen(false)}>
+          <DeferredContent
+            title="GitHub issue"
+            close={() => setGithubIssueOpen(false)}
+          >
             <FindingGithubIssueDialog
               key={finding.id}
               id={finding.id}
@@ -3926,7 +4320,10 @@ function FindingView({
           </DeferredContent>
         ) : null}
         {noteOpen ? (
-          <DeferredContent close={() => setNoteOpen(false)}>
+          <DeferredContent
+            title={finding.note ? "Edit note" : "Add note"}
+            close={() => setNoteOpen(false)}
+          >
             <FindingNoteDialog
               id={finding.id}
               note={finding.note}
@@ -3940,7 +4337,7 @@ function FindingView({
           </DeferredContent>
         ) : null}
         {jiraOpen ? (
-          <DeferredContent close={() => setJiraOpen(false)}>
+          <DeferredContent title="Jira issue" close={() => setJiraOpen(false)}>
             <JiraFindingDialog
               id={finding.id}
               request={request}
@@ -3952,7 +4349,10 @@ function FindingView({
           </DeferredContent>
         ) : null}
         {snoozeOpen ? (
-          <DeferredContent close={() => setSnoozeOpen(false)}>
+          <DeferredContent
+            title="Snooze finding"
+            close={() => setSnoozeOpen(false)}
+          >
             <FindingSnoozeDialog
               finding={finding}
               request={request}
@@ -4628,7 +5028,10 @@ function RunView(
         </div>
       </div>
       {showContinue ? (
-        <DeferredContent close={() => setShowContinue(false)}>
+        <DeferredContent
+          title="Continue with more allowance"
+          close={() => setShowContinue(false)}
+        >
           <ContinueRunDialog
             key={run.id}
             run={run}
