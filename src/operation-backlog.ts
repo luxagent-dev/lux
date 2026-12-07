@@ -55,6 +55,10 @@ const thresholds = {
   private_connector: 180,
 } as const;
 type Stage = keyof typeof thresholds;
+// Runs r whose own state still needs stop cleanup. Keep this identical to the
+// lux_runs_stop_cleanup index predicate, so the minute check reads only those
+// runs instead of every run ever created.
+const stopCleanupRun = `(r.data->>'uncertainWrite'='true' OR (r.data->'apiVault' IS NOT NULL AND r.data#>>'{apiVault,state}' IS DISTINCT FROM 'deleted') OR r.data->>'state' IN ('stopping','cleaning'))`;
 interface Sample {
   owner?: string;
   runId?: string;
@@ -97,8 +101,13 @@ export async function operationalHealth(store: PostgresStore) {
     UNION ALL SELECT 'run_reconciliation',j.run_id::text,j.run_id::text,j.attempt_id::text,COALESCE(j.heartbeat_at,j.started_at,j.created_at),j.heartbeat_at::text,CASE WHEN j.error IS NULL THEN 0 ELSE 1 END FROM lux_jobs j WHERE j.state<>'retired'
     UNION ALL SELECT 'stop_cleanup',r.id::text,r.id::text,r.data->>'sessionAttempt',
       COALESCE(r.data->>'stoppingAt',r.data->>'createdAt')::timestamptz,r.data->>'nativeLastReconciledAt',COALESCE((r.data->>'nativeReconciliationFailures')::int,0)
-      FROM lux_records r WHERE r.kind='run' AND (r.data->>'uncertainWrite'='true' OR (r.data->'apiVault' IS NOT NULL AND r.data#>>'{apiVault,state}' IS DISTINCT FROM 'deleted') OR r.data->>'state' IN ('stopping','cleaning')
-      OR EXISTS(SELECT 1 FROM lux_records x WHERE x.owner=r.owner AND x.kind='resource' AND x.data->>'runId'=r.id::text AND x.data->>'state'<>'complete'))
+      FROM lux_records r WHERE r.kind='run' AND ${stopCleanupRun}
+    UNION ALL SELECT 'stop_cleanup',r.id::text,r.id::text,r.data->>'sessionAttempt',
+      COALESCE(r.data->>'stoppingAt',r.data->>'createdAt')::timestamptz,r.data->>'nativeLastReconciledAt',COALESCE((r.data->>'nativeReconciliationFailures')::int,0)
+      FROM (SELECT DISTINCT owner,(data->>'runId')::uuid run_id FROM lux_records
+        WHERE kind='resource' AND data->>'state'<>'complete') x
+      JOIN lux_records r ON r.owner=x.owner AND r.kind='run' AND r.id=x.run_id
+      WHERE ${stopCleanupRun} IS NOT TRUE
     UNION ALL SELECT 'schedule',r.id::text,NULL,NULL,to_timestamp((r.data->>'nextRunAt')::bigint/1000.0),NULL,0
       FROM lux_records r WHERE r.kind='agent' AND r.data->>'archivedAt' IS NULL AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
       AND (r.data->>'nextRunAt')::bigint<extract(epoch FROM now())*1000
