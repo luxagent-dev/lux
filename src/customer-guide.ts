@@ -695,7 +695,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/api-tokens",
       "credentials",
-      "Save or replace {name,value,hosts:[exact hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials; Lux http_request then sends the token as a Bearer token to those hosts. Tool connections use a token by setting mcps[].apiToken to its name. Hosts must be public names unless the project allows local network access. Hosted runs send tokens only over HTTPS to public hosts; local hosts need Local worker execution.",
+      "Save or replace {name,value,hosts:[exact hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials; Lux http_request then sends the token as a Bearer token to those hosts, unless another selected token lists the same host; then it sends neither, and shell commands use each token by its variable. Tool connections use a token by setting mcps[].apiToken to its name. Hosts must be public names unless the project allows local network access. Hosted runs send tokens only over HTTPS to public hosts; local hosts need Local worker execution.",
     ],
     [
       "DELETE",

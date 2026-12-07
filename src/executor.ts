@@ -145,16 +145,15 @@ export class Executor {
       ? this.apiTokens.tokens
       : [];
   }
-  // A selected token goes only to the hosts it lists. Admission refuses two
-  // selected tokens for one host; refuse it here too rather than pick one.
+  // A selected token goes only to the hosts it lists. When several selected
+  // tokens list a host, such as a client ID and secret, none is guessed.
   private requestToken(run: Run, url: string) {
     const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
     const selected = run.snapshot.agent.apiCredentials ?? [];
     const matches = this.projectTokens(run).filter(
       (token) => selected.includes(token.name) && token.hosts.includes(host),
     );
-    ensure(matches.length <= 1, `More than one API token lists ${host}.`);
-    return matches[0];
+    return matches.length === 1 ? matches[0] : undefined;
   }
   private currentRun(runId: string, fresh: boolean) {
     const cached = this.runChecks.get(runId);

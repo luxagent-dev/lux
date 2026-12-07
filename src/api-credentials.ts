@@ -109,17 +109,6 @@ export async function runApiTokens(
       "A selected API token was removed. Update the agent's selection.",
       409,
     );
-  const claimed = new Map<string, string>();
-  for (const name of selected)
-    for (const value of saved.get(name)!.hosts) {
-      const other = claimed.get(value);
-      ensure(
-        !other,
-        `API tokens "${other}" and "${name}" both list ${value}. Select one of them.`,
-        409,
-      );
-      claimed.set(value, name);
-    }
   if ((agent.execution ?? "openai_hosted") === "openai_hosted")
     for (const name of selected)
       ensure(
