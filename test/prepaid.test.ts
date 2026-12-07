@@ -28,6 +28,8 @@ test("prepaid admission reserves a funded run and settlement bills one session",
         sql.includes("RETURNING owner")
       )
         return { rowCount: 1, rows: [{ owner: "clerk:test" }] };
+      if (sql.includes("interval '24 hours'"))
+        return { rows: [{ micros: "0" }] };
       if (sql.includes("SELECT reserved_usd_micros,settled_at"))
         return { rows: [{ reserved_usd_micros: "1300000", settled_at: null }] };
       if (sql.includes("SELECT session_id,closed"))
@@ -122,6 +124,8 @@ test("unknown model use keeps the reservation until usage can be checked", async
     transaction: async (fn: () => Promise<unknown>) => fn(),
     query: async (sql: string) => {
       writes.push(sql);
+      if (sql.includes("interval '24 hours'"))
+        return { rows: [{ micros: "0" }] };
       if (sql.includes("SELECT reserved_usd_micros,settled_at"))
         return { rows: [{ reserved_usd_micros: "1300000", settled_at: null }] };
       if (sql.includes("SELECT session_id,closed"))

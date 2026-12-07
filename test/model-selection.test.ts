@@ -184,7 +184,7 @@ test(
           );
           await assert.rejects(
             enqueue(store, agent.id, false, undefined, undefined, "prepaid"),
-            /prepaid.*unavailable|spending limit/i,
+            /credits are unavailable|Claude model/i,
           );
           assert.deepEqual(
             (
@@ -209,7 +209,7 @@ test(
         assert.equal(preflight.model, model);
         await assert.rejects(
           enqueue(store, agent.id, false, undefined, undefined, "prepaid"),
-          /prepaid.*unavailable|spending limit/i,
+          /credits are unavailable|Claude model/i,
         );
         const run = await savedPrepaidRun(store, agent.id);
         assert.equal(run.model, model);
