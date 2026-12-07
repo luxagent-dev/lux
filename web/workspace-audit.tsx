@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { DialogFrame } from "./ui.tsx";
+import { SettingsSurface } from "./ui.tsx";
 import { date, type RequestFn } from "./model.ts";
 import type { AuditEvent } from "../src/workspace-audit-inputs.ts";
 
@@ -97,189 +96,177 @@ export function WorkspaceAuditDialog({
     }
   };
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
+    <SettingsSurface
+      id="workspace-audit-dialog"
+      title="Audit log"
+      close={close}
     >
-      <DialogFrame
-        id="workspace-audit-dialog"
-        title="Audit log"
-        onClose={close}
-        wide
-      >
-        {error ? <Banner variant="error">{error}</Banner> : null}
-        <div className="actions">
-          <Button
+      {error ? <Banner variant="error">{error}</Banner> : null}
+      <div className="actions">
+        <Button
+          disabled={phase !== "ready"}
+          onClick={() => void act(() => load())}
+        >
+          Refresh audit log
+        </Button>
+        <Button
+          onClick={() =>
+            location.assign(
+              "/api/workspace/audit/export?direction=backward&limit=100",
+            )
+          }
+        >
+          Download latest 100 events
+        </Button>
+      </div>
+      <details>
+        <summary>Filter audit history</summary>
+        <form
+          className="workspace-management"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setFilters({
+              ...(actor.trim() ? { actor: actor.trim() } : {}),
+              ...(action.trim() ? { action: action.trim() } : {}),
+            });
+          }}
+        >
+          <Input
+            label="Actor ID"
+            value={actor}
+            onValueChange={setActor}
+            maxLength={200}
+          />
+          <Input
+            label="Action"
+            value={action}
+            onValueChange={setAction}
+            maxLength={200}
+          />
+          <Button type="submit" disabled={phase !== "ready"}>
+            Apply audit filters
+          </Button>
+        </form>
+      </details>
+      <details>
+        <summary>Audit delivery</summary>
+        <p>
+          {delivery?.configured
+            ? `${delivery.destinationHost} · ${delivery.state === "paused" ? "Paused" : delivery.state === "delivering" ? "Delivering" : "Ready"}`
+            : "No destination configured. Lux keeps audit history for 400 days."}
+        </p>
+        {delivery?.lastError ? <p role="status">{delivery.lastError}</p> : null}
+        <form
+          className="workspace-management"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(async () => {
+              await request("/api/workspace/audit/stream", "PUT", {
+                url,
+                secret,
+              });
+              setSecret("");
+              await refreshDelivery();
+              await load();
+            });
+          }}
+        >
+          <Input
+            label="Audit destination URL"
+            type="url"
+            value={url}
+            onValueChange={setUrl}
+            required
             disabled={phase !== "ready"}
-            onClick={() => void act(() => load())}
-          >
-            Refresh audit log
-          </Button>
-          <Button
-            onClick={() =>
-              location.assign(
-                "/api/workspace/audit/export?direction=backward&limit=100",
-              )
-            }
-          >
-            Download latest 100 events
-          </Button>
-        </div>
-        <details>
-          <summary>Filter audit history</summary>
-          <form
-            className="workspace-management"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setFilters({
-                ...(actor.trim() ? { actor: actor.trim() } : {}),
-                ...(action.trim() ? { action: action.trim() } : {}),
-              });
-            }}
-          >
-            <Input
-              label="Actor ID"
-              value={actor}
-              onValueChange={setActor}
-              maxLength={200}
-            />
-            <Input
-              label="Action"
-              value={action}
-              onValueChange={setAction}
-              maxLength={200}
-            />
+          />
+          <Input
+            label="Audit signing key"
+            type="password"
+            value={secret}
+            onValueChange={setSecret}
+            minLength={32}
+            required
+            disabled={phase !== "ready"}
+          />
+          <div className="actions">
             <Button type="submit" disabled={phase !== "ready"}>
-              Apply audit filters
+              Save audit delivery
             </Button>
-          </form>
-        </details>
-        <details>
-          <summary>Audit delivery</summary>
-          <p>
-            {delivery?.configured
-              ? `${delivery.destinationHost} · ${delivery.state === "paused" ? "Paused" : delivery.state === "delivering" ? "Delivering" : "Ready"}`
-              : "No destination configured. Lux keeps audit history for 400 days."}
-          </p>
-          {delivery?.lastError ? (
-            <p role="status">{delivery.lastError}</p>
-          ) : null}
-          <form
-            className="workspace-management"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void act(async () => {
-                await request("/api/workspace/audit/stream", "PUT", {
-                  url,
-                  secret,
-                });
-                setSecret("");
-                await refreshDelivery();
-                await load();
-              });
-            }}
-          >
-            <Input
-              label="Audit destination URL"
-              type="url"
-              value={url}
-              onValueChange={setUrl}
-              required
+            <Button
               disabled={phase !== "ready"}
-            />
-            <Input
-              label="Audit signing key"
-              type="password"
-              value={secret}
-              onValueChange={setSecret}
-              minLength={32}
-              required
-              disabled={phase !== "ready"}
-            />
-            <div className="actions">
-              <Button type="submit" disabled={phase !== "ready"}>
-                Save audit delivery
-              </Button>
+              onClick={() =>
+                setSecret(
+                  btoa(
+                    String.fromCharCode(
+                      ...crypto.getRandomValues(new Uint8Array(32)),
+                    ),
+                  ),
+                )
+              }
+            >
+              Generate signing key
+            </Button>
+            {delivery?.configured ? (
               <Button
                 disabled={phase !== "ready"}
-                onClick={() =>
-                  setSecret(
-                    btoa(
-                      String.fromCharCode(
-                        ...crypto.getRandomValues(new Uint8Array(32)),
-                      ),
-                    ),
-                  )
-                }
-              >
-                Generate signing key
-              </Button>
-              {delivery?.configured ? (
-                <Button
-                  disabled={phase !== "ready"}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Disconnect audit delivery? Lux keeps audit history for 400 days.",
-                      )
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      "Disconnect audit delivery? Lux keeps audit history for 400 days.",
                     )
-                      void act(async () => {
-                        await request("/api/workspace/audit/stream", "DELETE");
-                        await refreshDelivery();
-                        await load();
-                      });
-                  }}
-                >
-                  Disconnect audit delivery
-                </Button>
+                  )
+                    void act(async () => {
+                      await request("/api/workspace/audit/stream", "DELETE");
+                      await refreshDelivery();
+                      await load();
+                    });
+                }}
+              >
+                Disconnect audit delivery
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      </details>
+      {phase === "loading" ? <p role="status">Loading audit history…</p> : null}
+      <ol className="record-list audit-events">
+        {events.map((event) => (
+          <li key={event.id} className="record-row">
+            <div>
+              <strong>{event.action}</strong>
+              <p>
+                <code>{event.actor}</code>
+              </p>
+              <p>
+                {date(event.created_at)} ·{" "}
+                {event.outcome === "denied" ? "Denied" : "Succeeded"}
+              </p>
+              {event.resources.length || event.resource_id ? (
+                <details>
+                  <summary>Affected resources</summary>
+                  <pre>
+                    {JSON.stringify(
+                      event.resources.length
+                        ? event.resources
+                        : event.resource_id,
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
               ) : null}
             </div>
-          </form>
-        </details>
-        {phase === "loading" ? (
-          <p role="status">Loading audit history…</p>
-        ) : null}
-        <ol className="record-list audit-events">
-          {events.map((event) => (
-            <li key={event.id} className="record-row">
-              <div>
-                <strong>{event.action}</strong>
-                <p>
-                  <code>{event.actor}</code>
-                </p>
-                <p>
-                  {date(event.created_at)} ·{" "}
-                  {event.outcome === "denied" ? "Denied" : "Succeeded"}
-                </p>
-                {event.resources.length || event.resource_id ? (
-                  <details>
-                    <summary>Affected resources</summary>
-                    <pre>
-                      {JSON.stringify(
-                        event.resources.length
-                          ? event.resources
-                          : event.resource_id,
-                        null,
-                        2,
-                      )}
-                    </pre>
-                  </details>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ol>
-        {cursor ? (
-          <Button
-            disabled={phase !== "ready"}
-            onClick={() => void act(() => load(cursor))}
-          >
-            Load older events
-          </Button>
-        ) : null}
-      </DialogFrame>
-    </Dialog.Root>
+          </li>
+        ))}
+      </ol>
+      {cursor ? (
+        <Button
+          disabled={phase !== "ready"}
+          onClick={() => void act(() => load(cursor))}
+        >
+          Load older events
+        </Button>
+      ) : null}
+    </SettingsSurface>
   );
 }

@@ -345,13 +345,19 @@ export const customerGuide = {
       "POST",
       "/workspace/invitations",
       "admin",
-      "Invite a member by verified email with an explicit role. Returns an invitation link for you to share.",
+      "Invite a member by verified email with a role (default operator). Lux does not send email: share the returned invitation link. Invitations expire after 7 days.",
     ],
     [
       "POST",
       "/workspace/invitations/accept",
       "write",
       "Accept an invitation addressed to your verified email.",
+    ],
+    [
+      "POST",
+      "/workspace/invitations/preview",
+      "read",
+      "Read an invitation by its token before accepting: workspace name, invited email, role, inviter, expiry and status (pending, joined, accepted or expired). emailMatches says whether your verified email can accept it.",
     ],
     [
       "DELETE",

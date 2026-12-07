@@ -219,6 +219,61 @@ try {
           .getByRole("heading", { level: 1, name: "Account settings" })
           .waitFor();
         await page.screenshot({ path: `${output}/1440-dark-switched.png` });
+
+        // The list width follows a drag, stays within its limits, works from
+        // the keyboard, survives a reload and resets on double-click.
+        const resizer = page.getByRole("separator", {
+          name: "Resize agents list",
+        });
+        const pane = page.locator(".agent-navigator-pane");
+        const paneWidth = async () =>
+          Math.round((await pane.boundingBox())!.width);
+        // Layout follows the new width on the next frame.
+        const widthBecomes = async (width: number) => {
+          await page.waitForFunction(
+            (width) =>
+              Math.round(
+                document
+                  .querySelector(".agent-navigator-pane")!
+                  .getBoundingClientRect().width,
+              ) === width,
+            width,
+          );
+          assert.equal(await paneWidth(), width);
+          assert.equal(
+            await resizer.getAttribute("aria-valuenow"),
+            String(width),
+          );
+        };
+        const dragBy = async (distance: number) => {
+          const grip = (await resizer.boundingBox())!;
+          const x = grip.x + grip.width / 2;
+          const y = grip.y + 300;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + distance, y, { steps: 5 });
+          await page.mouse.up();
+        };
+        await widthBecomes(300);
+        await dragBy(100);
+        await widthBecomes(400);
+        await dragBy(600);
+        await widthBecomes(480);
+        await page.reload();
+        await pane.waitFor();
+        await widthBecomes(480);
+        await resizer.focus();
+        await page.keyboard.press("ArrowLeft");
+        await widthBecomes(464);
+        await page.keyboard.press("Home");
+        await widthBecomes(240);
+        await page.keyboard.press("End");
+        await widthBecomes(480);
+        await resizer.dblclick();
+        await widthBecomes(300);
+        await page.reload();
+        await pane.waitFor();
+        await widthBecomes(300);
       }
       if (width === 390 && colorScheme === "dark") {
         await opensDialog(page, /^Verification/, "Verification settings");

@@ -25,7 +25,7 @@ try {
         theme,
         "sess_fixture",
       );
-      await app.openSettings(page, width, "Workspace");
+      await app.openSettings(page, width, "Sign-in and security");
       await page
         .getByRole("heading", { name: "Company sign-in", exact: true })
         .waitFor();
@@ -36,10 +36,8 @@ try {
         .getByText("Company SSO is required.", { exact: true })
         .waitFor();
       native.state.sessionCreated = Date.now();
-      await page
-        .getByRole("button", { name: "Close Workspace", exact: true })
-        .click();
-      await app.openSettings(page, width, "Workspace");
+      await app.openSettings(page, width, "General");
+      await app.openSettings(page, width, "Sign-in and security");
       page.once("dialog", (dialog) => void dialog.accept());
       await page
         .getByRole("button", { name: "Revoke workspace sessions", exact: true })

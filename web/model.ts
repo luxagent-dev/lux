@@ -361,8 +361,22 @@ export type RequestFn = <T>(
   headers?: Record<string, string>,
 ) => Promise<T>;
 
+export const workspaceSections = [
+  "general",
+  "members",
+  "security",
+  "service-accounts",
+  "policies",
+  "data",
+  "audit",
+  "connectors",
+] as const;
+export type WorkspaceSection = (typeof workspaceSections)[number];
+
 export type Route =
   | { name: "feed" | "agents" | "runs" | "findings" | "usage" }
+  | { name: "new-workspace"; step: "name" | "invite" }
+  | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
   | { name: "agent" | "run" | "finding"; id: string };
 
@@ -370,6 +384,15 @@ export const routeFromHash = (hash: string): Route => {
   const [name, id] = hash.replace(/^#/, "").split("?", 1)[0]!.split("/");
   if ((name === "agent" || name === "run" || name === "finding") && id)
     return { name, id };
+  if (name === "new-workspace")
+    return { name, step: id === "invite" ? "invite" : "name" };
+  if (name === "workspace")
+    return {
+      name,
+      section: workspaceSections.includes(id as WorkspaceSection)
+        ? (id as WorkspaceSection)
+        : "general",
+    };
   if (
     name === "feed" ||
     name === "agents" ||

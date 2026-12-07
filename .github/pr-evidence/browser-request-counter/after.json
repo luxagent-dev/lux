@@ -1,0 +1,26 @@
+[
+  {
+    "browserCalls": 500,
+    "runRecordBytes": 1894,
+    "runRecordRewrites": 0,
+    "dashboardMarkerChanges": 0,
+    "walKilobytes": 84,
+    "walBytesPerCall": 172
+  },
+  {
+    "browserCalls": 500,
+    "runRecordBytes": 1892,
+    "runRecordRewrites": 0,
+    "dashboardMarkerChanges": 0,
+    "walKilobytes": 84,
+    "walBytesPerCall": 172
+  },
+  {
+    "browserCalls": 500,
+    "runRecordBytes": 1892,
+    "runRecordRewrites": 0,
+    "dashboardMarkerChanges": 0,
+    "walKilobytes": 84,
+    "walBytesPerCall": 172
+  }
+]

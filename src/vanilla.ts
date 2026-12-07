@@ -224,7 +224,6 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       vanillaStartedAt: new Date().toISOString(),
       nativeBrowserStartedAt: new Date().toISOString(),
       nativeBrowserReadyAt: undefined,
-      nativeBrowserRequests: 0,
     });
   });
   if (!claimed) return;

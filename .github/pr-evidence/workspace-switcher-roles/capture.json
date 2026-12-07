@@ -1,0 +1,12 @@
+{
+  "base": "4e3d85b8b682e76371b72f27dcfef2553f8831e1",
+  "viewport": {
+    "width": 390,
+    "height": 960
+  },
+  "theme": "light",
+  "action": "Open the workspace switcher with company workspaces present",
+  "result": "Unselected company workspace role labels remain fully visible",
+  "portraitReason": "The clipping is reproduced in the phone layout",
+  "synthetic": true
+}
