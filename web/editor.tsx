@@ -99,7 +99,7 @@ type Draft = {
   projectOrigin: string;
   projectName: string;
   projectNotes: string;
-  credentialEnv: string;
+  tokenName: string;
   credentialHosts: string;
   apiCredentials: string[];
   inputFiles: string[];
@@ -190,7 +190,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     projectOrigin: "",
     projectName: "",
     projectNotes: "",
-    credentialEnv: "",
+    tokenName: "",
     credentialHosts: "",
     apiCredentials: source?.apiCredentials ?? [],
     inputFiles: source?.inputFiles ?? [],
@@ -477,20 +477,18 @@ export function EditorDialog({
       }
       if (editor.type === "credential") {
         await request(
-          `/api/projects/${draft.projectId}/${draft.credentialKind === "login" ? "login-credentials" : draft.credentialKind === "api" ? "api-tokens" : "credentials"}`,
+          `/api/projects/${draft.projectId}/${draft.credentialKind === "login" ? "login-credentials" : "api-tokens"}`,
           "PUT",
           draft.credentialKind === "login"
             ? {
                 username: draft.loginUsername,
                 password: draft.credentialValue,
               }
-            : draft.credentialKind === "api"
-              ? {
-                  name: draft.credentialEnv,
-                  value: draft.credentialValue,
-                  hosts: draft.credentialHosts.split(/[,\s]+/).filter(Boolean),
-                }
-              : { name: draft.credentialEnv, value: draft.credentialValue },
+            : {
+                name: draft.tokenName,
+                value: draft.credentialValue,
+                hosts: draft.credentialHosts.split(/[,\s]+/).filter(Boolean),
+              },
         );
         notify("Credential saved.");
         await refresh();
@@ -504,7 +502,6 @@ export function EditorDialog({
           notes: draft.projectNotes,
           references: [],
           allowLocal: draft.allowLocal,
-          credentialEnv: draft.credentialEnv,
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
         await request("/api/projects", "POST", project);
@@ -676,7 +673,6 @@ export function EditorDialog({
             origin: draft.projectOrigin,
             notes: draft.projectNotes,
             allowLocal: draft.allowLocal,
-            credentialEnv: draft.credentialEnv,
             mcps: [],
           },
           agent,
@@ -1530,7 +1526,6 @@ function CredentialFields({
         items={{
           login: "Test login",
           api: "API token",
-          legacy: "Configured credential",
         }}
       />
       {draft.credentialKind === "login" ? (
@@ -1576,41 +1571,28 @@ function CredentialFields({
       ) : (
         <>
           <Input
-            label={marker(
-              draft.credentialKind === "api"
-                ? "Token name"
-                : "Configured credential variable",
-              true,
-            )}
+            label={marker("Token name", true)}
             required
-            value={draft.credentialEnv}
-            onValueChange={(value) => update("credentialEnv", value)}
-            placeholder={
-              draft.credentialKind === "api"
-                ? "GitHub test repo"
-                : "LUX_TARGET_API_TOKEN"
-            }
+            value={draft.tokenName}
+            onValueChange={(value) => update("tokenName", value)}
+            placeholder="GitHub test repo"
           />
-          {draft.credentialKind === "api" ? (
-            <SavedApiTokens
-              projectId={draft.projectId}
-              request={request}
-              select={(name, hosts) => {
-                update("credentialEnv", name);
-                update("credentialHosts", hosts.join(", "));
-                update("credentialValue", "");
-              }}
-            />
-          ) : null}
-          {draft.credentialKind === "api" ? (
-            <Input
-              label="Allowed API hosts"
-              required
-              value={draft.credentialHosts}
-              onValueChange={(value) => update("credentialHosts", value)}
-              placeholder="api.github.com"
-            />
-          ) : null}
+          <SavedApiTokens
+            projectId={draft.projectId}
+            request={request}
+            select={(name, hosts) => {
+              update("tokenName", name);
+              update("credentialHosts", hosts.join(", "));
+              update("credentialValue", "");
+            }}
+          />
+          <Input
+            label="Allowed API hosts"
+            required
+            value={draft.credentialHosts}
+            onValueChange={(value) => update("credentialHosts", value)}
+            placeholder="api.github.com"
+          />
           <Input
             id="f-value"
             label={marker("Credential value", true)}
@@ -1620,11 +1602,6 @@ function CredentialFields({
             maxLength={12000}
             value={draft.credentialValue}
             onValueChange={(value) => update("credentialValue", value)}
-            description={
-              draft.credentialKind === "api"
-                ? undefined
-                : "Use a credential variable configured on this project or its MCP connection."
-            }
           />
         </>
       )}
@@ -1670,16 +1647,6 @@ function ProjectOptions({
           placeholder="Invalid login credentials must return 401."
           description="Use this only when every agent in the project needs the same result."
         />
-        <Input
-          label={marker("API credential variable", false)}
-          value={draft.credentialEnv}
-          onValueChange={(value) => update("credentialEnv", value)}
-          placeholder={
-            draft.credentialKind === "api"
-              ? "GitHub test repo"
-              : "LUX_TARGET_API_TOKEN"
-          }
-        />
         {!hosted ? (
           <Checkbox
             label="Allow this target on a local or private network (optional)"
@@ -1693,7 +1660,7 @@ function ProjectOptions({
             rows={4}
             value={draft.mcps}
             onValueChange={(value) => update("mcps", value)}
-            placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"]}]'
+            placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"],"apiToken":"Logs token"}]'
             description="JSON array. Only explicitly permitted read tools can run."
           />
         ) : null}

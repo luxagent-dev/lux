@@ -4,14 +4,14 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
-import { SettingsIcon } from "./icons.tsx";
+import { SettingsIcon, ServiceLogo } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
+import type { ReportSummary } from "./connection-summary.ts";
 
 type Status = { connected: boolean; workspace?: string };
 type Team = { id: string; name: string; key: string };
@@ -19,30 +19,30 @@ type Issue = { id: string; identifier: string; title: string; url: string };
 type Link = Pick<Issue, "id" | "identifier" | "url">;
 
 function LinearMark() {
-  return (
-    <span className="linear-mark" aria-hidden="true">
-      <img
-        className="linear-mark-on-light"
-        src="/integrations/linear/logo-dark.svg"
-        width="14"
-        height="14"
-        alt=""
-      />
-      <img
-        className="linear-mark-on-dark"
-        src="/integrations/linear/logo-light.svg"
-        width="14"
-        height="14"
-        alt=""
-      />
-    </span>
-  );
+  return <ServiceLogo service="linear" size={14} />;
 }
 
-export function LinearConnection({ request }: { request: RequestFn }) {
+export function LinearConnection({
+  request,
+  onSummary,
+}: {
+  request: RequestFn;
+  onSummary: ReportSummary;
+}) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    onSummary(
+      status?.connected
+        ? { state: "connected", detail: status.workspace ?? "Connected" }
+        : status
+          ? { state: "off", detail: "Not connected" }
+          : error
+            ? { state: "unavailable" }
+            : { state: "loading" },
+    );
+  }, [status, error, onSummary]);
   useEffect(() => {
     void request<Status>("/api/integrations/linear")
       .then(setStatus)
@@ -66,22 +66,12 @@ export function LinearConnection({ request }: { request: RequestFn }) {
     }
   };
   return (
-    <LayerCard className="chat-destination">
-      <div>
-        <h3 className="linear-brand-heading">
-          <LinearMark />
-          Linear
-        </h3>
-        <p>
-          {status?.connected
-            ? `Connected to ${status.workspace}.`
-            : status
-              ? "Not connected. Create or link issues from confirmed findings."
-              : error
-                ? "Connection status unavailable."
-                : "Loading connection status..."}
-        </p>
-      </div>
+    <div className="connection-panel-body">
+      <p>
+        {status?.connected
+          ? `Lux can create and link issues in ${status.workspace}.`
+          : "Create or link Linear issues from confirmed findings."}
+      </p>
       <div className="chat-actions">
         {status?.connected ? (
           <Button
@@ -115,7 +105,7 @@ export function LinearConnection({ request }: { request: RequestFn }) {
           {error}
         </p>
       ) : null}
-    </LayerCard>
+    </div>
   );
 }
 

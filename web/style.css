@@ -118,6 +118,13 @@
   --color-run-findings: light-dark(#dcae55, #b39463);
   --color-run-failed: light-dark(#d77b7b, #9b5d60);
   --color-run-stopped: light-dark(#cfcfd4, #45454c);
+  /* Service marks use each company's published colors. */
+  --color-slack-red: #e01e5a;
+  --color-slack-blue: #36c5f0;
+  --color-slack-green: #2eb67d;
+  --color-slack-yellow: #ecb22e;
+  --color-discord: #5865f2;
+  --color-jira: light-dark(#0052cc, #2684ff);
 }
 :root,
 [data-mode="light"] {

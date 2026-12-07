@@ -15,6 +15,7 @@ import {
   redactRecord,
   redactToolResult,
 } from "./finding-report.ts";
+import { runApiTokens } from "./api-credentials.ts";
 import { readLogin } from "./login-credentials.ts";
 import * as z from "zod";
 import {
@@ -1088,6 +1089,20 @@ async function handleWorkerOperation(
         "This worker image does not support software testing.",
         409,
       );
+      // A repair runs repository code and receives no secrets.
+      const apiTokens = run.repair
+        ? []
+        : (
+            await runApiTokens(store, run.snapshot.project, {
+              ...run.snapshot.agent,
+              execution: "local_worker",
+            })
+          ).tokens;
+      ensure(
+        !apiTokens.length || input.args.includes("api-tokens-v1"),
+        "This worker image does not support API tokens.",
+        409,
+      );
       const credentials: Record<string, string> = {};
       const rows = await store.query(
         "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
@@ -1095,19 +1110,9 @@ async function handleWorkerOperation(
       );
       const allowed = run.repair
         ? []
-        : [
-            run.snapshot.project.credentialEnv,
-            ...run.snapshot.project.mcps
-              .filter((c) =>
-                c.tools.some((tool) =>
-                  run.snapshot.agent.mcpTools.includes(`${c.name}/${tool}`),
-                ),
-              )
-              .map((c) => c.credentialEnv),
-            ...(run.snapshot.agent.software?.credentials.map((item) =>
-              softwareSecretName(item.variable),
-            ) ?? []),
-          ];
+        : (run.snapshot.agent.software?.credentials.map((item) =>
+            softwareSecretName(item.variable),
+          ) ?? []);
       for (const row of rows.rows)
         if (allowed.includes(row.name))
           credentials[row.name] = unseal(
@@ -1122,6 +1127,7 @@ async function handleWorkerOperation(
         run,
         credentials,
         login,
+        apiTokens,
         expiresAt: new Date(job.expires_at).getTime(),
       };
     });

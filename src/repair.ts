@@ -118,7 +118,7 @@ export async function prepareRepair(
   // They run only in a provider-hosted sandbox and carry no saved secrets:
   // no project or MCP credentials, API tokens, input files or test logins.
   const snapshot: Snapshot = {
-    project: { ...project, credentialEnv: "", mcps: [] },
+    project: { ...project, mcps: [] },
     agent: {
       ...source.snapshot.agent,
       execution: "openai_hosted",

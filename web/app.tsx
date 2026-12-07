@@ -115,6 +115,7 @@ import {
   PlayIcon,
   TrashIcon,
   CopyIcon,
+  ServiceLogo,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import {
@@ -4419,6 +4420,7 @@ function FindingView({
                 {finding.status === "confirmed" && !finding.duplicateOf ? (
                   <Button
                     variant="ghost"
+                    icon={<ServiceLogo service="github" />}
                     onClick={() => {
                       closeActions();
                       setGithubIssueOpen(true);
@@ -4430,6 +4432,7 @@ function FindingView({
                 {finding.status === "confirmed" && !finding.duplicateOf ? (
                   <Button
                     variant="ghost"
+                    icon={<ServiceLogo service="jira" />}
                     onClick={() => {
                       closeActions();
                       setJiraOpen(true);

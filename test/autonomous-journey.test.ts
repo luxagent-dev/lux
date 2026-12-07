@@ -13,6 +13,7 @@ import { dispatchVanilla } from "../src/vanilla.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { renderDiscord } from "../src/discord-components.ts";
 import { seal } from "../src/secrets.ts";
+import { saveApiCredential } from "../src/api-credentials.ts";
 import { MODEL } from "../src/domain.ts";
 
 test(
@@ -55,7 +56,6 @@ test(
       `\`\`\`json\n${json}\n\`\`\`\n\nI checked the address form.\n\n- **Reloads:** two, with \`4B\`.`;
     let blocked = false;
     let partial = false;
-    let repair = false;
     const blocker =
       "The browser could not open https://example.com twice. No product behavior was verified.";
     let sessionId = "journey-session";
@@ -104,11 +104,6 @@ test(
           }
           assert.match(body.agent.instructions, /failure-context\.json/);
           assert.equal(body.agent.model, MODEL);
-          assert.equal(
-            body.environment.env.LUX_TARGET_APP_API,
-            repair ? undefined : "private-target-value",
-          );
-          assert.equal(body.environment.env.LUX_TARGET_UNUSED_MCP, undefined);
           assert(!JSON.stringify(body).includes("private-unused-mcp"));
           assert(
             !body.agent.tools.some(
@@ -277,12 +272,11 @@ test(
         await request("/setup", {
           project: {
             origin: "https://example.com",
-            credentialEnv: "LUX_TARGET_APP_API",
             mcps: [
               {
                 name: "unused",
                 url: "https://unused.example.com/mcp",
-                credentialEnv: "LUX_TARGET_UNUSED_MCP",
+                apiToken: "Unused",
                 tools: ["read"],
               },
             ],
@@ -293,19 +287,11 @@ test(
       assert.equal(setup.agent.maxFindings, 1);
       assert.equal(setup.agent.maxMinutes, 15);
       assert.equal(setup.agent.maxCostCents, 25);
-      for (const [name, value] of [
-        ["LUX_TARGET_APP_API", "private-target-value"],
-        ["LUX_TARGET_UNUSED_MCP", "private-unused-mcp"],
-      ])
-        await store.query(
-          "INSERT INTO lux_secrets(owner,project_id,name,value) VALUES($1,$2,$3,$4)",
-          [
-            store.owner,
-            setup.project.id,
-            name,
-            seal(value!, `${store.owner}:${setup.project.id}:${name}`),
-          ],
-        );
+      await saveApiCredential(store, setup.project.id, {
+        name: "Unused",
+        value: "private-unused-mcp",
+        hosts: ["unused.example.com"],
+      });
       const response = await request(`/agents/${setup.agent.id}/runs`, {});
       assert.equal(response.status, 201);
       const run = await response.json();
@@ -527,7 +513,6 @@ test(
           revision: 1,
         },
       });
-      repair = true;
       await dispatchVanilla(5, true);
       status = "idle";
       await dispatchVanilla(5, false);
