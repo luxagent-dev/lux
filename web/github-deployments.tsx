@@ -7,6 +7,7 @@ import type { Agent, Project } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { Disclosure } from "./ui.tsx";
 import { leaveFor } from "./leave.ts";
+import type { ReportSummary } from "./connection-summary.ts";
 
 type Installation = { installation_id: number; account_login: string };
 type Rule = {
@@ -34,12 +35,14 @@ export function GitHubDeployments({
   projects,
   notify,
   agentId,
+  onSummary,
 }: {
   request: RequestFn;
   agents: Agent[];
   projects: Project[];
   notify: (message: string) => void;
   agentId?: string;
+  onSummary: ReportSummary;
 }) {
   const [settings, setSettings] = useState<Settings>();
   const [installation, setInstallation] = useState("");
@@ -51,6 +54,23 @@ export function GitHubDeployments({
   const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    const on = settings?.rules.filter((rule) => rule.enabled).length ?? 0;
+    onSummary(
+      !settings
+        ? error
+          ? { state: "unavailable" }
+          : { state: "loading" }
+        : !settings.configured
+          ? { state: "off", detail: "Not available" }
+          : on
+            ? {
+                state: "connected",
+                detail: on === 1 ? "1 repository" : `${on} repositories`,
+              }
+            : { state: "off", detail: "Not set up" },
+    );
+  }, [settings, error, onSummary]);
   const refresh = useCallback(async () => {
     const next = await request<Settings>("/api/deployments/github");
     setSettings(next);
@@ -149,9 +169,8 @@ export function GitHubDeployments({
       `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
     );
   return (
-    <section className="chat-destination deployment-settings">
+    <section className="connection-panel-body deployment-settings">
       <div className="deployment-heading">
-        <h3>Run after deployment</h3>
         <p>
           Start a saved agent after a successful production deployment on
           GitHub.

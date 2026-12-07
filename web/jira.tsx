@@ -4,9 +4,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame, Disclosure } from "./ui.tsx";
+import { ServiceLogo } from "./icons.tsx";
+import { DialogFrame } from "./ui.tsx";
+import type { ReportSummary } from "./connection-summary.ts";
 
 type Status =
   | { connected: false }
@@ -25,7 +26,13 @@ type FindingJira = {
 const projectLabel = (status: Extract<Status, { connected: true }>) =>
   `${status.projectName} (${status.projectKey})`;
 
-export function JiraConnection({ request }: { request: RequestFn }) {
+export function JiraConnection({
+  request,
+  onSummary,
+}: {
+  request: RequestFn;
+  onSummary: ReportSummary;
+}) {
   const [status, setStatus] = useState<Status>();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
@@ -36,6 +43,20 @@ export function JiraConnection({ request }: { request: RequestFn }) {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    onSummary(
+      status?.connected
+        ? {
+            state: "connected",
+            detail: `${projectLabel(status)} on ${status.site}`,
+          }
+        : status
+          ? { state: "off", detail: "Not connected" }
+          : error
+            ? { state: "unavailable" }
+            : { state: "loading" },
+    );
+  }, [status, error, onSummary]);
   useEffect(() => {
     void request<Status>("/api/integrations/jira")
       .then(setStatus)
@@ -70,19 +91,14 @@ export function JiraConnection({ request }: { request: RequestFn }) {
     onValueChange: (value: string) => setForm({ ...form, [key]: value }),
   });
   return (
-    <LayerCard className="chat-destination">
-      <div>
-        <h3>Jira</h3>
+    <div className="connection-panel-body">
+      {!editing ? (
         <p>
           {status?.connected
-            ? `${status.site} · ${projectLabel(status)}`
-            : status
-              ? "Not connected. Create Jira issues from confirmed findings."
-              : error
-                ? "Connection status unavailable."
-                : "Loading connection status..."}
+            ? `New issues go to ${projectLabel(status)}. Signed in as ${status.email}.`
+            : "Create Jira issues from confirmed findings."}
         </p>
-      </div>
+      ) : null}
       {editing ? (
         <form className="jira-form" onSubmit={save}>
           <Input
@@ -141,29 +157,26 @@ export function JiraConnection({ request }: { request: RequestFn }) {
           </div>
         </form>
       ) : status?.connected ? (
-        <Disclosure className="connection-controls" label="Manage Jira">
-          <p className="hint">Signed in as {status.email}.</p>
-          <div className="chat-actions">
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setEditing(true)}
-            >
-              Change project or token
-            </Button>
-            <Button
-              variant="secondary-destructive"
-              disabled={busy}
-              onClick={() =>
-                void act(() =>
-                  request<Status>("/api/integrations/jira", "DELETE"),
-                )
-              }
-            >
-              Disconnect Jira
-            </Button>
-          </div>
-        </Disclosure>
+        <div className="chat-actions">
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => setEditing(true)}
+          >
+            Change project or token
+          </Button>
+          <Button
+            variant="secondary-destructive"
+            disabled={busy}
+            onClick={() =>
+              void act(() =>
+                request<Status>("/api/integrations/jira", "DELETE"),
+              )
+            }
+          >
+            Disconnect Jira
+          </Button>
+        </div>
       ) : (
         <div className="chat-actions">
           <Button disabled={!status || busy} onClick={() => setEditing(true)}>
@@ -176,7 +189,7 @@ export function JiraConnection({ request }: { request: RequestFn }) {
           {error}
         </p>
       ) : null}
-    </LayerCard>
+    </div>
   );
 }
 
@@ -237,6 +250,7 @@ export function JiraFindingDialog({
       <DialogFrame
         id="finding-jira"
         title="Jira issue"
+        headingIcon={<ServiceLogo service="jira" />}
         onClose={() => !busy && close()}
         footer={
           link ? (
