@@ -2,15 +2,14 @@ import {
   DEFAULT_MODEL,
   MODEL_IDS,
   MODELS,
-  PROVIDERS,
   modelProvider,
   modelRates,
 } from "../src/models.ts";
 import {
+  ANTHROPIC_SESSION_HOUR_MICROS,
   CREDIT_PURCHASE_CENTS,
   DEFAULT_ACCOUNT_LIMITS,
   HOSTED_MARKUP_PERCENT,
-  OPENAI_CONTAINER_BLOCK,
 } from "../src/pricing.ts";
 import {
   COST_LIMIT_FIELD,
@@ -28,7 +27,13 @@ const usd = (dollars: number) =>
 const whole = (cents: number) => `$${(cents / 100).toLocaleString("en-US")}`;
 
 // A typical short test, used to show what the markup means in dollars.
-const EXAMPLE = { inputTokens: 50000, outputTokens: 10000 };
+// Lux credits run Claude models, so the example uses one.
+const EXAMPLE = {
+  model: "claude-sonnet-5-5",
+  inputTokens: 50000,
+  outputTokens: 10000,
+  sandboxMinutes: 15,
+} as const;
 
 export default function Pricing() {
   const now = Date.now();
@@ -43,16 +48,13 @@ export default function Pricing() {
       isDefault: id === DEFAULT_MODEL,
     };
   });
-  const model = modelRates(DEFAULT_MODEL, now);
+  const model = modelRates(EXAMPLE.model, now);
   const tokens =
     (EXAMPLE.inputTokens * model.input + EXAMPLE.outputTokens * model.output) /
     1e12;
-  const browser = OPENAI_CONTAINER_BLOCK.micros / 1e6;
-  const browserMinutes = OPENAI_CONTAINER_BLOCK.ms / 60000;
+  const browser =
+    (ANTHROPIC_SESSION_HOUR_MICROS * EXAMPLE.sandboxMinutes) / 60 / 1e6;
   const costLimit = (DEFAULT_TEST.maxCostCents / 100).toFixed(2);
-  const providerList = new Intl.ListFormat("en-US", {
-    type: "disjunction",
-  }).format(Object.values(PROVIDERS));
   return (
     <>
       <div className={styles.plans}>
@@ -61,15 +63,16 @@ export default function Pricing() {
             <h2 id="hosted">Hosted</h2>
             <p className={styles.muted}>luxagent.dev</p>
           </div>
-          <p className={styles.price}>Usage + {HOSTED_MARKUP_PERCENT}%</p>
+          <p className={styles.price}>No markup with your key</p>
           <ul>
             <li>
-              Buy credits from {whole(CREDIT_PURCHASE_CENTS.min)} to{" "}
-              {whole(CREDIT_PURCHASE_CENTS.max)}. Each test is charged from your
-              credits.
+              Use your own OpenAI, Anthropic, or Google key. Your provider bills
+              you directly.
             </li>
             <li>
-              Lux pays the model provider. You don't need your own API key.
+              No key? Buy Lux credits from {whole(CREDIT_PURCHASE_CENTS.min)} to{" "}
+              {whole(CREDIT_PURCHASE_CENTS.max)} and run Claude models. Credits
+              pay usage + {HOSTED_MARKUP_PERCENT}%.
             </li>
             <li>
               Run up to {DEFAULT_ACCOUNT_LIMITS.concurrentRuns} tests at once
@@ -108,10 +111,10 @@ export default function Pricing() {
       <section aria-labelledby="example">
         <h2 id="example">Example</h2>
         <p>
-          A test on {MODELS[DEFAULT_MODEL].name} uses{" "}
+          A test on {MODELS[EXAMPLE.model].name} uses{" "}
           {EXAMPLE.inputTokens.toLocaleString("en-US")} input tokens and{" "}
           {EXAMPLE.outputTokens.toLocaleString("en-US")} output tokens, and its
-          browser runs for {browserMinutes} minutes.
+          browser runs for {EXAMPLE.sandboxMinutes} minutes.
         </p>
         <table className={styles.table}>
           <thead>
@@ -119,8 +122,8 @@ export default function Pricing() {
               <th>
                 <span className={styles.hidden}>Cost</span>
               </th>
-              <th>Self-hosted</th>
-              <th>Hosted</th>
+              <th>Your key</th>
+              <th>Lux credits</th>
             </tr>
           </thead>
           <tbody>
@@ -175,9 +178,10 @@ export default function Pricing() {
           <div>
             <dt>What counts as usage?</dt>
             <dd>
-              Everything {providerList} bills us to run your test, plus{" "}
-              {HOSTED_MARKUP_PERCENT}%. That&apos;s model tokens and browser
-              time, for tests, draft fixes, and fix checks.
+              With Lux credits, everything Anthropic bills us to run your test,
+              plus {HOSTED_MARKUP_PERCENT}%. That&apos;s model tokens and
+              browser time, for tests, draft fixes, and fix checks. With your
+              own key, your provider bills you and Lux adds nothing.
             </dd>
           </div>
           <div>

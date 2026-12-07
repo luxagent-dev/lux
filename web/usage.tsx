@@ -233,8 +233,8 @@ export function UsagePage({
                               Model use{" "}
                               <small>
                                 {state.prepaid
-                                  ? "Credits or your OpenAI account"
-                                  : "Your OpenAI account"}
+                                  ? "Lux credits or your provider account"
+                                  : "Your provider account"}
                               </small>
                             </Table.Cell>
                             <Table.Cell>
