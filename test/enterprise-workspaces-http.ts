@@ -91,6 +91,41 @@ try {
   );
   assert.equal(invited.status, 201);
   const token = invited.data.token;
+  const pending = await call(alice, "/workspace", "GET", undefined, workspace);
+  assert.deepEqual(
+    pending.data.invitations.map(
+      (i: { email: string; role: string; invitedBy: string }) => [
+        i.email,
+        i.role,
+        i.invitedBy,
+      ],
+    ),
+    [[`${bob}@example.test`, "admin", `${alice}@example.test`]],
+  );
+  const outsiderPreview = await call(
+    outsider,
+    "/workspace/invitations/preview",
+    "POST",
+    { token },
+  );
+  assert.equal(outsiderPreview.status, 200);
+  assert.equal(outsiderPreview.data.workspaceName, "Acme");
+  assert.equal(outsiderPreview.data.status, "pending");
+  assert.equal(outsiderPreview.data.emailMatches, false);
+  const bobPreview = await call(bob, "/workspace/invitations/preview", "POST", {
+    token,
+  });
+  assert.equal(bobPreview.data.emailMatches, true);
+  assert.equal(bobPreview.data.role, "admin");
+  assert.equal(bobPreview.data.invitedBy, `${alice}@example.test`);
+  assert.equal(
+    (
+      await call(bob, "/workspace/invitations/preview", "POST", {
+        token: "x".repeat(43),
+      })
+    ).status,
+    404,
+  );
   assert.equal(
     (await call(outsider, "/workspace/invitations/accept", "POST", { token }))
       .status,
@@ -105,6 +140,16 @@ try {
     (await call(bob, "/workspace/invitations/accept", "POST", { token }))
       .status,
     200,
+  );
+  assert.equal(
+    (await call(bob, "/workspace/invitations/preview", "POST", { token })).data
+      .status,
+    "joined",
+  );
+  assert.equal(
+    (await call(outsider, "/workspace/invitations/preview", "POST", { token }))
+      .data.status,
+    "accepted",
   );
   const members = await call(alice, "/workspace", "GET", undefined, workspace);
   assert.equal(members.data.members.length, 2);

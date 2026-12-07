@@ -1,5 +1,7 @@
 import {
   cloneElement,
+  createContext,
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -517,6 +519,44 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
     event.preventDefault();
     (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
   }
+}
+
+/** True inside a settings page, where settings surfaces render inline. */
+export const SettingsPageContext = createContext(false);
+
+/**
+ * A settings panel: a dialog on its own, or an inline section on a settings
+ * page. The page supplies its own heading.
+ */
+export function SettingsSurface({
+  id,
+  title,
+  close,
+  children,
+}: {
+  id: string;
+  title: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  if (useContext(SettingsPageContext))
+    return (
+      <div id={id} className="settings-surface">
+        {children}
+      </div>
+    );
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogFrame id={id} title={title} onClose={close} wide>
+        {children}
+      </DialogFrame>
+    </Dialog.Root>
+  );
 }
 
 export function DialogFrame({

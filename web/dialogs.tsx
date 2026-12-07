@@ -1,4 +1,3 @@
-import { WorkspaceManagement } from "./workspace-management.tsx";
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { providerKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
@@ -45,7 +44,12 @@ import type {
   State,
 } from "./model.ts";
 import { date, navigate } from "./model.ts";
-import { DialogFrame, NativeSelect, type RunStartPhase } from "./ui.tsx";
+import {
+  DialogFrame,
+  NativeSelect,
+  SettingsSurface,
+  type RunStartPhase,
+} from "./ui.tsx";
 
 export interface Confirmation {
   title: string;
@@ -670,7 +674,6 @@ export function WorkspaceDialog({
     destructive?: boolean,
   ) => Promise<boolean>;
 }) {
-  const [sessionsRevoked, setSessionsRevoked] = useState(false);
   const canAdmin = !state.permissions || state.permissions.includes("admin");
   const [account, setAccount] = useState<Account>();
   const [tests, setTests] = useState<CustomerTest[]>([]);
@@ -797,275 +800,244 @@ export function WorkspaceDialog({
     await request(`/api/tests/${id}/cleanup`, "POST", {});
     await load();
   };
-  if (sessionsRevoked)
-    return (
-      <Dialog.Root
-        open
-        onOpenChange={(open) => {
-          if (!open) close();
-        }}
-      >
-        <DialogFrame
-          id="workspace-dialog"
-          title="Workspace"
-          onClose={close}
-          wide
-        >
-          <p role="status">Sign out and sign in again to continue.</p>
-        </DialogFrame>
-      </Dialog.Root>
-    );
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogFrame id="workspace-dialog" title="Workspace" onClose={close} wide>
-        {state.hosted ? (
-          <WorkspaceManagement
-            request={request}
-            onSessionsRevoked={() => setSessionsRevoked(true)}
-          />
-        ) : null}
-        {state.hosted && canAdmin ? (
-          <form
-            id="workspace-form"
-            aria-busy={limitsPhase === "saving"}
-            onSubmit={(event) => void saveLimits(event)}
-          >
-            <h3>Usage limits</h3>
-            <p>
-              {account
-                ? `${account.usedMinutes} minutes used and ${account.reservedMinutes} reserved of your ${account.limits.monthly_minutes}-minute monthly limit.`
-                : "Loading usage limits…"}
-            </p>
-            <div className="field-row">
-              <Input
-                id="account-concurrent"
-                disabled={limitsPhase === "saving"}
-                label="Concurrent runs"
-                type="number"
-                min={1}
-                max={account?.allowance.concurrent_runs || 2}
-                required
-                value={concurrent}
-                onValueChange={setConcurrent}
-              />
-              <Input
-                id="account-minutes"
-                disabled={limitsPhase === "saving"}
-                label="Monthly minutes"
-                type="number"
-                min={1}
-                max={account?.allowance.monthly_minutes || 300}
-                required
-                value={minutes}
-                onValueChange={setMinutes}
-              />
-            </div>
-            <p className="hint">
-              Set limits within your account allowance:{" "}
-              {account?.allowance.monthly_minutes || 300} minutes per month and{" "}
-              {account?.allowance.concurrent_runs || 2} concurrent runs. Ask the
-              operator for a higher allowance.
-            </p>
-            <Button type="submit" disabled={limitsPhase === "saving"}>
-              Save limits
-            </Button>
-          </form>
-        ) : null}
-        {state.hosted && canAdmin ? (
-          <form
-            className="workspace-model-form"
-            onSubmit={(event) => void saveDefaultModel(event)}
-          >
-            <h3>Default model</h3>
-            <p>
-              New agents use this model unless you choose another one. Existing
-              agents keep their model. Save a key for the provider before you
-              start a run.
-            </p>
-            <div className="field-row">
-              <Select
-                label="Default model"
-                value={defaultModel}
-                onValueChange={(value) => setDefaultModel(value as ModelId)}
-                renderValue={(value) => <ModelLabel model={value} />}
-                items={Object.fromEntries(
-                  [
-                    ...new Set([
-                      defaultModel,
-                      ...(state.allowedModels ?? MODEL_IDS),
-                    ]),
-                  ].map((id) => [
-                    id,
-                    `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
-                  ]),
-                )}
-              >
-                {[
+    <SettingsSurface id="workspace-dialog" title="Workspace" close={close}>
+      {state.hosted && canAdmin ? (
+        <form
+          id="workspace-form"
+          aria-busy={limitsPhase === "saving"}
+          onSubmit={(event) => void saveLimits(event)}
+        >
+          <h3>Usage limits</h3>
+          <p>
+            {account
+              ? `${account.usedMinutes} minutes used and ${account.reservedMinutes} reserved of your ${account.limits.monthly_minutes}-minute monthly limit.`
+              : "Loading usage limits…"}
+          </p>
+          <div className="field-row">
+            <Input
+              id="account-concurrent"
+              disabled={limitsPhase === "saving"}
+              label="Concurrent runs"
+              type="number"
+              min={1}
+              max={account?.allowance.concurrent_runs || 2}
+              required
+              value={concurrent}
+              onValueChange={setConcurrent}
+            />
+            <Input
+              id="account-minutes"
+              disabled={limitsPhase === "saving"}
+              label="Monthly minutes"
+              type="number"
+              min={1}
+              max={account?.allowance.monthly_minutes || 300}
+              required
+              value={minutes}
+              onValueChange={setMinutes}
+            />
+          </div>
+          <p className="hint">
+            Set limits within your account allowance:{" "}
+            {account?.allowance.monthly_minutes || 300} minutes per month and{" "}
+            {account?.allowance.concurrent_runs || 2} concurrent runs. Ask the
+            operator for a higher allowance.
+          </p>
+          <Button type="submit" disabled={limitsPhase === "saving"}>
+            Save limits
+          </Button>
+        </form>
+      ) : null}
+      {state.hosted && canAdmin ? (
+        <form
+          className="workspace-model-form"
+          onSubmit={(event) => void saveDefaultModel(event)}
+        >
+          <h3>Default model</h3>
+          <p>
+            New agents use this model unless you choose another one. Existing
+            agents keep their model. Save a key for the provider before you
+            start a run.
+          </p>
+          <div className="field-row">
+            <Select
+              label="Default model"
+              value={defaultModel}
+              onValueChange={(value) => setDefaultModel(value as ModelId)}
+              renderValue={(value) => <ModelLabel model={value} />}
+              items={Object.fromEntries(
+                [
                   ...new Set([
                     defaultModel,
                     ...(state.allowedModels ?? MODEL_IDS),
                   ]),
-                ].map((id) => (
-                  <Select.Option
-                    key={id}
-                    value={id}
-                    disabled={
-                      !!state.allowedModels && !state.allowedModels.includes(id)
-                    }
-                  >
-                    <ModelLabel model={id} />
-                  </Select.Option>
-                ))}
-              </Select>
-            </div>
-            <Button type="submit">Save default model</Button>
-          </form>
-        ) : null}
-        {canAdmin ? <VerificationTimeDefault request={request} /> : null}
-        {state.hosted && canAdmin ? (
-          <form
-            className="workspace-retention-form"
-            onSubmit={(event) => void saveRetention(event)}
-          >
-            <h3>Evidence retention</h3>
-            <p>
-              Evidence from ended runs is removed after this period. Finding
-              summaries stay saved. A shorter period also applies to past runs.
-              A longer period cannot restore removed evidence.
-            </p>
-            <div className="field-row">
-              <Input
-                id="account-retention"
-                label="Days after run ends"
-                type="number"
-                min={1}
-                max={365}
-                required
-                value={retentionDays}
-                onValueChange={setRetentionDays}
-              />
-            </div>
-            <Button type="submit">Save retention</Button>
-          </form>
-        ) : null}
-        {canAdmin ? (
-          <section className="workspace-projects">
-            <h3>Projects</h3>
-            <div className="record-list">
-              <PagedHistory<
-                State["projects"][number] & { credentialNames?: string[] }
-              >
-                kind="project"
-                request={request}
-                empty={<p>No projects.</p>}
-              >
-                {(items) =>
-                  items.map((project) => {
-                    const configured = [
-                      ...new Set(
-                        [
-                          project.credentialEnv,
-                          ...project.mcps.map(
-                            (connection) => connection.credentialEnv,
-                          ),
-                        ].filter(Boolean),
-                      ),
-                    ];
-                    const credentials = configured.filter((name) =>
-                      (
-                        project.credentialNames ||
-                        state.savedCredentials?.[project.id] ||
-                        []
-                      ).includes(name),
-                    );
-                    return (
-                      <LayerCard key={project.id} className="record-row">
-                        <div>
-                          <strong>{project.name}</strong>
-                          <p>{project.origin}</p>
-                        </div>
-                        <div className="actions">
-                          <Button
-                            variant="secondary"
-                            onClick={() => openProjectFixSettings(project.id)}
-                          >
-                            Fix settings
-                          </Button>
-                          {state.hosted
-                            ? credentials.map((name) => (
-                                <Button
-                                  key={name}
-                                  variant="secondary"
-                                  onClick={() =>
-                                    void removeCredential(project.id, name)
-                                  }
-                                >
-                                  Remove {name}
-                                </Button>
-                              ))
-                            : null}
-                          <Button
-                            variant="secondary-destructive"
-                            onClick={() =>
-                              void deleteProject(project.id, project.name)
-                            }
-                          >
-                            Delete project
-                          </Button>
-                        </div>
-                      </LayerCard>
-                    );
-                  })
-                }
-              </PagedHistory>
-            </div>
-          </section>
-        ) : null}
-        {state.hosted && canAdmin ? (
-          <section className="workspace-projects">
-            <h3>Customer tests</h3>
-            <div className="record-list">
-              {tests.length ? (
-                tests.map((test) => (
-                  <LayerCard key={test.id} className="record-row">
-                    <div>
-                      <strong>{test.name}</strong>
-                      <p>
-                        {test.cleanup_completed_at
-                          ? "Cleanup complete"
-                          : test.cleanup_requested_at
-                            ? "Cleanup in progress"
-                            : `Expires ${date(test.expires_at)}`}
-                      </p>
-                    </div>
-                    {test.cleanup_completed_at ? null : (
-                      <Button
-                        variant="secondary"
-                        onClick={() => void cleanup(test.id)}
-                      >
-                        Request cleanup
-                      </Button>
-                    )}
-                  </LayerCard>
-                ))
-              ) : (
-                <p>No customer test records.</p>
+                ].map((id) => [
+                  id,
+                  `${MODELS[id].name} (${PROVIDERS[modelProvider(id)]})`,
+                ]),
               )}
-            </div>
-          </section>
-        ) : null}
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
+            >
+              {[
+                ...new Set([
+                  defaultModel,
+                  ...(state.allowedModels ?? MODEL_IDS),
+                ]),
+              ].map((id) => (
+                <Select.Option
+                  key={id}
+                  value={id}
+                  disabled={
+                    !!state.allowedModels && !state.allowedModels.includes(id)
+                  }
+                >
+                  <ModelLabel model={id} />
+                </Select.Option>
+              ))}
+            </Select>
+          </div>
+          <Button type="submit">Save default model</Button>
+        </form>
+      ) : null}
+      {canAdmin ? <VerificationTimeDefault request={request} /> : null}
+      {state.hosted && canAdmin ? (
+        <form
+          className="workspace-retention-form"
+          onSubmit={(event) => void saveRetention(event)}
+        >
+          <h3>Evidence retention</h3>
+          <p>
+            Evidence from ended runs is removed after this period. Finding
+            summaries stay saved. A shorter period also applies to past runs. A
+            longer period cannot restore removed evidence.
           </p>
-        ) : null}
-      </DialogFrame>
-    </Dialog.Root>
+          <div className="field-row">
+            <Input
+              id="account-retention"
+              label="Days after run ends"
+              type="number"
+              min={1}
+              max={365}
+              required
+              value={retentionDays}
+              onValueChange={setRetentionDays}
+            />
+          </div>
+          <Button type="submit">Save retention</Button>
+        </form>
+      ) : null}
+      {canAdmin ? (
+        <section className="workspace-projects">
+          <h3>Projects</h3>
+          <div className="record-list">
+            <PagedHistory<
+              State["projects"][number] & { credentialNames?: string[] }
+            >
+              kind="project"
+              request={request}
+              empty={<p>No projects.</p>}
+            >
+              {(items) =>
+                items.map((project) => {
+                  const configured = [
+                    ...new Set(
+                      [
+                        project.credentialEnv,
+                        ...project.mcps.map(
+                          (connection) => connection.credentialEnv,
+                        ),
+                      ].filter(Boolean),
+                    ),
+                  ];
+                  const credentials = configured.filter((name) =>
+                    (
+                      project.credentialNames ||
+                      state.savedCredentials?.[project.id] ||
+                      []
+                    ).includes(name),
+                  );
+                  return (
+                    <LayerCard key={project.id} className="record-row">
+                      <div>
+                        <strong>{project.name}</strong>
+                        <p>{project.origin}</p>
+                      </div>
+                      <div className="actions">
+                        <Button
+                          variant="secondary"
+                          onClick={() => openProjectFixSettings(project.id)}
+                        >
+                          Fix settings
+                        </Button>
+                        {state.hosted
+                          ? credentials.map((name) => (
+                              <Button
+                                key={name}
+                                variant="secondary"
+                                onClick={() =>
+                                  void removeCredential(project.id, name)
+                                }
+                              >
+                                Remove {name}
+                              </Button>
+                            ))
+                          : null}
+                        <Button
+                          variant="secondary-destructive"
+                          onClick={() =>
+                            void deleteProject(project.id, project.name)
+                          }
+                        >
+                          Delete project
+                        </Button>
+                      </div>
+                    </LayerCard>
+                  );
+                })
+              }
+            </PagedHistory>
+          </div>
+        </section>
+      ) : null}
+      {state.hosted && canAdmin ? (
+        <section className="workspace-projects">
+          <h3>Customer tests</h3>
+          <div className="record-list">
+            {tests.length ? (
+              tests.map((test) => (
+                <LayerCard key={test.id} className="record-row">
+                  <div>
+                    <strong>{test.name}</strong>
+                    <p>
+                      {test.cleanup_completed_at
+                        ? "Cleanup complete"
+                        : test.cleanup_requested_at
+                          ? "Cleanup in progress"
+                          : `Expires ${date(test.expires_at)}`}
+                    </p>
+                  </div>
+                  {test.cleanup_completed_at ? null : (
+                    <Button
+                      variant="secondary"
+                      onClick={() => void cleanup(test.id)}
+                    >
+                      Request cleanup
+                    </Button>
+                  )}
+                </LayerCard>
+              ))
+            ) : (
+              <p>No customer test records.</p>
+            )}
+          </div>
+        </section>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </SettingsSurface>
   );
 }
 

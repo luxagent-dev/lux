@@ -82,9 +82,6 @@ try {
         await f.call(user, "/workspace/connectors", "GET", undefined, owner)
       ).data.find((item: { name: string }) => item.name === name);
       assert.equal(connector.capacity, 2);
-      await page
-        .getByRole("button", { name: "Close Private connectors", exact: true })
-        .click();
       await page.goto(new URL(`#agent/${agent.id}`, page.url()).toString());
       await page
         .getByRole("button", { name: "Edit agent settings", exact: true })

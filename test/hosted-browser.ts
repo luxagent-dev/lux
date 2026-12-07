@@ -462,7 +462,7 @@ async function verify() {
     "INSERT INTO lux_allowances(owner,monthly_minutes) VALUES($1,3000)",
     [owner],
   );
-  await openSetting("Workspace");
+  await openSetting("Workspace settings");
   await page.waitForFunction(
     () =>
       document.querySelector<HTMLInputElement>("#account-minutes")?.max ===
@@ -597,9 +597,7 @@ async function verify() {
   await mkdir("test-results", { recursive: true });
   await page.screenshot({ path: "test-results/account-allowance-desktop.png" });
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page
-    .getByRole("button", { name: "Close Workspace", exact: true })
-    .click();
+  await openSetting("Usage and billing");
   await page.waitForFunction(() =>
     document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
   );

@@ -2,6 +2,11 @@
 import { setColorScheme, useColorScheme } from "./color-scheme.ts";
 import { admissionDescription, admissionWait } from "../src/admission-view.ts";
 import { selectWorkspace } from "./workspace-selection.ts";
+import {
+  useWorkspaceList,
+  workspaceName,
+  WorkspaceSwitcher,
+} from "./workspace-switcher.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
 
@@ -234,6 +239,36 @@ const FindingSnoozeDialog = lazy(() =>
   })),
 );
 
+const WorkspaceSettingsPage = lazy(() =>
+  import("./workspace-settings.tsx").then((m) => ({
+    default: m.WorkspaceSettingsPage,
+  })),
+);
+const WorkspaceMembers = lazy(() =>
+  import("./workspace-members.tsx").then((m) => ({
+    default: m.WorkspaceMembers,
+  })),
+);
+const WorkspaceRename = lazy(() =>
+  import("./workspace-management.tsx").then((m) => ({
+    default: m.WorkspaceRename,
+  })),
+);
+const WorkspaceSecurity = lazy(() =>
+  import("./workspace-management.tsx").then((m) => ({
+    default: m.WorkspaceSecurity,
+  })),
+);
+const CreateWorkspace = lazy(() =>
+  import("./workspace-onboarding.tsx").then((m) => ({
+    default: m.CreateWorkspace,
+  })),
+);
+const JoinWorkspace = lazy(() =>
+  import("./workspace-onboarding.tsx").then((m) => ({
+    default: m.JoinWorkspace,
+  })),
+);
 const WorkspacePolicyDialog = lazy(() =>
   import("./workspace-policy.tsx").then((module) => ({
     default: module.WorkspacePolicyDialog,
@@ -364,13 +399,7 @@ const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
 
 type DialogName =
   | "command"
-  | "workspace"
   | "tokens"
-  | "service-accounts"
-  | "audit"
-  | "security"
-  | "connectors"
-  | "data"
   | "openai"
   | "billing"
   | "integrations"
@@ -508,11 +537,16 @@ export function Dashboard({
   const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
   useEffect(() => {
-    if (state?.role === "billing" && route.name !== "usage") navigate("usage");
+    if (
+      state?.role === "billing" &&
+      route.name !== "usage" &&
+      route.name !== "new-workspace"
+    )
+      navigate("usage");
   }, [state?.role, route.name]);
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
   useEffect(() => {
-    if (new URL(location.href).searchParams.has("workspaceInvite"))
-      setDialog("workspace");
+    setInviteToken(new URL(location.href).searchParams.get("workspaceInvite"));
   }, []);
   const queueFindingUpdatedAt = useRef(0);
 
@@ -596,6 +630,7 @@ export function Dashboard({
     },
     [],
   );
+  const workspaces = useWorkspaceList(request, !!state?.hosted);
 
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
@@ -1039,11 +1074,40 @@ export function Dashboard({
       section={section}
       actions={actions}
       accountAction={accountAction}
+      switcher={
+        state?.hosted
+          ? (align) => (
+              <WorkspaceSwitcher
+                list={workspaces}
+                accountEmail={accountEmail}
+                align={align}
+              />
+            )
+          : undefined
+      }
     >
       {main}
       {overlays}
     </WorkspaceFrame>
   );
+
+  if (inviteToken && state)
+    return (
+      <DeferredContent>
+        <JoinWorkspace
+          request={request}
+          token={inviteToken}
+          accountEmail={accountEmail}
+          signOut={signOut}
+        />
+      </DeferredContent>
+    );
+  if (route.name === "new-workspace" && state?.hosted)
+    return (
+      <DeferredContent>
+        <CreateWorkspace request={request} step={route.step} />
+      </DeferredContent>
+    );
 
   // Before the workspace loads, show the frame and the route's own title.
   if (!state)
@@ -1176,177 +1240,323 @@ export function Dashboard({
     resumeLinearFindingId,
     clearResumeLinearFinding: () => setResumeLinearFindingId(undefined),
   };
+  const currentWorkspace = workspaces?.workspaces.find(
+    (workspace) => workspace.owner === workspaces.current,
+  );
+  const can = (permission: string) =>
+    !state.permissions || state.permissions.includes(permission);
+  const companyAdmin = !!state.permissions?.includes("admin");
+  const settingsSurface = (content: ReactNode) => (
+    <DeferredContent>{content}</DeferredContent>
+  );
+  const closeSettings = () => navigate("feed");
+  const noticeBanner =
+    session === "expired" ? (
+      <SessionNotice />
+    ) : notice.message ? (
+      <Banner id="notice" variant={notice.variant} title={notice.message} />
+    ) : null;
+  const settingsPage =
+    route.name === "workspace" ? (
+      <DeferredContent>
+        <WorkspaceSettingsPage
+          section={route.section}
+          notice={noticeBanner}
+          workspaceName={
+            currentWorkspace ? workspaceName(currentWorkspace) : ""
+          }
+          sections={[
+            ...(can("admin")
+              ? [
+                  {
+                    id: "general" as const,
+                    label: "General",
+                    content: settingsSurface(
+                      <>
+                        {companyAdmin ? (
+                          <WorkspaceRename
+                            request={request}
+                            renamed={() => location.reload()}
+                          />
+                        ) : null}
+                        <WorkspaceDialog
+                          openProjectFixSettings={openProjectFixSettings}
+                          state={state}
+                          request={request}
+                          close={closeSettings}
+                          refresh={refresh}
+                          notify={notify}
+                          confirmChoice={confirmChoice}
+                        />
+                      </>,
+                    ),
+                  },
+                ]
+              : []),
+            ...(state.permissions && can("read")
+              ? [
+                  {
+                    id: "members" as const,
+                    label: "Members",
+                    ownHeading: true,
+                    content: settingsSurface(
+                      <WorkspaceMembers
+                        request={request}
+                        actor={workspaces?.actor}
+                        confirmChoice={confirmChoice}
+                      />,
+                    ),
+                  },
+                ]
+              : []),
+            ...(companyAdmin
+              ? [
+                  {
+                    id: "security" as const,
+                    label: "Sign-in and security",
+                    content: settingsSurface(
+                      <WorkspaceSecurity request={request} />,
+                    ),
+                  },
+                  {
+                    id: "service-accounts" as const,
+                    label: "Service accounts",
+                    content: settingsSurface(
+                      <ServiceAccountsDialog
+                        request={request}
+                        close={closeSettings}
+                      />,
+                    ),
+                  },
+                ]
+              : []),
+            ...(state.hosted && can("billing")
+              ? [{ id: "usage" as const, label: "Usage and billing" }]
+              : []),
+            ...(companyAdmin
+              ? [
+                  {
+                    id: "policies" as const,
+                    label: "Policies",
+                    content: settingsSurface(
+                      <WorkspacePolicyDialog
+                        refresh={refresh}
+                        request={request}
+                        close={closeSettings}
+                      />,
+                    ),
+                  },
+                  {
+                    id: "data" as const,
+                    label: "Data and retention",
+                    content: settingsSurface(
+                      <WorkspaceDataDialog
+                        request={request}
+                        refresh={refresh}
+                        close={closeSettings}
+                      />,
+                    ),
+                  },
+                  {
+                    id: "audit" as const,
+                    label: "Audit log",
+                    content: settingsSurface(
+                      <WorkspaceAuditDialog
+                        request={request}
+                        close={closeSettings}
+                      />,
+                    ),
+                  },
+                  {
+                    id: "connectors" as const,
+                    label: "Private connectors",
+                    content: settingsSurface(
+                      <ConnectorsDialog
+                        request={request}
+                        refresh={refresh}
+                        close={closeSettings}
+                      />,
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </DeferredContent>
+    ) : null;
   return frame(
     settings,
-    <main
-      data-session-expired={session === "expired" || undefined}
-      className={`${mainClassFor(route)}${split ? " agent-split-page" : ""}`}
-    >
-      {split ? (
-        <AgentNavigator
-          {...viewProps}
-          selectedId={route.id}
-          search={search}
-          setSearch={(value) => {
-            setSearch(value);
-            setRunPage(1);
-          }}
-        />
-      ) : null}
-      {backLink && !split ? (
-        <header className="app-header">{backLink}</header>
-      ) : null}
-      <div className="page-shell">
-        {session === "expired" ? (
-          <SessionNotice />
-        ) : notice.message ? (
-          <Banner id="notice" variant={notice.variant} title={notice.message} />
-        ) : null}
-        {route.name !== "reviews" && route.name !== "findings" && (
-          <section className="page-top">
-            <div>
-              {title ? (
-                <h1>{title}</h1>
-              ) : (
-                <Placeholder width={280} size="title" />
-              )}
-            </div>
-            {route.name === "agents" ? (
-              <a className="mobile-page-link" href="#runs">
-                Runs
-                <NextIcon />
-              </a>
-            ) : null}
-            {canCreate && !(route.name === "agents" && !state.agents.length) ? (
-              <Button
-                id="new-agent"
-                className="primary-action"
-                icon={<PlusIcon />}
-                onClick={() =>
-                  route.name === "agents"
-                    ? setQuickStartOpen(true)
-                    : openEditor({
-                        type: state.projects.length ? "agent" : "setup",
-                      })
-                }
-              >
-                Create agent
-              </Button>
-            ) : null}
-          </section>
-        )}
-        {route.name === "agents" && session === "ready" ? (
-          <QuickStart
-            request={request}
-            refresh={refresh}
-            sites={state.projects.map((project) => project.origin)}
-            start={start}
-            modal={
-              state.agents.length
-                ? {
-                    open: quickStartOpen,
-                    onOpenChange: (open) => {
-                      setQuickStartOpen(open);
-                      if (!open)
-                        requestAnimationFrame(() =>
-                          document.getElementById("new-agent")?.focus(),
-                        );
-                    },
-                  }
-                : undefined
-            }
-            manual={() => {
-              setQuickStartOpen(false);
-              openEditor({
-                type: state.projects.length ? "agent" : "setup",
-              });
+    settingsPage ?? (
+      <main
+        data-session-expired={session === "expired" || undefined}
+        className={`${mainClassFor(route)}${split ? " agent-split-page" : ""}`}
+      >
+        {split ? (
+          <AgentNavigator
+            {...viewProps}
+            selectedId={route.id}
+            search={search}
+            setSearch={(value) => {
+              setSearch(value);
+              setRunPage(1);
             }}
           />
         ) : null}
-        {(route.name === "agents" && state.agents.length > 0) ||
-        (route.name === "runs" && state.runs.length > 0) ? (
-          <div className="toolbar filter-toolbar">
-            <div className="search-field">
-              <SearchIcon />
-              <Input
-                ref={searchInput}
-                aria-label="Search"
-                maxLength={200}
-                type="search"
-                value={search}
-                onValueChange={(value) => {
-                  setSearch(value);
-                  setRunPage(1);
-                }}
-                placeholder={`Search ${section}`}
-              />
-            </div>
-            {state.bounded ? (
-              <HistorySelect
-                kind="project"
-                request={request}
-                label="Filter by project"
-                value={projectFilter}
-                onChange={setProjectFilter}
-                optional
-                initialItems={Object.fromEntries(
-                  state.projects.map((p) => [p.id, p.name]),
-                )}
-              />
-            ) : (
-              <Select
-                aria-label="Filter by project"
-                value={projectFilter || null}
-                onValueChange={(value) => {
-                  setProjectFilter(String(value ?? ""));
-                  setRunPage(1);
-                }}
-                placeholder="All projects"
-                items={{
-                  "": "All projects",
-                  ...Object.fromEntries(
-                    state.projects.map((project) => [project.id, project.name]),
-                  ),
-                }}
-              />
-            )}
-            {route.name === "agents" ? (
-              <AgentOrganizationControls
-                view={agentView}
-                sort={agentSort}
-                setView={(value) => {
-                  setAgentView(value);
-                  setRunPage(1);
-                }}
-                setSort={(value) => {
-                  setAgentSort(value);
-                  setRunPage(1);
-                }}
-              />
-            ) : null}
-            <span className="toolbar-refresh" ref={setRefreshSlot} />
-          </div>
+        {backLink && !split ? (
+          <header className="app-header">{backLink}</header>
         ) : null}
-        <div id="content">
-          <DeferredContent
-            key={route.name}
-            suspend={!["agents", "runs"].includes(route.name)}
-            placeholder={<RoutePlaceholder route={route} />}
-          >
-            {route.name === "usage" ? (
-              <UsagePage
-                state={state}
-                request={request}
-                manageCredits={() => setDialog("billing")}
-                manageLimits={() => setDialog("workspace")}
-              />
-            ) : (
-              <WorkspaceView {...viewProps} />
-            )}
-          </DeferredContent>
+        <div className="page-shell">
+          {noticeBanner}
+          {route.name !== "reviews" && route.name !== "findings" && (
+            <section className="page-top">
+              <div>
+                {title ? (
+                  <h1>{title}</h1>
+                ) : (
+                  <Placeholder width={280} size="title" />
+                )}
+              </div>
+              {route.name === "agents" ? (
+                <a className="mobile-page-link" href="#runs">
+                  Runs
+                  <NextIcon />
+                </a>
+              ) : null}
+              {canCreate &&
+              !(route.name === "agents" && !state.agents.length) ? (
+                <Button
+                  id="new-agent"
+                  className="primary-action"
+                  icon={<PlusIcon />}
+                  onClick={() =>
+                    route.name === "agents"
+                      ? setQuickStartOpen(true)
+                      : openEditor({
+                          type: state.projects.length ? "agent" : "setup",
+                        })
+                  }
+                >
+                  Create agent
+                </Button>
+              ) : null}
+            </section>
+          )}
+          {route.name === "agents" && session === "ready" ? (
+            <QuickStart
+              request={request}
+              refresh={refresh}
+              sites={state.projects.map((project) => project.origin)}
+              start={start}
+              modal={
+                state.agents.length
+                  ? {
+                      open: quickStartOpen,
+                      onOpenChange: (open) => {
+                        setQuickStartOpen(open);
+                        if (!open)
+                          requestAnimationFrame(() =>
+                            document.getElementById("new-agent")?.focus(),
+                          );
+                      },
+                    }
+                  : undefined
+              }
+              manual={() => {
+                setQuickStartOpen(false);
+                openEditor({
+                  type: state.projects.length ? "agent" : "setup",
+                });
+              }}
+            />
+          ) : null}
+          {(route.name === "agents" && state.agents.length > 0) ||
+          (route.name === "runs" && state.runs.length > 0) ? (
+            <div className="toolbar filter-toolbar">
+              <div className="search-field">
+                <SearchIcon />
+                <Input
+                  ref={searchInput}
+                  aria-label="Search"
+                  maxLength={200}
+                  type="search"
+                  value={search}
+                  onValueChange={(value) => {
+                    setSearch(value);
+                    setRunPage(1);
+                  }}
+                  placeholder={`Search ${section}`}
+                />
+              </div>
+              {state.bounded ? (
+                <HistorySelect
+                  kind="project"
+                  request={request}
+                  label="Filter by project"
+                  value={projectFilter}
+                  onChange={setProjectFilter}
+                  optional
+                  initialItems={Object.fromEntries(
+                    state.projects.map((p) => [p.id, p.name]),
+                  )}
+                />
+              ) : (
+                <Select
+                  aria-label="Filter by project"
+                  value={projectFilter || null}
+                  onValueChange={(value) => {
+                    setProjectFilter(String(value ?? ""));
+                    setRunPage(1);
+                  }}
+                  placeholder="All projects"
+                  items={{
+                    "": "All projects",
+                    ...Object.fromEntries(
+                      state.projects.map((project) => [
+                        project.id,
+                        project.name,
+                      ]),
+                    ),
+                  }}
+                />
+              )}
+              {route.name === "agents" ? (
+                <AgentOrganizationControls
+                  view={agentView}
+                  sort={agentSort}
+                  setView={(value) => {
+                    setAgentView(value);
+                    setRunPage(1);
+                  }}
+                  setSort={(value) => {
+                    setAgentSort(value);
+                    setRunPage(1);
+                  }}
+                />
+              ) : null}
+              <span className="toolbar-refresh" ref={setRefreshSlot} />
+            </div>
+          ) : null}
+          <div id="content">
+            <DeferredContent
+              key={route.name}
+              suspend={!["agents", "runs"].includes(route.name)}
+              placeholder={<RoutePlaceholder route={route} />}
+            >
+              {route.name === "usage" ? (
+                <UsagePage
+                  state={state}
+                  request={request}
+                  manageCredits={() => setDialog("billing")}
+                  manageLimits={() => navigate("workspace/general")}
+                />
+              ) : (
+                <WorkspaceView {...viewProps} />
+              )}
+            </DeferredContent>
+          </div>
         </div>
-      </div>
-    </main>,
+      </main>
+    ),
     <>
       {regressionEditorId &&
       state.agents.find((agent) => agent.id === regressionEditorId) ? (
@@ -1412,80 +1622,12 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "workspace" ? (
-        <DeferredContent title="Workspace" close={() => setDialog(undefined)}>
-          <WorkspaceDialog
-            openProjectFixSettings={openProjectFixSettings}
-            state={state}
-            request={request}
-            close={() => setDialog(undefined)}
-            refresh={refresh}
-            notify={notify}
-            confirmChoice={confirmChoice}
-          />
-        </DeferredContent>
-      ) : null}
       {dialog === "connections" ? (
         <DeferredContent
           title="Agent access"
           close={() => setDialog(undefined)}
         >
           <AgentConnectionDialog
-            request={request}
-            close={() => setDialog(undefined)}
-          />
-        </DeferredContent>
-      ) : null}
-      {dialog === "security" ? (
-        <DeferredContent
-          title="Workspace security"
-          close={() => setDialog(undefined)}
-        >
-          <WorkspacePolicyDialog
-            refresh={refresh}
-            request={request}
-            close={() => setDialog(undefined)}
-          />
-        </DeferredContent>
-      ) : null}
-      {dialog === "connectors" ? (
-        <DeferredContent
-          title="Private connectors"
-          close={() => setDialog(undefined)}
-        >
-          <ConnectorsDialog
-            request={request}
-            refresh={refresh}
-            close={() => setDialog(undefined)}
-          />
-        </DeferredContent>
-      ) : null}
-      {dialog === "data" ? (
-        <DeferredContent
-          title="Data controls"
-          close={() => setDialog(undefined)}
-        >
-          <WorkspaceDataDialog
-            request={request}
-            refresh={refresh}
-            close={() => setDialog(undefined)}
-          />
-        </DeferredContent>
-      ) : null}
-      {dialog === "audit" ? (
-        <DeferredContent title="Audit log" close={() => setDialog(undefined)}>
-          <WorkspaceAuditDialog
-            request={request}
-            close={() => setDialog(undefined)}
-          />
-        </DeferredContent>
-      ) : null}
-      {dialog === "service-accounts" ? (
-        <DeferredContent
-          title="Service accounts"
-          close={() => setDialog(undefined)}
-        >
-          <ServiceAccountsDialog
             request={request}
             close={() => setDialog(undefined)}
           />
@@ -1622,6 +1764,7 @@ function WorkspaceFrame({
   section,
   actions,
   accountAction,
+  switcher,
   children,
 }: {
   csrf?: string;
@@ -1629,6 +1772,7 @@ function WorkspaceFrame({
   section: string;
   actions: SettingsAction[];
   accountAction?: ReactElement;
+  switcher?: (align: "start" | "end") => ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -1640,9 +1784,18 @@ function WorkspaceFrame({
         mobileBreakpoint={900}
         style={{ "--sidebar-width": "204px" }}
       >
-        <WorkspaceSidebar section={section}>
+        <WorkspaceSidebar section={section} switcher={switcher?.("start")}>
           <WorkspaceSettings actions={actions} accountAction={accountAction} />
         </WorkspaceSidebar>
+        {switcher ? (
+          <header className="mobile-topbar">
+            <a className="app-brand" href="#feed" aria-label="Lux home">
+              <img src="/logo.png" alt="" width={36} height={36} />
+              <span className="app-brand-label">Lux</span>
+            </a>
+            {switcher("end")}
+          </header>
+        ) : null}
         <MobileNavigation
           section={section}
           actions={actions}
@@ -1737,9 +1890,11 @@ function pageCopy(
 
 function WorkspaceSidebar({
   section,
+  switcher,
   children,
 }: {
   section: string;
+  switcher?: ReactNode;
   children: ReactNode;
 }) {
   const { isMobile, setOpenMobile, open } = useSidebar();
@@ -1759,6 +1914,7 @@ function WorkspaceSidebar({
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
         </Button>
+        {switcher}
       </Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
@@ -1826,21 +1982,15 @@ function workspaceSettingsActions(
       select: () => navigate("usage"),
     },
     {
-      label: "Workspace",
+      label: "Workspace settings",
       icon: <SettingsIcon />,
-      select: () => setDialog("workspace"),
+      select: () =>
+        navigate(
+          !state.permissions || state.permissions.includes("admin")
+            ? "workspace/general"
+            : "workspace/members",
+        ),
     },
-    ...(state.permissions?.includes("admin")
-      ? [
-          { label: "Workspace security", select: () => setDialog("security") },
-          { label: "Data controls", select: () => setDialog("data") },
-          {
-            label: "Private connectors",
-            select: () => setDialog("connectors"),
-          },
-          { label: "Audit log", select: () => setDialog("audit") },
-        ]
-      : []),
     ...(state.hosted
       ? [
           {
@@ -1848,12 +1998,15 @@ function workspaceSettingsActions(
             icon: <AgentIcon />,
             select: () => setDialog("connections"),
           },
-          {
-            label: state.permissions ? "Service accounts" : "Lux API tokens",
-            icon: <TokenIcon />,
-            select: () =>
-              setDialog(state.permissions ? "service-accounts" : "tokens"),
-          },
+          ...(state.permissions
+            ? []
+            : [
+                {
+                  label: "Lux API tokens",
+                  icon: <TokenIcon />,
+                  select: () => setDialog("tokens"),
+                },
+              ]),
           {
             label: "AI provider keys",
             icon: <KeyIcon />,
@@ -1881,8 +2034,8 @@ function workspaceSettingsActions(
     const permissions: Record<string, string | undefined> = {
       "Usage and billing": "billing",
       "Agent access": "admin",
+      "Workspace settings": "read",
       "Lux API tokens": "admin",
-      "Service accounts": "admin",
       "AI provider keys": "credentials",
       Credentials: "credentials",
       Connections: "credentials",

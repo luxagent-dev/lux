@@ -229,6 +229,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /workspace": workspaceInput,
   "POST /workspace/invitations": workspaceInvitationInput,
   "POST /workspace/invitations/accept": workspaceAcceptInput,
+  "POST /workspace/invitations/preview": workspaceAcceptInput,
   "POST /workspace/transfer": workspaceTransferInput,
   "PATCH /workspace/members/{id}": workspaceRoleInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
