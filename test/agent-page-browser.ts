@@ -1,6 +1,8 @@
 // E2E for the agent page with a real app and storage. Workers are disabled, so
 // nothing contacts a provider. The page must group its settings in decision
 // order, keep Run near the top on phones, and make every row do what it says.
+// On wide screens the agents list stays beside the open agent; phones keep the
+// full-page agent with a back link.
 // Evidence: test-results/agent-page/*.png and ui.json, at phone and desktop
 // widths in both themes. The agent, run, and bug are synthetic.
 import assert from "node:assert/strict";
@@ -63,6 +65,16 @@ async function opensDialog(page: Page, row: RegExp | string, title: string) {
 
 try {
   const agent = makeAgent();
+  const other = app.store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Account settings",
+      task: "Change the display name and check that it survives a reload.",
+      maxMinutes: 15,
+      maxCostCents: 200,
+    }),
+  );
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
   app.store.insert("finding", {
@@ -102,6 +114,20 @@ try {
         }),
       );
       await openAgent(page, agent.id);
+
+      // Wide screens list every agent beside the open one; phones go back.
+      const list = page.getByRole("navigation", { name: "Agents" });
+      const back = page.getByRole("link", { name: "All agents" });
+      if (width === 390) {
+        assert.equal(await list.count(), 0);
+        await back.waitFor();
+      } else {
+        assert.equal(await back.count(), 0);
+        const selected = list.locator('a[aria-current="page"]');
+        await selected.waitFor();
+        assert.match(await selected.innerText(), /Checkout as a new customer/);
+        await list.getByRole("link", { name: /Account settings/ }).waitFor();
+      }
 
       // Settings read in decision order.
       const settings = page.locator(".agent-configuration");
@@ -167,6 +193,33 @@ try {
         fullPage: true,
       });
 
+      if (width === 1440 && colorScheme === "dark") {
+        // Choosing another agent replaces the pane and keeps the list.
+        const list = page.getByRole("navigation", { name: "Agents" });
+        await list.getByRole("link", { name: /Account settings/ }).click();
+        await page.waitForURL(new RegExp(`#agent/${other.id}$`));
+        await page
+          .getByRole("heading", { level: 1, name: "Account settings" })
+          .waitFor();
+        assert.match(
+          await list.locator('a[aria-current="page"]').innerText(),
+          /Account settings/,
+        );
+        // Search narrows the list without leaving the open agent.
+        await list
+          .getByRole("searchbox", { name: "Search agents" })
+          .fill("checkout");
+        await list
+          .getByRole("link", { name: /Account settings/ })
+          .waitFor({ state: "detached" });
+        await list
+          .getByRole("link", { name: /Checkout as a new customer/ })
+          .waitFor();
+        await page
+          .getByRole("heading", { level: 1, name: "Account settings" })
+          .waitFor();
+        await page.screenshot({ path: `${output}/1440-dark-switched.png` });
+      }
       if (width === 390 && colorScheme === "dark") {
         await opensDialog(page, /^Verification/, "Verification settings");
         await opensDialog(page, /^Automatic fixes/, "Automatic fixes");

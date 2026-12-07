@@ -164,6 +164,7 @@ import {
   containTabFocus,
   useInertBackground,
   useClientReady,
+  useMediaQuery,
   type RunStartPhase,
   type RunStartProgress,
 } from "./ui.tsx";
@@ -407,6 +408,8 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
+  // Wide screens show the agents list beside an open agent.
+  const agentSplit = useMediaQuery("(min-width: 1100px)");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const [feedView, setFeedView] = useState(initialFixFeedView);
@@ -1053,6 +1056,82 @@ export function Dashboard({
     ["agents", "runs", "feed"].includes(route.name) &&
     (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
+  const split = agentSplit && route.name === "agent";
+  const viewProps: Parameters<typeof WorkspaceView>[0] = {
+    route,
+    feedView,
+    setFeedView,
+    returnFindingId,
+    returnDisclosures,
+    state,
+    initialFeed:
+      initialRender &&
+      !search &&
+      !projectFilter &&
+      state.revision === initialState?.revision
+        ? initialFeed
+        : undefined,
+    detail,
+    detailError,
+    accountEmail,
+    signOut,
+    queueFinding,
+    search,
+    setSearch,
+    clearSearch: () => {
+      setSearch("");
+      setProjectFilter("");
+      setRunPage(1);
+      searchInput.current?.focus();
+    },
+    projectFilter,
+    setProjectFilter,
+    agentView,
+    agentSort,
+    runPage,
+    setRunPage,
+    runTab,
+    setRunTab,
+    request,
+    act,
+    refresh,
+    refreshSlot,
+    openEditor,
+    editorOpen: Boolean(editor),
+    start,
+    startProgress: preflightAgent
+      ? { agentId: preflightAgent, phase: startPhase }
+      : undefined,
+    notify,
+    confirmChoice,
+    openDeploymentConnection: (id) => {
+      void request<{
+        configured: boolean;
+        installations: { installation_id: number }[];
+      }>("/api/deployments/github")
+        .then((settings) => {
+          if (settings.configured && !settings.installations.length) {
+            leaveFor(
+              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+            );
+          } else {
+            setDeploymentAgentId(id);
+            setDialog("integrations");
+          }
+        })
+        .catch((cause) =>
+          setNotice(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load GitHub deployments.",
+          ),
+        );
+    },
+    openProjectFixSettings,
+    fixesRevision,
+    resumeLinearFindingId,
+    clearResumeLinearFinding: () => setResumeLinearFindingId(undefined),
+  };
   return (
     <HistoryProvider scope={state?.csrf || "loading"}>
       <Sidebar.Provider
@@ -1072,9 +1151,20 @@ export function Dashboard({
         />
         <main
           data-session-expired={session === "expired" || undefined}
-          className={`app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`}
+          className={`app-main${split ? " agent-split-page" : ""}${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`}
         >
-          {["run", "finding", "agent"].includes(route.name) ? (
+          {split ? (
+            <AgentNavigator
+              {...viewProps}
+              selectedId={route.id}
+              search={search}
+              setSearch={(value) => {
+                setSearch(value);
+                setRunPage(1);
+              }}
+            />
+          ) : null}
+          {["run", "finding", "agent"].includes(route.name) && !split ? (
             <header className="app-header">
               {route.name === "run" ? (
                 <BackLink href="#runs">All runs</BackLink>
@@ -1235,89 +1325,7 @@ export function Dashboard({
                     manageLimits={() => setDialog("workspace")}
                   />
                 ) : (
-                  <WorkspaceView
-                    route={route}
-                    feedView={feedView}
-                    setFeedView={setFeedView}
-                    returnFindingId={returnFindingId}
-                    returnDisclosures={returnDisclosures}
-                    state={state}
-                    initialFeed={
-                      initialRender &&
-                      !search &&
-                      !projectFilter &&
-                      state.revision === initialState?.revision
-                        ? initialFeed
-                        : undefined
-                    }
-                    detail={detail}
-                    detailError={detailError}
-                    accountEmail={accountEmail}
-                    signOut={signOut}
-                    queueFinding={queueFinding}
-                    search={search}
-                    setSearch={setSearch}
-                    clearSearch={() => {
-                      setSearch("");
-                      setProjectFilter("");
-                      setRunPage(1);
-                      searchInput.current?.focus();
-                    }}
-                    projectFilter={projectFilter}
-                    setProjectFilter={setProjectFilter}
-                    agentView={agentView}
-                    agentSort={agentSort}
-                    runPage={runPage}
-                    setRunPage={setRunPage}
-                    runTab={runTab}
-                    setRunTab={setRunTab}
-                    request={request}
-                    act={act}
-                    refresh={refresh}
-                    refreshSlot={refreshSlot}
-                    openEditor={openEditor}
-                    editorOpen={Boolean(editor)}
-                    start={start}
-                    startProgress={
-                      preflightAgent
-                        ? { agentId: preflightAgent, phase: startPhase }
-                        : undefined
-                    }
-                    notify={notify}
-                    confirmChoice={confirmChoice}
-                    openDeploymentConnection={(id) => {
-                      void request<{
-                        configured: boolean;
-                        installations: { installation_id: number }[];
-                      }>("/api/deployments/github")
-                        .then((settings) => {
-                          if (
-                            settings.configured &&
-                            !settings.installations.length
-                          ) {
-                            leaveFor(
-                              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
-                            );
-                          } else {
-                            setDeploymentAgentId(id);
-                            setDialog("integrations");
-                          }
-                        })
-                        .catch((cause) =>
-                          setNotice(
-                            cause instanceof Error
-                              ? cause.message
-                              : "Could not load GitHub deployments.",
-                          ),
-                        );
-                    }}
-                    openProjectFixSettings={openProjectFixSettings}
-                    fixesRevision={fixesRevision}
-                    resumeLinearFindingId={resumeLinearFindingId}
-                    clearResumeLinearFinding={() =>
-                      setResumeLinearFindingId(undefined)
-                    }
-                  />
+                  <WorkspaceView {...viewProps} />
                 )}
               </DeferredContent>
             </div>
@@ -2227,6 +2235,30 @@ function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
   );
 }
 
+// The agents list beside an open agent on wide screens. It shares the search,
+// filters, and paging of the Agents page.
+function AgentNavigator(
+  props: Parameters<typeof WorkspaceView>[0] & { selectedId: string },
+) {
+  return (
+    <nav className="agent-navigator" aria-label="Agents">
+      <h2>Agents</h2>
+      <div className="search-field">
+        <SearchIcon />
+        <Input
+          aria-label="Search agents"
+          maxLength={200}
+          type="search"
+          value={props.search}
+          onValueChange={props.setSearch}
+          placeholder="Search agents"
+        />
+      </div>
+      <AgentsView {...props} compact />
+    </nav>
+  );
+}
+
 function AgentsView({
   state,
   agentView,
@@ -2243,7 +2275,13 @@ function AgentsView({
   act,
   confirmChoice,
   refreshSlot,
-}: Parameters<typeof WorkspaceView>[0]) {
+  compact = false,
+  selectedId,
+}: Parameters<typeof WorkspaceView>[0] & {
+  // A narrow list beside an open agent: names and latest results only.
+  compact?: boolean;
+  selectedId?: string;
+}) {
   const [organizing, setOrganizing] = useState(false);
   // Groups the user opened or closed. On phones, groups that need nothing
   // start closed when another group needs attention.
@@ -2299,6 +2337,8 @@ function AgentsView({
       projectOrigin={agent.projectOrigin}
       organize={(action) => void organize(agent, action)}
       organizationBusy={organizing}
+      compact={compact}
+      selected={agent.id === selectedId}
       reorder={agentSort === "custom" && agentView === "active"}
       canMoveUp={
         state.bounded
@@ -2414,7 +2454,7 @@ function AgentsView({
         <PagedHistory<AgentListItem>
           kind="agent"
           compactControls
-          refreshTarget={refreshSlot}
+          refreshTarget={compact ? null : refreshSlot}
           resetOnRevision
           revision={state.revision}
           request={request}
@@ -2538,7 +2578,11 @@ function AgentRow({
   reorder,
   canMoveUp,
   canMoveDown,
+  compact,
+  selected,
 }: {
+  compact?: boolean;
+  selected?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   organize: (action: AgentOrganizationAction) => void;
@@ -2565,6 +2609,21 @@ function AgentRow({
   const site = origin ? new URL(origin).hostname : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
   const startLabel = action === "retry" ? "Retry" : "Run now";
+  if (compact)
+    return (
+      <li className="agent-list-row agent-nav-row">
+        <a
+          href={`#agent/${agent.id}`}
+          aria-current={selected ? "page" : undefined}
+        >
+          <span className="name">{agent.name}</span>
+          <span className="agent-list-outcome" data-tone={tone}>
+            {label}
+          </span>
+          {detail ? <span className="agent-list-detail">{detail}</span> : null}
+        </a>
+      </li>
+    );
   return (
     <li className="agent-list-row">
       <div className="agent-list-copy">
