@@ -7260,20 +7260,59 @@ body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
 /* Wide screens: the agents list stays beside an open agent. */
 .agent-split-page {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: var(--agent-list-width, 300px) minmax(0, 1fr);
   align-items: start;
 }
-.agent-navigator {
+.agent-navigator-pane {
   position: sticky;
   top: 0;
-  display: flex;
   height: 100vh;
+  border-right: 1px solid var(--color-kumo-line);
+}
+.agent-navigator {
+  display: flex;
+  height: 100%;
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-8) var(--space-3) var(--space-6);
-  border-right: 1px solid var(--color-kumo-line);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* A wide, invisible grab area centred on the border; the line shows on use. */
+.agent-list-resizer {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  bottom: 0;
+  z-index: 1;
+  width: 11px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.agent-list-resizer::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: transparent;
+  content: "";
+  transition: background-color 120ms ease;
+}
+.agent-list-resizer:hover::after,
+.agent-list-resizer[data-dragging]::after {
+  background: var(--color-kumo-line);
+}
+.agent-list-resizer:focus-visible {
+  outline: none;
+}
+.agent-list-resizer:focus-visible::after {
+  background: var(--color-kumo-focus);
+}
+body:has(.agent-list-resizer[data-dragging]) {
+  cursor: col-resize;
+  user-select: none;
 }
 .agent-navigator > h2 {
   margin: 0;

@@ -62,6 +62,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -2711,11 +2712,93 @@ function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
 
 // The agents list beside an open agent on wide screens. It shares the search,
 // filters, and paging of the Agents page.
+// The agents list beside an open agent keeps the width people drag it to.
+const agentListWidth = { min: 240, max: 480, initial: 300, step: 16 };
+const agentListWidthKey = "lux-agent-list-width";
+function clampAgentListWidth(width: number) {
+  return Math.round(
+    Math.min(agentListWidth.max, Math.max(agentListWidth.min, width)),
+  );
+}
+function storedAgentListWidth() {
+  const stored = Number(localStorage.getItem(agentListWidthKey));
+  return stored ? clampAgentListWidth(stored) : agentListWidth.initial;
+}
+
 function AgentNavigator(
   props: Parameters<typeof WorkspaceView>[0] & { selectedId: string },
 ) {
+  // Only rendered on wide screens after hydration, so storage is available.
+  const [width, setWidth] = useState(storedAgentListWidth);
+  const drag = useRef<{ x: number; width: number } | undefined>(undefined);
+  const pane = useRef<HTMLDivElement>(null);
+  // The page grid owns the column, so it reads the width from a variable.
+  useLayoutEffect(() => {
+    const page = pane.current?.parentElement;
+    page?.style.setProperty("--agent-list-width", `${width}px`);
+    return () => {
+      page?.style.removeProperty("--agent-list-width");
+    };
+  }, [width]);
+  const resize = (next: number) => {
+    const value = clampAgentListWidth(next);
+    setWidth(value);
+    return value;
+  };
+  const save = (value: number) =>
+    localStorage.setItem(agentListWidthKey, String(value));
   return (
-    <nav className="agent-navigator" aria-label="Agents">
+    <div ref={pane} className="agent-navigator-pane">
+      <AgentNavigatorList {...props} />
+      <div
+        className="agent-list-resizer"
+        role="separator"
+        tabIndex={0}
+        aria-label="Resize agents list"
+        aria-controls="agent-navigator"
+        aria-orientation="vertical"
+        aria-valuemin={agentListWidth.min}
+        aria-valuemax={agentListWidth.max}
+        aria-valuenow={width}
+        data-dragging={drag.current ? "" : undefined}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          event.currentTarget.dataset.dragging = "";
+          drag.current = { x: event.clientX, width };
+        }}
+        onPointerMove={(event) => {
+          if (!drag.current) return;
+          resize(drag.current.width + event.clientX - drag.current.x);
+        }}
+        onLostPointerCapture={(event) => {
+          delete event.currentTarget.dataset.dragging;
+          drag.current = undefined;
+          save(width);
+        }}
+        onDoubleClick={() => save(resize(agentListWidth.initial))}
+        onKeyDown={(event) => {
+          const next = {
+            ArrowLeft: width - agentListWidth.step,
+            ArrowRight: width + agentListWidth.step,
+            Home: agentListWidth.min,
+            End: agentListWidth.max,
+          }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          save(resize(next));
+        }}
+      />
+    </div>
+  );
+}
+
+function AgentNavigatorList(
+  props: Parameters<typeof WorkspaceView>[0] & { selectedId: string },
+) {
+  return (
+    <nav id="agent-navigator" className="agent-navigator" aria-label="Agents">
       <h2>Agents</h2>
       <div className="search-field">
         <SearchIcon />
