@@ -25,6 +25,10 @@ import pg from "pg";
 const run = promisify(execFile);
 // S3 accepts at most 5 GiB in one upload. Stop and revisit before that.
 const maximumBytes = 5 * 1024 ** 3;
+// Each backup is locked in S3 for as long as the bucket keeps it (the
+// DatabaseBackupExpiry rule in infra/s3.yaml), so no credential short of an
+// administrator's governance bypass can delete it early.
+const retainedDays = 35;
 
 const tables = `SELECT format('%I.%I', table_schema, table_name) AS name, table_name
   FROM information_schema.tables
@@ -170,6 +174,9 @@ export async function backupDatabase(env = process.env) {
       .toISOString()
       .replaceAll(":", "-")
       .replace(/\.\d+Z$/, "Z")}.dump`;
+    const retainUntil = new Date(
+      startedAt.getTime() + retainedDays * 24 * 60 * 60 * 1000,
+    );
     const s3 = new S3Client({
       region: env.AWS_REGION,
       forcePathStyle: !!env.AWS_ENDPOINT_URL_S3,
@@ -188,6 +195,10 @@ export async function backupDatabase(env = process.env) {
           ServerSideEncryption: "AES256",
           Metadata: { sha256, "schema-version": String(version) },
           ChecksumSHA256: digest.toString("base64"),
+          // S3 requires the algorithm header for uploads with a retention date.
+          ChecksumAlgorithm: "SHA256",
+          ObjectLockMode: "GOVERNANCE",
+          ObjectLockRetainUntilDate: retainUntil,
           IfNoneMatch: "*",
         }),
       );
@@ -200,6 +211,7 @@ export async function backupDatabase(env = process.env) {
       bytes: size,
       sha256,
       schemaVersion: version,
+      retainUntil: retainUntil.toISOString(),
       tables: expected,
       contentSha256,
       verification: "schema, row counts and canonical row contents",

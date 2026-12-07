@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
   agentRules: false,
+  experimental: { agentUpgrade: false },
   deploymentId: process.env.LUX_DEPLOYMENT_ID,
   typescript: { tsconfigPath: "tsconfig.production.json" },
   outputFileTracingIncludes: {
@@ -34,6 +35,16 @@ const config: NextConfig = {
       {
         // The homepage shows the demo workspace in a frame from this site.
         source: "/demo",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+          },
+        ],
+      },
+      {
+        source: "/design/preview",
         headers: [
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           {

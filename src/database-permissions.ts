@@ -65,14 +65,74 @@ export async function requireRestrictedDatabase(pool: Pool) {
   }
 }
 
+// Neon's pooled host adds "-pooler" to the endpoint name. The pooler cannot
+// share a dump's snapshot, so backups connect to the endpoint directly.
+export function directDatabaseUrl(value: string) {
+  const url = new URL(value);
+  const [endpoint, ...domain] = url.hostname.split(".");
+  if (endpoint?.endsWith("-pooler") && url.hostname.endsWith(".neon.tech"))
+    url.hostname = [endpoint.slice(0, -"-pooler".length), ...domain].join(".");
+  return url.toString();
+}
+
+type RoleAccess = "runtime" | "backup";
+const roleGrants: Record<RoleAccess, (role: string) => string> = {
+  runtime: (role) => `
+      GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${role};
+      REVOKE INSERT,UPDATE,DELETE ON public.lux_migrations FROM ${role};
+      GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${role};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO ${role};
+      ALTER ROLE ${role} SET statement_timeout = ${databaseTimeouts.statementMs};
+      ALTER ROLE ${role} SET idle_in_transaction_session_timeout = ${databaseTimeouts.idleInTransactionMs};`,
+  // The backup holds one read-only snapshot open while pg_dump runs, so its
+  // idle limit covers the whole 30-minute backup job.
+  backup: (role) => `
+      GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${role};
+      GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${role};
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO ${role};
+      ALTER ROLE ${role} SET default_transaction_read_only = on;
+      ALTER ROLE ${role} SET statement_timeout = '15min';
+      ALTER ROLE ${role} SET idle_in_transaction_session_timeout = '30min';`,
+};
+
+async function writesData(client: PoolClient, name: string) {
+  return !!(
+    await client.query(
+      `SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname='public' AND c.relkind IN ('r','p')
+         AND has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') LIMIT 1`,
+      [name],
+    )
+  ).rowCount;
+}
+
 export async function provisionRuntimeRole(
   client: PoolClient,
   input: { name: string; password: string },
 ) {
+  await provisionRole(client, input, "runtime");
+}
+
+// Read-only credentials for the weekly backup: a leaked backup URL can read
+// data but cannot change it.
+export async function provisionBackupRole(
+  client: PoolClient,
+  input: { name: string; password: string },
+) {
+  await provisionRole(client, input, "backup");
+}
+
+async function provisionRole(
+  client: PoolClient,
+  input: { name: string; password: string },
+  access: RoleAccess,
+) {
   const role = identifier(input.name);
   ensure(
     input.password.length >= 32 && input.password.length <= 200,
-    "Use a runtime database password of 32 to 200 characters.",
+    "Use a database role password of 32 to 200 characters.",
   );
   await client.query("BEGIN");
   try {
@@ -82,10 +142,10 @@ export async function provisionRuntimeRole(
           "SELECT to_regclass('public.lux_migrations') AS ledger",
         )
       ).rows[0]?.ledger,
-      "Apply Lux database migrations before provisioning runtime credentials.",
+      "Apply Lux database migrations before provisioning database roles.",
     );
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
-      `lux-runtime-role:${input.name}`,
+      `lux-${access}-role:${input.name}`,
     ]);
     const exists = (
       await client.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [
@@ -114,18 +174,16 @@ export async function provisionRuntimeRole(
     const quotedDatabase = `"${String(db).replaceAll('"', '""')}"`;
     await client.query(`REVOKE CREATE ON SCHEMA public FROM PUBLIC;
       GRANT CONNECT ON DATABASE ${quotedDatabase} TO ${role};
-      GRANT USAGE ON SCHEMA public TO ${role};
-      GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${role};
-      REVOKE INSERT,UPDATE,DELETE ON public.lux_migrations FROM ${role};
-      GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
-      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO ${role};
-      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO ${role};
-      ALTER ROLE ${role} SET statement_timeout = ${databaseTimeouts.statementMs};
-      ALTER ROLE ${role} SET idle_in_transaction_session_timeout = ${databaseTimeouts.idleInTransactionMs};`);
+      GRANT USAGE ON SCHEMA public TO ${role};${roleGrants[access](role)}`);
     ensure(
       !(await privileged(client, input.name, "public")),
-      "Runtime database role still has migration privileges.",
+      `${access === "backup" ? "Backup" : "Runtime"} database role still has migration privileges.`,
     );
+    if (access === "backup")
+      ensure(
+        !(await writesData(client, input.name)),
+        "Backup database role can still change data.",
+      );
     await client.query("COMMIT");
   } catch (error) {
     try {

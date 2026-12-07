@@ -122,9 +122,9 @@ try {
         assert.equal(await list.count(), 0);
         await back.waitFor();
       } else {
-        assert.equal(await back.count(), 0);
         const selected = list.locator('a[aria-current="page"]');
         await selected.waitFor();
+        assert.equal(await back.count(), 0);
         assert.match(await selected.innerText(), /Checkout as a new customer/);
         await list.getByRole("link", { name: /Account settings/ }).waitFor();
       }
