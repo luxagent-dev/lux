@@ -12030,7 +12030,7 @@
       "number": 962,
       "head": "2771b5dbbaed02aa8377466582ac3839714884e2",
       "devSha": "2771b5dbbaed02aa8377466582ac3839714884e2",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-07T00:27:00.398Z",
       "requestedAt": "2026-12-07T00:26:46.000Z",
       "separateRelease": true,
@@ -12042,7 +12042,118 @@
         "base": "84f45404b2cb997921ba610b1ff24bbafa1cf095",
         "head": "2771b5dbbaed02aa8377466582ac3839714884e2",
         "branch": "lux-queue/candidate/962-2771b5dbbaed-84f45404b2cb"
-      }
+      },
+      "integrationRunId": 47722487384,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "0a91a69cfbc76756dcee500390516aefd7d6f358",
+        "runId": "47722487384",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 4,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 5,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 6,
+            "kind": "missing"
+          },
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "prepare",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "images",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "images",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "missing"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47722487384 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
