@@ -13,6 +13,7 @@ export function FilterTabs<T extends string>({
   onChange,
   variant = "tabs",
   className,
+  disabled = false,
   children,
 }: {
   label: string;
@@ -21,6 +22,7 @@ export function FilterTabs<T extends string>({
   onChange: (value: T) => void;
   variant?: "tabs" | "pills";
   className?: string;
+  disabled?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -34,6 +36,7 @@ export function FilterTabs<T extends string>({
         <button
           key={option}
           type="button"
+          disabled={disabled}
           aria-pressed={value === option}
           onClick={() => onChange(option)}
         >

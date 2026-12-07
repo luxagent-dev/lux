@@ -11,6 +11,7 @@ playwright-report/
 .next/
 public/app.js
 public/style.css
+public/design-thumbnails/
 next-env.d.ts
 *.tsbuildinfo
 .vercel/

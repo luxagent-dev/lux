@@ -1288,6 +1288,23 @@ export function createServer(db: Db, onChange: () => void) {
         return json({ revision: current, unchanged: true });
       return json(state());
     }
+    if (path === "/api/workspaces" && method === "GET")
+      return json({
+        workspaces: [
+          {
+            owner: userId,
+            name: "Personal workspace",
+            role: "admin",
+            personal: true,
+          },
+        ],
+        current: userId,
+        actor: userId,
+      });
+    if (path === "/api/approvals" && method === "GET")
+      return json({ grants: [], requests: [] });
+    if (path === "/api/account/webhook/email" && method === "GET")
+      return json({ available: false });
     if (path === "/api/diagnostics/browser") return json({ recorded: true });
     if (path === "/api/history/search" && method === "POST")
       return json(history(input));

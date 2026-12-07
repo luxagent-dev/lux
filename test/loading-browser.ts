@@ -1,0 +1,263 @@
+// Loading states keep the frame and known content, hold space for the rest,
+// and never move what is already on screen when data arrives.
+// Ways this can fail, each checked below at phone and desktop widths in both
+// color schemes:
+// - The workspace boots to a blank page or spinner instead of its frame.
+// - A slow load waits silently with no way to retry.
+// - A run or finding page hides its known title while details load.
+// - The page title moves when the details arrive.
+// - A finding opened from a link shows a stand-in word as its title.
+// - A section or dialog loads as an unlabeled spinner or a dialog titled "Loading".
+// Screenshots and results land in artifacts/loading for review.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright";
+import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+
+const output = "artifacts/loading";
+await mkdir(output, { recursive: true });
+const directory = await mkdtemp(join(tmpdir(), "lux-loading-"));
+const app = await createLux({ directory, worker: false, port: 0 });
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const project = app.store.insert(
+  "project",
+  projectSchema.parse({ name: "Demo", origin: "https://example.test" }),
+);
+const agent = app.store.insert(
+  "agent",
+  agentSchema.parse({
+    name: "Checkout agent",
+    task: "Check checkout.",
+    projectId: project.id,
+  }),
+);
+const run = await app.runner.startRun(agent.id);
+app.store.update("run", run.id, { state: "completed" });
+const finding = app.store.insert("finding", {
+  projectId: project.id,
+  runId: run.id,
+  title: "Saved text is missing",
+  severity: "medium",
+  surface: "/account",
+  expected: "Saved text remains after reload.",
+  actual: "Saved text is missing after reload.",
+  basis: "The saved text must remain.",
+  steps: "Save text and reload.",
+  evidenceIds: [],
+  status: "confirmed",
+  fingerprint: "loading-states",
+});
+
+type Case = {
+  name: string;
+  hold: string | RegExp;
+  path: string;
+  check: (page: Page) => Promise<void>;
+  setup?: (page: Page) => Promise<void>;
+  // A locator that must not move between the loading and loaded states.
+  anchor?: (page: Page) => ReturnType<Page["locator"]>;
+  loaded?: (page: Page) => Promise<void>;
+};
+
+const status = (page: Page, name: string) =>
+  page.getByRole("status", { name, exact: true }).first();
+const heading = (page: Page, name: string) =>
+  page.getByRole("heading", { level: 1, name, exact: true });
+
+const cases: Case[] = [
+  {
+    name: "workspace",
+    hold: "**/api/state",
+    path: "/",
+    check: async (page) => {
+      await status(page, "Loading your workspace").waitFor();
+      await heading(page, "Fixes").waitFor();
+      assert(
+        await page.getByText("Fixes", { exact: true }).first().isVisible(),
+      );
+      assert(await page.getByText(/Loading your Lux workspace/).isHidden());
+      assert(await page.locator(".lux-workspace").isVisible());
+    },
+    anchor: (page) => heading(page, "Fixes"),
+    loaded: async (page) => {
+      await status(page, "Loading your workspace").waitFor({
+        state: "detached",
+      });
+    },
+  },
+  {
+    name: "run",
+    hold: new RegExp(`/api/runs/${run.id}(/revision)?([?]|$)`),
+    path: `/#run/${run.id}`,
+    check: async (page) => {
+      await status(page, "Loading run").waitFor();
+      await heading(page, "Checkout agent").waitFor();
+      await page.getByRole("link", { name: "All runs" }).waitFor();
+    },
+    anchor: (page) => heading(page, "Checkout agent"),
+    loaded: async (page) => {
+      await page.getByRole("button", { name: "Run details" }).waitFor();
+    },
+  },
+  {
+    name: "finding",
+    hold: `**/api/findings/${finding.id}/queue`,
+    path: `/#finding/${finding.id}`,
+    check: async (page) => {
+      await status(page, "Loading finding").waitFor();
+      await heading(page, finding.title).waitFor();
+    },
+    anchor: (page) => heading(page, finding.title),
+    loaded: async (page) => {
+      await page.getByText(finding.expected, { exact: true }).waitFor();
+    },
+  },
+  {
+    // Older findings are not on the workspace's first page of findings.
+    name: "finding-link",
+    hold: `**/api/findings/${finding.id}/queue`,
+    path: `/#finding/${finding.id}`,
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        if (Array.isArray(body.findings))
+          body.findings = body.findings.filter(
+            (item: { id: string }) => item.id !== finding.id,
+          );
+        await route.fulfill({ response, json: body });
+      });
+    },
+    check: async (page) => {
+      await status(page, "Loading finding").waitFor();
+      assert.equal(await page.getByRole("heading", { level: 1 }).count(), 0);
+      assert.equal(await page.getByText("Finding", { exact: true }).count(), 0);
+    },
+    anchor: (page) => page.locator(".queue-detail-card").first(),
+    loaded: async (page) => {
+      await heading(page, finding.title).waitFor();
+      await page.getByText(finding.expected, { exact: true }).waitFor();
+    },
+  },
+  {
+    name: "section",
+    hold: "**/chunks/repairs-*.js",
+    path: `/#agent/${agent.id}`,
+    check: async (page) => {
+      const pending = status(page, "Loading automatic fixes");
+      await pending.waitFor();
+      const row = page.locator(".agent-fix-summary").first();
+      assert.match(await row.innerText(), /Automatic fixes/);
+      assert.equal(
+        await page.locator(".kumo-loader, [class*=loader]").count(),
+        0,
+      );
+    },
+    anchor: (page) => page.locator(".agent-fix-summary").first(),
+  },
+  {
+    name: "dialog",
+    hold: "**/chunks/chat-settings-*.js",
+    path: `/?notification=connected#agent/${agent.id}`,
+    check: async (page) => {
+      const dialog = page.getByRole("dialog", { name: "Connections" });
+      await dialog.waitFor();
+      await status(page, "Loading Connections").waitFor();
+      assert.equal(
+        await page.getByRole("dialog", { name: "Loading" }).count(),
+        0,
+      );
+    },
+  },
+];
+
+const results: unknown[] = [];
+const failures: unknown[] = [];
+try {
+  for (const width of [390, 1440])
+    for (const colorScheme of ["light", "dark"] as const)
+      for (const item of cases) {
+        const name = `${width}-${colorScheme}-${item.name}`;
+        const context = await browser.newContext({
+          viewport: { width, height: 900 },
+          colorScheme,
+        });
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.clock.install();
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route("**/api/account/webhooks", (route) =>
+          route.fulfill({ json: [] }),
+        );
+        await item.setup?.(page);
+        await page.route(item.hold, async (route) => {
+          await held;
+          await route.continue();
+        });
+        try {
+          await page.goto(`${app.origin}${item.path}`);
+          await item.check(page);
+          // Placeholders wait 150ms, then fade in over 280ms of real time.
+          await page.clock.runFor(600);
+          await page.waitForTimeout(500);
+          await page.mouse.move(0, 0);
+          await page.screenshot({ path: `${output}/${name}-loading.png` });
+          const before = await item.anchor?.(page).boundingBox();
+          // Data waits offer a retry. Code chunks fail fast to an error view.
+          if (!["section", "dialog"].includes(item.name)) {
+            await page.clock.runFor(8000);
+            await page
+              .getByText("This is taking longer than usual.")
+              .first()
+              .waitFor();
+            assert(
+              await page
+                .getByRole("button", { name: "Try again" })
+                .first()
+                .isVisible(),
+            );
+            await page.screenshot({ path: `${output}/${name}-slow.png` });
+          }
+          release();
+          await item.loaded?.(page);
+          await page.clock.runFor(1000);
+          await page.waitForTimeout(300);
+          if (before && item.anchor) {
+            const after = await item.anchor(page).boundingBox();
+            assert(after, `${name}: anchor is gone after loading`);
+            assert(
+              Math.abs(after.y - before.y) <= 1 &&
+                Math.abs(after.x - before.x) <= 1,
+              `${name}: anchor moved from ${JSON.stringify(before)} to ${JSON.stringify(after)}`,
+            );
+          }
+          await page.screenshot({ path: `${output}/${name}-loaded.png` });
+          assert.deepEqual(errors, []);
+          results.push({ name, passed: true });
+        } catch (cause) {
+          failures.push({ name, error: String(cause) });
+        } finally {
+          release();
+          await context.close();
+        }
+      }
+  await writeFile(
+    `${output}/results.json`,
+    JSON.stringify({ results, failures }, null, 2) + "\n",
+  );
+  assert.deepEqual(failures, []);
+  console.log(`Loading states passed: ${results.length} checks.`);
+} finally {
+  await browser.close();
+  await app.close();
+  await rm(directory, { recursive: true, force: true });
+}

@@ -1,7 +1,7 @@
 "use client";
 import { COST_LIMIT_NOTICE, runDuration } from "../src/run-cost-copy.ts";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
@@ -10,6 +10,12 @@ import type { SoftwarePlan } from "../src/software-plan.ts";
 import { softwareSecretName } from "../src/software-secret.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
+import {
+  ArrowRightIcon,
+  DownIcon,
+  GlobeIcon,
+  PullRequestIcon,
+} from "./icons.tsx";
 
 type Proposal = {
   prompt: string;
@@ -54,39 +60,32 @@ const siteLabel = (origin: string) => {
   }
 };
 
-export function QuickStart({
+// Plans a test from a prompt that names a URL, then shows the plan for
+// approval before the first run. Shared by every quick-start entry point.
+function useTestPlan({
   request,
   refresh,
   start,
-  manual,
-  modal,
-  sites = [],
+  onApproved,
 }: {
   request: RequestFn;
-  // Origins of the workspace's sites. Choosing one adds its URL to the prompt.
-  sites?: string[];
   refresh: () => Promise<void>;
   start: (agentId: string) => void;
-  modal?: { open: boolean; onOpenChange: (open: boolean) => void };
-  // Opens the existing full agent form.
-  manual?: () => void;
+  onApproved?: () => void;
 }) {
-  const [prompt, setPrompt] = useState("");
-  const [site, setSite] = useState<string>();
   const [proposal, setProposal] = useState<Proposal>();
   const [values, setValues] = useState<Record<string, string>>({});
   const [name, setName] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
 
-  async function prepare(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function prepare(prompt: string) {
     if (working) return;
     setWorking(true);
     setError("");
     try {
       const planned = await request<Proposal>("/api/quickstart/plan", "POST", {
-        prompt: site && !hasUrl(prompt) ? `${site} ${prompt}`.trim() : prompt,
+        prompt,
       });
       setName(planned.agent.name);
       setProposal(planned);
@@ -125,10 +124,8 @@ export function QuickStart({
       );
       await refresh();
       setProposal(undefined);
-      setPrompt("");
-      setSite(undefined);
       setValues({});
-      modal?.onOpenChange(false);
+      onApproved?.();
       start(saved.agent.id);
     } catch (cause) {
       setError(
@@ -141,11 +138,203 @@ export function QuickStart({
     }
   }
 
-  const closePrompt = () => {
-    if (!working) modal?.onOpenChange(false);
-  };
   const closeReview = () => {
     if (!working) setProposal(undefined);
+  };
+  const review = proposal ? (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !working) setProposal(undefined);
+      }}
+    >
+      <DialogFrame
+        id="quickstart-review"
+        title="Review test plan"
+        onClose={closeReview}
+        closeDisabled={working}
+        wide
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setProposal(undefined)}
+              disabled={working}
+            >
+              Cancel
+            </Button>
+            <Button
+              className="primary-action"
+              onClick={() => void approve()}
+              disabled={
+                working ||
+                (proposal.agent.software?.credentials.some(
+                  (item) => !values[item.variable],
+                ) ??
+                  false)
+              }
+            >
+              {working ? "Saving test…" : "Start run"}
+            </Button>
+          </>
+        }
+      >
+        <div className="quickstart-plan">
+          <Input
+            label="Name"
+            value={name}
+            onValueChange={setName}
+            maxLength={200}
+            required
+          />
+          <div className="quickstart-task">
+            <span>Task</span>
+            <p>{taskText(proposal.agent.task, proposal.project.origin)}</p>
+          </div>
+          <dl className="quickstart-facts">
+            <div>
+              <dt>Stays on</dt>
+              <dd>{siteLabel(proposal.project.origin)}</dd>
+              {proposal.project.references.length > 1 ? (
+                <dd className="quickstart-fact-note">
+                  Reads {proposal.project.references.length - 1} more{" "}
+                  {proposal.project.references.length === 2
+                    ? "reference"
+                    : "references"}
+                </dd>
+              ) : null}
+            </div>
+            <div>
+              <dt>Stops at</dt>
+              <dd>
+                ${(proposal.agent.maxCostCents / 100).toFixed(2)} or{" "}
+                {runDuration(proposal.agent.maxMinutes)}
+              </dd>
+              <dd className="quickstart-fact-note">{COST_LIMIT_NOTICE}</dd>
+            </div>
+            <div>
+              <dt>Uses</dt>
+              <dd>
+                {proposal.agent.software
+                  ? "Browser, HTTP, and installed software"
+                  : "Browser and HTTP"}
+              </dd>
+              {proposal.agent.software ? null : (
+                <dd className="quickstart-fact-note">
+                  No software is installed
+                </dd>
+              )}
+            </div>
+          </dl>
+          {proposal.agent.software ? (
+            <>
+              <p>
+                <strong>Install in a temporary computer:</strong>{" "}
+                {proposal.agent.software.packages
+                  .map((item) => `${item.name}@${item.version}`)
+                  .join(", ")}
+              </p>
+              {proposal.agent.software.setup.length ? (
+                <div>
+                  <strong>Setup commands:</strong>
+                  <ul>
+                    {proposal.agent.software.setup.map((step, index) => (
+                      <li key={index}>
+                        <code>{[step.program, ...step.args].join(" ")}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              <div>
+                <strong>Allowed test commands:</strong>
+                <ul>
+                  {proposal.agent.software.commands.map((command, index) => (
+                    <li key={index}>
+                      <code>
+                        {[command.program, ...command.prefix].join(" ")} …
+                      </code>{" "}
+                      — {command.purpose}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <p>
+                Installed software can contact the public Internet. Approve only
+                software and commands you trust. It runs in an isolated worker
+                for this run, but it can inspect that worker.
+              </p>
+              {proposal.agent.software.credentials.map((item) => (
+                <Input
+                  key={item.variable}
+                  label={item.label}
+                  type="password"
+                  required
+                  autoComplete="off"
+                  value={values[item.variable] || ""}
+                  onValueChange={(value) =>
+                    setValues((current) => ({
+                      ...current,
+                      [item.variable]: value,
+                    }))
+                  }
+                  description="Lux stores this value securely and sends it to approved test commands. Installed software may transmit it."
+                />
+              ))}
+            </>
+          ) : null}
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </DialogFrame>
+    </Dialog.Root>
+  ) : null;
+  return { prepare, working, error, proposal, review };
+}
+
+export function QuickStart({
+  request,
+  refresh,
+  start,
+  manual,
+  modal,
+  sites = [],
+}: {
+  request: RequestFn;
+  // Origins of the workspace's sites. Choosing one adds its URL to the prompt.
+  sites?: string[];
+  refresh: () => Promise<void>;
+  start: (agentId: string) => void;
+  modal?: { open: boolean; onOpenChange: (open: boolean) => void };
+  // Opens the existing full agent form.
+  manual?: () => void;
+}) {
+  const [prompt, setPrompt] = useState("");
+  const [site, setSite] = useState<string>();
+  const plan = useTestPlan({
+    request,
+    refresh,
+    start,
+    onApproved: () => {
+      setPrompt("");
+      setSite(undefined);
+      modal?.onOpenChange(false);
+    },
+  });
+  const { working, error, proposal } = plan;
+
+  function prepare(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void plan.prepare(
+      site && !hasUrl(prompt) ? `${site} ${prompt}`.trim() : prompt,
+    );
+  }
+
+  const closePrompt = () => {
+    if (!working) modal?.onOpenChange(false);
   };
   const submit = (
     <Button
@@ -272,161 +461,186 @@ export function QuickStart({
       ) : (
         form
       )}
-      {proposal ? (
-        <Dialog.Root
-          open
-          onOpenChange={(open) => {
-            if (!open && !working) setProposal(undefined);
-          }}
-        >
-          <DialogFrame
-            id="quickstart-review"
-            title="Review test plan"
-            onClose={closeReview}
-            closeDisabled={working}
-            wide
-            footer={
-              <>
-                <Button
-                  variant="secondary"
-                  onClick={() => setProposal(undefined)}
-                  disabled={working}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  className="primary-action"
-                  onClick={() => void approve()}
-                  disabled={
-                    working ||
-                    (proposal.agent.software?.credentials.some(
-                      (item) => !values[item.variable],
-                    ) ??
-                      false)
-                  }
-                >
-                  {working ? "Saving test…" : "Start run"}
-                </Button>
-              </>
-            }
-          >
-            <div className="quickstart-plan">
-              <Input
-                label="Name"
-                value={name}
-                onValueChange={setName}
-                maxLength={200}
-                required
-              />
-              <div className="quickstart-task">
-                <span>Task</span>
-                <p>{taskText(proposal.agent.task, proposal.project.origin)}</p>
-              </div>
-              <dl className="quickstart-facts">
-                <div>
-                  <dt>Stays on</dt>
-                  <dd>{siteLabel(proposal.project.origin)}</dd>
-                  {proposal.project.references.length > 1 ? (
-                    <dd className="quickstart-fact-note">
-                      Reads {proposal.project.references.length - 1} more{" "}
-                      {proposal.project.references.length === 2
-                        ? "reference"
-                        : "references"}
-                    </dd>
-                  ) : null}
-                </div>
-                <div>
-                  <dt>Stops at</dt>
-                  <dd>
-                    ${(proposal.agent.maxCostCents / 100).toFixed(2)} or{" "}
-                    {runDuration(proposal.agent.maxMinutes)}
-                  </dd>
-                  <dd className="quickstart-fact-note">{COST_LIMIT_NOTICE}</dd>
-                </div>
-                <div>
-                  <dt>Uses</dt>
-                  <dd>
-                    {proposal.agent.software
-                      ? "Browser, HTTP, and installed software"
-                      : "Browser and HTTP"}
-                  </dd>
-                  {proposal.agent.software ? null : (
-                    <dd className="quickstart-fact-note">
-                      No software is installed
-                    </dd>
-                  )}
-                </div>
-              </dl>
-              {proposal.agent.software ? (
-                <>
-                  <p>
-                    <strong>Install in a temporary computer:</strong>{" "}
-                    {proposal.agent.software.packages
-                      .map((item) => `${item.name}@${item.version}`)
-                      .join(", ")}
-                  </p>
-                  {proposal.agent.software.setup.length ? (
-                    <div>
-                      <strong>Setup commands:</strong>
-                      <ul>
-                        {proposal.agent.software.setup.map((step, index) => (
-                          <li key={index}>
-                            <code>
-                              {[step.program, ...step.args].join(" ")}
-                            </code>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  <div>
-                    <strong>Allowed test commands:</strong>
-                    <ul>
-                      {proposal.agent.software.commands.map(
-                        (command, index) => (
-                          <li key={index}>
-                            <code>
-                              {[command.program, ...command.prefix].join(" ")} …
-                            </code>{" "}
-                            — {command.purpose}
-                          </li>
-                        ),
-                      )}
-                    </ul>
-                  </div>
-                  <p>
-                    Installed software can contact the public Internet. Approve
-                    only software and commands you trust. It runs in an isolated
-                    worker for this run, but it can inspect that worker.
-                  </p>
-                  {proposal.agent.software.credentials.map((item) => (
-                    <Input
-                      key={item.variable}
-                      label={item.label}
-                      type="password"
-                      required
-                      autoComplete="off"
-                      value={values[item.variable] || ""}
-                      onValueChange={(value) =>
-                        setValues((current) => ({
-                          ...current,
-                          [item.variable]: value,
-                        }))
-                      }
-                      description="Lux stores this value securely and sends it to approved test commands. Installed software may transmit it."
-                    />
-                  ))}
-                </>
-              ) : null}
-              {error ? (
-                <p className="form-error" role="alert">
-                  {error}
-                </p>
-              ) : null}
-            </div>
-          </DialogFrame>
-        </Dialog.Root>
-      ) : null}
+      {plan.review}
     </>
+  );
+}
+
+// Accepts "example.com" as well as a full address.
+const appAddress = (value: string) => {
+  const text = value.trim();
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
+    ? text
+    : `https://${text}`;
+  try {
+    const url = new URL(candidate);
+    return /^https?:$/.test(url.protocol) && url.hostname.includes(".")
+      ? url.href.replace(/\/$/, "")
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+// The Fixes page before a workspace has any agent: one address starts a
+// planned first test, and an example shows what a finished fix looks like.
+export function FirstTest({
+  request,
+  refresh,
+  start,
+}: {
+  request: RequestFn;
+  refresh: () => Promise<void>;
+  start: (agentId: string) => void;
+}) {
+  const [address, setAddress] = useState("");
+  const [task, setTask] = useState("");
+  const [open, setOpen] = useState(false);
+  const [invalid, setInvalid] = useState(false);
+  const taskRef = useRef<HTMLTextAreaElement>(null);
+  const plan = useTestPlan({
+    request,
+    refresh,
+    start,
+    onApproved: () => {
+      setAddress("");
+      setTask("");
+    },
+  });
+
+  // Opening the instructions moves focus into them.
+  useEffect(() => {
+    if (open) taskRef.current?.focus();
+  }, [open]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const url = appAddress(address);
+    if (!url) {
+      setInvalid(true);
+      document.getElementById("first-test-url")?.focus();
+      return;
+    }
+    void plan.prepare(`${url} ${open ? task.trim() : ""}`.trim());
+  }
+
+  return (
+    <div className="first-test" data-bug-feed-empty data-first-test>
+      <section className="first-test-intro" aria-labelledby="first-test-title">
+        <h2 id="first-test-title">Lux tests your app and drafts the fixes</h2>
+        <p>
+          Enter the address of your app. Lux uses it like a person would. When
+          it confirms a bug, it records the steps and opens a pull request for
+          you to review here.
+        </p>
+      </section>
+      <form className="first-test-form" onSubmit={submit} noValidate>
+        <div className="first-test-field" data-invalid={invalid || undefined}>
+          <GlobeIcon className="first-test-globe" />
+          {/* design-system: native input: the address and its submit button share one field. */}
+          <input
+            id="first-test-url"
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            spellCheck={false}
+            aria-label="App address"
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? "first-test-url-error" : undefined}
+            placeholder="https://staging.example.com"
+            value={address}
+            onChange={(event) => {
+              setAddress(event.target.value);
+              setInvalid(false);
+            }}
+          />
+          <Button
+            id="start-testing"
+            type="submit"
+            className="primary-action"
+            disabled={plan.working}
+          >
+            {plan.working ? "Preparing test…" : "Start testing"}
+            {plan.working ? null : <ArrowRightIcon />}
+          </Button>
+        </div>
+        {invalid ? (
+          <p id="first-test-url-error" className="form-error" role="alert">
+            Enter an address like https://staging.example.com.
+          </p>
+        ) : null}
+        {plan.error && !plan.proposal ? (
+          <p className="form-error" role="alert">
+            {plan.error}
+          </p>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="first-test-more"
+          aria-expanded={open}
+          aria-controls={open ? "first-test-task" : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          Tell Lux what to test
+          <DownIcon />
+        </Button>
+        {open ? (
+          <InputArea
+            id="first-test-task"
+            className="first-test-task"
+            ref={taskRef}
+            aria-label="What should Lux test?"
+            placeholder="Check that a returning customer can check out with a saved address."
+            rows={3}
+            maxLength={11_000}
+            value={task}
+            onValueChange={setTask}
+          />
+        ) : null}
+      </form>
+      <section
+        className="first-test-example"
+        aria-labelledby="first-test-example-title"
+      >
+        <h3 id="first-test-example-title">
+          What a fix looks like <span>· Example</span>
+        </h3>
+        <article className="first-test-card">
+          <div className="first-test-shot" aria-hidden="true">
+            <div className="first-test-shot-bar">
+              <i />
+              <i />
+              <i />
+              <b />
+            </div>
+            <div className="first-test-shot-body">
+              <div className="first-test-shot-query" />
+              <div className="first-test-shot-change" />
+              <i style={{ width: "78%" }} />
+              <i style={{ width: "56%" }} />
+              <i style={{ width: "64%" }} />
+            </div>
+            <span className="first-test-shot-play" />
+          </div>
+          <div className="first-test-card-copy">
+            <p className="first-test-meta">
+              <span className="first-test-severity">Medium</span>
+              <span>docs.example.com/search</span>
+            </p>
+            <h4>Search can’t find the rate limits page</h4>
+            <p>
+              Reference pages are missing from the search index, so readers get
+              no results.
+            </p>
+            <p className="first-test-pr">
+              <PullRequestIcon />
+              <span>Draft fix ready · 1 file changed</span>
+            </p>
+          </div>
+        </article>
+      </section>
+      {plan.review}
+    </div>
   );
 }
