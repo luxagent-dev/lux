@@ -9,6 +9,18 @@ import {
 import { ensure, UserError } from "./domain.ts";
 import type { Evidence } from "./domain.ts";
 import { digest } from "./secrets.ts";
+import { gzip, gunzip } from "node:zlib";
+import { promisify } from "node:util";
+
+// Evidence is JSON with embedded screenshots, so gzip stores it in less space.
+// The hash covers the JSON text, so compression does not change saved hashes.
+const compress = promisify(gzip);
+const decompress = promisify(gunzip);
+const MAX_EVIDENCE_BYTES = 4_256_000;
+// JSON text never starts with the gzip header, so older objects saved as
+// plain JSON stay readable.
+const compressed = (bytes: Uint8Array) =>
+  bytes.length > 1 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 
 let client: S3Client | undefined;
 function s3() {
@@ -53,8 +65,9 @@ async function saveEvidence(
     new PutObjectCommand({
       Bucket: bucket(),
       Key: key,
-      Body: body,
+      Body: await compress(body),
       ContentType: "application/json",
+      ContentEncoding: "gzip",
       ServerSideEncryption: "AES256",
       IfNoneMatch: "*",
     }),
@@ -89,11 +102,27 @@ export async function readEvidence(
       throw error;
     });
   ensure(
-    response.ContentLength !== undefined && response.ContentLength <= 4_256_000,
+    response.ContentLength !== undefined &&
+      response.ContentLength <= MAX_EVIDENCE_BYTES,
     "Evidence is too large.",
     500,
   );
-  const body = await response.Body?.transformToString();
+  const bytes = await response.Body?.transformToByteArray();
+  ensure(bytes, "Evidence integrity check failed.", 500);
+  const body = compressed(bytes)
+    ? (
+        await decompress(bytes, { maxOutputLength: MAX_EVIDENCE_BYTES }).catch(
+          (error: unknown) => {
+            throw new UserError(
+              error instanceof RangeError
+                ? "Evidence is too large."
+                : "Evidence integrity check failed.",
+              500,
+            );
+          },
+        )
+      ).toString()
+    : Buffer.from(bytes).toString();
   ensure(
     body && digest(body) === hash,
     "Evidence integrity check failed.",

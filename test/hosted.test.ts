@@ -8,6 +8,7 @@ import { APIConnectionTimeoutError } from "openai";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -175,6 +176,8 @@ test(
     );
     await migrate(pool);
     const objects = new Map<string, Buffer>();
+    // S3 keeps each object's Content-Encoding and returns it on reads.
+    const encodings = new Map<string, string>();
     let objectReads = 0;
     const s3 = createServer(async (req, res) => {
       assert.match(req.headers.authorization || "", /^AWS4-HMAC-SHA256 /);
@@ -188,6 +191,9 @@ test(
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk);
         objects.set(key, Buffer.concat(chunks));
+        const encoding = req.headers["content-encoding"];
+        if (encoding) encodings.set(key, encoding);
+        else encodings.delete(key);
         res.writeHead(200, { ETag: '"test"' }).end();
       } else if (req.method === "GET") {
         objectReads++;
@@ -200,6 +206,9 @@ test(
           .writeHead(200, {
             "Content-Length": body.length,
             "Content-Type": "application/json",
+            ...(encodings.has(key)
+              ? { "Content-Encoding": encodings.get(key) }
+              : {}),
           })
           .end(body);
       } else if (req.method === "POST" && req.url!.includes("delete")) {
@@ -1625,9 +1634,24 @@ test(
         /outside this run/,
       );
       const savedObject = [...objects.entries()].at(-1)!;
+      // Evidence is stored gzip-compressed and reads back unchanged.
+      assert.equal(encodings.get(savedObject[0]), "gzip");
+      const savedText = gunzipSync(savedObject[1]).toString();
+      assert(savedObject[1].length < Buffer.byteLength(savedText));
+      assert.equal(JSON.parse(savedText).id, observed.id);
+      // Evidence saved before compression still reads.
+      objects.set(savedObject[0], Buffer.from(savedText));
+      encodings.delete(savedObject[0]);
+      assert.deepEqual(await remote.get("evidence", observed.id), observed);
+      // A small object must not expand past the evidence size limit.
+      objects.set(savedObject[0], gzipSync(" ".repeat(5_000_000)));
+      encodings.set(savedObject[0], "gzip");
+      await assert.rejects(async () => remote.get("evidence", observed.id));
       objects.set(savedObject[0], Buffer.from("{}"));
+      encodings.delete(savedObject[0]);
       await assert.rejects(async () => remote.get("evidence", observed.id));
       objects.set(savedObject[0], savedObject[1]);
+      encodings.set(savedObject[0], "gzip");
       const detailedEvent = await remote.insert("event", {
         runId: run.id,
         message: "HTTP request recorded.",
