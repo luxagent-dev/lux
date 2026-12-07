@@ -565,7 +565,6 @@ export interface Run extends RecordBase {
   stoppingAt?: string;
   nativeBrowserStartedAt?: string;
   nativeBrowserReadyAt?: string;
-  nativeBrowserRequests?: number;
   repair?: RepairPlan;
   repairResult?: RepairResult;
   repairPublishing?: boolean;

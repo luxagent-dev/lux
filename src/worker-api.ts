@@ -814,9 +814,15 @@ async function nativeBrowserOperation(
     "Browser authorization expired or invalid.",
     401,
   );
+  // Each browser session attempt may make 10,000 calls; a new attempt starts
+  // again from one. Counting here does not rewrite the run record.
   const admitted = await store.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{nativeBrowserRequests}',to_jsonb(COALESCE((data->>'nativeBrowserRequests')::int,0)+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND COALESCE((data->>'nativeBrowserRequests')::int,0)<10000 RETURNING id",
-    [store.owner, run.id],
+    `INSERT INTO lux_browser_requests AS b(owner,run_id,attempt,count) VALUES($1,$2,$3,1)
+     ON CONFLICT(owner,run_id) DO UPDATE SET attempt=EXCLUDED.attempt,
+       count=CASE WHEN b.attempt=EXCLUDED.attempt THEN b.count+1 ELSE 1 END
+     WHERE b.attempt<>EXCLUDED.attempt OR b.count<10000
+     RETURNING count`,
+    [store.owner, run.id, auth.attempt],
   );
   ensure(admitted.rowCount === 1, "Browser request limit reached.", 429);
   if (input.method === "bootstrap") {
