@@ -5,10 +5,8 @@ import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import { runCostLimit } from "./run-limits.ts";
 import { MODEL, ensure } from "./domain.ts";
 import type { Run } from "./domain.ts";
-import { localRuntime } from "./runtime.ts";
 import { runBillingMode, runMarkupPercent } from "./prepaid.ts";
 import type { PostgresStore } from "./postgres.ts";
-import { WORKER_GUEST } from "./worker-size.ts";
 
 import { modelProvider, modelPrice } from "./models.ts";
 import { OPENAI_CONTAINER_BLOCK } from "./pricing.ts";
@@ -74,47 +72,14 @@ export function workerCharge(
     : micros;
 }
 
-export function workerPrice() {
-  if (localRuntime())
-    return {
-      region: "local",
-      size: "podman",
-      version: "local-no-fly-charge-2026-09-24",
-      nanos: 0,
-    };
-  const region = process.env.FLY_REGION || "iad";
-  const size = `${WORKER_GUEST.cpu_kind}-cpu-${WORKER_GUEST.cpus}x-${WORKER_GUEST.memory_mb}mb`;
-  const override = process.env.LUX_FLY_WORKER_NANOS_PER_SECOND;
-  if (override) {
-    const nanos = Number(override);
-    ensure(
-      Number.isSafeInteger(nanos) &&
-        nanos > 0 &&
-        Boolean(process.env.LUX_FLY_WORKER_PRICE_VERSION),
-      "Set a valid Fly worker rate and price version.",
-      503,
-    );
-    return {
-      region,
-      size,
-      version: process.env.LUX_FLY_WORKER_PRICE_VERSION!,
-      nanos,
-    };
-  }
-  if (
-    region !== "iad" ||
-    WORKER_GUEST.cpu_kind !== "shared" ||
-    WORKER_GUEST.cpus !== 2 ||
-    WORKER_GUEST.memory_mb !== 4096
-  )
-    return null;
-  return {
-    region,
-    size,
-    version: "fly-iad-shared-cpu-2x-4gb-2026-09-24",
-    nanos: 8570,
-  };
-}
+// Local Podman workers use the operator's own machine. Hosted Lux has no
+// worker compute of its own, so a worker reservation is never charged.
+export const LOCAL_WORKER_PRICE = {
+  region: "local",
+  size: "podman",
+  version: "local-no-fly-charge-2026-09-24",
+  nanos: 0,
+} as const;
 
 export function workerEstimate(
   started: Date | string | null,

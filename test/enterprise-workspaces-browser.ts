@@ -146,13 +146,15 @@ try {
       await page
         .getByRole("heading", { name: "Create a company workspace" })
         .waitFor();
-      await page.getByLabel("Workspace name", { exact: true }).fill(name);
+      await page.getByLabel("Name", { exact: true }).fill(name);
       await audit(page, `${state}-create`);
       const created = page.waitForNavigation({ waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await created;
       assert.equal(new URL(page.url()).hash, "#new-workspace/invite");
-      await page.getByRole("heading", { name: "Invite your team" }).waitFor();
+      await page
+        .getByRole("heading", { name: `Invite people to ${name}` })
+        .waitFor();
       await page
         .getByLabel("Email 1", { exact: true })
         .fill(teammate.email.toUpperCase());

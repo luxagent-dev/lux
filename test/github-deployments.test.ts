@@ -154,8 +154,6 @@ test(
       [owner, seal("user-token", `${owner}:12:github:access`)],
     );
     const originalFetch = globalThis.fetch;
-    const oldFlyApp = process.env.FLY_APP;
-    process.env.FLY_APP = "";
     let repositoryAccessible = false;
     let activeToken = "user-token";
     let refreshCount = 0;
@@ -372,8 +370,6 @@ test(
       assert.equal((await deploymentSettings(store)).rules.length, 0);
     } finally {
       globalThis.fetch = originalFetch;
-      if (oldFlyApp === undefined) delete process.env.FLY_APP;
-      else process.env.FLY_APP = oldFlyApp;
     }
   },
 );

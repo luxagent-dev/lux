@@ -16,8 +16,18 @@ const oauthToken = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
   expires_in: z.number().positive(),
+  // Space-separated, or an array for apps created before December 2023.
+  scope: z.union([z.string(), z.array(z.string())]).optional(),
 });
+// Status sync moves issues and comments on them, which needs write.
+export const LINEAR_SCOPE = "read,write";
+const grantedScopes = (scope: string | string[] | undefined) =>
+  (Array.isArray(scope) ? scope : (scope || "").split(/[\s,]+/)).filter(
+    Boolean,
+  );
+export const linearState = z.object({ name: z.string(), type: z.string() });
 const issue = z.object({
+  state: linearState.nullish(),
   id: z.string().uuid(),
   identifier: z.string(),
   title: z.string(),
@@ -53,7 +63,7 @@ export function linearAuthorization(owner: string, findingId?: string) {
     client_id: clientId(),
     redirect_uri: linearCallback(),
     response_type: "code",
-    scope: "read,issues:create",
+    scope: LINEAR_SCOPE,
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -107,7 +117,7 @@ async function tokenRequest(body: URLSearchParams) {
   ensure(response.ok, "Linear could not complete the connection.", 502);
   return oauthToken.parse(await response.json());
 }
-async function graphQL<T>(
+export async function graphQL<T>(
   token: string,
   query: string,
   variables: Record<string, unknown> = {},
@@ -155,10 +165,10 @@ export async function connectLinear(
   await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await store.query(
-      `INSERT INTO lux_linear_connections(owner,workspace_id,workspace_name,access_box,refresh_box,expires_at)
-     VALUES($1,$2,$3,$4,$5,$6)
+      `INSERT INTO lux_linear_connections(owner,workspace_id,workspace_name,access_box,refresh_box,expires_at,scope)
+     VALUES($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT(owner) DO UPDATE SET workspace_id=$2,workspace_name=$3,access_box=$4,
-       refresh_box=$5,expires_at=$6,updated_at=now()`,
+       refresh_box=$5,expires_at=$6,scope=$7,updated_at=now()`,
       [
         store.owner,
         workspace.id,
@@ -166,12 +176,13 @@ export async function connectLinear(
         seal(token.access_token, `${store.owner}:linear:access`),
         seal(token.refresh_token, `${store.owner}:linear:refresh`),
         new Date(Date.now() + token.expires_in * 1000),
+        grantedScopes(token.scope).join(" "),
       ],
     );
   });
   return workspace;
 }
-async function accessToken(store: PostgresStore) {
+export async function accessToken(store: PostgresStore) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     const row = (
@@ -213,13 +224,15 @@ async function accessToken(store: PostgresStore) {
 export async function linearStatus(store: PostgresStore) {
   const row = (
     await store.query(
-      "SELECT workspace_name FROM lux_linear_connections WHERE owner=$1",
+      "SELECT workspace_name,scope FROM lux_linear_connections WHERE owner=$1",
       [store.owner],
     )
   ).rows[0];
   return {
     connected: Boolean(row),
     workspace: row?.workspace_name as string | undefined,
+    // Connections made before status sync must reconnect to grant write.
+    syncsStatus: grantedScopes(row?.scope ?? undefined).includes("write"),
   };
 }
 export async function disconnectLinear(store: PostgresStore) {
@@ -300,12 +313,22 @@ export async function linearLink(store: PostgresStore, findingId: string) {
   findingId = (await originalFinding(store, findingId)).id;
   const row = (
     await store.query(
-      "SELECT issue_id,issue_identifier,issue_url FROM lux_linear_links WHERE owner=$1 AND finding_id=$2",
+      "SELECT issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type FROM lux_linear_links WHERE owner=$1 AND finding_id=$2",
       [store.owner, findingId],
     )
   ).rows[0];
   return row
-    ? { id: row.issue_id, identifier: row.issue_identifier, url: row.issue_url }
+    ? {
+        id: row.issue_id as string,
+        identifier: row.issue_identifier as string,
+        url: row.issue_url as string,
+        state: row.issue_state_name
+          ? {
+              name: row.issue_state_name as string,
+              type: row.issue_state_type as string,
+            }
+          : null,
+      }
     : null;
 }
 async function saveLink(
@@ -316,9 +339,17 @@ async function saveLink(
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await store.query(
-      `INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url)
-     VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,finding_id) DO NOTHING`,
-      [store.owner, findingId, value.id, value.identifier, value.url],
+      `INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type)
+     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner,finding_id) DO NOTHING`,
+      [
+        store.owner,
+        findingId,
+        value.id,
+        value.identifier,
+        value.url,
+        value.state?.name ?? null,
+        value.state?.type ?? null,
+      ],
     );
     return linearLink(store, findingId);
   });
@@ -358,7 +389,7 @@ export async function linkLinearIssue(
     );
     const data = await graphQL<{ issue: unknown }>(
       await accessToken(store),
-      "query($id: String!) { issue(id: $id) { id identifier title url team { id } } }",
+      "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
       { id: issueId },
     );
     ensure(data.issue, "Linear issue not found.", 404);
@@ -483,7 +514,7 @@ export async function createLinearIssue(
   const recover = async () => {
     const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
       token,
-      `query($marker: String!) { issues(first: 1, filter: { description: { contains: $marker } }) { nodes { id identifier title url } } }`,
+      `query($marker: String!) { issues(first: 1, filter: { description: { contains: $marker } }) { nodes { id identifier title url state { name type } } } }`,
       { marker },
     );
     if (!prior.issues.nodes.length) return null;
@@ -539,7 +570,7 @@ export async function createLinearIssue(
       issueCreate: { success: boolean; issue: unknown };
     }>(
       token,
-      `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier title url } } }`,
+      `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier title url state { name type } } } }`,
       { input: { teamId, title: safe.title, description } },
     );
     if (!created.issueCreate.success && !created.issueCreate.issue) {

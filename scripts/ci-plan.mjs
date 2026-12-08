@@ -19,6 +19,9 @@ export function testInventory(root = process.cwd()) {
     ].sort();
   return {
     unit: filesFor("test"),
+    feedback: scripts["test:feedback"]
+      ? filesFor("test:feedback")
+      : filesFor("test"),
     browser: filesFor("test:browser"),
     hosted: filesFor("test:hosted-browser"),
     ui: filesFor("test:ui"),

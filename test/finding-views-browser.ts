@@ -158,7 +158,7 @@ try {
         .getByRole("button", { name: "Checkout blockers", exact: true })
         .click();
       await page.waitForFunction(
-        () => document.querySelectorAll(".bug-feed-item").length === 1,
+        () => document.querySelectorAll(".finding-list-row").length === 1,
       );
       assert(new URL(page.url()).hash.includes("severity=high"));
       await page.reload();
@@ -169,7 +169,7 @@ try {
         })
         .waitFor();
       await page.waitForFunction(
-        () => document.querySelectorAll(".bug-feed-item").length === 1,
+        () => document.querySelectorAll(".finding-list-row").length === 1,
       );
       const unassigned = new URL(page.url());
       unassigned.hash += "&assigneeId=";
@@ -208,7 +208,7 @@ try {
       });
       await recipient.goto(shared);
       await recipient.waitForFunction(
-        () => document.querySelectorAll(".bug-feed-item").length === 1,
+        () => document.querySelectorAll(".finding-list-row").length === 1,
       );
       await recipient.close();
       await page
@@ -306,7 +306,7 @@ try {
         .getByRole("button", { name: "Reset view", exact: true })
         .click();
       await page.waitForFunction(
-        () => document.querySelectorAll(".bug-feed-item").length === 2,
+        () => document.querySelectorAll(".finding-list-row").length === 2,
       );
       await page.getByRole("button", { name: "Views", exact: true }).focus();
       await page.keyboard.press("Enter");

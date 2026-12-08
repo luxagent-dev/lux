@@ -19,7 +19,7 @@ import type { SuggestionRequest } from "./discord-suggestions.ts";
 // Connected chat surfaces call the same scoped API as external clients. Never
 // create a second implementation of admission, run controls or finding policy.
 // The scoped API of the Lux account linked to this chat user and channel.
-async function chatAPI(input: ChatRunInput) {
+export async function chatAPI(input: ChatRunInput) {
   const { owner, connectionId } = await chatAccount(input);
   const automation = await workspaceAutomationAccess(new PostgresStore(owner));
   const access = {

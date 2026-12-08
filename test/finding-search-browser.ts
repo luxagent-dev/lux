@@ -168,7 +168,10 @@ try {
     await page.reload();
     await page.locator("[data-inbox-ready]").waitFor();
     assert(page.url().includes("sort=severity"));
-    await page.locator(".bug-feed-item").first().waitFor({ state: "visible" });
+    await page
+      .locator(".finding-list-row")
+      .first()
+      .waitFor({ state: "visible" });
     await page.getByRole("button", { name: /^Filters/ }).click();
     await page.getByRole("combobox", { name: "Created date" }).click();
     await page
@@ -183,11 +186,11 @@ try {
       .getByRole("button", { name: "Apply filters", exact: true })
       .click();
     await page.waitForFunction(
-      () => document.querySelectorAll(".bug-feed-item").length === 2,
+      () => document.querySelectorAll(".finding-list-row").length === 2,
     );
     assert.equal(
       await page
-        .locator(".bug-feed-item")
+        .locator(".finding-list-row")
         .first()
         .getAttribute("data-finding-id"),
       records[2]!.id,

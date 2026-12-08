@@ -40,9 +40,6 @@ test(
       CLERK_SECRET_KEY: "test",
       CLERK_WEBHOOK_SIGNING_SECRET: "test",
       CRON_SECRET: "test",
-      FLY_APP: "lux-test",
-      FLY_API_TOKEN: "test",
-      FLY_IMAGE: `registry.fly.io/lux-test@sha256:${"a".repeat(64)}`,
       S3_BUCKET: "test",
       AWS_REGION: "us-east-1",
     };

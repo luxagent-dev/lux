@@ -3,6 +3,8 @@ import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
+import { settleFixRequests } from "./fix-request.ts";
+import { reportFixCheckToLinear } from "./linear-sync.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
 import { log, withLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
@@ -239,6 +241,13 @@ async function dispatchCurrent(
           "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
         ),
     ],
+    [
+      "Discord saved commands",
+      () =>
+        pool.query(
+          "DELETE FROM lux_discord_commands WHERE (webhook_id,id) IN (SELECT webhook_id,id FROM lux_discord_commands WHERE created_at<=now()-interval '1 day' LIMIT 100)",
+        ),
+    ],
     ["request receipts", () => removeOldRequestReceipts(pool)],
     ["action approvals", () => removeOldActionApprovals(pool)],
   ] as const)
@@ -299,6 +308,10 @@ async function dispatchCurrent(
       }
     }
   }
+  if (startWork)
+    await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
+      log.error("Fix request settlement needs another attempt.", error),
+    );
   const jobs = await rotatingSelection(
     // Live jobs, plus retired jobs whose reservation is still open. Two
     // branches let each use its partial index instead of reading every job.

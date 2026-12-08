@@ -80,11 +80,8 @@ for (const key of [
   "VERCEL_ORG_ID",
   "VERCEL_PROJECT_ID",
   "LUX_RELEASE_API_TOKEN",
-  "FLY_APP",
-  "FLY_API_TOKEN",
 ])
   assert(process.env[key], `Missing ${key}.`);
-assert.match(process.env.FLY_APP, /^lux-[a-z0-9-]+$/);
 async function get(url, token) {
   const response = await fetch(url, {
     headers: { authorization: `Bearer ${token}` },
@@ -175,28 +172,9 @@ async function costs() {
   }
   return result;
 }
-async function noWorkers() {
-  const machines = await get(
-    `https://api.machines.dev/v1/apps/${process.env.FLY_APP}/machines`,
-    process.env.FLY_API_TOKEN,
-  );
-  assert(
-    Array.isArray(machines) &&
-      machines.every((machine) => {
-        const owner = machine.config?.metadata?.lux_run;
-        return (
-          (!owner && machine.config?.metadata?.lux_service === "discord") ||
-          (owner && !reports.some((report) => report.runId === owner))
-        );
-      }),
-    "A release worker remains, or machine ownership is unknown. Verify cleanup before recovery.",
-  );
-}
-await noWorkers();
 const first = await costs();
 await setTimeout(35000);
 await setTimeout(35000);
-await noWorkers();
 assert.deepEqual(await costs(), first, "Usage changed after cleanup.");
 const current = await vercel("/v4/aliases/luxagent.dev");
 assert.equal(

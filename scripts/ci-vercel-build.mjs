@@ -365,8 +365,13 @@ async function create() {
     /^pk_(live|test)_/,
     "Production Clerk public configuration must be readable.",
   );
+  const browserAssets = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
+  if (browserAssets)
+    run(process.execPath, ["scripts/build-web.mjs"], {
+      env: { ...process.env, LUX_BUILD_SOURCE_SHA: identity.sha },
+    });
   const artifacts = await Promise.allSettled([
-    saveProductionBuild({ clerkPublishableKey }),
+    saveProductionBuild({ clerkPublishableKey, browserAssets }),
     (async () => {
       await materializeDeployableOutput();
       assert.equal((await json(".vercel/output/config.json")).version, 3);

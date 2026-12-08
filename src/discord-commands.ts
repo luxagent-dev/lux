@@ -61,14 +61,14 @@ ${discordSlashCommands
   .map(({ name, description }) => `/lux ${name} — ${description}`)
   .join("\n")}
 
-Or mention @Lux with a text command:
-@Lux launch <URL> [--model <model>] [--key <key alias>]
-@Lux run <agent name or ID>
-@Lux agents · @Lux feed · @Lux keys · @Lux models
-@Lux model "agent" [model] · @Lux default-model [model or reset]
-@Lux key "agent" <key alias or reset> · @Lux default-key <provider> <key alias>
-@Lux limits [<concurrent runs> [<monthly minutes>]]
-@Lux api METHOD /path JSON
+Or use /lux command with a text command:
+launch <URL> [--model <model>] [--key <key alias>]
+run <agent name or ID>
+agents · feed · keys · models
+model "agent" [model] · default-model [model or reset]
+key "agent" <key alias or reset> · default-key <provider> <key alias>
+limits [<concurrent runs> [<monthly minutes>]]
+api METHOD /path JSON
 Keep keys and passwords in Lux settings.`;
 
 // Agent and suggested-fix counts for /lux home. Either count is left out when
@@ -115,12 +115,6 @@ export function parseDiscordCommand(text: string): DiscordCommand {
     name: name.toLowerCase(),
     argument: value.slice(name.length).trim(),
   };
-}
-export function mentionCommand(content: string, applicationId: string) {
-  const match = content.match(
-    new RegExp(`^\\s*<@!?${applicationId}>\\s*([\\s\\S]*)$`),
-  );
-  return match ? match[1]!.trim() : null;
 }
 // A start request returns a run, or a start waiting for an overlapping run.
 export function startResult(

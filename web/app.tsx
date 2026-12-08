@@ -42,6 +42,8 @@ import {
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
+import { FindingFixStatus } from "./finding-fix-status.tsx";
+import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import {
   FindingReportActions,
   ExternalLink,
@@ -116,6 +118,7 @@ import {
   TrashIcon,
   CopyIcon,
   ServiceLogo,
+  CheckIcon,
 } from "./icons.tsx";
 import { regressionOutcome } from "../src/regression-result.ts";
 import {
@@ -300,8 +303,9 @@ const ServiceAccountsDialog = lazy(() =>
   })),
 );
 
+const loadFindingInbox = () => import("./finding-inbox.tsx");
 const FindingInbox = lazy(() =>
-  import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
+  loadFindingInbox().then((m) => ({ default: m.FindingInbox })),
 );
 const Checkbox = lazy(() =>
   import("@cloudflare/kumo/components/checkbox").then((module) => ({
@@ -316,8 +320,9 @@ const Tabs = lazy(() =>
 const UsagePage = lazy(() =>
   import("./usage.tsx").then((module) => ({ default: module.UsagePage })),
 );
+const loadReviews = () => import("./reviews.tsx");
 const Reviews = lazy(() =>
-  import("./reviews.tsx").then((module) => ({ default: module.Reviews })),
+  loadReviews().then((module) => ({ default: module.Reviews })),
 );
 const FixSettingsDialog = lazy(() =>
   import("./fix-settings.tsx").then((module) => ({
@@ -398,6 +403,15 @@ const navigationItems = [
 // The mobile bar holds the working destinations beside Settings. Runs is
 // linked from the Agents page on phones.
 const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
+// A section's code starts loading when someone points at or focuses its
+// link, so it is usually ready by the click. A failed early load is ignored
+// here; opening the section reports it as before.
+const sectionCode: Partial<
+  Record<(typeof navigationItems)[number]["path"], () => Promise<unknown>>
+> = { reviews: loadReviews, findings: loadFindingInbox };
+const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
+  void sectionCode[path]?.().catch(() => undefined);
+};
 
 type DialogName =
   | "command"
@@ -500,6 +514,7 @@ export function Dashboard({
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.has("billing")) {
+      setBillingReturn(url.searchParams.get("billing") || undefined);
       setDialog("billing");
       url.searchParams.delete("billing");
       url.hash = "usage";
@@ -522,6 +537,11 @@ export function Dashboard({
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
+  const [preflightCredits, setPreflightCredits] = useState({
+    offered: false,
+    preferred: false,
+  });
+  const [billingReturn, setBillingReturn] = useState<string>();
   const preflightRef = useRef("");
   const [startPhase, setStartPhase] = useState<RunStartPhase>("checking");
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -649,34 +669,47 @@ export function Dashboard({
               ? "/api/state"
               : `/api/state?revision=${encodeURIComponent(revision)}`,
           );
-          if (!("unchanged" in next)) {
-            stateRevision.current = next.revision;
-            csrf.current = next.csrf;
-            if (
-              route.name === "agent" &&
-              !stateOnly &&
-              routeRef.current === route
-            ) {
-              const agent = await request<Agent>(`/api/agents/${route.id}`);
-              if (routeRef.current === route) {
-                const project = await request<State["projects"][number]>(
-                  `/api/projects/${agent.projectId}`,
-                );
-                if (routeRef.current === route) {
-                  next.agents = [
-                    ...next.agents.filter((item) => item.id !== agent.id),
-                    agent,
-                  ];
-                  next.projects = [
-                    ...next.projects.filter((item) => item.id !== project.id),
-                    project,
-                  ];
-                }
-              }
-            }
-            // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
-            setState(next);
+          const changed = "unchanged" in next ? undefined : next;
+          if (changed) {
+            stateRevision.current = changed.revision;
+            csrf.current = changed.csrf;
           }
+          // The agent page reads its full agent even when the workspace is
+          // unchanged, because navigation reuses the workspace revision.
+          let routeAgent:
+            | { agent: Agent; project: State["projects"][number] }
+            | undefined;
+          if (
+            route.name === "agent" &&
+            !stateOnly &&
+            routeRef.current === route
+          ) {
+            const agent = await request<Agent>(`/api/agents/${route.id}`);
+            if (routeRef.current === route) {
+              const project = await request<State["projects"][number]>(
+                `/api/projects/${agent.projectId}`,
+              );
+              if (routeRef.current === route) routeAgent = { agent, project };
+            }
+          }
+          if (changed || routeAgent)
+            // oxlint-disable-next-line promise/no-callback-in-promise -- This updates React state after the serialized request.
+            setState((current) => {
+              const base = changed ?? current;
+              if (!base || !routeAgent) return base;
+              const { agent, project } = routeAgent;
+              return {
+                ...base,
+                agents: [
+                  ...base.agents.filter((item) => item.id !== agent.id),
+                  agent,
+                ],
+                projects: [
+                  ...base.projects.filter((item) => item.id !== project.id),
+                  project,
+                ],
+              };
+            });
           if (stateOnly || routeRef.current !== route) return;
           if (route.name === "finding") {
             setDetail(undefined);
@@ -864,7 +897,8 @@ export function Dashboard({
       initialRead.current = false;
       return;
     }
-    void refresh(false, false, false);
+    // Navigation only needs the workspace when it changed.
+    void refresh(false, false, true);
   }, [refresh]);
 
   useEffect(() => {
@@ -1038,27 +1072,33 @@ export function Dashboard({
     setEditor(next);
   };
   const start = (agentId: string, review = false) => {
-    const provider = modelProvider(
-      state?.agents.find((a) => a.id === agentId)?.model,
-    );
+    const agent = state?.agents.find((a) => a.id === agentId);
+    const provider = modelProvider(agent?.model);
     const ready = state?.providerKeys?.[provider];
-    if (
+    // Lux credits pay for hosted runs on Claude models.
+    const creditsOffered =
+      !!state?.hosted &&
+      !!state.prepaid &&
+      provider === "anthropic" &&
+      agent?.execution !== "local_worker";
+    const missingKey =
       state?.hosted &&
-      !state.agents.find((a) => a.id === agentId)?.providerKeyId &&
+      !agent?.providerKeyId &&
       !state.billingKeys?.some(
         (k) => k.provider === provider && k.configured,
       ) &&
       !(ready
         ? ready.configured && ready.validated
-        : provider === "openai" && state.keyPresent)
-    ) {
+        : provider === "openai" && state.keyPresent);
+    if (missingKey && !creditsOffered) {
       setKeyProvider(provider);
-      setDialog(state.prepaid ? "billing" : "openai");
+      setDialog("openai");
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
       setStartPhase("checking");
       setReviewBillingKey(review);
+      setPreflightCredits({ offered: creditsOffered, preferred: !!missingKey });
       setPreflightAgent(agentId);
     }
   };
@@ -1663,10 +1703,20 @@ export function Dashboard({
       ) : null}
       {dialog === "billing" ? (
         <DeferredContent
-          title="Past credits"
-          close={() => setDialog(undefined)}
+          title="Credits"
+          close={() => {
+            setBillingReturn(undefined);
+            setDialog(undefined);
+          }}
         >
-          <BillingDialog request={request} close={() => setDialog(undefined)} />
+          <BillingDialog
+            request={request}
+            returned={billingReturn}
+            close={() => {
+              setBillingReturn(undefined);
+              setDialog(undefined);
+            }}
+          />
         </DeferredContent>
       ) : null}
       {dialog === "integrations" ? (
@@ -1712,7 +1762,13 @@ export function Dashboard({
           <PreflightDialog
             agentId={preflightAgent}
             review={reviewBillingKey}
-            prepaid={!!state.hosted && !!state.prepaid}
+            credits={preflightCredits.offered}
+            preferCredits={preflightCredits.preferred}
+            buyCredits={() => {
+              preflightRef.current = "";
+              setPreflightAgent("");
+              setDialog("billing");
+            }}
             onProgress={setStartPhase}
             request={request}
             close={() => {
@@ -1928,6 +1984,8 @@ function WorkspaceSidebar({
                 icon={item.icon}
                 active={section === item.path}
                 tooltip={item.label}
+                onPointerEnter={() => prefetchSection(item.path)}
+                onFocus={() => prefetchSection(item.path)}
                 onClick={() => go(item.path)}
               >
                 {item.label}
@@ -2099,6 +2157,8 @@ function MobileNavigation({
                 key={item.path}
                 type="button"
                 aria-current={section === item.path ? "page" : undefined}
+                onPointerEnter={() => prefetchSection(item.path)}
+                onFocus={() => prefetchSection(item.path)}
                 onClick={() => go(item.path)}
               >
                 <item.icon />
@@ -4187,6 +4247,14 @@ function queueActivityLabel(
       return value ? `Snoozed until ${date(value)}` : "Snooze ended";
     case "note":
       return value ? "Note updated" : "Note removed";
+    case "fix_requested":
+      return "Marked fixed";
+    case "fix_request_canceled":
+      return "Mark fixed undone";
+    case "tags": {
+      const tags = Array.isArray(event.toValue) ? event.toValue : [];
+      return tags.length ? `Tags set to ${tags.join(", ")}` : "Tags removed";
+    }
     default:
       return "Queue updated";
   }
@@ -4208,8 +4276,15 @@ function FindingView({
   id: string;
   queueFinding: FindingQueueDetail;
 }) {
-  const { finding, activity, workflow, workspaceOwner, canVerify } =
-    queueFinding;
+  const {
+    finding,
+    activity,
+    workflow,
+    workspaceOwner,
+    canVerify,
+    fixStatus,
+    fixDeploys,
+  } = queueFinding;
   useEffect(() => {
     void request(`/api/findings/${id}/read`, "PUT", {}).catch((cause) =>
       notify(
@@ -4323,6 +4398,30 @@ function FindingView({
     !finding.note || canSnooze || finding.status === "confirmed";
   const focusActions = () =>
     requestAnimationFrame(() => actionsTrigger.current?.focus());
+  // A settled check can be followed by another fix attempt.
+  const canMarkFixed =
+    canVerify &&
+    canSnooze &&
+    !finding.duplicateOf &&
+    ["confirmed", "suspected"].includes(finding.status) &&
+    (!fixStatus ||
+      fixStatus.state === "still_broken" ||
+      fixStatus.state === "check_failed");
+  const [markingFixed, setMarkingFixed] = useState(false);
+  const markFixed = async () => {
+    setMarkingFixed(true);
+    setError("");
+    try {
+      await request(`/api/findings/${id}/fix-request`, "POST", {});
+      await refresh(true);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not mark it fixed.",
+      );
+    } finally {
+      setMarkingFixed(false);
+    }
+  };
   return (
     <div className="finding-queue-detail">
       <LayerCard className="queue-detail-card">
@@ -4349,6 +4448,16 @@ function FindingView({
                 onResumeHandled={clearResumeLinearFinding}
               />
             </DeferredContent>
+          ) : null}
+          {canMarkFixed ? (
+            <Button
+              variant="secondary"
+              icon={<CheckIcon size={14} />}
+              loading={markingFixed}
+              onClick={() => void markFixed()}
+            >
+              Mark fixed
+            </Button>
           ) : null}
           {hasMoreActions ? (
             <Collapsible.Root
@@ -4457,6 +4566,17 @@ function FindingView({
             </Collapsible.Root>
           ) : null}
         </header>
+        {fixStatus ? (
+          <FindingFixStatus
+            findingId={finding.id}
+            status={fixStatus}
+            deploys={fixDeploys}
+            deployed={!!finding.fixRequest?.deploymentId}
+            request={request}
+            refresh={() => refresh(true)}
+          />
+        ) : null}
+        <FindingTagList tags={finding.tags} />
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
@@ -4656,6 +4776,10 @@ function FindingView({
                 }
               />
             </div>
+            <FindingTagsField
+              tags={finding.tags || []}
+              save={(tags) => update({ tags })}
+            />
             {error ? (
               <p className="error-text" role="alert">
                 {error}

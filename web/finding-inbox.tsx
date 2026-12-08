@@ -36,7 +36,7 @@ import {
   UpDownIcon,
   CloseIcon as RemoveIcon,
 } from "./icons.tsx";
-import { FindingReports } from "./finding-reports.tsx";
+import { FindingList } from "./finding-list.tsx";
 import { DialogFrame, FilterTabs } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
@@ -44,13 +44,19 @@ const FindingQueueSettingsDialog = lazy(() =>
     default: m.FindingQueueSettingsDialog,
   })),
 );
-import type { FindingQueue, FindingWorkspace, RequestFn } from "./model.ts";
+import type {
+  FindingQueue,
+  FindingQueueItem,
+  FindingWorkspace,
+  RequestFn,
+} from "./model.ts";
 
 type Filters = FindingDates & {
   state: string;
   priority: string;
   severity: string;
   assignee: string;
+  tag: string;
   unreadOnly: boolean;
 };
 const noFilters: Filters = {
@@ -60,6 +66,7 @@ const noFilters: Filters = {
   priority: "",
   severity: "",
   assignee: "",
+  tag: "",
   unreadOnly: false,
 };
 type Changes = {
@@ -92,7 +99,14 @@ type Notification = {
   kind: string;
   readAt?: string;
 };
-type Status = "needs_review" | "reviewed" | "snoozed" | "all";
+// "all" has no tab; saved views and links can still open it.
+type Status = "needs_review" | "mine" | "reviewed" | "snoozed" | "all";
+const feedStatus = (status: Status) =>
+  status === "mine"
+    ? "needs_review"
+    : status === "all" || status === "snoozed"
+      ? undefined
+      : status;
 // The list and its CSV export read the same filters.
 function listQuery(
   search: string,
@@ -115,8 +129,10 @@ function listQuery(
     severity: filters.severity || undefined,
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    tag: filters.tag || undefined,
     unreadOnly: filters.unreadOnly,
-    feedStatus: status === "all" || status === "snoozed" ? undefined : status,
+    feedStatus: feedStatus(status),
+    assignedToMe: status === "mine",
     snooze:
       status === "all" ? "all" : status === "snoozed" ? "snoozed" : "active",
     includeClosed: status === "all",
@@ -211,12 +227,15 @@ export function FindingInbox({
       priority: query.priority || "",
       severity: query.severity || "",
       assignee: query.assigneeId === "" ? "unassigned" : query.assigneeId || "",
+      tag: query.tag || "",
       unreadOnly: query.unreadOnly,
     });
     setStatus(
       query.snooze === "snoozed"
         ? "snoozed"
-        : query.feedStatus ||
+        : query.assignedToMe && query.feedStatus === "needs_review"
+          ? "mine"
+          : query.feedStatus ||
             (query.snooze === "active" ? "needs_review" : "all"),
     );
     setPage(1);
@@ -258,8 +277,10 @@ export function FindingInbox({
     severity: filters.severity || undefined,
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
+    tag: filters.tag || undefined,
     unreadOnly: filters.unreadOnly,
-    feedStatus: status === "all" || status === "snoozed" ? undefined : status,
+    feedStatus: feedStatus(status),
+    assignedToMe: status === "mine",
     snooze:
       status === "all" ? "all" : status === "snoozed" ? "snoozed" : "active",
   });
@@ -460,7 +481,9 @@ export function FindingInbox({
         ? assignees[String(value)] || String(value)
         : key === "unreadOnly"
           ? "Unread"
-          : String(value)[0]!.toUpperCase() + String(value).slice(1);
+          : key === "tag"
+            ? String(value)
+            : String(value)[0]!.toUpperCase() + String(value).slice(1);
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -521,22 +544,28 @@ export function FindingInbox({
     else closePanel();
     void loadNotifications().catch(() => undefined);
   };
-  const markRead = (id: string, readAt: string) =>
-    setQueue((current) =>
-      current
-        ? {
-            ...current,
-            items: filters.unreadOnly
-              ? current.items.filter((f) => f.id !== id)
-              : current.items.map((f) => (f.id === id ? { ...f, readAt } : f)),
-            total:
-              current.total -
-              (filters.unreadOnly && current.items.some((f) => f.id === id)
-                ? 1
-                : 0),
-          }
-        : current,
-    );
+  // Fix checks bill the reader's own account, so this is offered only there.
+  const markFixed = async (item: FindingQueueItem) => {
+    if (busy) return;
+    setMutation({ state: "running" });
+    setError("");
+    try {
+      await request(`/api/findings/${item.id}/fix-request`, "POST", {});
+      setMutation({
+        state: "settled",
+        message: "Marked fixed. Lux checks it after the next deploy.",
+        failed: 0,
+      });
+    } catch (cause) {
+      setMutation({
+        state: "settled",
+        message:
+          cause instanceof Error ? cause.message : "Could not mark it fixed.",
+        failed: 1,
+      });
+    }
+    refresh();
+  };
   const openNotification = async (item: Notification) => {
     try {
       if (!item.readAt)
@@ -770,10 +799,10 @@ export function FindingInbox({
         value={status}
         options={(
           [
-            ["needs_review", "Needs review"],
-            ["reviewed", "Reviewed"],
+            ["needs_review", "Open"],
+            ["mine", "Assigned to me"],
+            ["reviewed", "Done"],
             ["snoozed", "Snoozed"],
-            ["all", "All"],
           ] as const
         ).map(([key, label]) => [
           key,
@@ -880,47 +909,34 @@ export function FindingInbox({
         <p role="status">Loading findings…</p>
       ) : null}
       {workspaceOwner ? (
-        <FindingReports
+        <FindingList
           key={workspaceOwner}
-          variant="inbox"
-          queryOrder={sort !== "default"}
           items={queue?.items || []}
-          workflow={queue?.workflow}
-          focusFallback={() =>
-            inbox.current
-              ?.querySelector<HTMLInputElement>('input[type="search"]')
-              ?.focus()
-          }
-          request={request}
+          workflow={queue?.workflow || []}
+          assignees={assignees}
           expanded={hasFilters}
-          onRead={markRead}
-          tools={(item) => (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={(e) => beginManage([item.id], "manage", e)}
-            >
-              Manage
-            </Button>
-          )}
+          actions={{
+            disabled: busy,
+            assign: (item, e) => beginManage([item.id], "assign", e),
+            manage: (item, e) => beginManage([item.id], "manage", e),
+            markFixed: selectedWorkspace?.current ? markFixed : undefined,
+          }}
           selection={
             selecting
-              ? {
-                  render: (item) => (
-                    <Checkbox
-                      aria-label={`Select ${item.title}`}
-                      checked={selected.includes(item.id)}
-                      disabled={busy}
-                      onCheckedChange={() =>
-                        setSelected((xs) =>
-                          xs.includes(item.id)
-                            ? xs.filter((x) => x !== item.id)
-                            : [...xs, item.id],
-                        )
-                      }
-                    />
-                  ),
-                }
+              ? (item) => (
+                  <Checkbox
+                    aria-label={`Select ${item.title}`}
+                    checked={selected.includes(item.id)}
+                    disabled={busy}
+                    onCheckedChange={() =>
+                      setSelected((xs) =>
+                        xs.includes(item.id)
+                          ? xs.filter((x) => x !== item.id)
+                          : [...xs, item.id],
+                      )
+                    }
+                  />
+                )
               : undefined
           }
         />
@@ -937,7 +953,9 @@ export function FindingInbox({
           ) : status === "snoozed" ? (
             <p>No snoozed findings.</p>
           ) : status === "reviewed" ? (
-            <p>No reviewed findings yet.</p>
+            <p>No done findings yet.</p>
+          ) : status === "mine" ? (
+            <p>No open findings are assigned to you.</p>
           ) : hasFindings ? (
             <h2>No findings to review.</h2>
           ) : selectedWorkspace?.current ? (
@@ -1149,6 +1167,31 @@ export function FindingInbox({
                     })
                   }
                 />
+                {queue?.tags.length || panel.draft.tag ? (
+                  <Select
+                    label="Tag"
+                    aria-label="Filter by tag"
+                    value={panel.draft.tag || null}
+                    placeholder="Any tag"
+                    items={{
+                      "": "Any tag",
+                      ...Object.fromEntries(
+                        [
+                          ...new Set([
+                            ...(queue?.tags || []),
+                            ...(panel.draft.tag ? [panel.draft.tag] : []),
+                          ]),
+                        ].map((tag) => [tag, tag]),
+                      ),
+                    }}
+                    onValueChange={(v) =>
+                      setPanel({
+                        ...panel,
+                        draft: { ...panel.draft, tag: String(v || "") },
+                      })
+                    }
+                  />
+                ) : null}
                 <Checkbox
                   label="Unread only"
                   checked={panel.draft.unreadOnly}

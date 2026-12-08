@@ -27,7 +27,7 @@ export const customerGuide = {
     'GET /state returns availableExecutions for this Lux instance. Hosted sandbox uses openai_hosted. local_worker uses local Lux with Podman, or a workspace private connector selected with connectorId. GET /workspace/connectors lists approved origins and health. Private connectors poll outbound and receive only run-scoped worker credentials. Unavailable execution is rejected when saving settings and never falls back to hosted compute. Model and execution are saved with each run and retained on continuation. Web: agent settings. Slack and Discord: configure <agent ID> {"model":"gpt-6-luna","execution":"local_worker"}. CLI: api PATCH /agents/{id} with the model and execution as JSON. API and MCP use the same agent schema. Model usage is billed to the selected model provider.',
   cliSelection: `For hosted runs, set software.clis to selected entries from ${JSON.stringify(CLI_IDS)} and apiCredentials to the saved token names. Example: api PATCH /agents/{id} {"software":{"clis":["${CLI_IDS[0]}"]},"apiCredentials":["GitHub test repo"]}. Lux installs verified binaries under /workspace/lux-cli/bin. gh uses a token placeholder in GH_TOKEN. Stripe supports API request commands through --request-header with a dummy local validation key; login and listen are unsupported. Catalog selection installs tools; it does not restrict the sandbox shell. Custom packages, setup and command restrictions require workspace approval and local execution.`,
   advancedCommands:
-    "Web: press Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux home for buttons and forms, or mention @Lux with <command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
+    "Web: press Cmd+K/Ctrl+K, then submit an Advanced command. Discord: /lux home for buttons and forms, or /lux command with <command>. Slack: mention Lux with <command>. CLI: node scripts/lux.mjs <command>. Commands: models; model <agent name or ID> [model]; default-model [model or reset]; config get|set|unset default-model [model]; launch <URL> [--model model or agent settings as JSON]; run <agent name or ID> [--key alias]; keys; key <agent name or ID> <alias or reset>; default-key <provider> <alias>; api METHOD /path [JSON]. Every public operation below can be invoked in one command; normal permissions and readiness still apply. API/MCP: POST /setup with start:true creates and starts in one operation. Guided flows remain available. Keep credentials out of shared chat.",
   authentication:
     "Connect an agent application with OAuth at /mcp, or use a customer API token. OAuth discovery is at /.well-known/oauth-protected-resource/mcp. For REST OAuth request resource <APP_ORIGIN>/api/v1. Create and revoke manual tokens in the signed-in Lux API tokens dialog. Manage agent connections in Settings > Connect your agent. Target credentials do not authenticate to Lux. Tokens cannot create tokens or bypass account ownership.",
   scopes,
@@ -39,7 +39,7 @@ export const customerGuide = {
   anthropicKeys:
     "Choose Claude Sonnet 5.5 to use Claude Managed Agents. Save a dedicated Anthropic key with PUT /account/provider-keys/anthropic and {apiKey}; GET returns status only. Model, sandbox, and selected tool usage are billed to that provider account. Keys remain encrypted. Adding the first key and revalidating the same key are allowed during runs. Replacing or removing a key requires only that provider’s runs and cleanup to finish. All run controls and evidence endpoints are shared across providers.",
   openaiKey:
-    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Only OpenAI runs using this customer key and their cleanup block replacement or deletion. First saves, same-key validation, and runs using other providers do not block it. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Prepaid runs and new credit purchases have been removed. Historical balances and receipts remain readable.",
+    "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Only OpenAI runs using this customer key and their cleanup block replacement or deletion. First saves, same-key validation, and runs using other providers do not block it. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Lux credits are an alternative for Claude models: start or check a run with paymentMethod set to prepaid, and Lux uses its own Anthropic key, holds the run's maxCostCents from the credit balance, and charges provider usage plus the published markup. Unused credit returns when the run settles. Buy credits in a signed-in browser.",
   outgoingWebhook:
     "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
@@ -695,7 +695,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/api-tokens",
       "credentials",
-      "Save or replace {name,value,hosts:[exact hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials; Lux http_request then sends the token as a Bearer token to those hosts. Tool connections use a token by setting mcps[].apiToken to its name. Hosts must be public names unless the project allows local network access. Hosted runs send tokens only over HTTPS to public hosts; local hosts need Local worker execution.",
+      "Save or replace {name,value,hosts:[exact hostname]}. Stop project runs and finish cleanup first. Select names in agent.apiCredentials; Lux http_request then sends the token as a Bearer token to those hosts, unless another selected token lists the same host; then it sends neither, and shell commands use each token by its variable. Tool connections use a token by setting mcps[].apiToken to its name. Hosts must be public names unless the project allows local network access. Hosted runs send tokens only over HTTPS to public hosts; local hosts need Local worker execution.",
     ],
     [
       "DELETE",
@@ -830,12 +830,30 @@ export const customerGuide = {
       "run",
       "Replay the saved failing procedure with a fresh identity. Body: {}. Requires Idempotency-Key. No new exploration. Missing inputs or unsafe resource writes return an error, not a fixed result.",
     ],
+    [
+      "POST",
+      "/findings/{id}/fix-request",
+      "write",
+      "Mark an open finding fixed. Body: {}. Lux starts one fix check after the next successful production deploy of the project, if a deployment rule watches it. A passing check moves the finding to the first done state; other results leave its state alone. Repeating the call while a request is unsettled changes nothing. The response includes fixStatus.state: waiting_for_deploy, checking, passed, still_broken or check_failed.",
+    ],
+    [
+      "POST",
+      "/findings/{id}/fix-request/check",
+      "run",
+      "Mark the finding fixed if needed and start its fix check now. Body: {}. Returns 409 while a check is running.",
+    ],
+    [
+      "DELETE",
+      "/findings/{id}/fix-request",
+      "write",
+      "Undo Mark fixed before Lux settles the check. Settled requests stay in history.",
+    ],
     ["GET", "/", "read", "This guide"],
     [
       "GET",
       "/account/billing",
       "read",
-      "Historical prepaid balances and receipts. New purchases and prepaid runs are unavailable.",
+      "Credit balance and recent purchases. enabled is true when Lux credits are available.",
     ],
     [
       "GET",
@@ -1098,7 +1116,7 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/runs",
       "run",
-      "Start one run; body may be empty. 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
+      "Start one run; body may be empty. paymentMethod is customer_key (default, your provider key) or prepaid (Lux credits, Claude models only). 201 returns the run. 202 means scope overlap or temporary hosted/workspace/project capacity: agent.queuedStart names the reason and stable request ID. Waiting reserves no run resources. Repeated starts preserve the first request and its billing selection. Cancel before replacing it. Admission rechecks the original requester's current role, token/session, policy, and unchanged agent settings; it never substitutes workspace automation. Waiting expires after the maximum run duration plus one hour, and transient failures stop after five attempts.",
     ],
     [
       "DELETE",
@@ -1110,7 +1128,7 @@ export const customerGuide = {
       "POST",
       "/agents/{id}/preflight",
       "run",
-      "Check scope, credentials, target access, conflicts, services, and account allowance without starting a run",
+      "Check scope, credentials, target access, conflicts, services, and account allowance without starting a run. Body may include paymentMethod (customer_key or prepaid) and providerKeyId. With prepaid, a Credits check compares the balance with the run's cost limit.",
     ],
     [
       "GET",

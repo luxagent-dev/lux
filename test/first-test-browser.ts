@@ -1,9 +1,11 @@
 // Failure cases: the empty Fixes page keeps filters that do nothing, a bare
 // host is rejected instead of being completed to https, an invalid address
-// loses focus or starts a plan, the optional instructions are dropped or sent
-// while hidden, the plan review is skipped, the page keeps showing the first
+// loses focus or starts a plan, the instructions are asked for before the address
+// is checked, Skip sends typed instructions, Continue drops them,
+// the plan review is skipped, the page keeps showing the first
 // test after an agent exists, and the layout breaks at phone width or in
-// either color scheme. All requests use an offline fixture.
+// either color scheme, or clicking the example card gives no feedback. All
+// requests use an offline fixture.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +29,7 @@ const checks: unknown[] = [];
 
 const heading = (page: Page) =>
   page.getByRole("heading", {
-    name: "Lux tests your app and drafts the fixes",
+    name: "Lux finds bugs on your app while you sleep",
     exact: true,
   });
 
@@ -90,6 +92,19 @@ try {
       assert.equal(await page.locator("#first-test-task").count(), 0);
       await audit(page, "empty", width, colorScheme);
 
+      // The label covers the card, so it gets a screenshot instead of the
+      // audit, which cannot measure text under an overlay.
+      await page.locator(".first-test-shot-play").click();
+      const note = page
+        .getByRole("status")
+        .getByText("Just an example. Start a test to see real fixes.");
+      await note.waitFor();
+      await page.screenshot({
+        path: `${output}/${width}-${colorScheme}-example.png`,
+        fullPage: true,
+      });
+      await note.waitFor({ state: "detached" });
+
       await page.getByLabel("App address").fill("not an address");
       await page.getByRole("button", { name: "Start testing" }).click();
       await page
@@ -103,12 +118,15 @@ try {
       await audit(page, "invalid", width, colorScheme);
 
       await page.getByLabel("App address").fill("staging.example.test");
-      await page.getByRole("button", { name: "Tell Lux what to test" }).click();
-      await page.getByLabel("What should Lux test?").waitFor();
+      await page.getByRole("button", { name: "Start testing" }).click();
+      await page
+        .getByRole("dialog", { name: "What should Lux test?" })
+        .waitFor();
       assert.equal(
         await page.evaluate(() => document.activeElement?.id),
         "first-test-task",
       );
+      assert.equal(plans, 0);
       await audit(page, "instructions", width, colorScheme);
       assert.deepEqual(errors, []);
       checks.push({ width, colorScheme, passed: true });
@@ -136,13 +154,18 @@ try {
     await page.goto(app.origin + "/#feed");
     await heading(page).waitFor();
     await page.getByLabel("App address").fill("staging.example.test");
-    await page.getByRole("button", { name: "Tell Lux what to test" }).click();
-    await page
-      .getByLabel("What should Lux test?")
-      .fill("Check that a returning customer can check out.");
-    // Closing the instructions must keep them out of the plan.
-    await page.getByRole("button", { name: "Tell Lux what to test" }).click();
     await page.getByLabel("App address").press("Enter");
+    const ask = page.getByRole("dialog", { name: "What should Lux test?" });
+    await ask.waitFor();
+    assert.equal(
+      await ask.getByRole("button", { name: "Continue" }).isDisabled(),
+      true,
+    );
+    await ask
+      .getByLabel("Instructions")
+      .fill("Check that a returning customer can check out.");
+    // Skipping must keep typed instructions out of the plan.
+    await ask.getByRole("button", { name: "Skip" }).click();
     const review = page.getByRole("dialog", { name: "Review test plan" });
     await review.waitFor();
     assert.deepEqual(prompts, ["https://staging.example.test"]);
@@ -154,8 +177,8 @@ try {
     await review.waitFor({ state: "detached" });
     assert.equal(app.store.list("agent").length, 0);
 
-    await page.getByRole("button", { name: "Tell Lux what to test" }).click();
     await page.getByRole("button", { name: "Start testing" }).click();
+    await ask.getByRole("button", { name: "Continue" }).click();
     await review.waitFor();
     assert.equal(
       prompts[1],
@@ -199,7 +222,9 @@ try {
           "empty-page-hides-fix-filters",
           "invalid-address-keeps-focus-and-sends-nothing",
           "bare-host-completed-to-https",
-          "closed-instructions-are-not-sent",
+          "instructions-asked-after-address",
+          "skip-sends-only-the-address",
+          "example-card-says-it-is-an-example",
           "plan-review-before-run",
           "approval-creates-one-agent",
           "first-test-gone-after-agent-exists",

@@ -31,6 +31,11 @@ jobs:
       - name: Lint, format, and typecheck in parallel
         if: github.event_name == 'pull_request'
         run: bun run --parallel --no-exit-on-error lint format:check check
+      - name: Run affected fast unit and tooling tests
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        run: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - name: Enforce the development feedback budget
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
         run: node scripts/ci-budget.mjs dev
@@ -42,7 +47,11 @@ jobs:
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
         with:
           name: ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}
-          path: test-results/ci-budget.json
+          path: |
+            test-results/ci-budget.json
+            test-results/ci-feedback.json
+            test-results/suite-unit.json
+            test-results/failures-unit.json
           retention-days: 14
       - name: Confirm the integration receipt for this main commit
         if: github.event_name == 'push'

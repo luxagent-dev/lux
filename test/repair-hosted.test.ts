@@ -39,9 +39,6 @@ test(
       CLERK_SECRET_KEY: "fixture",
       CLERK_WEBHOOK_SIGNING_SECRET: "fixture",
       CRON_SECRET: "fixture",
-      FLY_APP: "fixture",
-      FLY_API_TOKEN: "fixture",
-      FLY_IMAGE: "registry.fly.io/fixture@sha256:" + "a".repeat(64),
       S3_BUCKET: "fixture",
       AWS_REGION: "us-east-1",
     });

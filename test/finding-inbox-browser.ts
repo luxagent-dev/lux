@@ -237,12 +237,12 @@ try {
     ),
     false,
   );
-  await page.locator(".bug-feed-day summary").first().press("Enter");
+  await page.locator(".finding-list-group summary").first().press("Enter");
   assert.equal(
     await page.getByText(titles[0]!, { exact: true }).isVisible(),
     false,
   );
-  await page.locator(".bug-feed-day summary").first().press("Enter");
+  await page.locator(".finding-list-group summary").first().press("Enter");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   const severity = page.getByLabel("Filter by severity", { exact: true });
   await severity.click();
@@ -259,57 +259,22 @@ try {
     .getByRole("button", { name: "Remove severity filter: High", exact: true })
     .waitFor();
   await page.waitForFunction(
-    () => document.querySelectorAll(".bug-feed-item").length === 1,
+    () => document.querySelectorAll(".finding-list-row").length === 1,
   );
   await page
     .getByRole("button", { name: "Remove severity filter: High", exact: true })
     .click();
   await page.waitForFunction(
-    () => document.querySelectorAll(".bug-feed-item").length === 3,
+    () => document.querySelectorAll(".finding-list-row").length === 3,
   );
   const first = page.locator(`[data-finding-id="${findings[0]!.id}"]`);
-  await first
-    .getByRole("button", { name: "Watch reproduction", exact: true })
-    .click();
-  const firstDialog = page.getByRole("dialog", {
-    name: findings[0]!.title,
-    exact: true,
-  });
-  await firstDialog.waitFor();
-  await firstDialog
-    .getByRole("heading", { name: "Expected", exact: true })
-    .waitFor();
-  await firstDialog
-    .getByRole("button", { name: "Copy steps", exact: true })
-    .waitFor();
-  await page
-    .getByLabel("Bug reproduction recording")
-    .evaluate(async (v: HTMLVideoElement) => {
-      await v.play();
-    });
-  await page.waitForFunction(
-    () => document.querySelector("video")!.currentTime > 0,
-  );
-  await page.locator("video").evaluate((v: HTMLVideoElement) => v.pause());
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: `Close ${findings[0]!.title}`, exact: true })
-    .click();
-  await first
-    .getByRole("button", { name: "Watch reproduction", exact: true })
-    .evaluate(
-      (e) =>
-        new Promise<void>((resolve, reject) => {
-          const start = performance.now();
-          const check = () => {
-            if (e === document.activeElement) resolve();
-            else if (performance.now() - start > 3000)
-              reject(new Error("Reproduction trigger did not regain focus"));
-            else requestAnimationFrame(check);
-          };
-          check();
-        }),
-    );
+  // Opening a finding marks it read; the list shows it read on return.
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/read") && r.ok()),
+    first.getByRole("link", { name: titles[0], exact: true }).click(),
+  ]);
+  await page.locator(".queue-detail-card").waitFor();
+  await page.goBack();
   await page.waitForFunction(
     (id) =>
       document
@@ -330,45 +295,38 @@ try {
     .getByRole("button", { name: "Apply filters", exact: true })
     .click();
   await page.waitForFunction(
-    () => document.querySelectorAll(".bug-feed-item").length === 2,
+    () => document.querySelectorAll(".finding-list-row").length === 2,
   );
   await page
     .locator(`[data-finding-id="${findings[1]!.id}"]`)
-    .getByRole("button", { name: "Watch reproduction", exact: true })
+    .getByRole("link", { name: titles[1], exact: true })
     .click();
-  const secondDialog = page.getByRole("dialog", {
-    name: findings[1]!.title,
-    exact: true,
-  });
-  await secondDialog.waitFor();
+  await page.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
+  await page.locator(".queue-detail-card").waitFor();
+  await page.goBack();
   await page.waitForFunction(
-    () => document.querySelectorAll(".bug-feed-item").length === 1,
-  );
-  assert(await secondDialog.isVisible());
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: `Close ${findings[1]!.title}`, exact: true })
-    .click();
-  await page.waitForFunction(
-    () =>
-      document.activeElement?.getAttribute("aria-label") === "Search findings",
+    () => document.querySelectorAll(".finding-list-row").length === 1,
   );
   await page
     .getByRole("button", { name: "Remove unread filter", exact: true })
     .click();
   await page.waitForFunction(
-    () => document.querySelectorAll(".bug-feed-item").length === 3,
+    () => document.querySelectorAll(".finding-list-row").length === 3,
   );
   const forbidden = await page.request.put(
     `${app.origin}/api/findings/${findings[0]!.id}/queue`,
     { data: { state: "fixed" } },
   );
   assert.equal(forbidden.status(), 409);
-  await page.getByRole("button", { name: "Reviewed", exact: true }).click();
-  await page.getByText("No reviewed findings yet.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "All", exact: true }).click();
-  await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-  await page.getByRole("button", { name: "Needs review", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByText("No done findings yet.", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Assigned to me", exact: true })
+    .click();
+  await page
+    .getByText("No open findings are assigned to you.", { exact: true })
+    .waitFor();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
 
   await page.getByRole("button", { name: "Select", exact: true }).click();
@@ -398,7 +356,6 @@ try {
     reader,
   );
   assert.equal(updates.length - before, 3);
-  await page.locator("summary").filter({ hasText: "Yesterday" }).click();
   await page.getByLabel(`Select ${titles[2]}`, { exact: true }).check();
   await page.getByRole("button", { name: "Mark read", exact: true }).click();
   await page.waitForFunction(
@@ -413,7 +370,17 @@ try {
     (await store.get("finding", findings[2]!.id)).queueState,
     undefined,
   );
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Assigned to me", exact: true })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 2,
+  );
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page
+    .locator(".finding-inbox-heading-actions")
+    .getByRole("button", { name: "Done", exact: true })
+    .click();
   failSearch = true;
   await page
     .getByRole("searchbox", { name: "Search findings", exact: true })
@@ -429,20 +396,67 @@ try {
     .getByRole("button", { name: "Clear search and filters", exact: true })
     .click();
   await page.getByText(titles[0]!, { exact: true }).first().waitFor();
-  await first.getByRole("button", { name: "Manage", exact: true }).click();
+  await first.hover();
+  await first
+    .getByRole("button", { name: `Manage ${titles[0]}`, exact: true })
+    .click();
   assert(
     await page
       .getByRole("button", { name: "Save changes", exact: true })
       .isDisabled(),
   );
 
+  await page.keyboard.press("Escape");
+  // Rows group by workflow state in workflow order; closed rows are crossed off.
+  assert.equal(
+    (
+      await page.request.put(
+        `${app.origin}/api/findings/${findings[2]!.id}/queue`,
+        { data: { state: "planned" } },
+      )
+    ).status(),
+    200,
+  );
+  await page.reload();
+  await page.locator('.finding-list-group[data-state="planned"]').waitFor();
+  assert.deepEqual(
+    await page
+      .locator(".finding-list-group")
+      .evaluateAll((groups) => groups.map((g) => g.getAttribute("data-state"))),
+    ["triage", "planned"],
+  );
   await page.screenshot({
     path: `${output}/triage-complete.png`,
     fullPage: true,
   });
+  assert.equal(
+    (
+      await page.request.put(
+        `${app.origin}/api/findings/${findings[2]!.id}/queue`,
+        { data: { state: "invalid", reason: "Expected for archived orders" } },
+      )
+    ).status(),
+    200,
+  );
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  const closed = page.locator(
+    `[data-finding-id="${findings[2]!.id}"][data-closed]`,
+  );
+  await closed.waitFor();
+  assert.match(
+    await closed
+      .getByRole("link", { name: titles[2], exact: true })
+      .evaluate((link) => getComputedStyle(link).textDecorationLine),
+    /line-through/,
+  );
+  await page.screenshot({ path: `${output}/done.png`, fullPage: true });
+  await page.request.put(
+    `${app.origin}/api/findings/${findings[2]!.id}/queue`,
+    { data: { state: "triage", reason: "Reopened for the phone check" } },
+  );
   assert.deepEqual(errors, []);
   receipts.push(
-    `${width}px: real hosted filtering, playback, read persistence, draft cancellation, partial bulk failure and retry, search recovery and focus passed.`,
+    `${width}px: real hosted filtering, assigned-to-me, read persistence, draft cancellation, partial bulk failure and retry, search recovery and focus passed.`,
   );
   await page.close();
   const phone = await browser.newPage({

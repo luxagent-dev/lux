@@ -50,9 +50,6 @@ test(
       CLERK_SECRET_KEY: "test",
       CLERK_WEBHOOK_SIGNING_SECRET: "test",
       CRON_SECRET: "test",
-      FLY_APP: "test",
-      FLY_API_TOKEN: "test",
-      FLY_IMAGE: `registry.fly.io/test@sha256:${"a".repeat(64)}`,
       S3_BUCKET: "test",
       AWS_REGION: "us-east-1",
     });
@@ -184,7 +181,7 @@ test(
           );
           await assert.rejects(
             enqueue(store, agent.id, false, undefined, undefined, "prepaid"),
-            /prepaid.*unavailable|spending limit/i,
+            /credits are unavailable|Claude model/i,
           );
           assert.deepEqual(
             (
@@ -209,7 +206,7 @@ test(
         assert.equal(preflight.model, model);
         await assert.rejects(
           enqueue(store, agent.id, false, undefined, undefined, "prepaid"),
-          /prepaid.*unavailable|spending limit/i,
+          /credits are unavailable|Claude model/i,
         );
         const run = await savedPrepaidRun(store, agent.id);
         assert.equal(run.model, model);

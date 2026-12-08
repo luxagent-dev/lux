@@ -17,10 +17,11 @@ export async function verifyReleaseIdentity(
   token: string,
   sha: string,
   keys: JWTVerifyGetKey = githubKeys,
+  purpose: "release-migrations" | "release-discord" = "release-migrations",
 ) {
   const { payload } = await jwtVerify(token, keys, {
     issuer,
-    audience: `https://luxagent.dev/release-migrations/${sha}`,
+    audience: `https://luxagent.dev/${purpose}/${sha}`,
     algorithms: ["RS256"],
     maxTokenAge: "10m",
     clockTolerance: 5,
@@ -60,22 +61,10 @@ export async function verifyReleaseIdentity(
   assert.match(String(payload.run_attempt), /^[1-9]\d*$/);
   return payload;
 }
-async function applyProductionMigrations() {
-  return withDatabaseClient(
-    migrationDatabase(),
-    (client) =>
-      applyDatabaseMigrations(client, join(process.cwd(), "migrations")),
-    { close: true },
-  );
-}
-export async function releaseMigration(
+export async function readReleaseRequest(
   request: Request,
   expectedSha: string,
-  dependencies = {
-    verify: verifyReleaseIdentity,
-    apply: applyProductionMigrations,
-    checkStorage: checkEvidenceStorage,
-  },
+  verify: typeof verifyReleaseIdentity = verifyReleaseIdentity,
 ) {
   const authorization = request.headers.get("authorization") || "";
   if (!authorization.startsWith("Bearer ") || authorization.length > 8192)
@@ -102,10 +91,36 @@ export async function releaseMigration(
     );
   let identity;
   try {
-    identity = await dependencies.verify(authorization.slice(7), sha);
+    identity = await verify(authorization.slice(7), sha);
   } catch {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
+  return { sha, identity };
+}
+async function applyProductionMigrations() {
+  return withDatabaseClient(
+    migrationDatabase(),
+    (client) =>
+      applyDatabaseMigrations(client, join(process.cwd(), "migrations")),
+    { close: true },
+  );
+}
+export async function releaseMigration(
+  request: Request,
+  expectedSha: string,
+  dependencies = {
+    verify: verifyReleaseIdentity,
+    apply: applyProductionMigrations,
+    checkStorage: checkEvidenceStorage,
+  },
+) {
+  const authorized = await readReleaseRequest(
+    request,
+    expectedSha,
+    dependencies.verify,
+  );
+  if (authorized instanceof Response) return authorized;
+  const { sha, identity } = authorized;
   let stage = "storage";
   try {
     const storage = await dependencies.checkStorage();

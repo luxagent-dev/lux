@@ -49,7 +49,7 @@ try {
     const html = await response.text();
     await page
       .getByRole("heading", {
-        name: "Lux tests your app and drafts the fixes",
+        name: "Lux finds bugs on your app while you sleep",
         exact: true,
       })
       .waitFor();
