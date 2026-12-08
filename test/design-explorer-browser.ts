@@ -1,7 +1,8 @@
 // Failure cases: a thumbnail drifts from its registered screen; previews reach
 // real APIs; reset keeps edits; links lose state; late messages ready the wrong
 // frame; a phone cannot open controls; unknown screens silently render another;
-// the way back or to the next screen is missing or loses the list's filters.
+// the way back or to the next screen is missing or loses the list's filters;
+// a phone opens a desktop-width preview without asking for one.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { startDesignServer } from "./design-server.ts";
@@ -257,6 +258,54 @@ try {
       await preview.close();
       console.log(`Verified previews at ${width}px in ${mode}.`);
     }
+  // Without a chosen size, narrow screens open the phone preview so a phone
+  // never scales a desktop-width app; an explicit choice is kept.
+  for (const [width, expected] of [
+    [390, 390],
+    [1440, 1440],
+  ] as const) {
+    const sized = await browser.newPage({
+      viewport: { width, height: 844 },
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+      isMobile: width === 390,
+    });
+    await sized.goto(`${origin}/design?screen=usage`);
+    const frame = sized.frameLocator(
+      'iframe[title="Usage and billing preview"]',
+    );
+    await frame.locator('[data-design-ready="true"]').waitFor();
+    assert.equal(
+      await frame.locator("html").evaluate(() => innerWidth),
+      expected,
+    );
+    if (width === 390) {
+      await sized.getByRole("button", { name: "Desktop", exact: true }).tap();
+      await sized
+        .frameLocator("iframe")
+        .locator('[data-design-ready="true"]')
+        .waitFor();
+      assert.equal(new URL(sized.url()).searchParams.get("device"), "desktop");
+      await sized.reload();
+      await sized
+        .frameLocator("iframe")
+        .locator('[data-design-ready="true"]')
+        .waitFor();
+      assert.equal(
+        await sized
+          .frameLocator("iframe")
+          .locator("html")
+          .evaluate(() => innerWidth),
+        1440,
+      );
+    }
+    receipts.push({
+      width,
+      flow: "open a screen without a chosen size",
+      previewWidth: expected,
+    });
+    await sized.close();
+  }
   const page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
     reducedMotion: "reduce",
