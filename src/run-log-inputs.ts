@@ -1,16 +1,16 @@
 import * as z from "zod";
 
-export const RUN_LOG_TYPES = [
-  "page",
-  "network",
-  "http",
-  "agent",
-  "report",
-  "file",
-  "other",
-] as const;
-export const RUN_LOG_STATUSES = ["2xx", "3xx", "4xx", "5xx"] as const;
-export const RUN_LOG_PAGE = { default: 100, max: 200 } as const;
+import {
+  RUN_LOG_PAGE,
+  RUN_LOG_STATUSES,
+  RUN_LOG_TYPES,
+} from "./run-log-status.ts";
+export {
+  RUN_LOG_PAGE,
+  RUN_LOG_STATUSES,
+  RUN_LOG_TYPES,
+  runLogStatus,
+} from "./run-log-status.ts";
 
 // A web address carries each filter as one comma-separated value. Tools send
 // the same filter as a list.
@@ -67,9 +67,3 @@ export type RunLogFilter = Omit<
   z.output<typeof runLogQuery>,
   "cursor" | "limit"
 >;
-
-/** The status range a response falls in. This file is safe to load in a browser. */
-export function runLogStatus(status: number | undefined) {
-  if (status === undefined || status < 200 || status > 599) return undefined;
-  return `${Math.floor(status / 100)}xx` as (typeof RUN_LOG_STATUSES)[number];
-}
