@@ -22,7 +22,7 @@ Object.assign(process.env, {
   LUX_ENCRYPTION_KEY: encryption,
   APP_ORIGIN: origin,
   LUX_TEST_TRANSPORT: "1",
-  LUX_BILLING_MODE: "",
+  LUX_HOSTED_ANTHROPIC_API_KEY: "",
 });
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,

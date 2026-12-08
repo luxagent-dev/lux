@@ -143,7 +143,7 @@ export type Db = {
   webhooks: Webhook[];
   costAlert: number | null;
   retentionDays: number;
-  limits: { concurrent_runs: number; monthly_minutes: number };
+  limits: { concurrent_runs: number; monthly_cents: number };
   github: {
     installations: {
       installation_id: number;
@@ -241,7 +241,6 @@ export function agentRecord(
     mcpTools: [],
     mode: "first",
     maxFindings: 3,
-    maxActions: 1000,
     maxMinutes: 15,
     maxCostCents: 25,
     scheduleWindow: {
@@ -389,7 +388,7 @@ export function createDb(): Db {
     webhooks: [],
     costAlert: null,
     retentionDays: 30,
-    limits: { concurrent_runs: 2, monthly_minutes: 600 },
+    limits: { concurrent_runs: 2, monthly_cents: 10000 },
     github: { installations: [], rules: [] },
     linear: { connected: false, links: {} },
     jira: { connected: false, links: {} },

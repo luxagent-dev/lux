@@ -1,3 +1,7 @@
+import {
+  MAX_SCREENSHOT_BYTES,
+  RUN_SCREENSHOT_BUDGET_BYTES,
+} from "../src/screenshot-budget.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -58,18 +62,30 @@ test("finding attachments preserve private evidence and expose only selected fie
       action: "screenshot",
     });
     const image = screenshotSchema.parse(shot.observation.screenshot);
-    assert(Buffer.from(image.data, "base64").length <= 120000);
-    await page.locator("#email").fill("second-private@example.test");
+    assert(Buffer.from(image.data, "base64").length <= MAX_SCREENSHOT_BYTES);
     await page.locator("#password").fill("second-private-password");
     const secondShot = await app.runner.executor.browserAction(active, {
       identity: "test",
       action: "screenshot",
     });
-    assert.equal(app.store.countScreenshots(run.id), 2);
+    assert.equal(
+      app.store.screenshotBytes(run.id),
+      2 * Buffer.from(image.data, "base64").length,
+    );
     assert.equal(
       screenshotSchema.parse(secondShot.observation.screenshot).data,
       image.data,
-      "Masked input values must not change screenshot pixels.",
+      "A password must not change screenshot pixels.",
+    );
+    await page.locator("#email").fill("second-visible@example.test");
+    const readable = await app.runner.executor.browserAction(active, {
+      identity: "test",
+      action: "screenshot",
+    });
+    assert.notEqual(
+      screenshotSchema.parse(readable.observation.screenshot).data,
+      image.data,
+      "Ordinary form text stays readable in screenshots.",
     );
     assert.equal(evidenceSummary(shot).observation.screenshot, undefined);
     assert.equal(evidenceSummary(shot).observation.hasScreenshot, true);
@@ -83,18 +99,28 @@ test("finding attachments preserve private evidence and expose only selected fie
     assert.equal(
       screenshotSchema.safeParse({
         ...image,
-        data: "/9j/" + "A".repeat(160000),
+        data: "/9j/" + "A".repeat(2_700_000),
       }).success,
       false,
     );
-    for (let i = 2; i < 10; i++) app.store.insert("evidence", shot);
-    assert.equal(app.store.countScreenshots(run.id), 10);
+    const large = {
+      ...shot,
+      observation: {
+        ...shot.observation,
+        screenshot: {
+          mediaType: "image/jpeg" as const,
+          data: "/9j/" + "A".repeat(2_600_000),
+        },
+      },
+    };
+    while (app.store.screenshotBytes(run.id) < RUN_SCREENSHOT_BUDGET_BYTES)
+      app.store.insert("evidence", large);
     await assert.rejects(
       app.runner.executor.browserAction(active, {
         identity: "test",
         action: "screenshot",
       }),
-      /10 screenshots/,
+      /25 MB screenshot budget/,
     );
     const network = app.store.insert("evidence", {
       runId: run.id,

@@ -43,7 +43,7 @@ import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import { FindingFixStatus } from "./finding-fix-status.tsx";
-import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
+import { FindingTagsField } from "./finding-tags.tsx";
 import {
   FindingReportActions,
   ExternalLink,
@@ -90,6 +90,7 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
+  FullscreenIcon,
   AdminIcon,
   BugIcon,
   PreviousIcon,
@@ -160,6 +161,8 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
+import { EvidenceBody, Facts } from "./evidence-detail.tsx";
+import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
   EmptyState,
   DialogFrame,
@@ -1095,6 +1098,31 @@ export function Dashboard({
     },
     [refresh],
   );
+  // The workspace list holds project summaries; load the full project first.
+  const editProject = async (id: string) => {
+    try {
+      const project = await request<State["projects"][number]>(
+        `/api/projects/${id}`,
+      );
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              projects: [
+                ...current.projects.filter((p) => p.id !== project.id),
+                project,
+              ],
+            }
+          : current,
+      );
+      closeSettings();
+      setEditor({ type: "project", id });
+    } catch (cause) {
+      setNotice(
+        cause instanceof Error ? cause.message : "Cannot load project.",
+      );
+    }
+  };
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
@@ -1407,6 +1435,7 @@ export function Dashboard({
                         ) : null}
                         <WorkspaceDialog
                           openProjectFixSettings={openProjectFixSettings}
+                          editProject={(id) => void editProject(id)}
                           state={state}
                           request={request}
                           close={closeSettings}
@@ -1886,7 +1915,7 @@ export function Dashboard({
 }
 
 function sectionFor(route: Route) {
-  return route.name === "run"
+  return route.name === "run" || route.name === "logs"
     ? "runs"
     : route.name === "finding"
       ? "feed"
@@ -1897,6 +1926,12 @@ function sectionFor(route: Route) {
 
 function backLinkFor(route: Route, origin?: Route) {
   if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
+  if (route.name === "logs")
+    return route.finding ? (
+      <BackLink href={`#finding/${route.finding}`}>Back to finding</BackLink>
+    ) : (
+      <BackLink href={`#run/${route.id}`}>Back to run</BackLink>
+    );
   if (route.name === "agent")
     return <BackLink href="#agents">All agents</BackLink>;
   if (route.name !== "finding") return null;
@@ -2019,6 +2054,10 @@ function pageCopy(
   if (route.name === "runs")
     return {
       title: "Runs",
+    };
+  if (route.name === "logs")
+    return {
+      title: "Logs",
     };
   if (route.name === "run")
     return {
@@ -2474,6 +2513,18 @@ function WorkspaceView(props: {
       <DetailPage placeholder={<AgentPlaceholder />}>
         <AgentView key={props.route.id} {...props} id={props.route.id} />
       </DetailPage>
+    );
+  if (props.route.name === "logs")
+    return (
+      <RunLogs
+        key={`${props.route.id}:${props.route.finding || ""}`}
+        page
+        runId={props.route.id}
+        findingId={props.route.finding}
+        record={props.route.record}
+        request={props.request}
+        notify={props.notify}
+      />
     );
   if (props.route.name === "finding")
     return props.queueFinding?.finding.id === props.route.id ? (
@@ -3689,7 +3740,7 @@ function AgentView({
               {agent.mode !== "vanilla" ? (
                 <SettingsRow
                   label="Limits"
-                  value={`${agent.maxMinutes} minutes · ${agent.maxActions.toLocaleString("en-US")} actions`}
+                  value={`${agent.maxMinutes} minutes`}
                 />
               ) : null}
               <SettingsRow
@@ -4423,6 +4474,21 @@ function FindingView({
     setActionsOpen(false);
     actionsTrigger.current?.focus();
   };
+  // A press outside the list closes it. Its
+  // own dialogs render outside the list and must keep it mounted.
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const close = (event: PointerEvent) => {
+      if (
+        !(event.target as Element).closest?.(
+          ".finding-action-menu, [role=dialog]",
+        )
+      )
+        setActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [actionsOpen]);
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
@@ -4527,144 +4593,148 @@ function FindingView({
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <FindingLocation finding={finding} url={surfaceUrl} />
-          <FindingReportActions
-            finding={finding}
-            url={surfaceUrl}
-            notify={notify}
-          />
-          {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
-            <DeferredContent
-              placeholder={
-                <Pending inline label="Loading Linear">
-                  <PlaceholderButton width={56} />
-                </Pending>
-              }
-            >
-              <LinearFindingAction
-                key={finding.id}
-                finding={finding}
-                request={request}
-                resume={resumeLinearFindingId === id}
-                onResumeHandled={clearResumeLinearFinding}
-              />
-            </DeferredContent>
-          ) : null}
-          {canMarkFixed ? (
-            <Button
-              variant="secondary"
-              icon={<CheckIcon size={14} />}
-              loading={markingFixed}
-              onClick={() => void markFixed()}
-            >
-              Mark fixed
-            </Button>
-          ) : null}
-          {hasMoreActions ? (
-            <Collapsible.Root
-              className="finding-action-menu"
-              open={actionsOpen}
-              onOpenChange={setActionsOpen}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && actionsOpen) {
-                  event.preventDefault();
-                  closeActions();
-                }
-              }}
-            >
-              <Collapsible.Trigger
-                render={
-                  <Button
-                    variant="secondary"
-                    className="finding-more-trigger"
-                    aria-label="More finding actions"
-                    ref={actionsTrigger}
-                  />
+          <div className="finding-actions">
+            <FindingReportActions
+              finding={finding}
+              url={surfaceUrl}
+              notify={notify}
+            />
+            {["confirmed", "suspected", "duplicate"].includes(
+              finding.status,
+            ) ? (
+              <DeferredContent
+                placeholder={
+                  <Pending inline label="Loading Linear">
+                    <PlaceholderButton width={56} />
+                  </Pending>
                 }
               >
-                More
-              </Collapsible.Trigger>
-              <Collapsible.Panel
-                className="finding-action-list"
-                role="group"
-                aria-label="Finding actions"
+                <LinearFindingAction
+                  key={finding.id}
+                  finding={finding}
+                  request={request}
+                  resume={resumeLinearFindingId === id}
+                  onResumeHandled={clearResumeLinearFinding}
+                />
+              </DeferredContent>
+            ) : null}
+            {canMarkFixed ? (
+              <Button
+                variant="secondary"
+                icon={<CheckIcon size={14} />}
+                loading={markingFixed}
+                onClick={() => void markFixed()}
               >
-                {!finding.note ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setNoteOpen(true);
-                    }}
-                  >
-                    Add note
-                  </Button>
-                ) : null}
-                {canSnooze ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setSnoozeOpen(true);
-                    }}
-                  >
-                    Snooze finding
-                  </Button>
-                ) : null}
-                {canMarkNotABug ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setError("");
-                      setTransition({
-                        state: notABugState.key,
-                        reason: "",
-                        phase: "editing",
-                      });
-                    }}
-                  >
-                    Not a bug
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" && !finding.duplicateOf ? (
-                  <Button
-                    variant="ghost"
-                    icon={<ServiceLogo service="github" />}
-                    onClick={() => {
-                      closeActions();
-                      setGithubIssueOpen(true);
-                    }}
-                  >
-                    GitHub issue
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" && !finding.duplicateOf ? (
-                  <Button
-                    variant="ghost"
-                    icon={<ServiceLogo service="jira" />}
-                    onClick={() => {
-                      closeActions();
-                      setJiraOpen(true);
-                    }}
-                  >
-                    Jira issue
-                  </Button>
-                ) : null}
-                {canVerify &&
-                (finding.status === "confirmed" ||
-                  // A closed suspected finding needs no verification.
-                  (finding.status === "suspected" && canSnooze)) ? (
-                  <FindingResolution
-                    finding={finding}
-                    state={state}
-                    request={request}
-                    act={act}
-                    closeActions={closeActions}
-                  />
-                ) : null}
-              </Collapsible.Panel>
-            </Collapsible.Root>
-          ) : null}
+                Mark fixed
+              </Button>
+            ) : null}
+            {hasMoreActions ? (
+              <Collapsible.Root
+                className="finding-action-menu"
+                open={actionsOpen}
+                onOpenChange={setActionsOpen}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && actionsOpen) {
+                    event.preventDefault();
+                    closeActions();
+                  }
+                }}
+              >
+                <Collapsible.Trigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      className="finding-more-trigger"
+                      aria-label="More finding actions"
+                      ref={actionsTrigger}
+                    />
+                  }
+                >
+                  More
+                </Collapsible.Trigger>
+                <Collapsible.Panel
+                  className="finding-action-list"
+                  role="group"
+                  aria-label="Finding actions"
+                >
+                  {!finding.note ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setNoteOpen(true);
+                      }}
+                    >
+                      Add note
+                    </Button>
+                  ) : null}
+                  {canSnooze ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setSnoozeOpen(true);
+                      }}
+                    >
+                      Snooze finding
+                    </Button>
+                  ) : null}
+                  {canMarkNotABug ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setError("");
+                        setTransition({
+                          state: notABugState.key,
+                          reason: "",
+                          phase: "editing",
+                        });
+                      }}
+                    >
+                      Not a bug
+                    </Button>
+                  ) : null}
+                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                    <Button
+                      variant="ghost"
+                      icon={<ServiceLogo service="github" />}
+                      onClick={() => {
+                        closeActions();
+                        setGithubIssueOpen(true);
+                      }}
+                    >
+                      GitHub issue
+                    </Button>
+                  ) : null}
+                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                    <Button
+                      variant="ghost"
+                      icon={<ServiceLogo service="jira" />}
+                      onClick={() => {
+                        closeActions();
+                        setJiraOpen(true);
+                      }}
+                    >
+                      Jira issue
+                    </Button>
+                  ) : null}
+                  {canVerify &&
+                  (finding.status === "confirmed" ||
+                    // A closed suspected finding needs no verification.
+                    (finding.status === "suspected" && canSnooze)) ? (
+                    <FindingResolution
+                      finding={finding}
+                      state={state}
+                      request={request}
+                      act={act}
+                      closeActions={closeActions}
+                    />
+                  ) : null}
+                </Collapsible.Panel>
+              </Collapsible.Root>
+            ) : null}
+          </div>
         </header>
         {fixStatus ? (
           <FindingFixStatus
@@ -4676,7 +4746,6 @@ function FindingView({
             refresh={() => refresh(true)}
           />
         ) : null}
-        <FindingTagList tags={finding.tags} />
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
@@ -4700,12 +4769,86 @@ function FindingView({
             <p>{finding.note}</p>
           </section>
         ) : null}
-        <FindingContent
-          finding={finding}
-          evidence={runDetail?.evidence}
-          evidenceExpired={runDetail?.evidenceExpired}
-          fix={
-            canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
+        <div className="finding-layout">
+          <FindingContent finding={finding} rows />
+          <aside className="finding-rail" aria-label="Triage">
+            <div className="queue-controls">
+              <Select
+                label="State"
+                value={finding.queueState || "triage"}
+                items={Object.fromEntries(
+                  workflow.map((item) => [item.key, item.name]),
+                )}
+                onValueChange={(value) => {
+                  const next = workflow.find((item) => item.key === value);
+                  const current = workflow.find(
+                    (item) => item.key === (finding.queueState || "triage"),
+                  );
+                  if (!next || next.key === (finding.queueState || "triage"))
+                    return;
+                  if (
+                    next.category === "canceled" ||
+                    (current?.category !== "open" && next.category === "open")
+                  ) {
+                    setError("");
+                    setTransition({
+                      state: next.key,
+                      reason: "",
+                      phase: "editing",
+                    });
+                  } else void update({ state: next.key });
+                }}
+              />
+              <Select
+                label="Priority"
+                value={finding.priority || "normal"}
+                items={{
+                  urgent: "Urgent",
+                  high: "High",
+                  normal: "Normal",
+                  low: "Low",
+                }}
+                onValueChange={(value) =>
+                  void update({ priority: String(value) })
+                }
+              />
+              <Select
+                label="Assignee"
+                value={finding.assigneeId || ""}
+                items={{ "": "Unassigned", ...memberItems }}
+                onValueChange={(value) =>
+                  void update({ assigneeId: String(value || "") || null })
+                }
+              />
+            </div>
+            <FindingTagsField
+              tags={finding.tags || []}
+              save={(tags) => update({ tags })}
+            />
+            {error ? (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {finding.closeReason ? (
+              <p className="queue-close-reason">{finding.closeReason}</p>
+            ) : null}
+            <dl className="finding-rail-facts">
+              <div>
+                <dt>Found</dt>
+                <dd>{date(finding.createdAt)}</dd>
+              </div>
+              <div>
+                <dt>Seen</dt>
+                <dd>
+                  {(finding.occurrenceCount || 1) === 1
+                    ? "Once"
+                    : `${finding.occurrenceCount} times`}
+                </dd>
+              </div>
+            </dl>
+            {canVerify &&
+            ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
                   key={`${finding.id}-${fixesRevision}`}
@@ -4716,9 +4859,25 @@ function FindingView({
                   onChange={() => void refresh(true)}
                 />
               </DeferredContent>
-            ) : null
-          }
-        >
+            ) : null}
+          </aside>
+        </div>
+        <section className="finding-evidence-section" aria-label="Evidence">
+          <header>
+            <div>
+              <h3>Evidence</h3>
+              <p className="sub">
+                Everything saved from the run that found this.
+              </p>
+            </div>
+            <LinkButton
+              variant="secondary"
+              icon={<FullscreenIcon size={14} />}
+              href={runLogHref(finding.runId, finding.id)}
+            >
+              Open full logs
+            </LinkButton>
+          </header>
           {evidenceState.state === "failed" ? (
             <div role="alert">
               <p>{evidenceState.message}</p>
@@ -4729,30 +4888,23 @@ function FindingView({
                 Retry evidence
               </Button>
             </div>
-          ) : (
-            <p role="status">Loading evidence…</p>
+          ) : runDetail?.evidenceExpired ? (
+            <p className="hint">Evidence expired.</p>
+          ) : runDetail &&
+            findingEvidenceItem(finding, runDetail.evidence)?.observation
+              .hasScreenshot ? (
+            <FindingEvidence finding={finding} evidence={runDetail.evidence} />
+          ) : null}
+          {runDetail?.evidenceExpired ? null : (
+            <RunLogs
+              key={finding.id}
+              runId={finding.runId}
+              findingId={finding.id}
+              request={request}
+              notify={notify}
+            />
           )}
-        </FindingContent>
-        {runDetail &&
-        !runDetail.evidenceExpired &&
-        runDetail.evidence.some((item) =>
-          finding.evidenceIds.includes(item.id),
-        ) ? (
-          <Collapsible.Root className="finding-linked-evidence">
-            <Collapsible.DefaultTrigger>
-              All linked evidence
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel>
-              <EvidenceList
-                evidence={runDetail.evidence.filter((item) =>
-                  finding.evidenceIds.includes(item.id),
-                )}
-                request={request}
-                defaultOpen
-              />
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : null}
+        </section>
         {runDetail ? (
           <FindingAttachments
             key={finding.id}
@@ -4825,93 +4977,29 @@ function FindingView({
         ) : null}
 
         <Collapsible.Root>
-          <Collapsible.DefaultTrigger>Manage bug</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultTrigger>Activity</Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel className="options-panel" keepMounted>
-            <div className="queue-controls">
-              <Select
-                label="Priority"
-                value={finding.priority || "normal"}
-                items={{
-                  urgent: "Urgent",
-                  high: "High",
-                  normal: "Normal",
-                  low: "Low",
-                }}
-                onValueChange={(value) =>
-                  void update({ priority: String(value) })
-                }
-              />
-              <Select
-                label="State"
-                value={finding.queueState || "triage"}
-                items={Object.fromEntries(
-                  workflow.map((item) => [item.key, item.name]),
-                )}
-                onValueChange={(value) => {
-                  const next = workflow.find((item) => item.key === value);
-                  const current = workflow.find(
-                    (item) => item.key === (finding.queueState || "triage"),
-                  );
-                  if (!next || next.key === (finding.queueState || "triage"))
-                    return;
-                  if (
-                    next.category === "canceled" ||
-                    (current?.category !== "open" && next.category === "open")
-                  ) {
-                    setError("");
-                    setTransition({
-                      state: next.key,
-                      reason: "",
-                      phase: "editing",
-                    });
-                  } else void update({ state: next.key });
-                }}
-              />
-              <Select
-                label="Assignee"
-                value={finding.assigneeId || ""}
-                items={{ "": "Unassigned", ...memberItems }}
-                onValueChange={(value) =>
-                  void update({ assigneeId: String(value || "") || null })
-                }
-              />
-            </div>
-            <FindingTagsField
-              tags={finding.tags || []}
-              save={(tags) => update({ tags })}
-            />
-            {error ? (
-              <p className="error-text" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {finding.closeReason ? (
-              <p className="queue-close-reason">{finding.closeReason}</p>
-            ) : null}
-            <section>
-              <h3>Queue activity</h3>
-              {activity.length ? (
-                activity
-                  // Older releases saved the closing reason as its own row.
-                  .filter((event) => event.kind !== "closeReason")
-                  .map((event) => (
-                    <div className="queue-activity-row" key={event.id}>
-                      <span className="queue-activity-change">
-                        {queueActivityLabel(event, workflow, memberItems)}
-                      </span>
-                      <span className="sub">
-                        {event.actor || event.actorUserId} ·{" "}
-                        {date(event.createdAt)}
-                      </span>
-                      {event.reason ? (
-                        <p className="queue-activity-reason">{event.reason}</p>
-                      ) : null}
-                    </div>
-                  ))
-              ) : (
-                <p className="sub">No queue changes yet.</p>
-              )}
-            </section>
+            {activity.length ? (
+              activity
+                // Older releases saved the closing reason as its own row.
+                .filter((event) => event.kind !== "closeReason")
+                .map((event) => (
+                  <div className="queue-activity-row" key={event.id}>
+                    <span className="queue-activity-change">
+                      {queueActivityLabel(event, workflow, memberItems)}
+                    </span>
+                    <span className="sub">
+                      {event.actor || event.actorUserId} ·{" "}
+                      {date(event.createdAt)}
+                    </span>
+                    {event.reason ? (
+                      <p className="queue-activity-reason">{event.reason}</p>
+                    ) : null}
+                  </div>
+                ))
+            ) : (
+              <p className="sub">No queue changes yet.</p>
+            )}
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
         <FindingHistoryPanel
@@ -5499,7 +5587,7 @@ function RunView(
             key={run.id}
             run={run}
             cost={detail.cost}
-            remainingMinutes={state.usage?.remainingMinutes}
+            remainingCents={state.usage?.remainingCents}
             request={request}
             close={() => setShowContinue(false)}
             done={refresh}
@@ -5871,10 +5959,7 @@ function RunDetails({ detail }: { detail: Detail }) {
                   ] as [string, string],
                 ]
               : ([
-                  [
-                    "Actions used",
-                    `${run.actions} / ${runLimits(run).actionLimit}`,
-                  ],
+                  ["Actions used", String(run.actions)],
                   ["Time limit", `${runLimits(run).minutes} minutes`],
                 ] as [string, string][])),
             ...(detail.worker
@@ -6898,11 +6983,7 @@ function EvidenceCard({
         ),
       );
   }, [error, evidence.id, loaded, open, request]);
-  const observation = loaded
-    ? (({ screenshot: _screenshot, ...value }) => value)(loaded.observation)
-    : undefined;
   const facts = describeEvidence(loaded || evidence);
-  const contractChecks = (loaded || evidence).observation.contractChecks;
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.DefaultTrigger>
@@ -6934,61 +7015,7 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            {facts.result ? <Facts items={[["Result", facts.result]]} /> : null}
-            {loaded.observation.url &&
-            loaded.observation.url !== facts.target ? (
-              <Facts items={[["Page", loaded.observation.url]]} />
-            ) : null}
-            {contractChecks?.length ? (
-              <section
-                className="contract-checks"
-                aria-label="OpenAPI contract checks"
-              >
-                <h3>OpenAPI contract checks</h3>
-                {contractChecks.map((check, index) => (
-                  <div
-                    key={`${check.source.name}-${check.source.location}-${index}`}
-                  >
-                    <strong>
-                      {check.result === "mismatch"
-                        ? "Possible contract mismatch"
-                        : check.result === "partial"
-                          ? "Contract partly checked"
-                          : "Response matches the selected contract"}
-                    </strong>
-                    {check.issues.map((issue, position) => (
-                      <p key={`${issue.location}-${position}`}>
-                        {issue.message} Source: {check.source.name},{" "}
-                        {issue.location}
-                      </p>
-                    ))}
-                    {!check.issues.length ? (
-                      <p>
-                        Source: {check.source.name}, {check.source.location}
-                      </p>
-                    ) : null}
-                  </div>
-                ))}
-              </section>
-            ) : null}
-            <Collapsible.Root>
-              <Collapsible.DefaultTrigger>
-                Technical details
-              </Collapsible.DefaultTrigger>
-              <Collapsible.DefaultPanel>
-                <JsonCodeBlock label="Inputs" value={loaded.action} />
-                <JsonCodeBlock label="Result" value={observation} />
-              </Collapsible.DefaultPanel>
-            </Collapsible.Root>
-            {loaded.observation.screenshot ? (
-              <Link
-                href={`/api/evidence/${loaded.id}/screenshot`}
-                target="_blank"
-                rel="noopener"
-              >
-                View private screenshot
-              </Link>
-            ) : null}
+            <EvidenceBody loaded={loaded} />
           </>
         ) : (
           <div className="loading-line">
@@ -6997,31 +7024,6 @@ function EvidenceCard({
         )}
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
-  );
-}
-
-function JsonCodeBlock({ label, value }: { label: string; value: unknown }) {
-  const [copyStatus, setCopyStatus] = useState("");
-  const code = JSON.stringify(value, null, 2);
-  return (
-    <div className="json-code-block">
-      <div className="json-code-heading">
-        <h3>{label}</h3>
-        <Button
-          variant="secondary"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(code)
-              .then(() => setCopyStatus("Copied"))
-              .catch(() => setCopyStatus("Copy failed"))
-          }
-        >
-          Copy {label.toLowerCase()}
-        </Button>
-        <span role="status">{copyStatus}</span>
-      </div>
-      <pre>{code}</pre>
-    </div>
   );
 }
 
@@ -7064,19 +7066,6 @@ function MessageForm({
       />
       <Button type="submit">Send</Button>
     </form>
-  );
-}
-
-function Facts({ items }: { items: [string, string][] }) {
-  return (
-    <dl className="facts">
-      {items.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd className={label === "Surface" ? "scope" : undefined}>{value}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 

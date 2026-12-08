@@ -318,8 +318,8 @@ test("billing keys show each provider's default and save a new default", async (
 // must still submit; invalid concurrency must not write account settings.
 test("limits form edits concurrency and preserves the current monthly limit", async () => {
   const account = {
-    limits: { concurrent_runs: 2, monthly_minutes: 600 },
-    allowance: { concurrent_runs: 4, monthly_minutes: 1200 },
+    limits: { concurrent_runs: 2, monthly_cents: 600 },
+    allowance: { concurrent_runs: 4, monthly_cents: 1200 },
   };
   const modal = discordModal(
     "limits",
@@ -346,32 +346,32 @@ test("limits form edits concurrency and preserves the current monthly limit", as
   const { api, calls } = luxAPI({
     "GET /account": {
       ...account,
-      limits: { ...account.limits, monthly_minutes: 300 },
+      limits: { ...account.limits, monthly_cents: 300 },
     },
-    "PUT /account": { concurrent_runs: 1, monthly_minutes: 300 },
+    "PUT /account": { concurrent_runs: 1, monthly_cents: 300 },
   });
   const saved = await run(api, command);
   assert.deepEqual(calls.at(-1), {
     path: "/account",
     method: "PUT",
-    body: { concurrentRuns: 1, monthlyMinutes: 300 },
+    body: { concurrentRuns: 1, monthlyCents: 300 },
   });
   assert.match(saved.text, /Concurrent runs: 1/);
 });
 
 test("existing limits forms still save both explicit limits", async () => {
-  const fields: Record<string, string> = { concurrent: "1", minutes: "300" };
+  const fields: Record<string, string> = { concurrent: "1", dollars: "300" };
   const command = modalCommand("lux:form-limits", (id) => fields[id]!);
   assert.equal(command, "limits 1 300");
   const { api, calls } = luxAPI({
-    "PUT /account": { concurrent_runs: 1, monthly_minutes: 300 },
+    "PUT /account": { concurrent_runs: 1, monthly_cents: 30000 },
   });
   await run(api, command);
   assert.deepEqual(calls, [
     {
       path: "/account",
       method: "PUT",
-      body: { concurrentRuns: 1, monthlyMinutes: 300 },
+      body: { concurrentRuns: 1, monthlyCents: 30000 },
     },
   ]);
 });

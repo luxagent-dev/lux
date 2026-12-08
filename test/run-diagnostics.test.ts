@@ -71,7 +71,7 @@ test(
     isolated.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = isolated.toString();
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
-    process.env.LUX_BILLING_MODE = "";
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     process.env.APP_ORIGIN = "https://lux.example.test";
     const exported: any[] = [];
     const collector = createServer(async (request, response) => {

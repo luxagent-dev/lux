@@ -1,4 +1,5 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
+import { centsText } from "./pricing.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
@@ -67,7 +68,7 @@ run <agent name or ID>
 agents · feed · keys · models
 model "agent" [model] · default-model [model or reset]
 key "agent" <key alias or reset> · default-key <provider> <key alias>
-limits [<concurrent runs> [<monthly minutes>]]
+limits [<concurrent runs> [<monthly dollars>]]
 api METHOD /path JSON
 Keep keys and passwords in Lux settings.`;
 
@@ -165,7 +166,6 @@ export function createAgentInput(
     name: rawName === undefined ? url.hostname.slice(0, 200) : rawName.trim(),
     ...(rawTask === undefined ? {} : { task: rawTask.trim() }),
     rules: rule ? [rule] : [],
-    maxFindings: 1,
     intervalMinutes: 0,
   });
   return { origin: url.origin, agent };
@@ -228,7 +228,7 @@ export function reportText(report: RunReport, origin: string) {
       ? [`${unresolved.length} finding(s) still need verification.`]
       : []),
     `Coverage: ${coverage.filter((c) => c.status === "passed").length} passed, ${coverage.filter((c) => c.status === "bug").length} bug, ${coverage.filter((c) => c.status === "blocked").length} blocked, ${coverage.filter((c) => c.status === "planned").length} untested.`,
-    `${run.actions}/${run.continuation?.actionLimit ?? run.snapshot.agent.maxActions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
+    `${run.actions} actions. Cleanup: ${resources.filter((r) => r.state !== "complete").length} resource(s) outstanding. Worker: ${worker?.state || "unknown"}.`,
     ...(["stopped", "failed", "blocked"].includes(run.state)
       ? ["This run did not complete all planned tests."]
       : []),
@@ -1032,7 +1032,7 @@ export async function executeDiscordCommand(
               const values = argument.split(/\s+/);
               ensure(
                 values.length === 1 || values.length === 2,
-                "Use limits <concurrent runs> [<monthly minutes>].",
+                "Use limits <concurrent runs> [<monthly dollars>].",
               );
               const concurrentRuns =
                 accountLimitsSchema.shape.concurrentRuns.parse(
@@ -1040,11 +1040,11 @@ export async function executeDiscordCommand(
                 );
               return {
                 concurrentRuns,
-                monthlyMinutes:
+                monthlyCents:
                   values.length === 2
-                    ? Number(values[1])
+                    ? Number(values[1]) * 100
                     : (await api.request<AccountLimits>("/account")).limits
-                        .monthly_minutes,
+                        .monthly_cents,
               };
             })(),
           ),
@@ -1052,15 +1052,15 @@ export async function executeDiscordCommand(
       : await api.request("/account");
     const usage = data as {
       concurrentRuns?: number;
-      monthlyMinutes?: number;
-      remainingMinutes?: number;
-      reservedMinutes?: number;
+      monthlyCents?: number;
+      remainingCents?: number;
+      reservedCents?: number;
       activeRuns?: number;
       concurrent_runs?: number;
-      monthly_minutes?: number;
+      monthly_cents?: number;
     };
     return {
-      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly minutes: ${usage.monthlyMinutes ?? usage.monthly_minutes}${usage.remainingMinutes === undefined ? "" : `\nRemaining minutes: ${usage.remainingMinutes}\nReserved minutes: ${usage.reservedMinutes}\nActive runs: ${usage.activeRuns}`}\nUse limits <concurrent runs> <monthly minutes> to set limits within your account allowance. Manage account settings in Lux.`,
+      text: `### Account limits\nConcurrent runs: ${usage.concurrentRuns ?? usage.concurrent_runs}\nMonthly spending limit: ${centsText(usage.monthlyCents ?? usage.monthly_cents ?? 0)}${usage.remainingCents === undefined ? "" : `\nRemaining: ${centsText(usage.remainingCents)}\nHeld for active runs: ${centsText(usage.reservedCents ?? 0)}\nActive runs: ${usage.activeRuns}`}\nUse limits <concurrent runs> <monthly dollars> to set limits within your account allowance. Manage account settings in Lux.`,
     };
   }
   if (name === "delete-agent" || name === "delete-project") {

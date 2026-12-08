@@ -1,3 +1,5 @@
+import { recordingSchema } from "./finding-reproduction.ts";
+import { MAX_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { findingVerificationLabel } from "./finding-reading.ts";
 import { findingResolutions } from "./fix-check.ts";
 import * as z from "zod";
@@ -17,7 +19,7 @@ export const screenshotSchema = z
     mediaType: z.enum(["image/jpeg", "image/png"]),
     data: z
       .string()
-      .max(160000)
+      .max(Math.ceil((MAX_SCREENSHOT_BYTES * 4) / 3) + 4)
       .regex(/^(?:\/9j\/|iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/),
   })
   .strict()
@@ -453,8 +455,10 @@ export function redactEvidence<T extends { observation: Observation }>(
   evidence: T,
   secrets: string[] = [],
 ): T {
-  const { screenshot, ...observation } = evidence.observation;
+  const { screenshot, recording, ...observation } = evidence.observation;
   const clean = redactRecord({ ...evidence, observation }, secrets);
+  if (recording !== undefined)
+    clean.observation.recording = recordingSchema.parse(recording);
   if (observation.url !== undefined)
     clean.observation.url = redactRecordUrl(observation.url, secrets) as string;
   if (screenshot !== undefined)

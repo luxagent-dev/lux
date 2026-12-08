@@ -252,16 +252,16 @@ test(
         (await store.get("agent", agent.id)).task,
         "Reviewed assignment",
       );
-      await store.update("agent", agent.id, { maxActions: 41 });
+      await store.update("agent", agent.id, { maxMinutes: 11 });
       await assert.rejects(
         api("/agents", "POST", {
           ...agentSchema.parse(agent),
           intervalMinutes: 1,
         }),
-        /40 actions/,
+        /10 minutes/,
       );
-      await assert.rejects(enqueue(store, agent.id), /40 actions/);
-      await store.update("agent", agent.id, { maxActions: 40 });
+      await assert.rejects(enqueue(store, agent.id), /10 minutes/);
+      await store.update("agent", agent.id, { maxMinutes: 10 });
       const runKey = randomUUID();
       const run = await (
         await api(`/agents/${agent.id}/runs`, "POST", undefined, runKey)
@@ -396,7 +396,7 @@ test(
         api(`/projects/${isolated.id}`, "DELETE"),
         /not found/,
       );
-      await api("/account", "PUT", { concurrentRuns: 1, monthlyMinutes: 20 });
+      await api("/account", "PUT", { concurrentRuns: 1, monthlyCents: 20 });
       const scheduledProject = await store.insert("project", input.project);
       const scheduledInput = agentSchema.parse({
         mode: "first",
@@ -506,9 +506,9 @@ test(
       await api(`/agents/${scheduled.id}`, "DELETE", undefined, randomUUID(), [
         "cleanup",
       ]);
-      await api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 });
+      await api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 300 });
       await assert.rejects(
-        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 1451 }),
+        api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 10001 }),
         /exceed your account allowance/,
       );
       // Launch transitions: absent -> queued atomically; rejected -> absent;

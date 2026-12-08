@@ -36,7 +36,7 @@ test(
     Object.assign(process.env, {
       DATABASE_URL: isolated.toString(),
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       OPENAI_API_KEY: "sk-test-paid",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       APP_ORIGIN: "https://lux.test",

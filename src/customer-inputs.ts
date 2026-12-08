@@ -1,3 +1,4 @@
+import { runLogQuery } from "./run-log-inputs.ts";
 import { overviewQuery } from "./operational-log-inputs.ts";
 import {
   billingBindingInput,
@@ -87,6 +88,7 @@ import {
   agentPatchSchema,
   agentCopySchema,
   runStartSchema,
+  projectPatchSchema,
   projectSchema,
   setupSchema,
   loginCredentialsSchema,
@@ -171,6 +173,7 @@ const webhookKindQuery = z
 // Query values for operations whose handlers read the URL. MCP tools take them
 // as JSON and send them as query strings; each route still parses its own URL.
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
+  "GET /runs/{id}/logs": runLogQuery,
   "GET /workspace/usage": projectUsageQuery,
   "GET /operator/overview": overviewQuery,
   "GET /workspace/billing/invoices": invoicesQuery,
@@ -262,6 +265,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /account/webhook": webhookInputSchema,
   "PUT /account/webhook/mention": webhookMentionSchema,
   "POST /projects": projectSchema,
+  "PATCH /projects/{id}": projectPatchSchema,
   "POST /setup": setupSchema,
   "PATCH /agents/{id}": agentPatchSchema,
   "POST /agents/{id}/organization": agentOrganizationSchema,

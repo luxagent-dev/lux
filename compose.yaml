@@ -12,6 +12,13 @@
 #    Invite people from a company workspace's members settings. Each invited
 #    person makes their own account from the invitation link.
 #
+# Single sign-on: register Lux with your OpenID Connect identity provider,
+# using the redirect address APP_ORIGIN/sso/callback, then set the LUX_OIDC_
+# settings in .env. Invited people can then join and sign in with it. With
+# LUX_REQUIRE_SSO=true, only the server owner may use a password. If the
+# provider's certificate comes from an internal certificate authority, set
+# LUX_CA_CERTIFICATES to that certificate file.
+#
 # Back up .env with the data volumes. Saved keys cannot be read without
 # LUX_ENCRYPTION_KEY. Changing LUX_OWNER_PASSWORD signs the owner out.
 name: lux
@@ -27,11 +34,20 @@ services:
         condition: service_started
     ports:
       - "${LUX_PORT:-3000}:3000"
+    volumes:
+      # Extra certificate authorities to trust. Empty unless set.
+      - ${LUX_CA_CERTIFICATES:-/dev/null}:/etc/lux/extra-ca.pem:ro
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?}
       LUX_IDENTITY: local
       LUX_OWNER_EMAIL: ${LUX_OWNER_EMAIL:?}
       LUX_OWNER_PASSWORD: ${LUX_OWNER_PASSWORD:?}
+      LUX_OIDC_ISSUER: ${LUX_OIDC_ISSUER:-}
+      LUX_OIDC_CLIENT_ID: ${LUX_OIDC_CLIENT_ID:-}
+      LUX_OIDC_CLIENT_SECRET: ${LUX_OIDC_CLIENT_SECRET:-}
+      LUX_OIDC_NAME: ${LUX_OIDC_NAME:-}
+      LUX_REQUIRE_SSO: ${LUX_REQUIRE_SSO:-false}
+      NODE_EXTRA_CA_CERTS: /etc/lux/extra-ca.pem
       LUX_ENCRYPTION_KEY: ${LUX_ENCRYPTION_KEY:?}
       LUX_CSRF_SECRET: ${LUX_CSRF_SECRET:?}
       CRON_SECRET: ${CRON_SECRET:?}

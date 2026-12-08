@@ -37,7 +37,6 @@ test(
     Object.assign(process.env, {
       DATABASE_URL: url.toString(),
       APP_ORIGIN: "https://lux.test",
-      LUX_BILLING_MODE: "prepaid",
       OPENAI_API_KEY: "sk-platform-payment-test",
       LUX_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"),
     });
@@ -357,7 +356,6 @@ test(
       assert.equal(credits.enabled, true);
       assert.equal(credits.availableUsdMicros, 9350000);
       delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
-      process.env.LUX_BILLING_MODE = "";
       const history = await (
         await api("/account/billing", undefined, "GET")
       ).json();

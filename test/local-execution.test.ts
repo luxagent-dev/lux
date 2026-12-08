@@ -34,8 +34,8 @@ test(
       DATABASE_URL: url.toString(),
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "",
-      LUX_MONTHLY_MINUTES: "1000",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
+      LUX_MONTHLY_CENTS: "1000",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     });
     for (const name of [
@@ -165,13 +165,13 @@ test(
         ).rows[0].worker_region,
         "local",
       );
-      await assert.rejects(
-        api(`/agents/${agent.id}`, "PUT", {
-          ...agent,
-          execution: "openai_hosted",
-        }),
-        /Stop the current run/,
-      );
+      // The edit applies to future runs; this run keeps its local worker.
+      const edited = await api(`/agents/${agent.id}`, "PUT", {
+        ...agent,
+        execution: "openai_hosted",
+      });
+      assert.equal(edited.execution, "openai_hosted");
+      assert.equal((await store.get("run", run.id)).execution, "local_worker");
       await dispatch(host);
       assert.equal(creates, 1);
       assert.equal(

@@ -29,7 +29,7 @@ test(
     isolated.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = isolated.toString();
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
-    process.env.LUX_BILLING_MODE = "";
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     process.env.LUX_RUNTIME = "hosted";
     const pool = database();
     const owner = `clerk:jobs_${randomUUID()}`;

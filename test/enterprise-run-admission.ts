@@ -29,7 +29,7 @@ try {
       .owner;
     const call = (path: string, method = "GET", body?: unknown) =>
       f.call(admin, path, method, body, owner);
-    await call("/account", "PUT", { monthlyMinutes: 200, concurrentRuns: 1 });
+    await call("/account", "PUT", { monthlyCents: 200, concurrentRuns: 1 });
     await f.pool.query(
       "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
       [owner, seal(`offline-${randomUUID()}`, `${owner}:openai`)],
@@ -350,7 +350,7 @@ try {
   const personalCall = (path: string, method = "GET", body?: unknown) =>
     f.call(personal, path, method, body);
   await personalCall("/account", "PUT", {
-    monthlyMinutes: 200,
+    monthlyCents: 200,
     concurrentRuns: 1,
   });
   await f.pool.query(

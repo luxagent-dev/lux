@@ -10,6 +10,7 @@ export async function queueLocalWorker(
   store: PostgresStore,
   run: Run,
   minutes: number,
+  cents: number,
 ) {
   await requireAgentExecution(
     store,
@@ -48,6 +49,7 @@ export async function queueLocalWorker(
     run.id,
     attempt,
     minutes,
+    cents,
     run.snapshot.agent.connectorId ? "connector" : "worker",
   );
 }

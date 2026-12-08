@@ -42,7 +42,7 @@ test(
       S3_BUCKET: "fixture",
       AWS_REGION: "us-east-1",
     });
-    delete process.env.LUX_BILLING_MODE;
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const pool = database();
     await migrate(pool);
     const owner = "repair-test:" + randomUUID();

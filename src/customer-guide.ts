@@ -49,7 +49,7 @@ export const customerGuide = {
   idempotency:
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, findings/{id}/regression, and findings/{id}/repair require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409. Lux keeps each key for 30 days, then the key can be used again.",
   continuation:
-    "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalActions:1-1000, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total projected cost limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and reserves additionalMinutes+10 against account and platform allowances. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros and budgetKind=projected. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
+    "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total projected cost limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and holds the raised cost limit, less recorded cost, against the monthly spending limits. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros and budgetKind=projected. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: "GET /runs/{id}/cost reports model tokens, sandbox estimates, missing data and maxCostCents. The limit is a projected stop threshold, not a guaranteed spending cap. OpenAI bills model and sandbox usage to your key. Lux reconciles usage and requests cancellation when the threshold or time limit is reached. Delayed usage can exceed the threshold. Provider account/project spending controls remain important. Historical worker and prepaid charges keep their saved terms.",
   repairs:
     "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
@@ -146,7 +146,7 @@ export const customerGuide = {
       "PUT",
       "/workspace/usage/projects/{id}",
       "billing",
-      "Set monthlyMinutes, concurrentRuns, thresholdCents (nullable follows workspace limits/disables alerts) and expectedRevision. Zero minutes or concurrency stops new allocations. Minute and concurrency limits apply at admission, including continuations; lower limits do not cancel existing work. Reservations include cleanup time. Cost thresholds send alerts and do not enforce a dollar ceiling.",
+      "Set monthlyCents, concurrentRuns, thresholdCents (nullable follows workspace limits/disables alerts) and expectedRevision. Zero cents or concurrency stops new runs. A run holds its cost limit at admission, including continuations, and is charged its recorded cost when it ends; lower limits do not cancel existing work. Cost thresholds send alerts and do not stop runs.",
     ],
     [
       "GET",
@@ -176,7 +176,7 @@ export const customerGuide = {
       "PUT",
       "/operator/workspace-allowance",
       "observe",
-      "Operator only, from personal workspace: grant company allowance with workspace, concurrentRuns, monthlyMinutes, reason, and optional applyToUserLimits. Users can lower limits only within this allowance.",
+      "Operator only, from personal workspace: grant company allowance with workspace, concurrentRuns, monthlyCents, reason, and optional applyToUserLimits. Users can lower limits only within this allowance.",
     ],
     [
       "GET",
@@ -188,7 +188,7 @@ export const customerGuide = {
       "POST",
       "/workspace/connectors",
       "admin",
-      "Create a workspace connector with name, origins (exact HTTP/HTTPS origins), immutable Podman image sha256 ID, and capacity 1–5. Save the returned token once. Run node scripts/connector.ts --help on the customer host. The connector uses outbound HTTPS and existing run-scoped worker RPC; it never receives model billing keys or database access.",
+      "Create a workspace connector with name, origins (exact HTTP/HTTPS origins), immutable Podman image sha256 ID, and capacity 1–5. Save the returned token once. On the customer host, install the luxagent npm package and run lux connector --help. Pull the worker image (ghcr.io/gholtzap/lux-worker) with Podman first; lux connector init accepts its name or ID and installs the Chromium security profile. The connector uses outbound HTTPS and existing run-scoped worker RPC; it never receives model billing keys or database access.",
     ],
     [
       "PUT",
@@ -206,7 +206,7 @@ export const customerGuide = {
       "DELETE",
       "/workspace/connectors/{id}",
       "admin",
-      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation. After a lost first claim, stop the other connector process and run node scripts/connector.ts recover --config <original private config> --run-id <UUID> --attempt-id <UUID> on the original host. Recovery inspects/removes that attempt and confirms absence without claiming new work.",
+      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation. After a lost first claim, stop the other connector process and run lux connector recover --config <original private config> --run-id <UUID> --attempt-id <UUID> on the original host. Recovery inspects/removes that attempt and confirms absence without claiming new work.",
     ],
     [
       "GET",
@@ -485,7 +485,7 @@ export const customerGuide = {
       "PUT",
       "/operator/accounts/{userId}/allowance",
       "observe",
-      "Operators: change an account's run allowance: {concurrentRuns, monthlyMinutes, reason, applyToUserLimits?}. Needs approval.",
+      "Operators: change an account's run allowance: {concurrentRuns, monthlyCents, reason, applyToUserLimits?}. Needs approval.",
     ],
     [
       "PUT",
@@ -1028,7 +1028,7 @@ export const customerGuide = {
       "PUT",
       "/account",
       "write",
-      "Set user limits: {concurrentRuns,monthlyMinutes}, up to the account allowance returned by GET /account. Ask the operator to raise the allowance.",
+      "Set user limits: {concurrentRuns,monthlyCents}, up to the account allowance returned by GET /account. Ask the operator to raise the allowance.",
     ],
     [
       "GET",
@@ -1050,6 +1050,12 @@ export const customerGuide = {
     ],
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
+    [
+      "PATCH",
+      "/projects/{id}",
+      "write",
+      "Change only the supplied project fields: name, notes, references, origin, allowLocal or mcps. Runs keep the project they started with; edits apply to later runs. Changing origin, allowLocal or mcps requires no active runs and must keep every agent's selected MCP tools available. Send the GET ETag in If-Match to reject changed settings.",
+    ],
     [
       "POST",
       "/setup",
@@ -1104,7 +1110,7 @@ export const customerGuide = {
       "PUT",
       "/agents/{id}",
       "write",
-      "Replace configuration using agent schema. Model and billing-key-only edits apply to future runs and are allowed during unfinished runs; stop active runs before changing other settings. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
+      "Replace configuration using agent schema. Edits are allowed during unfinished runs and apply to future runs; an unfinished run keeps the settings it started with. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
     ],
     [
       "DELETE",
@@ -1153,6 +1159,12 @@ export const customerGuide = {
       "/runs/{id}/diagnostics",
       "read",
       "Read run failures, stage timestamps, worker heartbeat, cost estimates, evidence links, and cleanup confirmations",
+    ],
+    [
+      "GET",
+      "/runs/{id}/logs",
+      "read",
+      "Search the records saved from a run: page actions, network requests, HTTP checks, agent steps and reports. Filter by text, type, status, host, method or finding, and page with nextCursor",
     ],
     [
       "GET",
@@ -1351,7 +1363,7 @@ export const customerGuide = {
     account:
       "Use /sign-up with a separate account and real email verification. The operator must supply an approved test inbox. Administrative account creation does not prove sign-up.",
     limits:
-      "Lower the dedicated account to 1 concurrent run and a small monthly minute allowance. Compute allowances are not dollar spending caps. Each test project permits one run, 40 actions, 10 minutes, and no schedules.",
+      "Lower the dedicated account to 1 concurrent run and a small monthly spending limit. Each test project permits one run, 10 minutes, and no schedules.",
     flow: [
       "Create a test",
       "Create an agent on its project within the limits",

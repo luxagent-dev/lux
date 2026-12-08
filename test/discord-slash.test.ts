@@ -74,7 +74,7 @@ test("native slash arguments use the existing command validation path", async ()
     `configure ${id} {"name":"A B"}`,
   );
   assert.equal(
-    discordSlashCommand(options("limits", { concurrent: 2, minutes: 30 })),
+    discordSlashCommand(options("limits", { concurrent: 2, dollars: 30 })),
     "limits 2 30",
   );
   assert.equal(discordSlashCommand(options("limits")), "limits");

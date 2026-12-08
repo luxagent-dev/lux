@@ -159,6 +159,8 @@ export async function findingFeatureFixture() {
   return {
     ...app,
     databaseUrl: database.url,
+    // The offline shell's own records; pages outside the finding routes read these.
+    localStore: app.store,
     store,
     pool: database.pool,
     reader,

@@ -4,6 +4,7 @@ import {
   normalizeFindingTags,
   sameFindingTags,
 } from "../../src/finding-tags.ts";
+import { centsText } from "../../src/pricing.ts";
 import type { Agent, Finding, Project, Run } from "../../src/domain.ts";
 import { displayActivity } from "../../src/activity.ts";
 import { sortAgents } from "../../src/agent-order.ts";
@@ -196,16 +197,16 @@ export function createServer(db: Db, onChange: () => void) {
         (total, item) => total + Math.max(1, Math.round(item.actions / 4)),
         0,
       );
+    const held = db.runs
+      .filter((item) => ACTIVE.includes(item.state))
+      .reduce((total, item) => total + item.snapshot.agent.maxCostCents, 0);
     const active = db.runs.filter((item) => ACTIVE.includes(item.state)).length;
     return {
       month,
-      reservedMinutes: active * 25,
-      usedMinutes: used,
-      monthlyMinutes: db.limits.monthly_minutes,
-      remainingMinutes: Math.max(
-        0,
-        db.limits.monthly_minutes - used - active * 25,
-      ),
+      reservedCents: held,
+      usedCents: used,
+      monthlyCents: db.limits.monthly_cents,
+      remainingCents: Math.max(0, db.limits.monthly_cents - used - held),
       activeWorkers: active,
       concurrentRuns: db.limits.concurrent_runs,
     };
@@ -922,10 +923,10 @@ export function createServer(db: Db, onChange: () => void) {
       {
         label: "Account allowance",
         status:
-          ledger.remainingMinutes >= item.maxMinutes
+          ledger.remainingCents >= item.maxCostCents
             ? ("pass" as const)
             : ("fail" as const),
-        detail: `${ledger.remainingMinutes} monthly minutes remain.`,
+        detail: `${centsText(ledger.remainingCents)} of your monthly spending limit remains.`,
       },
     ];
     const savedKey = selected
@@ -947,12 +948,11 @@ export function createServer(db: Db, onChange: () => void) {
       ready: checks.every((check) => check.status !== "fail"),
       checks,
       reservation: {
-        minutes: item.maxMinutes + 10,
-        actions: item.maxActions,
+        cents: item.maxCostCents,
         maxCostCents: item.maxCostCents,
         remainingAfterRun: Math.max(
           0,
-          ledger.remainingMinutes - item.maxMinutes - 10,
+          ledger.remainingCents - item.maxCostCents,
         ),
       },
     };
@@ -1756,8 +1756,6 @@ export function createServer(db: Db, onChange: () => void) {
         item.continuation = {
           number: (item.continuation?.number ?? 0) + 1,
           createdAt: new Date().toISOString(),
-          actionLimit: Number(input.additionalActions) || 50,
-          toolCallLimit: 200,
           minutes: Number(input.additionalMinutes) || 10,
         };
         item.completedAt = undefined;
@@ -2104,7 +2102,6 @@ export function createServer(db: Db, onChange: () => void) {
           maxMinutes: override
             ? Number(override)
             : (owned.verificationMaxMinutes ?? owned.maxMinutes),
-          maxActions: owned.maxActions,
           maxCostCents: owned.maxCostCents,
           revision: `demo${item.id.slice(-8)}`,
           threadUrl: null,
@@ -2308,9 +2305,9 @@ export function createServer(db: Db, onChange: () => void) {
             1,
             Math.min(5, Number(input.concurrentRuns) || 1),
           ),
-          monthly_minutes: Math.max(
-            10,
-            Math.min(600, Number(input.monthlyMinutes) || 600),
+          monthly_cents: Math.max(
+            100,
+            Math.min(30000, Number(input.monthlyCents) || 30000),
           ),
         };
         bump();
@@ -2319,9 +2316,9 @@ export function createServer(db: Db, onChange: () => void) {
       return json({
         evidenceRetention: { days: db.retentionDays },
         limits: db.limits,
-        allowance: { concurrent_runs: 5, monthly_minutes: 600 },
-        reservedMinutes: ledger.reservedMinutes,
-        usedMinutes: ledger.usedMinutes,
+        allowance: { concurrent_runs: 5, monthly_cents: 30000 },
+        reservedCents: ledger.reservedCents,
+        usedCents: ledger.usedCents,
       });
     }
     if (path === "/api/account/evidence-retention") {

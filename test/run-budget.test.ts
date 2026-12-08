@@ -32,7 +32,7 @@ test(
     const isolated = new URL(url);
     isolated.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = isolated.toString();
-    process.env.LUX_BILLING_MODE = "";
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const pool = database();
     const store = new PostgresStore(`clerk:budget_${randomUUID()}`);
     const calls: string[] = [];
