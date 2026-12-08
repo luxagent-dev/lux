@@ -12,6 +12,7 @@ export function FindingContent({
   evidenceExpired,
   fix,
   rows,
+  facts = true,
   children,
 }: {
   finding: Finding;
@@ -21,6 +22,8 @@ export function FindingContent({
   fix?: ReactNode;
   /** Label beside text, one row per part of the report. The fix sits elsewhere. */
   rows?: boolean;
+  /** Hide the status and severity badges when the caller shows them. */
+  facts?: boolean;
   children?: ReactNode;
 }) {
   const fixFirst = fix !== undefined;
@@ -43,19 +46,21 @@ export function FindingContent({
   );
   return (
     <div className={rows ? "finding-content finding-rows" : "finding-content"}>
-      <div className="queue-facts">
-        <StatusBadge value={findingVerificationLabel(finding)} />
-        <StatusBadge value={finding.severity} />
-        {finding.resolution && finding.resolution !== "open" ? (
-          <StatusBadge
-            value={
-              finding.resolution === "fixed"
-                ? "not_reproduced"
-                : finding.resolution
-            }
-          />
-        ) : null}
-      </div>
+      {facts ? (
+        <div className="queue-facts">
+          <StatusBadge value={findingVerificationLabel(finding)} />
+          <StatusBadge value={finding.severity} />
+          {finding.resolution && finding.resolution !== "open" ? (
+            <StatusBadge
+              value={
+                finding.resolution === "fixed"
+                  ? "not_reproduced"
+                  : finding.resolution
+              }
+            />
+          ) : null}
+        </div>
+      ) : null}
       {finding.impact ? (
         rows ? (
           <section>

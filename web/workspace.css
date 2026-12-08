@@ -1056,6 +1056,78 @@
   color: var(--color-kumo-subtle);
   overflow-wrap: anywhere;
 }
+.finding-reports {
+  display: grid;
+}
+.finding-report {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6) 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+  min-width: 0;
+}
+.finding-reports > .finding-report:first-child {
+  padding-top: var(--space-2);
+}
+.finding-report-heading {
+  display: grid;
+  gap: var(--space-2);
+}
+.finding-report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--color-kumo-subtle);
+}
+.finding-severity {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--severity-color);
+  --severity-color: var(--color-severity-low);
+}
+.finding-severity::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--severity-color);
+}
+.finding-severity[data-severity="medium"] {
+  --severity-color: var(--color-severity-medium);
+}
+.finding-severity[data-severity="high"] {
+  --severity-color: var(--color-severity-high);
+}
+.finding-severity[data-severity="critical"] {
+  --severity-color: var(--color-severity-critical);
+}
+.finding-report-heading h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.finding-report-heading h3 a {
+  color: var(--color-kumo-contrast);
+  text-decoration: none;
+}
+.finding-report-heading h3 a:hover {
+  text-decoration: underline;
+}
+.finding-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-kumo-line);
+}
+.finding-report-actions .finding-review-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
 .coverage-check {
   display: flex;
   justify-content: space-between;
@@ -4497,8 +4569,40 @@ ol.reproduction-steps li {
   font-weight: var(--font-weight-medium);
   line-height: 1.2;
 }
-.usage-track {
-  height: 4px;
+.spend-meter {
+  display: grid;
+  gap: var(--space-2);
+}
+.spend-meter-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+}
+.spend-meter-text > :first-child {
+  color: var(--color-kumo-subtle);
+}
+.spend-meter-text > :last-child {
+  color: var(--color-kumo-default);
+  font-variant-numeric: tabular-nums;
+}
+.spend-meter-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-kumo-fill);
+  overflow: hidden;
+}
+.spend-meter-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-spend-low);
+}
+.spend-meter[data-spend="mid"] .spend-meter-fill {
+  background: var(--color-spend-mid);
+}
+.spend-meter[data-spend="high"] .spend-meter-fill {
+  background: var(--color-spend-high);
 }
 .usage-disclosure {
   border-top: 1px solid var(--color-kumo-line);
@@ -4986,6 +5090,10 @@ ol.reproduction-steps li {
 }
 .run-cost-line p {
   margin: 0;
+}
+.run-cost-meter {
+  flex: 0 1 320px;
+  min-width: 0;
 }
 .run-cost-line button {
   width: auto;
