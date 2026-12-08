@@ -9185,6 +9185,14 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--color-default);
   text-wrap: pretty;
 }
+.first-test-intro ol {
+  margin: var(--space-2) 0 0;
+  list-style: decimal;
+  padding-left: var(--space-5);
+  font-size: var(--text-md);
+  line-height: 21px;
+  color: var(--color-default);
+}
 .first-test-form {
   margin-top: var(--space-6);
 }
@@ -9228,26 +9236,6 @@ body:has(.agent-list-resizer[data-dragging]) {
 .first-test-form .form-error {
   margin: var(--space-2) 0 0;
 }
-.first-test-more[data-kumo-component="Button"] {
-  margin-top: var(--space-2);
-  margin-left: calc(var(--space-2) * -1);
-  color: var(--color-subtle);
-}
-.first-test-more[data-kumo-component="Button"]:hover {
-  color: var(--color-strong);
-}
-.first-test-more .lux-icon {
-  width: 12px;
-  height: 12px;
-  transition: transform 200ms var(--ease-out);
-}
-.first-test-more[aria-expanded="true"] .lux-icon {
-  transform: rotate(180deg);
-}
-.first-test-task {
-  margin-top: var(--space-2);
-  animation: first-test-reveal var(--duration-reveal) var(--ease-out);
-}
 .first-test-example {
   margin-top: var(--space-9);
 }
@@ -9261,7 +9249,36 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--color-subtle);
   font-weight: var(--font-weight-normal);
 }
+/* Clicking the example card shows this label over it. */
+.first-test-example-note {
+  margin: 0;
+}
+.first-test-example-note span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: max-content;
+  max-width: calc(100% - var(--space-8));
+  pointer-events: none;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-strong);
+  color: var(--color-kumo-base);
+  font-size: var(--text-md);
+  line-height: 21px;
+  text-align: center;
+  animation: first-test-note var(--duration-reveal) var(--ease-out);
+}
+@keyframes first-test-note {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
 .first-test-card {
+  position: relative;
+  cursor: default;
   display: grid;
   grid-template-columns: 160px minmax(0, 1fr);
   gap: var(--space-4);
@@ -9404,12 +9421,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   height: 14px;
   color: var(--color-subtle);
 }
-@keyframes first-test-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
 @media (max-width: 600px) {
   .first-test {
     padding-top: var(--space-4);
@@ -9455,10 +9466,9 @@ body:has(.agent-list-resizer[data-dragging]) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .first-test-task {
+  .first-test-example-note span {
     animation: none;
   }
-  .first-test-more .lux-icon,
   .first-test-field {
     transition: none;
   }
