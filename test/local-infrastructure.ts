@@ -581,6 +581,7 @@ try {
     "agent",
     agentSchema.parse({
       mode: "first",
+      maxFindings: 1,
       name: "Login",
       projectId: project.id,
       task: "Invalid credentials must return HTTP 401.",
@@ -1058,6 +1059,7 @@ try {
       "agent",
       agentSchema.parse({
         mode: "first",
+        maxFindings: 1,
         projectId: project.id,
         name: "Report recovery",
         execution: "local_worker",
