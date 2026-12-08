@@ -1,6 +1,6 @@
 import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
 import { ensure } from "../../../../../src/domain";
@@ -17,8 +17,8 @@ export const dynamic = "force-dynamic";
 
 async function execute(request: NextRequest) {
   try {
-    const { userId } = await auth();
-    ensure(userId, "Sign in to connect GitHub.", 401);
+    const identity = await currentIdentity();
+    ensure(identity, "Sign in to connect GitHub.", 401);
     ensure(
       !request.nextUrl.searchParams.has("error"),
       "GitHub connection was not approved.",
@@ -26,7 +26,7 @@ async function execute(request: NextRequest) {
     );
     const owner = await withWorkspaceRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       undefined,
       async (context) => context.owner,
     );

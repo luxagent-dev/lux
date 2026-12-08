@@ -1,3 +1,4 @@
+import { missingIdentitySettings } from "./identity.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
 import { requireRunNotDeleting } from "./workspace-data.ts";
@@ -263,18 +264,17 @@ export async function validateTestAgent(
 
 export function missingServices() {
   return [
-    "APP_ORIGIN",
-    "DATABASE_URL",
-    "LUX_CSRF_SECRET",
-    "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
-    "CLERK_SECRET_KEY",
-    "CLERK_WEBHOOK_SIGNING_SECRET",
-    "LUX_ENCRYPTION_KEY",
-    "CRON_SECRET",
-
-    "S3_BUCKET",
-    "AWS_REGION",
-  ].filter((name) => !process.env[name]);
+    ...[
+      "APP_ORIGIN",
+      "DATABASE_URL",
+      "LUX_CSRF_SECRET",
+      "LUX_ENCRYPTION_KEY",
+      "CRON_SECRET",
+      "S3_BUCKET",
+      "AWS_REGION",
+    ].filter((name) => !process.env[name]),
+    ...missingIdentitySettings(),
+  ];
 }
 
 export function hostedServiceCheck() {

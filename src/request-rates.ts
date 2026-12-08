@@ -25,6 +25,38 @@ export async function enforceRequestRate(
 ) {
   if (process.env.LUX_REQUEST_RATE_LIMITS === "off") return;
   const bucket = method === "GET" || method === "HEAD" ? "read" : "write";
+  // Rate limiting must not take the API down when its storage is unavailable.
+  await enforceRate(
+    connection,
+    {
+      key: owner,
+      bucket,
+      limit: REQUEST_RATE_LIMITS[bucket],
+      storage: "allow",
+    },
+    now,
+  );
+}
+
+export interface RateRule {
+  // Whose budget this is, for example an account owner.
+  key: string;
+  // Separate budgets for the same key, for example reads and writes.
+  bucket: string;
+  // Requests allowed in each one-minute window.
+  limit: number;
+  // What to do when the counter cannot be read: allow the request, or refuse
+  // it when the limit is the only protection, as for password guessing.
+  storage: "allow" | "refuse";
+}
+
+// Counts one request against a one-minute window and throws RateLimitError
+// once the window's limit is passed.
+export async function enforceRate(
+  connection: Pool | (() => Pool),
+  rule: RateRule,
+  now = new Date(),
+) {
   const window = new Date(Math.floor(now.getTime() / 60000) * 60000);
   let count: number;
   try {
@@ -33,20 +65,20 @@ export async function enforceRequestRate(
       `INSERT INTO lux_request_rates(owner,bucket,window_start,count) VALUES($1,$2,$3,1)
        ON CONFLICT (owner,bucket,window_start) DO UPDATE SET count=lux_request_rates.count+1
        RETURNING count`,
-      [owner, bucket, window],
+      [rule.key, rule.bucket, window],
     );
     count = Number(result.rows[0]?.count) || 0;
-    // The first request in a window removes this account's expired windows.
+    // The first request in a window removes this key's expired windows.
     if (count === 1)
       await pool.query(
         "DELETE FROM lux_request_rates WHERE owner=$1 AND window_start < $2",
-        [owner, new Date(window.getTime() - 3600000)],
+        [rule.key, new Date(window.getTime() - 3600000)],
       );
-  } catch {
-    // Rate limiting must not take the API down when its storage is unavailable.
-    return;
+  } catch (error) {
+    if (rule.storage === "allow") return;
+    throw error;
   }
-  if (count > REQUEST_RATE_LIMITS[bucket])
+  if (count > rule.limit)
     throw new RateLimitError(
       Math.max(1, Math.ceil((window.getTime() + 60000 - now.getTime()) / 1000)),
     );

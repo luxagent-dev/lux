@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { resolveAdvancedCommand } from "./advanced-command.ts";
+import { login, logout, serverConnection } from "./cli-server.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-const help = `Usage: node scripts/lux.mjs <command>
+const help = `Usage: lux <command>
 
+  login <server>               Sign in to a Lux server with an API token
+  logout                       Forget the saved sign-in on this computer
   launch <URL> [JSON]          Create, configure, and start in one request
   api METHOD /path [JSON]      Call any API operation in one command
   agents                       List agents
@@ -28,8 +31,9 @@ List model choices with models. Launch with --model <model>.
 Use keys to list billing accounts, key <agent> <alias|reset> to set an agent,
 and default-key <provider> <alias> to set a default. Launch or run with --key <alias>.
 
-Set LUX_API_TOKEN to your Lux API token. LUX_URL defaults to
-https://luxagent.dev. Output is JSON. --data @file reads a JSON file.
+lux login reads the token from standard input. LUX_API_TOKEN and LUX_URL
+override the saved sign-in; LUX_URL defaults to https://luxagent.dev.
+Output is JSON. --data @file reads a JSON file.
 maxCostCents is a projected stop threshold; delayed usage can exceed it.
 After an uncertain write, reuse --idempotency-key KEY and the same body.
 `;
@@ -53,26 +57,16 @@ export async function remoteCli(args = process.argv.slice(2)) {
       throw Error(`Unknown option: ${args[index]}`);
     } else positional.push(args[index]);
   }
-  const base = new URL(process.env.LUX_URL || "https://luxagent.dev");
-  if (
-    base.username ||
-    base.password ||
-    base.search ||
-    base.hash ||
-    base.pathname !== "/"
-  )
-    throw Error("LUX_URL must be an origin without credentials or a path.");
-  if (
-    base.protocol !== "https:" &&
-    !(
-      base.protocol === "http:" &&
-      ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
-    )
-  )
-    throw Error("LUX_URL requires HTTPS, except for local development.");
-  const token = process.env.LUX_API_TOKEN?.trim();
-  if (!token || /\s/.test(token))
-    throw Error("Set LUX_API_TOKEN to your Lux API token.");
+  if (positional[0] === "login" || positional[0] === "logout") {
+    if (Object.keys(options).length)
+      throw Error(`lux ${positional[0]} takes no options.`);
+    const result = await (positional[0] === "login" ? login : logout)(
+      positional.slice(1),
+    );
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    return;
+  }
+  const { base, token } = await serverConnection();
   const [command, target, ...rest] = positional;
   if (options["--model"] !== undefined && command !== "launch")
     throw Error("Use --model with launch, or model <agent> <model>.");

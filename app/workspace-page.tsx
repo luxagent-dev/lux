@@ -1,7 +1,8 @@
 import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { sessionRequest } from "../src/customer-requests";
-import { auth } from "@clerk/nextjs/server";
+import AuthProvider from "./auth-provider";
+import { currentIdentity } from "./identity";
 import Workspace, { WorkspaceLoading } from "./workspace";
 import type { State } from "../web/model";
 import type { BugFeedResult } from "../web/bug-feed.tsx";
@@ -9,23 +10,25 @@ import type { BugFeedResult } from "../web/bug-feed.tsx";
 // Sends the workspace frame at once, then the workspace when its data is read.
 export default function WorkspacePage({ feed }: { feed: boolean }) {
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
-      <SignedInWorkspace feed={feed} />
-    </Suspense>
+    <AuthProvider>
+      <Suspense fallback={<WorkspaceLoading />}>
+        <SignedInWorkspace feed={feed} />
+      </Suspense>
+    </AuthProvider>
   );
 }
 
 // Server-renders the signed-in workspace. Only the Fixes feed route needs the
 // first feed page, so other routes skip that query.
 async function SignedInWorkspace({ feed }: { feed: boolean }) {
-  const { userId, sessionId } = await auth();
-  if (!userId) throw new Error("A signed-in user is required.");
+  const identity = await currentIdentity();
+  if (!identity) throw new Error("A signed-in user is required.");
   const { hostedAPI, failure, csrf } = await import("../src/hosted-api");
   let initialState: State | undefined;
   let initialError: string | undefined;
   let initialFeed: BugFeedResult | undefined;
   const origin = process.env.APP_ORIGIN || "http://localhost";
-  const owner = `clerk:${userId}`;
+  const { owner } = identity;
   const selectedWorkspace = (await cookies()).get("lux_workspace")?.value;
   const headers = selectedWorkspace
     ? { "x-lux-workspace": selectedWorkspace }
@@ -35,7 +38,7 @@ async function SignedInWorkspace({ feed }: { feed: boolean }) {
       request,
       owner,
       (buffered, store) => hostedAPI(buffered, owner, undefined, store),
-      sessionId || undefined,
+      identity.sessionId,
     );
   try {
     // The CSRF token depends only on the selected owner, so both reads start

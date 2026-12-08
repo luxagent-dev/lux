@@ -1,3 +1,4 @@
+import { identityKind, isPersonOwner, personId } from "./identity.ts";
 import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
 import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
@@ -14,14 +15,16 @@ export {
   costReconciliationSchema,
 } from "./allowance-inputs.ts";
 
+// Operators see server health and logs and change account allowances. A
+// password server's one owner runs the server, so they are its operator.
 export function isOperator(owner: string) {
-  return (
-    /^clerk:user_[A-Za-z0-9_-]+$/.test(owner) &&
-    (process.env.LUX_OPERATOR_USER_IDS || "")
-      .split(",")
-      .map((v) => v.trim())
-      .includes(owner.slice(6))
-  );
+  const id = personId(owner);
+  if (!id) return false;
+  if (identityKind() === "password") return true;
+  return (process.env.LUX_OPERATOR_USER_IDS || "")
+    .split(",")
+    .map((v) => v.trim())
+    .includes(id);
 }
 
 export async function accountLimits(store: PostgresStore) {
@@ -56,8 +59,7 @@ export async function changeAllowance(
 ) {
   const value = allowanceChangeSchema.parse(input);
   ensure(
-    /^clerk:user_[A-Za-z0-9_-]+$/.test(store.owner) ||
-      /^workspace:[a-f0-9-]{36}$/.test(store.owner),
+    isPersonOwner(store.owner) || /^workspace:[a-f0-9-]{36}$/.test(store.owner),
     "Use a stable user or workspace ID.",
   );
   ensure(

@@ -1,8 +1,9 @@
 import { UserError } from "../../../src/domain.ts";
 import { sessionRequest } from "../../../src/customer-requests";
+import { verifiedAccountEmail } from "../../../src/customer-account";
 import { after } from "next/server";
 import { flushTelemetry } from "../../../src/observability";
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../identity";
 import {
   hostedAPI,
   failure,
@@ -21,8 +22,8 @@ function handle(request: Request) {
 async function execute(request: Request) {
   after(flushTelemetry);
   try {
-    const { userId, sessionId } = await auth();
-    if (!userId) return failure(new UserError("Sign in to continue.", 401));
+    const identity = await currentIdentity();
+    if (!identity) return failure(new UserError("Sign in to continue.", 401));
     const path = new URL(request.url).pathname;
     const needsUser =
       path.startsWith("/api/workspace") ||
@@ -30,21 +31,18 @@ async function execute(request: Request) {
       path === "/api/findings/workspaces" ||
       path === "/api/account/webhook/email" ||
       (path === "/api/account/webhook" && request.method === "PUT");
-    const user = needsUser ? await currentUser() : null;
-    const primaryEmail = user?.emailAddresses.find(
-      (email) =>
-        email.id === user.primaryEmailAddressId &&
-        email.verification?.status === "verified",
-    )?.emailAddress;
+    const email = needsUser
+      ? await verifiedAccountEmail(identity.owner)
+      : undefined;
     return await sessionRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       (buffered, store) =>
-        hostedAPI(buffered, `clerk:${userId}`, undefined, store, {
-          userId,
-          ...(primaryEmail ? { email: primaryEmail } : {}),
+        hostedAPI(buffered, identity.owner, undefined, store, {
+          userId: identity.personId,
+          ...(email ? { email } : {}),
         }),
-      sessionId || undefined,
+      identity.sessionId,
     );
   } catch (error) {
     return failure(error);

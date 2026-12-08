@@ -1,5 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { identityKind } from "./src/identity.ts";
 
 // Accept only session tokens issued to this site. Clerk skips the check when
 // the list is empty, so a missing APP_ORIGIN names a site that cannot exist
@@ -8,7 +9,14 @@ const authorizedParty = process.env.APP_ORIGIN || "https://app-origin.invalid";
 
 const SIGNED_OUT_HOMEPAGE = "/signed-out";
 
-export default clerkMiddleware(
+// A password server reads its session cookie in pages and routes, so the
+// proxy only keeps the signed-out homepage address closed.
+function passwordProxy(request: NextRequest) {
+  if (request.nextUrl.pathname === SIGNED_OUT_HOMEPAGE)
+    return NextResponse.redirect(new URL("/", request.url));
+}
+
+const clerkProxy = clerkMiddleware(
   async (auth, request) => {
     const { pathname } = request.nextUrl;
     // The signed-out homepage only exists behind "/".
@@ -25,6 +33,8 @@ export default clerkMiddleware(
     jwtKey: process.env.CLERK_JWT_KEY,
   },
 );
+
+export default identityKind() === "password" ? passwordProxy : clerkProxy;
 
 // Workers and cron use their own scoped credentials, not browser sessions.
 export const config = {

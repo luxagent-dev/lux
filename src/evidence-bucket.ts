@@ -5,6 +5,9 @@ import {
   GetObjectCommand,
   DeleteObjectsCommand,
   ListObjectsV2Command,
+  HeadBucketCommand,
+  CreateBucketCommand,
+  PutBucketEncryptionCommand,
 } from "@aws-sdk/client-s3";
 import { ensure, UserError } from "./domain.ts";
 import type { Evidence } from "./domain.ts";
@@ -33,6 +36,35 @@ function s3() {
 function bucket() {
   ensure(process.env.S3_BUCKET, "S3_BUCKET is required.", 503);
   return process.env.S3_BUCKET;
+}
+
+// Creates the evidence bucket on storage the operator runs, such as MinIO, and
+// turns on default encryption. Safe to repeat. Storage can report ready before
+// it accepts signed requests, so callers retry until it succeeds.
+export async function prepareEvidenceBucket(
+  storage: S3Client = s3(),
+  name = bucket(),
+) {
+  try {
+    await storage.send(new HeadBucketCommand({ Bucket: name }));
+  } catch (error) {
+    if (
+      (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+        ?.httpStatusCode !== 404
+    )
+      throw error;
+    await storage.send(new CreateBucketCommand({ Bucket: name }));
+  }
+  await storage.send(
+    new PutBucketEncryptionCommand({
+      Bucket: name,
+      ServerSideEncryptionConfiguration: {
+        Rules: [
+          { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
+        ],
+      },
+    }),
+  );
 }
 export async function putEvidence(
   owner: string,

@@ -1,3 +1,4 @@
+import { memberId } from "./identity.ts";
 import {
   storedProviderKey,
   selectedProviderKey,
@@ -384,9 +385,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
   });
 }
 export async function requestAccountDeletion(store: PostgresStore) {
-  const userId = store.owner.startsWith("clerk:")
-    ? store.owner.slice(6)
-    : store.owner;
+  const userId = memberId(store.owner);
   const memberOf = (
     await store.query(
       "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 AND owner<>$2",

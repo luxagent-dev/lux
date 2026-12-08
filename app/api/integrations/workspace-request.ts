@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../identity";
 import { withWorkspaceRequest } from "../../../src/workspace-request";
 import { withCustomerOperation } from "../../../src/account-status";
 import { failure } from "../../../src/hosted-api";
@@ -10,14 +10,14 @@ export async function withIntegrationWorkspace(
   work: () => Promise<Response>,
 ) {
   try {
-    const { userId, sessionId } = await auth();
-    if (!userId) return await work();
+    const identity = await currentIdentity();
+    if (!identity) return await work();
     return await withWorkspaceRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       undefined,
       () => withCustomerOperation(work),
-      sessionId || undefined,
+      identity.sessionId,
     );
   } catch (error) {
     return failure(error);

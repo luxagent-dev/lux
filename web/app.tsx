@@ -1117,7 +1117,8 @@ export function Dashboard({
       actions={actions}
       accountAction={accountAction}
       switcher={
-        state?.hosted
+        // A password server has one owner and no company workspaces.
+        state?.hosted && state.canAddPeople !== false
           ? (align) => (
               <WorkspaceSwitcher
                 list={workspaces}
@@ -1144,7 +1145,11 @@ export function Dashboard({
         />
       </DeferredContent>
     );
-  if (route.name === "new-workspace" && state?.hosted)
+  if (
+    route.name === "new-workspace" &&
+    state?.hosted &&
+    state.canAddPeople !== false
+  )
     return (
       <DeferredContent>
         <CreateWorkspace request={request} step={route.step} />

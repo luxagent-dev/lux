@@ -7,12 +7,8 @@ import { parseEnv } from "node:util";
 import { createServer } from "node:net";
 import { Pool } from "pg";
 import { checkedSourceSha } from "./checked-source.mjs";
-import {
-  S3Client,
-  CreateBucketCommand,
-  HeadBucketCommand,
-  PutBucketEncryptionCommand,
-} from "@aws-sdk/client-s3";
+import { S3Client } from "@aws-sdk/client-s3";
+import { prepareEvidenceBucket } from "../src/evidence-bucket.ts";
 import { podman, Podman } from "../src/podman.ts";
 import { localControlOrigin } from "../src/runtime.ts";
 import { provisionRuntimeRole } from "../src/database-permissions.ts";
@@ -551,32 +547,7 @@ export async function services(saved: Config) {
         // Readiness can precede authenticated bucket access during startup.
         await until(
           async () => {
-            try {
-              await s3.send(new HeadBucketCommand({ Bucket: "lux-evidence" }));
-            } catch (error) {
-              if (
-                (error as { $metadata?: { httpStatusCode?: number } }).$metadata
-                  ?.httpStatusCode !== 404
-              )
-                throw error;
-              await s3.send(
-                new CreateBucketCommand({ Bucket: "lux-evidence" }),
-              );
-            }
-            await s3.send(
-              new PutBucketEncryptionCommand({
-                Bucket: "lux-evidence",
-                ServerSideEncryptionConfiguration: {
-                  Rules: [
-                    {
-                      ApplyServerSideEncryptionByDefault: {
-                        SSEAlgorithm: "AES256",
-                      },
-                    },
-                  ],
-                },
-              }),
-            );
+            await prepareEvidenceBucket(s3, "lux-evidence");
             return true;
           },
           60000,

@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../../identity";
 import { after } from "next/server";
 import { ensure } from "../../../../src/domain.ts";
 import { jsonBody, requestDiagnostics } from "../../../../src/hosted-api.ts";
@@ -20,10 +20,10 @@ export function POST(request: Request) {
       "Cross-origin reports are not permitted.",
       403,
     );
-    const { userId } = await auth();
-    ensure(userId, "Sign in to continue.", 401);
+    const identity = await currentIdentity();
+    ensure(identity, "Sign in to continue.", 401);
     const body = await jsonBody(request, 8192);
-    const store = new PostgresStore(`clerk:${userId}`);
+    const store = new PostgresStore(identity.owner);
     await requireCurrentSchema(store);
     return Response.json(await receiveBrowserDiagnostic(body, store), {
       status: 202,

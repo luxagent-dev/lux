@@ -1,3 +1,10 @@
+import {
+  isPersonOwner,
+  memberId,
+  personOwner,
+  requireManyPeople,
+  signsInManyPeople,
+} from "./identity.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -161,6 +168,7 @@ import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
   requireAvailableExecution,
+  modelRuntimeReady,
 } from "./execution-readiness.ts";
 import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
@@ -516,7 +524,7 @@ async function scopedHostedAPI(
             store,
             gate.approverEmail
               ? {
-                  userId: owner.replace(/^clerk:/, ""),
+                  userId: memberId(owner),
                   email: gate.approverEmail,
                 }
               : identity,
@@ -530,6 +538,11 @@ async function scopedHostedAPI(
       }),
   );
 }
+// Routes that bring other people into an account. A password server has one
+// owner, so these routes, and creating a company workspace, refuse there.
+const PEOPLE_PATHS =
+  /^\/api\/(?:workspace\/(?:invitations|sso|directory)|operator\/workspace-sso|findings\/team\/invites)(?:\/|$)/;
+
 async function handleHostedAPI(
   request: Request,
   owner: string,
@@ -550,17 +563,21 @@ async function handleHostedAPI(
         ? "api"
         : "web";
   await requireCurrentSchema(store);
+  if (
+    PEOPLE_PATHS.test(path) ||
+    (path === "/api/workspaces" && method === "POST")
+  )
+    requireManyPeople();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const userId =
-    identity?.userId ||
-    (currentWorkspaceRequest()?.actor || owner).replace(/^clerk:/, "");
+    identity?.userId || memberId(currentWorkspaceRequest()?.actor || owner);
   const inviteEmail = identity?.email || "";
   // Browser sessions carry the verified email. API tokens look it up once.
   const signInEmail = async () =>
     identity
       ? identity.email
-      : owner.startsWith("clerk:")
+      : isPersonOwner(owner)
         ? (await import("./customer-account.ts")).verifiedAccountEmail(owner)
         : undefined;
   if (access) {
@@ -695,7 +712,10 @@ async function handleHostedAPI(
   );
   if (operatorAccount) {
     ensure(isOperator(owner), "Operator access is required.", 403);
-    const target = new PostgresStore(`clerk:${operatorAccount[1]}`, store.pool);
+    const target = new PostgresStore(
+      personOwner(operatorAccount[1]!),
+      store.pool,
+    );
     if (method === "GET") return send(await accountLimits(target));
     if (method === "PUT")
       return send(
@@ -712,7 +732,7 @@ async function handleHostedAPI(
     const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
     const target = new PostgresStore(
-      `clerk:${costReconciliation[1]}`,
+      personOwner(costReconciliation[1]!),
       store.pool,
     );
     const result = await target.transaction(async () => {
@@ -1174,7 +1194,10 @@ async function handleHostedAPI(
       userId,
       access,
     );
-    return send(await findingTeam(workspace));
+    return send({
+      ...(await findingTeam(workspace)),
+      canInvite: signsInManyPeople(),
+    });
   }
   if (path === "/api/findings/team/leave" && method === "POST") {
     const workspace = await requireFindingWorkspace(
@@ -1813,6 +1836,7 @@ async function handleHostedAPI(
       },
       hosted: true,
       operator: isOperator(owner),
+      canAddPeople: signsInManyPeople(),
       localTargets: localRuntime(),
       connectors: await listConnectors(store),
       availableExecutions: [
@@ -1869,6 +1893,8 @@ async function handleHostedAPI(
         name: MODELS[id].name,
         provider: modelProvider(id),
         allowed: allowed.includes(id),
+        // False when this server lacks what the model's runtime needs.
+        available: modelRuntimeReady(id),
         rates: modelPrice(id),
       })),
     });

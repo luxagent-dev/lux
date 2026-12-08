@@ -22,6 +22,8 @@ type Team = {
     createdAt?: string | null;
   }[];
   invitations: { id: string; email: string; role: string; expiresAt: string }[];
+  // False on a server with one owner, where nobody else can join.
+  canInvite?: boolean;
 };
 
 export function FindingQueueSettingsDialog({
@@ -202,7 +204,7 @@ export function FindingQueueSettingsDialog({
                 ) : null}
               </LayerCard>
             ))}
-            {isAdmin ? (
+            {team.canInvite === false ? null : isAdmin ? (
               <form
                 className="queue-invite-form"
                 onSubmit={(event) => void invite(event)}
