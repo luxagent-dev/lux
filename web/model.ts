@@ -1,4 +1,5 @@
 import type { Execution } from "../src/execution.ts";
+import { repeatBugFinding } from "../src/bug-suggestions.ts";
 import type { RunDiagnostics } from "../src/run-diagnostics.ts";
 import { reviewLocation, type ReviewLocation } from "../src/review-route.ts";
 import type {
@@ -36,6 +37,8 @@ export type RunSummary = Pick<
   projectId: string;
   // New bugs the run found: see newBugFinding.
   newBugs?: number;
+  // Known bugs the run hit again: see repeatBugFinding.
+  repeatBugs?: number;
   agentName: string;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
   // Set on runs that check or draft a fix instead of testing the site.
@@ -365,6 +368,16 @@ export function newBugCounts(
   const counts = new Map<string, number>();
   for (const finding of findings)
     if (finding.newBug)
+      counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
+  return counts;
+}
+
+export function repeatBugCounts(
+  findings: Pick<FindingSummary, "runId" | "status">[],
+) {
+  const counts = new Map<string, number>();
+  for (const finding of findings)
+    if (repeatBugFinding(finding))
       counts.set(finding.runId, (counts.get(finding.runId) ?? 0) + 1);
   return counts;
 }

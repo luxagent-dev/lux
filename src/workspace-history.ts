@@ -1,9 +1,10 @@
-import { newBugFindingSql } from "./bug-suggestions.ts";
+import { newBugFindingSql, repeatBugFindingSql } from "./bug-suggestions.ts";
 import { agentSorts, agentStatuses } from "./agent-order.ts";
 import {
   agentListGroupSql,
   agentListGroups,
   runOutcomeSql,
+  statusRunSql,
 } from "./agent-status.ts";
 import { createHash } from "node:crypto";
 import * as z from "zod";
@@ -169,7 +170,7 @@ export function historyPage(
     items: selected.map((row) => row.data),
   };
 }
-export function historyRunSummary(run: Run, newBugs = 0) {
+export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
   return {
     id: run.id,
     agentId: run.agentId,
@@ -187,6 +188,7 @@ export function historyRunSummary(run: Run, newBugs = 0) {
     repairFindingId: run.repair?.findingId,
     repairResult: run.repairResult,
     newBugs,
+    repeatBugs,
     ...(run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
       ? {
           regression: (run.snapshot.agent.nativeRegression ||
@@ -205,9 +207,11 @@ const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
   'repairFindingId',h.data#>'{repair,findingId}','repairResult',h.data->'repairResult',
   'newBugs',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND ${newBugFindingSql("f.data")}),
+  'repeatBugs',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND ${repeatBugFindingSql("f.data")}),
   'regression',COALESCE(h.data#>'{snapshot,agent,nativeRegression,findingId}',h.data#>'{snapshot,agent,regression,findingId}')))`;
-const newBugSql = (run: string) =>
-  `EXISTS (SELECT 1 FROM lux_records f WHERE f.owner=${run}.owner AND f.kind='finding' AND f.data->>'runId'=${run}.id::text AND ${newBugFindingSql("f.data")})`;
+// The run found a new bug or hit a known one again: see runOutcome.
+const bugSeenSql = (run: string) =>
+  `EXISTS (SELECT 1 FROM lux_records f WHERE f.owner=${run}.owner AND f.kind='finding' AND f.data->>'runId'=${run}.id::text AND (${newBugFindingSql("f.data")} OR ${repeatBugFindingSql("f.data")}))`;
 const findingSummary = `jsonb_strip_nulls(jsonb_build_object(
   'id',h.data->'id','runId',h.data->'runId','projectId',h.data->'projectId',
   'title',h.data->'title','surface',h.data->'surface','status',h.data->'status',
@@ -251,8 +255,8 @@ export async function workspaceHistory(
       ? `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data||jsonb_build_object('listGroup',g.grp) AS data,
         row_number() OVER (ORDER BY array_position(ARRAY['${agentListGroups.join("','")}']::text[],g.grp) DESC,${agentOrders[sorted]}) AS sequence
         FROM lux_records h
-        LEFT JOIN LATERAL (SELECT r.id,r.owner,r.data FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text ORDER BY r.sequence DESC LIMIT 1) lr ON true
-        CROSS JOIN LATERAL (SELECT ${runOutcomeSql("lr", newBugSql("lr"))} AS outcome) o
+        LEFT JOIN LATERAL (SELECT r.id,r.owner,r.data FROM lux_records r WHERE r.owner=h.owner AND r.kind='run' AND r.data->>'agentId'=h.id::text AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) lr ON true
+        CROSS JOIN LATERAL (SELECT ${runOutcomeSql("lr", bugSeenSql("lr"))} AS outcome) o
         CROSS JOIN LATERAL (SELECT ${agentListGroupSql("h", "o.outcome")} AS grp) g
         WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `
       : `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `;
@@ -320,14 +324,14 @@ export async function workspaceHistory(
     const [latest, recent, projects] = await Promise.all([
       store.query(
         `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
-      CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id ORDER BY r.sequence DESC LIMIT 1) h`,
+      CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) h`,
         [store.owner, agentIds],
       ),
       // Outcomes of the last ten runs, oldest first.
       store.query(
         `SELECT a.agent_id,array_agg(o.outcome ORDER BY h.sequence) AS outcomes FROM unnest($2::text[]) a(agent_id)
-      CROSS JOIN LATERAL (SELECT r.id,r.owner,r.data,r.sequence FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id ORDER BY r.sequence DESC LIMIT 10) h
-      CROSS JOIN LATERAL (SELECT ${runOutcomeSql("h", newBugSql("h"))} AS outcome) o
+      CROSS JOIN LATERAL (SELECT r.id,r.owner,r.data,r.sequence FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 10) h
+      CROSS JOIN LATERAL (SELECT ${runOutcomeSql("h", bugSeenSql("h"))} AS outcome) o
       GROUP BY a.agent_id`,
         [store.owner, agentIds],
       ),
