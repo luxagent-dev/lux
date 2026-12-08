@@ -253,6 +253,17 @@ try {
       await page.screenshot({ path: `${output}/${state}.png`, fullPage: true });
       receipts.push({ state, report });
     };
+    // Back from Reviews returns to the workspace page that opened it.
+    await page.goto(`${app.origin}/#runs`);
+    await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+    await page.locator("#reviews-nav").click();
+    await page.waitForURL(/\/reviews\//);
+    await page.getByRole("heading", { level: 1, name: "Reviews" }).waitFor();
+    await page.goBack();
+    await page.waitForURL(/\/#runs$/);
+    await page
+      .getByRole("heading", { level: 1, name: "Runs" })
+      .waitFor({ timeout: 5000 });
     await page.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
     await page.locator('[data-recording-ready="true"]').waitFor();
     await page

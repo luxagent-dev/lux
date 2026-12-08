@@ -960,6 +960,9 @@ export function Dashboard({
         window.location.pathname + window.location.hash,
       );
     }
+    // The path the current route was read from. Back from /reviews to /#runs
+    // changes the path but not through a hash change, so popstate syncs it.
+    let syncedPath = window.location.pathname;
     const syncRoute = () => {
       if (
         window.location.hash &&
@@ -970,6 +973,7 @@ export function Dashboard({
           "",
           "/" + window.location.search + window.location.hash,
         );
+      syncedPath = window.location.pathname;
       const next = routeFromLocation(window.location);
       const saved = rememberRoute(next);
       setRoute((previous) =>
@@ -980,8 +984,10 @@ export function Dashboard({
     };
     if (!window.location.hash && window.location.pathname === "/")
       window.location.hash = "feed";
+    // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
-      if (!window.location.hash) syncRoute();
+      if (!window.location.hash || window.location.pathname !== syncedPath)
+        syncRoute();
     };
     syncRoute();
     window.addEventListener("hashchange", syncRoute);
