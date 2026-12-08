@@ -658,14 +658,14 @@ export function Dashboard({
 
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
-      // Queued -> workspace read (with the run or agent page's reads) ->
-      // current route read -> settled.
+      // Queued -> workspace read (with the run, agent or finding page's
+      // reads) -> current route read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
-        // A run's or agent's reads do not depend on the workspace, so they
-        // start with the workspace read. Navigation still discards their
-        // results below. The agent's project comes from the loaded workspace;
+        // A run's, agent's or finding's reads do not depend on the workspace,
+        // so they start with the workspace read. Navigation still discards
+        // their results below. The agent's project comes from the loaded workspace;
         // an agent the workspace does not list yet reads its project after.
         const readsRoute = !stateOnly && routeRef.current === route;
         const runRead =
@@ -686,8 +686,18 @@ export function Dashboard({
               `/api/projects/${knownProjectId}`,
             )
           : undefined;
+        // A finding is read again when it is new, stale or forced.
+        const findingRead =
+          readsRoute &&
+          route.name === "finding" &&
+          (forceQueueFinding ||
+            !queueFindingRef.current ||
+            queueFindingRef.current.finding.id !== route.id ||
+            Date.now() - queueFindingUpdatedAt.current >= 30000)
+            ? request<FindingQueueDetail>(`/api/findings/${route.id}/queue`)
+            : undefined;
         // A failed workspace read reports first; these reads are not lost.
-        for (const read of [runRead, agentRead, projectRead])
+        for (const read of [runRead, agentRead, projectRead, findingRead])
           read?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
@@ -741,15 +751,8 @@ export function Dashboard({
           if (stateOnly || routeRef.current !== route) return;
           if (route.name === "finding") {
             setDetail(undefined);
-            if (
-              forceQueueFinding ||
-              !queueFindingRef.current ||
-              queueFindingRef.current.finding.id !== route.id ||
-              Date.now() - queueFindingUpdatedAt.current >= 30000
-            ) {
-              const value = await request<FindingQueueDetail>(
-                `/api/findings/${route.id}/queue`,
-              );
+            if (findingRead) {
+              const value = await findingRead;
               if (routeRef.current !== route) return;
               queueFindingRef.current = value;
               setQueueFinding(value);
