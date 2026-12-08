@@ -140,6 +140,7 @@ async function setup() {
     "agent",
     agentSchema.parse({
       mode: "first",
+      maxFindings: 1,
       projectId: project.id,
       name: "Login",
       requireCleanup: true,
@@ -294,7 +295,7 @@ test("new agents have a cost limit and maximum technical ceilings", () => {
     task: "Check the target",
   };
   const agent = agentSchema.parse(input);
-  assert.equal(agent.maxCostCents, 25);
+  assert.equal(agent.maxCostCents, 200);
   assert.equal(agent.maxMinutes, 1440);
   assert.equal(agent.maxActions, undefined);
   assert.throws(() =>

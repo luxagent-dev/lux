@@ -293,11 +293,16 @@ const agentFields = {
   software: softwarePlanSchema.optional(),
   mode: z
     .enum(["first", "coverage", "vanilla"])
-    .default("first")
+    .default("coverage")
     .describe(
       "Legacy execution compatibility. Use maxFindings to set the finding limit and execution to choose where the agent runs.",
     ),
-  maxFindings: z.number().int().min(1).max(50).default(1),
+  maxFindings: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .default(DEFAULT_TEST.maxFindings),
   maxActions: z
     .number()
     .int()

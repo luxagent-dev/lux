@@ -102,8 +102,8 @@ test(
       assert.equal(saved.agent.task, "Find any bug.");
       assert.equal(saved.agent.maxMinutes, 1440);
       assert.equal((await (await call()).json()).agent.id, saved.agent.id);
-      assert.equal(saved.agent.mode, "first");
-      assert.equal(saved.agent.maxFindings, 1);
+      assert.equal(saved.agent.mode, "coverage");
+      assert.equal(saved.agent.maxFindings, 10);
       // The remaining checks exercise billing for an existing worker agent.
       await new PostgresStore(owner).update("agent", saved.agent.id, {
         mode: "first",

@@ -1535,8 +1535,8 @@ test(
           .snapshot,
         undefined,
       );
-      assert.equal(ledger.reservedCents, 50);
-      assert.equal(ledger.remainingCents, 9950);
+      assert.equal(ledger.reservedCents, 225);
+      assert.equal(ledger.remainingCents, 9775);
       assert.equal(ledger.activeWorkers, 1);
       assert.equal(ledger.concurrentRuns, 2);
       const account = await (

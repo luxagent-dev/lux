@@ -13,10 +13,10 @@ test("a URL is enough to save a standard agent with conservative limits", async 
   });
   assert.equal(input.agent.name, "Find any bug");
   assert.equal(input.agent.task, "Find any bug.");
-  assert.equal(input.agent.maxCostCents, 25);
+  assert.equal(input.agent.maxCostCents, 200);
   assert.equal(input.agent.maxMinutes, 1440);
-  assert.equal(input.agent.mode, "first");
-  assert.equal(input.agent.maxFindings, 1);
+  assert.equal(input.agent.mode, "coverage");
+  assert.equal(input.agent.maxFindings, 10);
   assert.equal(input.agent.intervalMinutes, 0);
   const directory = await mkdtemp(join(tmpdir(), "lux-default-start-"));
   const store = new Store(directory);
