@@ -63,11 +63,24 @@ export function receipts(output: string) {
   };
 }
 
+// Sets each setting in a settings file, replacing its line if present.
+function withSettings(file: string, settings: Record<string, string>) {
+  for (const [name, value] of Object.entries(settings)) {
+    const line = new RegExp(`^${name}=.*$`, "m");
+    file = line.test(file)
+      ? file.replace(line, `${name}=${value}`)
+      : `${file}${name}=${value}\n`;
+  }
+  return file;
+}
+
 // Starts the server. `provider` answers the OpenAI calls made with the test
-// key; authentication and model lookups are handled here.
+// key; authentication and model lookups are handled here. `settings` adds to
+// or replaces lines in the operator's settings file.
 export async function selfHostedServer(
   output: string,
   provider: ProviderHandler,
+  settings: Record<string, string> = {},
 ) {
   await mkdir(output, { recursive: true });
   const providerServer = createServer(
@@ -102,14 +115,15 @@ export async function selfHostedServer(
   const project = `lux-release-${randomBytes(4).toString("hex")}`;
   const envPath = resolve(output, ".env");
   const overridePath = resolve(output, "compose.test.yaml");
-  const settings = (password: string) =>
-    settingsFile()
-      .replace(/^APP_ORIGIN=.*$/m, `APP_ORIGIN=${origin}`)
-      .replace(/^LUX_OWNER_EMAIL=.*$/m, `LUX_OWNER_EMAIL=${ownerEmail}`)
-      .replace(/^LUX_OWNER_PASSWORD=.*$/m, `LUX_OWNER_PASSWORD=${password}`) +
-    `LUX_IMAGE=${image}\nLUX_PORT=${port}\n`;
   let ownerPassword = randomBytes(18).toString("base64url");
-  let envFile = settings(ownerPassword);
+  let envFile = withSettings(settingsFile(), {
+    APP_ORIGIN: origin,
+    LUX_OWNER_EMAIL: ownerEmail,
+    LUX_OWNER_PASSWORD: ownerPassword,
+    LUX_IMAGE: image,
+    LUX_PORT: String(port),
+    ...settings,
+  });
   await writeFile(envPath, envFile, { mode: 0o600 });
   const preload = `const f=globalThis.fetch,o=process.env.LUX_TEST_PROVIDER_ORIGIN;globalThis.fetch=(i,n)=>{const r=new Request(i,n),u=new URL(r.url);return u.origin==="https://api.openai.com"&&r.headers.get("authorization")==="Bearer ${providerKey}"?f(new Request(o+u.pathname+u.search,r)):f(i,n)}`;
   await writeFile(
@@ -167,13 +181,10 @@ export async function selfHostedServer(
       return ownerPassword;
     },
     logs,
-    // Restarts the server with a new owner password.
-    async changeOwnerPassword(password: string) {
-      envFile = envFile.replace(
-        `LUX_OWNER_PASSWORD=${ownerPassword}`,
-        `LUX_OWNER_PASSWORD=${password}`,
-      );
-      ownerPassword = password;
+    // Restarts the server with changed settings, as an operator does.
+    async updateSettings(changes: Record<string, string>) {
+      envFile = withSettings(envFile, changes);
+      ownerPassword = changes.LUX_OWNER_PASSWORD ?? ownerPassword;
       await writeFile(envPath, envFile, { mode: 0o600 });
       await compose("down");
       await compose("up", "-d");

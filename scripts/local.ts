@@ -10,7 +10,7 @@ import { checkedSourceSha } from "./checked-source.mjs";
 import { S3Client } from "@aws-sdk/client-s3";
 import { prepareEvidenceBucket } from "../src/evidence-bucket.ts";
 import { podman, Podman } from "../src/podman.ts";
-import { installSeccompVolume } from "../src/podman-seccomp.ts";
+import { installSeccompVolume } from "../src/podman-engine-files.ts";
 import { localControlOrigin } from "../src/runtime.ts";
 import { provisionRuntimeRole } from "../src/database-permissions.ts";
 import { withDatabaseClient } from "../src/database-client.ts";

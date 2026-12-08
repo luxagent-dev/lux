@@ -6,6 +6,7 @@ import styles from "../../auth-page.module.css";
 import { authUrl, safeAuthRedirect } from "../../auth-redirect";
 import LocalAuthForm from "../../local-auth-form";
 import { createInvitedAccount } from "../../local-session";
+import { pageSso, SsoChoice, SsoOnlyCard } from "../../sso-sign-in";
 
 export const metadata = { title: "Create a Lux account" };
 
@@ -35,10 +36,33 @@ async function InvitedAccount({
         </p>
       </div>
     );
+  const signInLink = (
+    <>
+      Already have an account? <a href={signIn}>Sign in</a>
+    </>
+  );
+  const sso = await pageSso();
+  // The identity provider vouches for the invited address instead of a
+  // password.
+  if (sso?.required)
+    return (
+      <SsoOnlyCard
+        title="Create your account"
+        subtitle={`To join ${invitation.joining} as ${invitation.email}`}
+        name={sso.name}
+        redirectUrl={redirectUrl}
+        footer={signInLink}
+      />
+    );
   return (
     <LocalAuthForm
       title="Create your account"
       subtitle={`To join ${invitation.joining}`}
+      lead={
+        sso ? (
+          <SsoChoice name={sso.name} redirectUrl={redirectUrl} />
+        ) : undefined
+      }
       action={createInvitedAccount}
       submit="Create account"
       pending="Creating account…"
@@ -58,11 +82,7 @@ async function InvitedAccount({
           autoComplete: "new-password",
         },
       ]}
-      footer={
-        <>
-          Already have an account? <a href={signIn}>Sign in</a>
-        </>
-      }
+      footer={signInLink}
     />
   );
 }

@@ -8,6 +8,7 @@ import type { LocalSession } from "../src/local-accounts.ts";
 import { log } from "../src/operational-logs.ts";
 import { adminOwner } from "./admin/access.ts";
 import { safeAuthRedirect } from "./auth-redirect.ts";
+import { sessionCookie } from "./local-cookies.ts";
 import { requireIdentity } from "./identity.ts";
 
 // Browser actions for a server that keeps its own accounts. Next checks that
@@ -31,13 +32,7 @@ const field = (form: FormData, name: string) => {
 
 async function keepSession(session: LocalSession) {
   const { SESSION_COOKIE } = await accounts();
-  (await cookies()).set(SESSION_COOKIE, session.value, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: (process.env.APP_ORIGIN || "").startsWith("https://"),
-    path: "/",
-    maxAge: session.maxAge,
-  });
+  (await cookies()).set(SESSION_COOKIE, session.value, sessionCookie(session));
 }
 
 // Runs a form's work and turns a refusal into the form's error message.
