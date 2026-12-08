@@ -896,3 +896,46 @@ export function Disclosure({
     </Collapsible.Root>
   );
 }
+
+// Spending against a limit, as a colored bar so the share needs no math:
+// green below half, amber from half, red from 90%. Plain markup: Base UI's
+// meter adds hidden text that the UI policy reads as clipped.
+export function SpendMeter({
+  label,
+  value,
+  spent,
+  limit,
+  className,
+}: {
+  label: string;
+  /** Formatted amounts, such as "$0.17 of $2.00". */
+  value: string;
+  spent: number;
+  limit: number;
+  className?: string;
+}) {
+  const id = useId();
+  const percent =
+    limit > 0 ? Math.min(100, (Math.max(0, spent) / limit) * 100) : 0;
+  const level = percent >= 90 ? "high" : percent >= 50 ? "mid" : "low";
+  return (
+    <div
+      className={className ? `spend-meter ${className}` : "spend-meter"}
+      role="meter"
+      aria-labelledby={id}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(percent)}
+      aria-valuetext={value}
+      data-spend={level}
+    >
+      <div className="spend-meter-text">
+        <span id={id}>{label}</span>
+        <span>{value}</span>
+      </div>
+      <div className="spend-meter-track">
+        <div className="spend-meter-fill" style={{ width: `${percent}%` }} />
+      </div>
+    </div>
+  );
+}

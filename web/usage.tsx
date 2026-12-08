@@ -8,10 +8,9 @@ import {
   type FormEvent,
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "./ui.tsx";
+import { Collapsible, SpendMeter } from "./ui.tsx";
 import { Grid } from "@cloudflare/kumo/components/grid";
 import { Input } from "@cloudflare/kumo/components/input";
-import { Meter } from "@cloudflare/kumo/components/meter";
 import { Table } from "@cloudflare/kumo/components/table";
 import {
   dollars,
@@ -162,13 +161,12 @@ export function UsagePage({
       {usage ? (
         <Grid variant="2up" className="usage-overview">
           <section>
-            <Meter
+            <SpendMeter
               className="usage-meter"
               label="Monthly spending"
-              value={used}
-              max={usage.monthlyCents}
-              customValue={`${centsText(used)} / ${centsText(usage.monthlyCents)}`}
-              trackClassName="usage-track"
+              spent={used}
+              limit={usage.monthlyCents}
+              value={`${centsText(used)} / ${centsText(usage.monthlyCents)}`}
             />
             {usage.reservedCents > 0 && (
               <p className="hint">

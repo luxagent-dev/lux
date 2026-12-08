@@ -170,6 +170,7 @@ import {
   Disclosure,
   ControlTooltip,
   IconLabelButton,
+  SpendMeter,
   StatusBadge,
   SessionNotice,
   RunButton,
@@ -5759,11 +5760,25 @@ function RunCostSummary({
     >
       <section aria-label="Run cost summary">
         <div className="run-cost-line">
-          <p>
-            {unknown
-              ? "Cost unknown"
-              : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
-          </p>
+          {!unknown && cost.budgetMicros ? (
+            <SpendMeter
+              className="run-cost-meter"
+              label={settled ? "Charged" : "Estimated cost"}
+              value={`${amount} of ${dollars(cost.budgetMicros)} limit`}
+              spent={
+                settled
+                  ? cost.prepaid!.chargedMicros || 0
+                  : cost.totalEstimatedMicros
+              }
+              limit={cost.budgetMicros}
+            />
+          ) : (
+            <p>
+              {unknown
+                ? "Cost unknown"
+                : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
+            </p>
+          )}
           {unknown && cost.budgetMicros !== null ? (
             <p className="hint">
               Projected cost limit: {dollars(cost.budgetMicros)}
@@ -6164,11 +6179,24 @@ function RunOverview({
         severityOrder[left.severity] - severityOrder[right.severity],
     );
   const reopened = repeats.filter((finding) => finding.regressionOf).length;
+  const reported = [...suspected, ...pending].toSorted(
+    (left, right) =>
+      severityOrder[left.severity] - severityOrder[right.severity],
+  );
+  const reports = reported.map((finding) => (
+    <FindingReport
+      key={finding.id}
+      finding={finding}
+      detail={detail}
+      request={request}
+    />
+  ));
   return (
     <div className="run-overview">
       {run.stopReason &&
       !repeats.length &&
-      (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
+      (["failed", "blocked"].includes(run.state) ||
+        (!confirmed.length && !reported.length)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
       {run.state === "failed" && !findings.length ? (
@@ -6240,7 +6268,9 @@ function RunOverview({
           </div>
         </div>
       ) : null}
-      {suspected.length || pending.length ? (
+      {/* With confirmed bugs on screen, reported ones sit under their own
+          heading. Alone, the run heading already names them. */}
+      {reported.length && confirmed.length ? (
         <Collapsible.Root
           className="run-disclosure"
           data-run-disclosure="observations"
@@ -6248,16 +6278,12 @@ function RunOverview({
           onOpenChange={(open) => setDisclosure("observations", open)}
         >
           <Collapsible.DefaultTrigger>Reported bugs</Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel>
-            {[...suspected, ...pending].map((finding) => (
-              <FindingSummaryCard
-                key={finding.id}
-                finding={finding}
-                detail={detail}
-              />
-            ))}
-          </Collapsible.DefaultPanel>
+          <Collapsible.DefaultPanel>{reports}</Collapsible.DefaultPanel>
         </Collapsible.Root>
+      ) : reported.length ? (
+        <section className="finding-reports" aria-label="Reported bugs">
+          {reports}
+        </section>
       ) : null}
       {repeats.length ? (
         <section className="run-repeat-bugs" aria-label="Bugs seen again">
@@ -6559,6 +6585,65 @@ function RepeatBugCard({
         </span>
       </span>
     </Link>
+  );
+}
+
+// A reported bug read in place: every finding has a title, expected and
+// actual behavior, and steps; impact, evidence, and a fix show when saved.
+function FindingReport({
+  finding,
+  detail,
+  request,
+}: {
+  finding: Finding;
+  detail: Detail;
+  request: RequestFn;
+}) {
+  return (
+    <article className="finding-report" data-finding-id={finding.id}>
+      <header className="finding-report-heading">
+        <p className="finding-report-meta">
+          <span className="finding-severity" data-severity={finding.severity}>
+            {finding.severity.charAt(0).toUpperCase() +
+              finding.severity.slice(1)}
+          </span>
+          <span>
+            {finding.status === "suspected"
+              ? "Reported"
+              : "Awaiting verification"}
+          </span>
+        </p>
+        <h3>
+          <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
+        </h3>
+      </header>
+      <FindingContent
+        finding={finding}
+        evidence={detail.evidence}
+        evidenceExpired={detail.evidenceExpired}
+        facts={false}
+      />
+      <div className="finding-report-actions">
+        {finding.status === "suspected" ? (
+          <DeferredContent
+            placeholder={
+              <Pending inline label="Loading Linear">
+                <PlaceholderButton width={132} />
+              </Pending>
+            }
+          >
+            <LinearFindingAction
+              finding={finding}
+              request={request}
+              onResumeHandled={() => {}}
+            />
+          </DeferredContent>
+        ) : null}
+        <Link className="finding-review-link" href={`#finding/${finding.id}`}>
+          Review report
+        </Link>
+      </div>
+    </article>
   );
 }
 
