@@ -285,7 +285,7 @@ try {
   await people(page, api);
 
   const secondPassword = randomBytes(18).toString("base64url");
-  await server.changeOwnerPassword(secondPassword);
+  await server.updateSettings({ LUX_OWNER_PASSWORD: secondPassword });
   await page.goto(origin);
   await page.waitForURL(/\/sign-in(?:\?|$)/);
   step("restart with a new password ended the old session");

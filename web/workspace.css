@@ -5290,7 +5290,8 @@ ol.reproduction-steps li {
   .admin-people td {
     padding: var(--space-1) var(--space-3);
   }
-  .admin-people td:nth-child(2) {
+  .admin-people td:nth-child(2),
+  .admin-people-sign-in {
     color: var(--color-default);
   }
   .admin-people-actions {

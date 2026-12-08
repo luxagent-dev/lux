@@ -22,7 +22,7 @@ import { Podman, podman } from "./podman.ts";
 import {
   enginesInVirtualMachine,
   installSeccompVolume,
-} from "./podman-seccomp.ts";
+} from "./podman-engine-files.ts";
 
 // A private connector runs test workers on a machine inside the customer's
 // network. It polls the Lux server outbound for work and starts each worker
