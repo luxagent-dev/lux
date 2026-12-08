@@ -128,11 +128,12 @@ const checkedBrowserBuild =
     ].includes(file),
   );
 if (checkedBrowserBuild) {
+  const shared = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   for (const args of [
-    ["scripts/ci-artifact.mjs", "app"],
+    ...(!shared ? [["scripts/ci-artifact.mjs", "app"]] : []),
     ["scripts/ci-production-build.mjs", "restore"],
     // The archive also contains dist; retain this candidate's local web bundle.
-    ["scripts/build-web.mjs"],
+    ...(!shared ? [["scripts/build-web.mjs"]] : []),
   ])
     execFileSync(process.execPath, args, {
       stdio: "inherit",
@@ -161,6 +162,7 @@ for (const key of [
   "LUX_CI_WAIT_FOR_WORKER",
   "LUX_CI_COLD_CACHE",
   "LUX_CI_DIAGNOSTIC",
+  "LUX_CI_SHARED_BROWSER_BUILD",
 ])
   delete environment[key];
 if (kind === "unit") delete environment.LUX_CI_PRODUCTION_BUILD;
