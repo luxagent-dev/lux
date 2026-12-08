@@ -773,8 +773,7 @@ export function Dashboard({
           // The agent page reads its full agent even when the workspace is
           // unchanged, because navigation reuses the workspace revision.
           let routeAgent:
-            | { agent: Agent; project: State["projects"][number] }
-            | undefined;
+            { agent: Agent; project: State["projects"][number] } | undefined;
           if (agentRead && routeRef.current === route) {
             const agent = await agentRead;
             if (routeRef.current === route) {
@@ -6695,6 +6694,57 @@ function RunProgress({ detail }: { detail: Detail }) {
   );
 }
 
+// The run Timeline: saved events in the order they happened, under the
+// phase they ran in. Consecutive routine browser and network actions fold
+// into one row with the pages they captured. While the run is active the
+// newest row is the step in progress. Nothing is simulated.
+const ACTIVITY_PHASES = {
+  explore: "Explore",
+  verify: "Verify",
+  cleanup: "Cleanup",
+} as const;
+type ActivityPhase = keyof typeof ACTIVITY_PHASES;
+const RESULT_TOTALS = [
+  ["passed", "passed"],
+  ["bug", "found a bug"],
+  ["blocked", "blocked"],
+  ["planned", "planned"],
+] as const;
+const GROUP_SCREENSHOTS = 5;
+
+function routineActivity(event: Activity) {
+  return (
+    event.details?.outcome !== "failed" &&
+    (event.details?.tool === "browser" ||
+      event.details?.tool === "http_request" ||
+      event.message.startsWith("Browser action ("))
+  );
+}
+
+// The mark beside a row. The row's words already state the result.
+function activityTone(event: Activity) {
+  const details = event.details;
+  if (!details) return "neutral";
+  if (details.outcome === "failed") return "failed";
+  if (details.coverageStatus) return details.coverageStatus;
+  if (details.tool === "report_blocker") return "blocked";
+  if (details.tool === "candidate" || details.tool === "report_finding")
+    return "suspected";
+  if (
+    details.tool === "verdict" &&
+    event.message.startsWith("Finding confirmed")
+  )
+    return "bug";
+  return "neutral";
+}
+
+function activityTime(value: string) {
+  return new Date(value).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function ActivityView({
   detail,
   request,
@@ -6704,55 +6754,153 @@ function ActivityView({
 }) {
   if (!detail.events.length) return <Empty title="No activity yet" />;
   const groups: Activity[][] = [];
-  const routine = (event: Activity) =>
-    event.details?.outcome !== "failed" &&
-    (event.details?.tool === "browser" ||
-      event.details?.tool === "http_request" ||
-      event.message.startsWith("Browser action ("));
-  for (const event of [...detail.events].reverse()) {
+  for (const event of detail.events) {
     const previous = groups.at(-1);
-    if (routine(event) && previous?.length && routine(previous[0]!)) {
+    if (
+      routineActivity(event) &&
+      previous?.length &&
+      routineActivity(previous[0]!)
+    )
       previous.push(event);
-    } else {
-      groups.push([event]);
-    }
+    else groups.push([event]);
   }
+  const active =
+    !terminalRun(detail.run.state) && detail.run.state !== "paused";
+  let phase: ActivityPhase | undefined;
+  const items = groups.flatMap((group, index) => {
+    const next = group[0]!.details?.phase ?? phase ?? "explore";
+    const heading = next !== phase;
+    phase = next;
+    const current = active && index === groups.length - 1;
+    return [
+      ...(heading
+        ? [
+            <li key={`phase-${group[0]!.id}`} className="activity-log-phase">
+              <h3>{ACTIVITY_PHASES[next]}</h3>
+            </li>,
+          ]
+        : []),
+      <li
+        key={group[0]!.id}
+        className="activity-log-row"
+        data-activity-row=""
+        data-tone={group.length > 1 ? "neutral" : activityTone(group[0]!)}
+        data-current={current ? "" : undefined}
+        aria-current={current ? "step" : undefined}
+      >
+        <span className="activity-log-mark" aria-hidden="true" />
+        <div className="activity-log-body">
+          {group.length > 1 ? (
+            <ActivityGroup group={group} detail={detail} request={request} />
+          ) : (
+            <>
+              <p>
+                {group[0]!.message === "coverage completed."
+                  ? "Test plan updated (legacy event)."
+                  : group[0]!.message}
+              </p>
+              <ActivityDetails
+                event={group[0]!}
+                detail={detail}
+                request={request}
+              />
+            </>
+          )}
+        </div>
+        <time dateTime={group[0]!.createdAt}>
+          {activityTime(group[0]!.createdAt)}
+        </time>
+      </li>,
+    ];
+  });
   return (
-    <LayerCard className="feed">
-      {groups.map((group) =>
-        group.length > 1 && routine(group[0]!) ? (
-          <Collapsible.Root
-            key={group[0]!.id}
-            className="activity-action-group"
-          >
-            <Collapsible.DefaultTrigger>
-              {group.length} browser and network actions ·{" "}
-              {new Date(group[0]!.createdAt).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel>
-              {group.map((event) => (
-                <ActivityEntry
-                  key={event.id}
-                  event={event}
-                  detail={detail}
-                  request={request}
+    <section className="activity-log" aria-label="Run activity">
+      {detail.coverage.length ? (
+        <ul className="activity-log-totals" aria-label="Test plan results">
+          {RESULT_TOTALS.map(([status, label]) => (
+            <li key={status} data-status={status}>
+              <span>
+                {
+                  detail.coverage.filter((check) => check.status === status)
+                    .length
+                }
+              </span>{" "}
+              {label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <LayerCard className="activity-log-card">
+        <ol aria-live="polite">{items}</ol>
+      </LayerCard>
+    </section>
+  );
+}
+
+function ActivityGroup({
+  group,
+  detail,
+  request,
+}: {
+  group: Activity[];
+  detail: Detail;
+  request: RequestFn;
+}) {
+  const ids = new Set(
+    group.flatMap((event) => event.details?.evidenceIds ?? []),
+  );
+  const shots = detail.evidence
+    .filter(
+      (item) =>
+        ids.has(item.id) &&
+        (item.observation.hasScreenshot ||
+          Boolean(item.observation.screenshot)),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .slice(-GROUP_SCREENSHOTS);
+  return (
+    <Collapsible.Root className="activity-log-group">
+      <Collapsible.DefaultTrigger>
+        {group.length} browser and network actions
+      </Collapsible.DefaultTrigger>
+      {shots.length ? (
+        <div className="activity-log-shots">
+          {shots.map((shot) => {
+            let page = "a page";
+            try {
+              page = new URL(String(shot.observation.url)).pathname;
+            } catch {
+              /* Some screenshots have no page URL. */
+            }
+            return (
+              <a
+                key={shot.id}
+                href={`/api/evidence/${shot.id}/screenshot`}
+                target="_blank"
+                rel="noopener"
+                aria-label={`Open screenshot of ${page}`}
+              >
+                <img
+                  src={`/api/evidence/${shot.id}/screenshot`}
+                  alt=""
+                  loading="lazy"
                 />
-              ))}
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : (
+              </a>
+            );
+          })}
+        </div>
+      ) : null}
+      <Collapsible.DefaultPanel>
+        {group.map((event) => (
           <ActivityEntry
-            key={group[0]!.id}
-            event={group[0]!}
+            key={event.id}
+            event={event}
             detail={detail}
             request={request}
           />
-        ),
-      )}
-    </LayerCard>
+        ))}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
@@ -6767,64 +6915,71 @@ function ActivityEntry({
 }) {
   return (
     <div className="event">
-      <time>
-        {new Date(event.createdAt).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </time>
+      <time dateTime={event.createdAt}>{activityTime(event.createdAt)}</time>
       <div className="event-content">
         <span>
           {event.message === "coverage completed."
             ? "Test plan updated (legacy event)."
             : event.message}
         </span>
-        {event.details ? (
-          <Collapsible.Root>
-            <Collapsible.DefaultTrigger>
-              {event.details.evidenceIds.length ? "View evidence" : "Details"}
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel className="event-details">
-              {event.details.description ? (
-                <p>{event.details.description}</p>
-              ) : null}
-              {event.details.coverageStatus ? (
-                <p>
-                  Status at this time:{" "}
-                  <StatusBadge value={event.details.coverageStatus} />
-                </p>
-              ) : null}
-              {event.details.coverageStatus === "planned" ? (
-                <p>This is a planned check, not a completed test.</p>
-              ) : null}
-              {event.details.evidenceIds.length ? (
-                <EvidenceList
-                  evidence={detail.evidence.filter((item) =>
-                    event.details!.evidenceIds.includes(item.id),
-                  )}
-                  request={request}
-                />
-              ) : (
-                <p>No evidence attached to this event.</p>
-              )}
-              <Collapsible.Root>
-                <Collapsible.DefaultTrigger>
-                  Technical details
-                </Collapsible.DefaultTrigger>
-                <Collapsible.DefaultPanel>
-                  <pre>{JSON.stringify(event.details, null, 2)}</pre>
-                </Collapsible.DefaultPanel>
-              </Collapsible.Root>
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : event.message === "coverage completed." ? (
-          <p className="hint">
-            This entry records a successful tool call, not a passed test.
-            Details were not saved.
-          </p>
-        ) : null}
+        <ActivityDetails event={event} detail={detail} request={request} />
       </div>
     </div>
+  );
+}
+
+function ActivityDetails({
+  event,
+  detail,
+  request,
+}: {
+  event: Activity;
+  detail: Detail;
+  request: RequestFn;
+}) {
+  if (!event.details)
+    return event.message === "coverage completed." ? (
+      <p className="hint">
+        This entry records a successful tool call, not a passed test. Details
+        were not saved.
+      </p>
+    ) : null;
+  const details = event.details;
+  return (
+    <Collapsible.Root>
+      <Collapsible.DefaultTrigger>
+        {details.evidenceIds.length ? "View evidence" : "Details"}
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="event-details">
+        {details.description ? <p>{details.description}</p> : null}
+        {details.coverageStatus ? (
+          <p>
+            Status at this time: <StatusBadge value={details.coverageStatus} />
+          </p>
+        ) : null}
+        {details.coverageStatus === "planned" ? (
+          <p>This is a planned check, not a completed test.</p>
+        ) : null}
+        {details.evidenceIds.length ? (
+          <EvidenceList
+            evidence={detail.evidence.filter((item) =>
+              details.evidenceIds.includes(item.id),
+            )}
+            request={request}
+          />
+        ) : (
+          <p>No evidence attached to this event.</p>
+        )}
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>
+            Technical details
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel>
+            <pre>{JSON.stringify(details, null, 2)}</pre>
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
