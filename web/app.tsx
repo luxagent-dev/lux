@@ -74,6 +74,7 @@ import {
   type ReactElement,
   type Dispatch,
   type SetStateAction,
+  type ReactPromise,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -205,19 +206,30 @@ import {
 import { leaveFor } from "./leave.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
-let loadedDetailParts: DetailParts | undefined;
-let detailPartsLoad: Promise<DetailParts> | undefined;
-const detailParts = () =>
-  (detailPartsLoad ??= import("./detail-parts.ts").then(
-    (parts) => (loadedDetailParts = parts),
-  ));
+// React's use() reads status and value, so once the chunk has loaded every
+// caller gets it without suspending. Callers always call use(): skipping it
+// after the first load changes the hooks React replays and it warns.
+let detailPartsLoad: ReactPromise<DetailParts> | undefined;
+function detailParts() {
+  if (!detailPartsLoad) {
+    const load = import("./detail-parts.ts");
+    detailPartsLoad = load;
+    void load.then((parts) => {
+      detailPartsLoad = Object.assign(load, {
+        status: "fulfilled" as const,
+        value: parts,
+      });
+    });
+  }
+  return detailPartsLoad;
+}
 // DetailPage waits for the chunk once; after that each part renders at once,
 // so opening a menu or panel never swaps the page back to its skeleton.
 function detailPart<P extends object>(
   pick: (parts: DetailParts) => ComponentType<P>,
 ) {
   return function DetailPart(props: P) {
-    const Part = pick(loadedDetailParts ?? use(detailParts()));
+    const Part = pick(use(detailParts()));
     return <Part {...props} />;
   };
 }
@@ -2614,7 +2626,7 @@ function DetailPage({
   );
 }
 function DetailPartsReady({ children }: { children: ReactNode }) {
-  if (!loadedDetailParts) use(detailParts());
+  use(detailParts());
   return children;
 }
 
