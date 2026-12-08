@@ -30,6 +30,7 @@ permissions:
   checks: read
   statuses: read
 env:
+  LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
   LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":2,"hosted":2}'
 jobs:
@@ -187,9 +188,9 @@ jobs:
           compression-level: 0
         if: always()
   unit:
-    needs: [prepare]
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         shard:
           - 1
@@ -285,7 +286,8 @@ jobs:
         with:
           mode: browser
       - run: node scripts/ci-partitions.mjs plan
-      - run: bun run build:local
+      - run: node scripts/ci-artifact.mjs app
+      - run: node scripts/ci-production-build.mjs restore-browser
       - run: node scripts/test-suite.mjs browser --concurrency=2
       - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }}
         if: always()
@@ -385,12 +387,9 @@ jobs:
       matrix:
         kind:
           - worker
-          - discord
         include:
           - kind: worker
             shard: 1
-          - kind: discord
-            shard: 2
     runs-on: ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
     timeout-minutes: 5
     env: *a4
@@ -403,9 +402,6 @@ jobs:
           mode: container
       - run: node scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
-        env:
-          FLY_APP: ${{ matrix.kind == 'discord' && secrets.FLY_APP || '' }}
-          FLY_API_TOKEN: ${{ matrix.kind == 'discord' && secrets.FLY_API_TOKEN || '' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-image-${{ matrix.kind }}-${{ inputs.candidate }}
@@ -586,7 +582,8 @@ jobs:
         with:
           mode: browser
       - run: node scripts/ci-partitions.mjs plan
-      - run: bun run build:local
+      - run: node scripts/ci-artifact.mjs app
+      - run: node scripts/ci-production-build.mjs restore-browser
       - run: node test/traces-browser.ts
       - run: node test/review-browser.ts --cli-only
       - run: node scripts/ci-partitions.mjs receipt contracts 1
@@ -613,7 +610,6 @@ jobs:
           compression-level: 0
         if: always()
   security:
-    needs: [prepare]
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
     env: *a4
