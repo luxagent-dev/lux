@@ -35,7 +35,7 @@ test(
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
       LUX_BILLING_MODE: "",
-      LUX_MONTHLY_MINUTES: "1000",
+      LUX_MONTHLY_CENTS: "1000",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     });
     for (const name of [

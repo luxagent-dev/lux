@@ -247,7 +247,7 @@ test(
       );
       assert(!calls.some((call) => call.endsWith("/events")));
       const before = await usageLedger(store);
-      assert.equal(before.reservedMinutes, 11);
+      assert.equal(before.reservedCents, 100);
       await assert.rejects(
         settleReservation(store, run.id, job.attempt_id),
         /retirement must be confirmed/,
@@ -266,8 +266,8 @@ test(
       assert.equal(machine, null);
       const after = await usageLedger(store);
       assert.equal(after.activeWorkers, 0);
-      assert.equal(after.reservedMinutes, 0);
-      assert.equal(after.usedMinutes, 1);
+      assert.equal(after.reservedCents, 0);
+      assert.equal(after.usedCents, 1);
       await dispatch(host, api, false);
       await settleReservation(store, run.id, job.attempt_id);
       assert.deepEqual(await usageLedger(store), after);

@@ -980,8 +980,8 @@ function discordScreens(): Screen[] {
     "Form from Limits",
     discordForm(
       discordModal("limits", undefined, undefined, {
-        limits: { concurrent_runs: 2, monthly_minutes: 600 },
-        allowance: { concurrent_runs: 5, monthly_minutes: 3000 },
+        limits: { concurrent_runs: 2, monthly_cents: 10000 },
+        allowance: { concurrent_runs: 5, monthly_cents: 30000 },
       }),
     ),
   );

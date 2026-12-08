@@ -5,6 +5,7 @@ import {
   identityKind,
   requireClerkOrganizations,
 } from "./identity.ts";
+import { centsText } from "./pricing.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -2611,46 +2612,46 @@ async function handleHostedAPI(
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
-    const reservedMinutes =
+    const committedCents =
       (
         await store.query(
-          "SELECT minutes FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
+          "SELECT cents FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
           [owner],
         )
-      ).rows[0]?.minutes || 0;
+      ).rows[0]?.cents || 0;
     const activeRuns = await activeRunCount(store);
-    const reservation = result.agent.maxMinutes + 10;
-    const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
-    const globalReserved =
+    const reservation = result.agent.maxCostCents || 0;
+    const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
+    const globalCommitted =
       (
         await store.query(
-          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
-      ).rows[0]?.minutes || 0;
+      ).rows[0]?.cents || 0;
     const activeHosted = await hostedRunCount(store);
     result.checks.push({
       label: "Account allowance",
       status:
-        reservedMinutes + reservation > limits.monthly_minutes
+        committedCents + reservation > limits.monthly_cents
           ? "fail"
           : activeRuns >= limits.concurrent_runs
             ? "warning"
             : "pass",
-      detail: `${ledger.usedMinutes} minutes used and ${ledger.reservedMinutes} reserved of your ${limits.monthly_minutes}-minute monthly limit. This run reserves ${reservation} more minutes. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are occupied.`,
+      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(limits.monthly_cents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are in use.`,
     });
     result.checks.push({
-      label: "Platform allowance",
+      label: "Platform capacity",
       status:
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
-        globalReserved + reservation <= globalLimit
+        globalCommitted + reservation <= globalLimit
           ? result.agent.execution !== "local_worker" &&
             activeHosted >= HOSTED_RUN_LIMIT
             ? "warning"
             : "pass"
           : "fail",
       detail:
-        "Lux checked hosted agent capacity and the platform time allowance.",
+        "Lux checked hosted agent capacity and the platform spending limit.",
     });
     return send({
       ready:
@@ -2667,12 +2668,12 @@ async function handleHostedAPI(
       },
       checks: result.checks,
       reservation: {
-        minutes: reservation,
+        cents: reservation,
         actions: 0,
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
-          limits.monthly_minutes - reservedMinutes - reservation,
+          limits.monthly_cents - committedCents - reservation,
         ),
       },
     });

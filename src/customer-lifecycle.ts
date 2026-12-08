@@ -172,11 +172,11 @@ export async function customerLifecycle(
       evidenceRetention: await evidenceRetention(store),
       limits: {
         concurrent_runs: usage.concurrentRuns,
-        monthly_minutes: usage.monthlyMinutes,
+        monthly_cents: usage.monthlyCents,
       },
       allowance: {
         concurrent_runs: limits.allowed_concurrent_runs,
-        monthly_minutes: limits.allowed_monthly_minutes,
+        monthly_cents: limits.allowed_monthly_cents,
       },
       ...usage,
     });
@@ -191,7 +191,7 @@ export async function customerLifecycle(
       const allowed = await accountLimits(store);
       ensure(
         limits.concurrentRuns <= allowed.allowed_concurrent_runs &&
-          limits.monthlyMinutes <= allowed.allowed_monthly_minutes,
+          limits.monthlyCents <= allowed.allowed_monthly_cents,
         "Requested limits exceed your account allowance. Ask the operator to raise it.",
         409,
       );
@@ -200,8 +200,8 @@ export async function customerLifecycle(
         [store.owner],
       );
       const changed = await store.query(
-        "UPDATE lux_limits SET concurrent_runs=$2,monthly_minutes=$3 WHERE owner=$1 RETURNING concurrent_runs,monthly_minutes",
-        [store.owner, limits.concurrentRuns, limits.monthlyMinutes],
+        "UPDATE lux_limits SET concurrent_runs=$2,monthly_cents=$3 WHERE owner=$1 RETURNING concurrent_runs,monthly_cents",
+        [store.owner, limits.concurrentRuns, limits.monthlyCents],
       );
       ensure(changed.rowCount, "Account limits could not be updated.", 409);
       return send(changed.rows[0]);

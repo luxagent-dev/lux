@@ -169,7 +169,7 @@ export function localEnvironment(
     LUX_RUN_ID: "",
     LUX_RUN_TOKEN: "",
     LUX_MAX_MACHINES: "2",
-    LUX_MONTHLY_MINUTES: "300",
+    LUX_MONTHLY_CENTS: "300",
   };
 }
 async function clerkEnvironment() {
@@ -709,7 +709,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
           ...process.env,
           LUX_RUNTIME: "hosted",
           LUX_CONTAINER_ENGINE: "podman",
-          LUX_MONTHLY_MINUTES: "10000",
+          LUX_MONTHLY_CENTS: "10000",
           LUX_WORKER_PLATFORM: workerPlatform,
           LUX_WORKER_IMAGE_TAG: `${instance}-worker`,
           CONTAINER_CONNECTION: process.env.LUX_PODMAN_CONNECTION,
@@ -736,7 +736,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
       await command(["test/hosted-browser.ts"], {
         ...process.env,
         LUX_BROWSER_LOCAL: "1",
-        LUX_MONTHLY_MINUTES: "10000",
+        LUX_MONTHLY_CENTS: "10000",
       });
       await mkdir("test-results", { recursive: true });
       await writeFile(

@@ -396,7 +396,7 @@ test(
         api(`/projects/${isolated.id}`, "DELETE"),
         /not found/,
       );
-      await api("/account", "PUT", { concurrentRuns: 1, monthlyMinutes: 20 });
+      await api("/account", "PUT", { concurrentRuns: 1, monthlyCents: 20 });
       const scheduledProject = await store.insert("project", input.project);
       const scheduledInput = agentSchema.parse({
         mode: "first",
@@ -506,9 +506,9 @@ test(
       await api(`/agents/${scheduled.id}`, "DELETE", undefined, randomUUID(), [
         "cleanup",
       ]);
-      await api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 300 });
+      await api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 300 });
       await assert.rejects(
-        api("/account", "PUT", { concurrentRuns: 2, monthlyMinutes: 1451 }),
+        api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 10001 }),
         /exceed your account allowance/,
       );
       // Launch transitions: absent -> queued atomically; rejected -> absent;

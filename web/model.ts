@@ -320,10 +320,10 @@ export interface Preflight {
 
 export interface Account {
   evidenceRetention: { days: number };
-  limits: { concurrent_runs: number; monthly_minutes: number };
-  allowance: { concurrent_runs: number; monthly_minutes: number };
-  reservedMinutes: number;
-  usedMinutes: number;
+  limits: { concurrent_runs: number; monthly_cents: number };
+  allowance: { concurrent_runs: number; monthly_cents: number };
+  reservedCents: number;
+  usedCents: number;
 }
 
 export interface CustomerTest {

@@ -79,9 +79,8 @@ export default function Pricing() {
             </li>
             <li>
               Run up to {DEFAULT_ACCOUNT_LIMITS.concurrentRuns} tests at once
-              and{" "}
-              {DEFAULT_ACCOUNT_LIMITS.monthlyMinutes.toLocaleString("en-US")}{" "}
-              test minutes a month.
+              and spend up to {whole(DEFAULT_ACCOUNT_LIMITS.monthlyCents)} a
+              month.
             </li>
           </ul>
           <a className={styles.primary} href="/sign-up">

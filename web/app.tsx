@@ -5499,7 +5499,7 @@ function RunView(
             key={run.id}
             run={run}
             cost={detail.cost}
-            remainingMinutes={state.usage?.remainingMinutes}
+            remainingCents={state.usage?.remainingCents}
             request={request}
             close={() => setShowContinue(false)}
             done={refresh}
