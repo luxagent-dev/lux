@@ -674,6 +674,7 @@ export { TokenDialog } from "./token-dialog.tsx";
 export function WorkspaceDialog({
   state,
   openProjectFixSettings,
+  editProject,
   request,
   close,
   refresh,
@@ -682,6 +683,7 @@ export function WorkspaceDialog({
 }: {
   state: State;
   openProjectFixSettings: (projectId: string) => void;
+  editProject: (projectId: string) => void;
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
@@ -950,6 +952,12 @@ export function WorkspaceDialog({
                         <p>{project.origin}</p>
                       </div>
                       <div className="actions">
+                        <Button
+                          variant="secondary"
+                          onClick={() => editProject(project.id)}
+                        >
+                          Edit
+                        </Button>
                         <Button
                           variant="secondary"
                           onClick={() => openProjectFixSettings(project.id)}

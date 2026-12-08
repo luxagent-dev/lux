@@ -64,6 +64,8 @@ import { defaultWorkflow } from "../src/finding-queue.ts";
 import {
   agentSchema,
   projectSchema,
+  projectPatchSchema,
+  projectRevision,
   ensure,
   UserError,
   redact,
@@ -75,6 +77,7 @@ import {
   validationError,
 } from "../src/domain.ts";
 import { preflight } from "../src/preflight.ts";
+import { editProject } from "../src/project-edit.ts";
 import { themeScript } from "../web/theme-script.ts";
 import { guardLuxTestSchedule } from "../src/self-test.ts";
 import { quickstartDraft } from "../src/quickstart.ts";
@@ -982,6 +985,30 @@ export async function createLux(
           }
         }
         const entity = path.match(/^\/api\/(projects|agents)\/([a-f0-9-]+)$/);
+        if (entity?.[1] === "projects" && request.method === "PATCH") {
+          const id = entity[2]!;
+          const patch = projectPatchSchema.parse(await body(request));
+          const current = store.get("project", id);
+          const expected = request.headers["if-match"];
+          ensure(
+            !expected || expected === projectRevision(current),
+            "This project changed. Review it again.",
+            412,
+          );
+          const { next, accessChanged } = editProject(
+            current,
+            patch,
+            store.list("project").filter((p) => p.id !== id),
+            store.list("agent").filter((a) => a.projectId === id),
+          );
+          ensure(
+            !accessChanged ||
+              !store.active().some((run) => run.snapshot.project.id === id),
+            "Stop project runs and finish cleanup before changing saved access.",
+            409,
+          );
+          return send(response, 200, store.update("project", id, next));
+        }
         if (entity && request.method === "DELETE") {
           const kind = entity[1] === "projects" ? "project" : "agent",
             id = entity[2]!;

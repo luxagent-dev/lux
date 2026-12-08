@@ -31,6 +31,7 @@ import type {
   ContractExpectation,
   ProjectInput,
 } from "../src/domain.ts";
+import { projectRevision } from "../src/project-revision.ts";
 import {
   importOpenApi,
   importWorkflow,
@@ -165,6 +166,10 @@ const newRule = (): ScopeRow => ({
 });
 
 function draftFor(editor: EditorState, state: State): Draft {
+  const project =
+    editor.type === "project" && editor.id
+      ? state.projects.find((item) => item.id === editor.id)
+      : undefined;
   const source =
     editor.type === "agent"
       ? (editor.rerun ?? state.agents.find((agent) => agent.id === editor.id))
@@ -186,15 +191,15 @@ function draftFor(editor: EditorState, state: State): Draft {
     connectorId: source?.connectorId ?? "",
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
-    projectOrigin: "",
-    projectName: "",
-    projectNotes: "",
+    projectOrigin: project?.origin ?? "",
+    projectName: project?.name ?? "",
+    projectNotes: project?.notes ?? "",
     tokenName: "",
     credentialHosts: "",
     apiCredentials: source?.apiCredentials ?? [],
     inputFiles: source?.inputFiles ?? [],
-    allowLocal: false,
-    mcps: "",
+    allowLocal: project?.allowLocal ?? false,
+    mcps: project?.mcps.length ? JSON.stringify(project.mcps, null, 2) : "",
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
@@ -259,7 +264,9 @@ const actionFor = (editor: EditorState) =>
   editor.type === "setup"
     ? "Create agent"
     : editor.type === "project"
-      ? "Add project"
+      ? editor.id
+        ? "Save project"
+        : "Add project"
       : editor.type === "credential"
         ? "Save credential"
         : editor.copy
@@ -324,7 +331,9 @@ export function EditorDialog({
   const [scopeOpen, setScopeOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filesBusy, setFilesBusy] = useState(false);
-  const [projectOptionsOpen, setProjectOptionsOpen] = useState(false);
+  const [projectOptionsOpen, setProjectOptionsOpen] = useState(
+    editor.type === "project" && Boolean(editor.id),
+  );
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(
     Boolean(editor.id || editor.copy || editor.rerun),
@@ -502,7 +511,16 @@ export function EditorDialog({
           allowLocal: draft.allowLocal,
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
-        await request("/api/projects", "POST", project);
+        const saved = editor.id
+          ? state.projects.find((item) => item.id === editor.id)
+          : undefined;
+        if (saved) {
+          const { references: _references, ...changes } = project;
+          await request(`/api/projects/${saved.id}`, "PATCH", changes, {
+            "if-match": projectRevision(saved),
+          });
+          notify("Project saved.");
+        } else await request("/api/projects", "POST", project);
         await refresh();
         close();
         return;
