@@ -13651,7 +13651,7 @@
     {
       "number": 1024,
       "head": "4ad51bbddb52664c4cecad2bc8884561b2d8d27e",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-08T00:36:24.126Z",
       "separateRelease": true,
       "checkId": 147103439630,
@@ -13662,7 +13662,390 @@
         "base": "6034d01d0aeb0beb918a8f012e0f75f619639b96",
         "head": "4ad51bbddb52664c4cecad2bc8884561b2d8d27e",
         "branch": "lux-queue/candidate/1024-4ad51bbddb52-6034d01d0aeb"
-      }
+      },
+      "integrationRunId": 47955280716,
+      "integrationConclusion": "cancelled",
+      "integrationFailure": {
+        "sourceSha": "094a462178fff49cf69d013ef91cda68c9b4cf19",
+        "runId": "47955280716",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 1,
+            "kind": "failed",
+            "diagnostic": {
+              "seed": 710640460,
+              "files": [
+                "test/account-allowances.test.ts",
+                "test/anthropic-agents.test.ts",
+                "test/api-token-execution.test.ts",
+                "test/browser-mcp-http.test.ts",
+                "test/chat-project-reads.test.ts",
+                "test/chat-start-journey.test.ts",
+                "test/ci-local-validation.test.ts",
+                "test/ci-required-checks.test.ts",
+                "test/cli-evaluation.test.ts",
+                "test/cli.test.ts",
+                "test/cost-alerts.test.ts",
+                "test/customer-first-run.test.ts",
+                "test/database-permissions.test.ts",
+                "test/discord-finding-presentation.test.ts",
+                "test/discord-finding-threads.test.ts",
+                "test/discord-slash.test.ts",
+                "test/discord.test.ts",
+                "test/dispatch-housekeeping.test.ts",
+                "test/efficient-admission.test.ts",
+                "test/efficient-reads.test.ts",
+                "test/execution-settings.test.ts",
+                "test/finding-queue.test.ts",
+                "test/google-agents.test.ts",
+                "test/hosted-agent-policy.test.ts",
+                "test/model-catalog.test.ts",
+                "test/model-commands.test.ts",
+                "test/native-browser.test.ts",
+                "test/orphaned-evidence.test.ts",
+                "test/payment-choice.test.ts",
+                "test/pre-push.test.ts",
+                "test/prepaid-settlement.test.ts",
+                "test/queue.test.ts",
+                "test/release-allowance.test.ts",
+                "test/release-controller.test.ts",
+                "test/release.test.ts",
+                "test/request-status.test.ts",
+                "test/run-revision.test.ts",
+                "test/run-transitions-postgres.test.ts",
+                "test/software.test.ts",
+                "test/ui-presentation.test.ts",
+                "test/usage-active-runs.test.ts"
+              ],
+              "failedTests": [],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "unit",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 4,
+            "kind": "missing"
+          },
+          {
+            "suite": "unit",
+            "shard": 5,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 710640460,
+              "files": [
+                "test/advanced-command.test.ts",
+                "test/anthropic-traces.test.ts",
+                "test/automation-admission-rotation.test.ts",
+                "test/batch-release.test.ts",
+                "test/billing.test.ts",
+                "test/ci-artifact.test.ts",
+                "test/clerk-build-fixture.test.ts",
+                "test/codex-sandbox.test.ts",
+                "test/control-imports.test.ts",
+                "test/costs.test.ts",
+                "test/customer-target.test.ts",
+                "test/discord-create-form.test.ts",
+                "test/discord-home.test.ts",
+                "test/discord-image-restore.test.ts",
+                "test/discord-refresh.test.ts",
+                "test/discord-verification.test.ts",
+                "test/finding-history.test.ts",
+                "test/finding-search-resolution.test.ts",
+                "test/google-accounts.test.ts",
+                "test/guard-workflows.test.ts",
+                "test/local-cli.test.ts",
+                "test/local-relay.test.ts",
+                "test/local-service-startup.test.ts",
+                "test/operator-logs.test.ts",
+                "test/podman-inspection.test.ts",
+                "test/product-contracts.test.ts",
+                "test/project-files.test.ts",
+                "test/provider-accounts.test.ts",
+                "test/provider-recovery.test.ts",
+                "test/provider.test.ts",
+                "test/queue-controller.test.ts",
+                "test/queue-events.test.ts",
+                "test/queue-github.test.ts",
+                "test/release-acceptance.test.ts",
+                "test/release-audit.test.ts",
+                "test/restore-window.test.ts",
+                "test/review-hosted.test.ts",
+                "test/scoped-run-history.test.ts",
+                "test/sqlite-contention.test.ts",
+                "test/state-revision.test.ts",
+                "test/verify-parallel.test.ts",
+                "test/workspace-history.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/verify-parallel.test.ts",
+                  "name": "production integration requires every partition before issuing its source receipt"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 710640460,
+              "files": [
+                "test/fix-feed-api.ts",
+                "test/deletion-webhook-http.ts",
+                "test/operational-health-http.ts",
+                "test/request-alerts-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-views-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/enterprise-audit.ts",
+                "test/enterprise-billing-controls.ts",
+                "test/enterprise-data-controls.ts",
+                "test/enterprise-directory.ts",
+                "test/enterprise-private-connectors-browser.ts",
+                "test/enterprise-roles.ts",
+                "test/enterprise-run-admission-browser.ts",
+                "test/enterprise-security-policies-browser.ts",
+                "test/enterprise-service-accounts-browser.ts",
+                "test/enterprise-sso-browser.ts",
+                "test/enterprise-workspaces-browser.ts",
+                "test/synthetics-report-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/finding-views-browser.ts",
+                  "name": "test/finding-views-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-private-connectors-browser.ts",
+                  "name": "test/enterprise-private-connectors-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-sso-browser.ts",
+                  "name": "test/enterprise-sso-browser.ts"
+                },
+                {
+                  "file": "test/synthetics-report-http.ts",
+                  "name": "test/synthetics-report-http.ts"
+                },
+                {
+                  "file": "test/enterprise-directory.ts",
+                  "name": "test/enterprise-directory.ts"
+                },
+                {
+                  "file": "test/enterprise-audit.ts",
+                  "name": "test/enterprise-audit.ts"
+                },
+                {
+                  "file": "test/enterprise-service-accounts-browser.ts",
+                  "name": "test/enterprise-service-accounts-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-security-policies-browser.ts",
+                  "name": "test/enterprise-security-policies-browser.ts"
+                },
+                {
+                  "file": "test/finding-search-browser.ts",
+                  "name": "test/finding-search-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-roles.ts",
+                  "name": "test/enterprise-roles.ts"
+                },
+                {
+                  "file": "test/enterprise-run-admission-browser.ts",
+                  "name": "test/enterprise-run-admission-browser.ts"
+                },
+                {
+                  "file": "test/request-alerts-http.ts",
+                  "name": "test/request-alerts-http.ts"
+                },
+                {
+                  "file": "test/deletion-webhook-http.ts",
+                  "name": "test/deletion-webhook-http.ts"
+                },
+                {
+                  "file": "test/operational-health-http.ts",
+                  "name": "test/operational-health-http.ts"
+                },
+                {
+                  "file": "test/fix-feed-api.ts",
+                  "name": "test/fix-feed-api.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": false
+            }
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 710640460,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/admin-overview-browser.ts",
+                "test/run-link-browser.ts",
+                "test/deleted-account-recovery-http.ts",
+                "test/finding-inbox-browser.ts",
+                "test/reproduction-viewer-browser.ts",
+                "test/agent-organization-http.ts",
+                "test/agent-status-groups-browser.ts",
+                "test/mcp-query-values-http.ts",
+                "test/session-origin-http.ts",
+                "test/finding-snooze-browser.ts",
+                "test/finding-linear-browser.ts",
+                "test/enterprise-audit-browser.ts",
+                "test/enterprise-billing-controls-browser.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-directory-browser.ts",
+                "test/enterprise-operations.ts",
+                "test/enterprise-private-connectors.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-service-accounts.ts",
+                "test/enterprise-sso.ts",
+                "test/enterprise-workspaces-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/admin-overview-browser.ts",
+                  "name": "test/admin-overview-browser.ts"
+                },
+                {
+                  "file": "test/finding-snooze-browser.ts",
+                  "name": "test/finding-snooze-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-operations.ts",
+                  "name": "test/enterprise-operations.ts"
+                },
+                {
+                  "file": "test/reproduction-viewer-browser.ts",
+                  "name": "test/reproduction-viewer-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-private-connectors.ts",
+                  "name": "test/enterprise-private-connectors.ts"
+                },
+                {
+                  "file": "test/enterprise-data-controls-browser.ts",
+                  "name": "test/enterprise-data-controls-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-service-accounts.ts",
+                  "name": "test/enterprise-service-accounts.ts"
+                },
+                {
+                  "file": "test/enterprise-run-admission.ts",
+                  "name": "test/enterprise-run-admission.ts"
+                },
+                {
+                  "file": "test/enterprise-directory-browser.ts",
+                  "name": "test/enterprise-directory-browser.ts"
+                },
+                {
+                  "file": "test/agent-status-groups-browser.ts",
+                  "name": "test/agent-status-groups-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-sso.ts",
+                  "name": "test/enterprise-sso.ts"
+                },
+                {
+                  "file": "test/enterprise-billing-controls-browser.ts",
+                  "name": "test/enterprise-billing-controls-browser.ts"
+                },
+                {
+                  "file": "test/finding-linear-browser.ts",
+                  "name": "test/finding-linear-browser.ts"
+                },
+                {
+                  "file": "test/enterprise-security-policies.ts",
+                  "name": "test/enterprise-security-policies.ts"
+                },
+                {
+                  "file": "test/enterprise-workspaces-http.ts",
+                  "name": "test/enterprise-workspaces-http.ts"
+                },
+                {
+                  "file": "test/session-origin-http.ts",
+                  "name": "test/session-origin-http.ts"
+                },
+                {
+                  "file": "test/mcp-query-values-http.ts",
+                  "name": "test/mcp-query-values-http.ts"
+                },
+                {
+                  "file": "test/agent-organization-http.ts",
+                  "name": "test/agent-organization-http.ts"
+                },
+                {
+                  "file": "test/deleted-account-recovery-http.ts",
+                  "name": "test/deleted-account-recovery-http.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": false
+            }
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "missing"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/47955280716 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
