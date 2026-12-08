@@ -1,3 +1,4 @@
+import { MAX_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { findingVerificationLabel } from "./finding-reading.ts";
 import { findingResolutions } from "./fix-check.ts";
 import * as z from "zod";
@@ -17,7 +18,7 @@ export const screenshotSchema = z
     mediaType: z.enum(["image/jpeg", "image/png"]),
     data: z
       .string()
-      .max(160000)
+      .max(Math.ceil((MAX_SCREENSHOT_BYTES * 4) / 3) + 4)
       .regex(/^(?:\/9j\/|iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/),
   })
   .strict()

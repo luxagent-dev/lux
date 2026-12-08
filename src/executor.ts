@@ -1,3 +1,8 @@
+import {
+  MASKED_FIELDS,
+  RUN_SCREENSHOT_BUDGET_BYTES,
+  SCREENSHOT_BUDGET_MESSAGE,
+} from "./screenshot-budget.ts";
 import { executionSignal } from "./execution-scope.ts";
 import {
   screenshotSchema,
@@ -1333,8 +1338,9 @@ export class Executor {
     await this.settle(page, run);
     if (args.action === "screenshot")
       ensure(
-        (await this.store.countScreenshots(run.id)) < 10,
-        "This run already has 10 screenshots.",
+        (await this.store.screenshotBytes(run.id)) <
+          RUN_SCREENSHOT_BUDGET_BYTES,
+        SCREENSHOT_BUDGET_MESSAGE,
       );
     const screenshot =
       args.action === "screenshot"
@@ -1343,7 +1349,7 @@ export class Executor {
             data: (
               await page.screenshot({
                 type: "jpeg",
-                quality: 40,
+                quality: 80,
                 fullPage: false,
                 timeout: 5000,
                 animations: "disabled",
@@ -1351,7 +1357,7 @@ export class Executor {
                   ...secretVariants(this.traceSecrets(run)).map((value) =>
                     page.getByText(value, { exact: false }),
                   ),
-                  page.locator("input,textarea,select,[data-private]"),
+                  page.locator(MASKED_FIELDS),
                 ],
               })
             ).toString("base64"),
