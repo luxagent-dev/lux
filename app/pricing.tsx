@@ -26,6 +26,9 @@ const usd = (dollars: number) =>
   `$${(Math.round(dollars * 100 + 1e-6) / 100).toFixed(2)}`;
 const whole = (cents: number) => `$${(cents / 100).toLocaleString("en-US")}`;
 
+// The search and link-preview description of the pricing page.
+export const pricingSummary = `Use your own OpenAI, Anthropic, or Google key with no markup, or buy Lux credits from ${whole(CREDIT_PURCHASE_CENTS.min)} to ${whole(CREDIT_PURCHASE_CENTS.max)} to run Claude models at usage plus ${HOSTED_MARKUP_PERCENT}%.`;
+
 // A typical short test, used to show what the markup means in dollars.
 // Lux credits run Claude models, so the example uses one.
 const EXAMPLE = {

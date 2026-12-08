@@ -2,7 +2,7 @@
 
 > Lux runs scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs. Each agent stays inside the scope and limits you set. A bug counts only after a separate session reproduces it, and each confirmed finding includes its evidence: requests, screenshots, recordings, and reproduction steps.
 
-You can use Lux from the web dashboard, the REST API, the MCP server, Slack, Discord, or the command line. Runs use your own model provider key (OpenAI, Anthropic, or Google), and that provider bills you directly for model use.
+You can use Lux from the web dashboard, the REST API, the MCP server, Slack, Discord, or the command line. Runs can use your own OpenAI, Anthropic, or Google key, which that provider bills directly with no Lux markup. Without a key, you can buy Lux credits to run Claude models at usage plus 30%.
 
 ## Use Lux from an agent
 
