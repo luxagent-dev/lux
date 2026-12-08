@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { prepareEvidenceBucket } from "../src/evidence-bucket.ts";
 import { missingServices } from "../src/hosted-runs.ts";
+import { identityKind } from "../src/identity.ts";
+import { emailInput, MINIMUM_PASSWORD_LENGTH } from "../src/local-accounts.ts";
 import { migrationDatabase } from "../src/postgres.ts";
 import { migrate } from "./migrate.ts";
 
@@ -29,6 +31,20 @@ export function startupProblems(env = process.env) {
     if (origin && origin.origin !== env.APP_ORIGIN)
       problems.push(
         `APP_ORIGIN must be only the address, without a path: ${origin.origin}`,
+      );
+  }
+  if (identityKind() === "local") {
+    if (
+      env.LUX_OWNER_EMAIL &&
+      !emailInput.safeParse(env.LUX_OWNER_EMAIL).success
+    )
+      problems.push("LUX_OWNER_EMAIL must be an email address.");
+    if (
+      env.LUX_OWNER_PASSWORD &&
+      env.LUX_OWNER_PASSWORD.length < MINIMUM_PASSWORD_LENGTH
+    )
+      problems.push(
+        `LUX_OWNER_PASSWORD must be at least ${MINIMUM_PASSWORD_LENGTH} characters.`,
       );
   }
   return problems;
@@ -132,10 +148,10 @@ export function settingsFile() {
   return `${[
     "# The public https:// address of this server.",
     "APP_ORIGIN=https://lux.example.com",
-    "# Sign in with this password. Changing it signs out every session.",
-    `LUX_OWNER_PASSWORD=${randomBytes(18).toString("base64url")}`,
-    "# Optional. Shown as the account and used for approval requests.",
+    "# Your email. You sign in with it and this password as the server owner.",
     "LUX_OWNER_EMAIL=",
+    "# Changing the owner's password signs the owner out everywhere.",
+    `LUX_OWNER_PASSWORD=${randomBytes(18).toString("base64url")}`,
     "# Saved keys and credentials cannot be read without this key.",
     `LUX_ENCRYPTION_KEY=${randomBytes(32).toString("base64")}`,
     `LUX_CSRF_SECRET=${hex()}`,

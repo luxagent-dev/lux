@@ -34,9 +34,9 @@ export function ClerkAccountSession({ children }: { children: ReactNode }) {
   );
 }
 
-// A password server's one owner. The server reads the email from its settings,
-// and signing out ends the session on the server.
-export function PasswordAccountSession({
+// A person on a server that keeps its own accounts. Signing out ends the
+// session on the server.
+export function LocalAccountSession({
   email,
   signOut,
   children,

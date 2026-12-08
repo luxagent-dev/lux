@@ -34,32 +34,43 @@ const clerkSessions: BrowserSessions = {
   },
 };
 
-const passwordSessions: BrowserSessions = {
+const localSessions: BrowserSessions = {
   async current() {
-    const {
-      PASSWORD_PERSON_ID,
-      SESSION_COOKIE,
-      passwordOwner,
-      readPasswordSession,
-    } = await import("../src/password-identity.ts");
-    const sessionId = readPasswordSession(
+    const { SESSION_COOKIE, localOwner, readSession } =
+      await import("../src/local-accounts.ts");
+    const session = await readSession(
       (await cookies()).get(SESSION_COOKIE)?.value,
     );
-    if (!sessionId) return null;
-    return { owner: passwordOwner(), personId: PASSWORD_PERSON_ID, sessionId };
+    if (!session) return null;
+    return {
+      owner: localOwner(session.personId),
+      personId: session.personId,
+      sessionId: session.sessionId,
+    };
   },
 };
 
 const sessions: Record<IdentityKind, BrowserSessions> = {
   clerk: clerkSessions,
-  password: passwordSessions,
+  local: localSessions,
 };
 
 export const currentIdentity = cache(() => sessions[identityKind()].current());
 
+// Where a signed-out visitor goes to reach returnPath. On a self-hosted
+// server an invitation link opens account creation, since most people who
+// receive one don't have an account yet.
+export async function signInUrl(returnPath: string) {
+  if (identityKind() === "local") {
+    const { invitationInPath } = await import("../src/local-accounts.ts");
+    if (invitationInPath(returnPath)) return authUrl("/sign-up", returnPath);
+  }
+  return authUrl("/sign-in", returnPath);
+}
+
 // For pages: sends a signed-out visitor to sign in, then back to returnPath.
 export async function requireIdentity(returnPath: string) {
   const identity = await currentIdentity();
-  if (!identity) redirect(authUrl("/sign-in", returnPath));
+  if (!identity) redirect(await signInUrl(returnPath));
   return identity;
 }

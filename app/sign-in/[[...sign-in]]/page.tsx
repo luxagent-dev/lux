@@ -8,7 +8,14 @@ import {
   safeAuthRedirect,
   SESSION_ENDED_REASON,
 } from "../../auth-redirect";
-import PasswordSignIn from "../../password-sign-in";
+import LocalAuthForm from "../../local-auth-form";
+import { signInWithEmail } from "../../local-session";
+
+// An invitation link signs a new person up, so offer account creation.
+async function invitationInPath(path: string) {
+  const local = await import("../../../src/local-accounts.ts");
+  return local.invitationInPath(path);
+}
 
 export const metadata = { title: "Sign in to Lux" };
 
@@ -30,11 +37,40 @@ export default async function Page({
         <p>Sign in again to go back to where you were.</p>
       </div>
     ) : null;
-  if (identityKind() === "password")
+  if (identityKind() === "local")
     return (
       <AuthPage>
         {ended}
-        <PasswordSignIn redirectUrl={redirectUrl} />
+        <LocalAuthForm
+          title="Sign in to Lux"
+          action={signInWithEmail}
+          submit="Sign in"
+          pending="Signing in…"
+          hidden={{ redirect_url: redirectUrl }}
+          fields={[
+            {
+              label: "Email",
+              name: "email",
+              type: "email",
+              autoComplete: "email",
+            },
+            {
+              label: "Password",
+              name: "password",
+              type: "password",
+              autoComplete: "current-password",
+            },
+          ]}
+          footer={
+            (await invitationInPath(redirectUrl)) ? (
+              <>
+                New to this server? <a href={switchUrl}>Create an account</a>
+              </>
+            ) : (
+              "Forgot your password? Ask the server owner for a reset link."
+            )
+          }
+        />
       </AuthPage>
     );
   return (

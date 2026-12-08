@@ -20,8 +20,9 @@ await mkdir(output, { recursive: true });
 await rm(`${output}/receipt.json`, { force: true });
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: unknown[] = [];
+const now = new Date("2026-12-06T12:00:00Z");
 const expires = (days: number) =>
-  new Date(Date.now() + days * 86400000).toISOString();
+  new Date(now.getTime() + days * 86400000).toISOString();
 const seed: TokenRecord[] = [
   {
     id: "old",
@@ -61,11 +62,12 @@ const seed: TokenRecord[] = [
 ];
 try {
   for (const width of [1440, 390])
-    for (const theme of [width === 1440 ? "dark" : "light"] as const) {
+    for (const theme of ["dark", "light"] as const) {
       const context = await browser.newContext({
         viewport: { width, height: width === 390 ? 672 : 900 },
         deviceScaleFactor: 2,
         colorScheme: theme,
+        timezoneId: "UTC",
         hasTouch: width === 390,
         isMobile: width === 390,
         reducedMotion: "reduce",
@@ -143,6 +145,7 @@ try {
         return route.fulfill({ json: { revoked: true } });
       });
       const page = await context.newPage();
+      await page.clock.setFixedTime(now);
       page.setDefaultTimeout(10000);
       const activate = async (locator: Locator) =>
         width === 390 ? locator.tap() : locator.click();
@@ -157,7 +160,7 @@ try {
           }),
         );
         await page
-          .getByRole("heading", { name: "Lux API tokens", exact: true })
+          .getByRole("heading", { name: "API tokens", exact: true })
           .waitFor();
         await page
           .getByText("Let scripts and agents use Lux.", {
@@ -200,16 +203,20 @@ try {
         await page.getByLabel("Token name", { exact: true }).count(),
         0,
       );
-      // Tokens that match an access level show its name; others list scopes.
+      // The ledger shows the actual permissions beside a relative expiry.
       const ci = page
         .locator(".token-row")
         .filter({ hasText: "GitHub Actions" });
-      await ci.getByText("Run tests", { exact: true }).waitFor();
+      await ci.getByText("Run, read, write", { exact: true }).waitFor();
+      assert.match(
+        await ci.locator(".token-expiry").innerText(),
+        /Expires in 30 days/,
+      );
       const custom = page
         .locator(".token-row")
         .filter({ hasText: "Discord bot" });
       await custom
-        .getByText("Read, write, run, cleanup", { exact: true })
+        .getByText("Read, write, run, clean up", { exact: true })
         .waitFor();
       assert.equal(
         await custom.getByRole("button", { name: "Revoke" }).count(),
@@ -217,7 +224,7 @@ try {
       );
       // Tokens that no longer work fold away, so active tokens read first.
       const ended = page.getByRole("button", {
-        name: "Expired and revoked 2",
+        name: "2 expired and revoked",
         exact: true,
       });
       assert.equal(await ended.getAttribute("aria-expanded"), "false");
@@ -228,7 +235,64 @@ try {
       const list = page.locator("#token-list");
       const bounds = await list.boundingBox();
       assert(bounds && bounds.y + bounds.height <= page.viewportSize()!.height);
+      const dialog = page.locator("#token-editor");
+      assert.equal(await dialog.locator(".dialog-footer").count(), 0);
+      assert.equal(
+        await dialog
+          .locator(".dialog-heading")
+          .getByRole("button", { name: "New token", exact: true })
+          .count(),
+        1,
+      );
+      const dialogBounds = await dialog.boundingBox();
+      assert(dialogBounds && dialogBounds.width <= 520);
+      const revoke = custom.getByRole("button", {
+        name: "Revoke",
+        exact: true,
+      });
+      await page.mouse.move(0, 0);
+      if (width === 1440) {
+        assert.equal(
+          await revoke.evaluate(
+            (el) => getComputedStyle(el.closest(".actions")!).opacity,
+          ),
+          "0",
+        );
+        await custom.hover();
+        await page.waitForFunction(() => {
+          const actions = document.querySelector(".token-row:hover .actions");
+          return actions && getComputedStyle(actions).opacity === "1";
+        });
+        assert.equal(
+          await revoke.evaluate(
+            (el) => getComputedStyle(el.closest(".actions")!).opacity,
+          ),
+          "1",
+        );
+        await page.mouse.move(0, 0);
+        await revoke.focus();
+        assert.equal(
+          await revoke.evaluate(
+            (el) => getComputedStyle(el.closest(".actions")!).opacity,
+          ),
+          "1",
+        );
+        await page
+          .getByRole("button", { name: "New token", exact: true })
+          .focus();
+        await custom.hover();
+      } else {
+        assert.equal(
+          await revoke.evaluate(
+            (el) => getComputedStyle(el.closest(".actions")!).opacity,
+          ),
+          "1",
+        );
+      }
       await inspect("list");
+      await page
+        .locator("[role=dialog]")
+        .screenshot({ path: `${output}/${width}-${theme}-list-dialog.png` });
       await activate(ended);
       // An expired token cannot be used, so it must not look active.
       const expired = page
@@ -416,6 +480,25 @@ try {
       assert.equal(deletes, 2);
       await page.keyboard.press("Escape");
       await page.locator("#token-editor").waitFor({ state: "hidden" });
+      tokens = [
+        { ...seed[3]!, expires_at: expires(0.25) },
+        { ...seed[4]!, expires_at: expires(1) },
+        seed[0]!,
+      ];
+      await open();
+      assert.match(
+        await page.locator(".token-expiry").first().innerText(),
+        /Expires today/,
+      );
+      assert.match(
+        await page.locator(".token-expiry").nth(1).innerText(),
+        /Expires tomorrow/,
+      );
+      await page
+        .getByRole("button", { name: "1 revoked", exact: true })
+        .waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator("#token-editor").waitFor({ state: "hidden" });
       tokens = [];
       await open();
       await page.getByText("No tokens yet", { exact: true }).waitFor();
@@ -433,7 +516,7 @@ try {
       );
       await inspect("empty");
       await page
-        .getByRole("button", { name: "Close Lux API tokens", exact: true })
+        .getByRole("button", { name: "Close API tokens", exact: true })
         .click();
       // Closing a pending create cannot leave an unseen active token behind.
       tokens = [];

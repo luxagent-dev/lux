@@ -393,6 +393,9 @@ const LinearFindingAction = lazy(() =>
   })),
 );
 
+// How long a run read started from a resting pointer stays usable.
+const RUN_PRELOAD_MS = 10000;
+
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
@@ -439,6 +442,8 @@ export function Dashboard({
 }) {
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [detail, setDetail] = useState<Detail>();
   // Why the current run route has no detail, so the page can say so and retry.
   const [detailError, setDetailError] = useState<RunLoadError>();
@@ -654,12 +659,100 @@ export function Dashboard({
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted);
 
+  // Resting the pointer on a run link, or moving keyboard focus to one, starts
+  // reading that run so it opens without waiting. A read is used once, within
+  // 10 seconds; the open run page then checks for newer changes as usual.
+  const runPreloads = useRef(
+    new Map<string, { at: number; read: Promise<Detail | undefined> }>(),
+  );
+  useEffect(() => {
+    let timer: number | undefined;
+    const rest = (event: Event) => {
+      window.clearTimeout(timer);
+      const id =
+        event.target instanceof Element
+          ? event.target
+              .closest('a[href^="#run/"]')
+              ?.getAttribute("href")
+              ?.slice("#run/".length)
+          : undefined;
+      if (!id || !/^[\w-]+$/.test(id)) return;
+      const current = routeRef.current;
+      if (current.name === "run" && current.id === id) return;
+      timer = window.setTimeout(() => {
+        const saved = runPreloads.current;
+        const existing = saved.get(id);
+        if (existing && Date.now() - existing.at < RUN_PRELOAD_MS) return;
+        saved.delete(id);
+        saved.set(id, {
+          at: Date.now(),
+          read: request<Detail>(`/api/runs/${id}`).catch(() => undefined),
+        });
+        if (saved.size > 10) saved.delete(saved.keys().next().value!);
+      }, 100);
+    };
+    document.addEventListener("pointerover", rest);
+    document.addEventListener("focusin", rest);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerover", rest);
+      document.removeEventListener("focusin", rest);
+    };
+  }, [request]);
+
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
-      // Queued -> workspace read -> current route read -> settled.
+      // Queued -> workspace read (with the run, agent or finding page's
+      // reads) -> current route read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
+        // A run's, agent's or finding's reads do not depend on the workspace,
+        // so they start with the workspace read. Navigation still discards
+        // their results below. The agent's project comes from the loaded workspace;
+        // an agent the workspace does not list yet reads its project after.
+        const readsRoute = !stateOnly && routeRef.current === route;
+        const preloaded =
+          readsRoute && route.name === "run"
+            ? runPreloads.current.get(route.id)
+            : undefined;
+        if (route.name === "run") runPreloads.current.delete(route.id);
+        const runRead =
+          readsRoute && route.name === "run"
+            ? preloaded && Date.now() - preloaded.at < RUN_PRELOAD_MS
+              ? preloaded.read.then(
+                  (detail) =>
+                    detail ?? request<Detail>(`/api/runs/${route.id}`),
+                )
+              : request<Detail>(`/api/runs/${route.id}`)
+            : undefined;
+        const agentRead =
+          readsRoute && route.name === "agent"
+            ? request<Agent>(`/api/agents/${route.id}`)
+            : undefined;
+        const knownProjectId =
+          agentRead && route.name === "agent"
+            ? stateRef.current?.agents.find((item) => item.id === route.id)
+                ?.projectId
+            : undefined;
+        const projectRead = knownProjectId
+          ? request<State["projects"][number]>(
+              `/api/projects/${knownProjectId}`,
+            )
+          : undefined;
+        // A finding is read again when it is new, stale or forced.
+        const findingRead =
+          readsRoute &&
+          route.name === "finding" &&
+          (forceQueueFinding ||
+            !queueFindingRef.current ||
+            queueFindingRef.current.finding.id !== route.id ||
+            Date.now() - queueFindingUpdatedAt.current >= 30000)
+            ? request<FindingQueueDetail>(`/api/findings/${route.id}/queue`)
+            : undefined;
+        // A failed workspace read reports first; these reads are not lost.
+        for (const read of [runRead, agentRead, projectRead, findingRead])
+          read?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
           const next = await request<
@@ -679,16 +772,15 @@ export function Dashboard({
           let routeAgent:
             | { agent: Agent; project: State["projects"][number] }
             | undefined;
-          if (
-            route.name === "agent" &&
-            !stateOnly &&
-            routeRef.current === route
-          ) {
-            const agent = await request<Agent>(`/api/agents/${route.id}`);
+          if (agentRead && routeRef.current === route) {
+            const agent = await agentRead;
             if (routeRef.current === route) {
-              const project = await request<State["projects"][number]>(
-                `/api/projects/${agent.projectId}`,
-              );
+              const project = await (agent.projectId === knownProjectId &&
+              projectRead
+                ? projectRead
+                : request<State["projects"][number]>(
+                    `/api/projects/${agent.projectId}`,
+                  ));
               if (routeRef.current === route) routeAgent = { agent, project };
             }
           }
@@ -713,15 +805,8 @@ export function Dashboard({
           if (stateOnly || routeRef.current !== route) return;
           if (route.name === "finding") {
             setDetail(undefined);
-            if (
-              forceQueueFinding ||
-              !queueFindingRef.current ||
-              queueFindingRef.current.finding.id !== route.id ||
-              Date.now() - queueFindingUpdatedAt.current >= 30000
-            ) {
-              const value = await request<FindingQueueDetail>(
-                `/api/findings/${route.id}/queue`,
-              );
+            if (findingRead) {
+              const value = await findingRead;
               if (routeRef.current !== route) return;
               queueFindingRef.current = value;
               setQueueFinding(value);
@@ -733,9 +818,8 @@ export function Dashboard({
             queueFindingUpdatedAt.current = 0;
             if (route.name === "run") {
               try {
-                const nextDetail = await request<Detail>(
-                  `/api/runs/${route.id}`,
-                );
+                const nextDetail = await (runRead ??
+                  request<Detail>(`/api/runs/${route.id}`));
                 if (routeRef.current !== route) return;
                 // Without a revision the next poll reads the detail again.
                 runRevision.current = {
@@ -1117,8 +1201,7 @@ export function Dashboard({
       actions={actions}
       accountAction={accountAction}
       switcher={
-        // A password server has one owner and no company workspaces.
-        state?.hosted && state.canAddPeople !== false
+        state?.hosted
           ? (align) => (
               <WorkspaceSwitcher
                 list={workspaces}
@@ -1145,11 +1228,7 @@ export function Dashboard({
         />
       </DeferredContent>
     );
-  if (
-    route.name === "new-workspace" &&
-    state?.hosted &&
-    state.canAddPeople !== false
-  )
+  if (route.name === "new-workspace" && state?.hosted)
     return (
       <DeferredContent>
         <CreateWorkspace request={request} step={route.step} />
@@ -1358,13 +1437,19 @@ export function Dashboard({
               : []),
             ...(companyAdmin
               ? [
-                  {
-                    id: "security" as const,
-                    label: "Sign-in and security",
-                    content: settingsSurface(
-                      <WorkspaceSecurity request={request} />,
-                    ),
-                  },
+                  // Company single sign-on and directory sync are Clerk
+                  // organization features.
+                  ...(state.identity === "local"
+                    ? []
+                    : [
+                        {
+                          id: "security" as const,
+                          label: "Sign-in and security",
+                          content: settingsSurface(
+                            <WorkspaceSecurity request={request} />,
+                          ),
+                        },
+                      ]),
                   {
                     id: "service-accounts" as const,
                     label: "Service accounts",
@@ -2089,6 +2174,16 @@ function workspaceSettingsActions(
       icon: <ConnectionIcon />,
       select: () => setDialog("integrations"),
     },
+    // On a self-hosted server the owner's password is a server setting.
+    ...(state.identity === "local" && !state.operator
+      ? [
+          {
+            label: "Change password",
+            icon: <KeyIcon />,
+            select: () => window.location.assign("/account/password"),
+          },
+        ]
+      : []),
     {
       label: "Add project",
       icon: <PlusIcon />,

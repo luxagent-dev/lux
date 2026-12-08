@@ -5,13 +5,14 @@ import { ensure } from "./domain.ts";
 // one place.
 //
 // clerk: Clerk accounts, for the hosted service and its company workspaces.
-// password: one owner who signs in with a password, for a self-hosted server.
-export type IdentityKind = "clerk" | "password";
+// local: accounts kept by a self-hosted server. The owner comes from its
+// settings; everyone else joins through a workspace invitation.
+export type IdentityKind = "clerk" | "local";
 
 export function identityKind(): IdentityKind {
   const value = process.env.LUX_IDENTITY || "clerk";
-  if (value === "clerk" || value === "password") return value;
-  throw new Error('LUX_IDENTITY must be "clerk" or "password".');
+  if (value === "clerk" || value === "local") return value;
+  throw new Error('LUX_IDENTITY must be "clerk" or "local".');
 }
 
 // Settings each sign-in system needs before anyone can sign in.
@@ -21,23 +22,23 @@ const identitySettings: Record<IdentityKind, string[]> = {
     "CLERK_SECRET_KEY",
     "CLERK_WEBHOOK_SIGNING_SECRET",
   ],
-  password: ["LUX_OWNER_PASSWORD"],
+  local: ["LUX_OWNER_EMAIL", "LUX_OWNER_PASSWORD"],
 };
 
 export function missingIdentitySettings() {
   return identitySettings[identityKind()].filter((name) => !process.env[name]);
 }
 
-// A password server has exactly one person, so features that bring in other
-// people (invitations, single sign-on, directory sync) are unavailable there.
-export function signsInManyPeople() {
+// Single sign-on and directory sync for company workspaces are Clerk
+// organization features, so only Clerk sign-in offers them.
+export function usesClerkOrganizations() {
   return identityKind() === "clerk";
 }
 
-export function requireManyPeople() {
+export function requireClerkOrganizations() {
   ensure(
-    signsInManyPeople(),
-    "This server has one owner who signs in with a password. Invitations, single sign-on and directory sync need Clerk sign-in.",
+    usesClerkOrganizations(),
+    "Workspace single sign-on and directory sync need Clerk sign-in. This server signs people in with its own accounts.",
     409,
   );
 }
@@ -46,7 +47,8 @@ export function requireManyPeople() {
 // string, so the format must not change for an existing install.
 const personIds: Record<IdentityKind, RegExp> = {
   clerk: /^user_[A-Za-z0-9_-]+$/,
-  password: /^owner$/,
+  local:
+    /^(?:owner|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
 };
 
 export function personOwner(personId: string, kind = identityKind()) {
@@ -94,8 +96,7 @@ export interface IdentityDirectory {
 
 const directories: Record<IdentityKind, () => Promise<IdentityDirectory>> = {
   clerk: async () => (await import("./clerk-identity.ts")).clerkDirectory,
-  password: async () =>
-    (await import("./password-identity.ts")).passwordDirectory,
+  local: async () => (await import("./local-accounts.ts")).localDirectory,
 };
 
 export function identityDirectory() {

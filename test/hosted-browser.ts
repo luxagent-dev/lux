@@ -643,7 +643,7 @@ async function verify() {
     401,
   );
   await page
-    .getByRole("button", { name: "Close Lux API tokens", exact: true })
+    .getByRole("button", { name: "Close API tokens", exact: true })
     .click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
   await openSetting("Add project");

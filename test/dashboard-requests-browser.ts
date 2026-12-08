@@ -10,8 +10,10 @@ import { checkPage } from "./ui-audit.ts";
 
 // Failure cases: a read error restarts itself through a changed callback;
 // visibility refresh or navigation bypasses revisions or misses changes; an
-// unchanged workspace skips the agent page's own read; navigation during
-// a state/agent read starts obsolete dependent reads or loses workspace data.
+// unchanged workspace skips the agent page's own read; the agent page waits
+// for the workspace before reading its agent and project; navigation during a
+// state/agent read starts obsolete reads, shows the old agent or loses
+// workspace data.
 const directory = await mkdtemp(join(tmpdir(), "lux-dashboard-requests-"));
 const output = "test-results/dashboard-requests";
 await mkdir(output, { recursive: true });
@@ -169,6 +171,11 @@ try {
       const started = new Promise<void>((resolve) => (stateStarted = resolve));
       const held = new Promise<void>((resolve) => (releaseState = resolve));
       let hold = true;
+      // The agent and its project are read alongside the workspace. Leaving
+      // the page while the workspace read is held must start no further
+      // reads for it and must not show the agent.
+      let left = false;
+      const early: string[] = [];
       const obsolete: string[] = [];
       page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
@@ -176,7 +183,7 @@ try {
           path === `/api/agents/${agent.id}` ||
           path === `/api/projects/${project.id}`
         )
-          obsolete.push(path);
+          (left ? obsolete : early).push(path);
       });
       await page.route("**/api/state*", async (route) => {
         if (hold) {
@@ -190,6 +197,8 @@ try {
         location.hash = `agent/${id}`;
       }, agent.id);
       await started;
+      await page.waitForTimeout(200);
+      left = true;
       await page.evaluate(() => {
         location.hash = "agents";
       });
@@ -204,7 +213,14 @@ try {
       );
       await page.getByText(agent.name, { exact: true }).first().waitFor();
       await page.waitForTimeout(100);
-      receipts.push({ case: "abandoned agent", width, colorScheme, obsolete });
+      receipts.push({
+        case: "abandoned agent",
+        width,
+        colorScheme,
+        early: [...early].sort(),
+        obsolete,
+        shown: await page.locator(".agent-detail-grid").count(),
+      });
       const report = await checkPage(page, policy);
       await writeFile(
         `${output}/${width}-${colorScheme}.json`,
@@ -224,8 +240,117 @@ try {
       assert.equal(receipt.conditional, true);
       assert.equal(receipt.unchanged, true);
     }
-    if (receipt.case === "abandoned agent")
+    if (receipt.case === "abandoned agent") {
+      assert.deepEqual(receipt.early, [
+        `/api/agents/${agent.id}`,
+        `/api/projects/${project.id}`,
+      ]);
       assert.deepEqual(receipt.obsolete, []);
+      assert.equal(receipt.shown, 0);
+    }
+  }
+  // Opening a run or a finding starts its read without waiting for the
+  // workspace read, and still shows the page once both reads finish.
+  for (const overlap of [
+    {
+      case: "run overlap",
+      hash: `run/${run.id}`,
+      path: `/api/runs/${run.id}`,
+      ready: ".run-layout",
+    },
+    {
+      case: "finding overlap",
+      hash: `finding/${finding.id}`,
+      path: `/api/findings/${finding.id}/queue`,
+      ready: `h1:has-text("${finding.title}"), h2:has-text("${finding.title}")`,
+    },
+  ]) {
+    const overlapPage = await browser.newPage({
+      viewport: { width: 1440, height: 960 },
+      reducedMotion: "reduce",
+    });
+    try {
+      await overlapPage.goto(`${app.origin}/#agents`);
+      await overlapPage
+        .getByText(agent.name, { exact: true })
+        .first()
+        .waitFor();
+      await overlapPage.waitForLoadState("networkidle");
+      let releaseState!: () => void;
+      let stateHeld!: () => void;
+      const held = new Promise<void>((resolve) => (stateHeld = resolve));
+      const release = new Promise<void>((resolve) => (releaseState = resolve));
+      await overlapPage.route("**/api/state*", async (route) => {
+        stateHeld();
+        await release;
+        await route.continue();
+      });
+      const routeRead = overlapPage.waitForRequest(
+        (request) => new URL(request.url()).pathname === overlap.path,
+        { timeout: 5000 },
+      );
+      await overlapPage.evaluate((hash) => {
+        location.hash = hash;
+      }, overlap.hash);
+      await held;
+      const startedBeforeState = await routeRead.then(
+        () => true,
+        () => false,
+      );
+      releaseState();
+      await overlapPage.locator(overlap.ready).first().waitFor();
+      receipts.push({ case: overlap.case, startedBeforeState });
+      await writeFile(
+        `${output}/receipt.json`,
+        JSON.stringify(receipts, null, 2),
+      );
+      assert.equal(startedBeforeState, true, overlap.case);
+    } finally {
+      await overlapPage.close();
+    }
+  }
+  // Resting the pointer on a run link reads the run once, and opening it
+  // soon after uses that read. Passing over a link quickly reads nothing.
+  const preloadPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await preloadPage.goto(`${app.origin}/#runs`);
+    const row = preloadPage.locator(`a[href="#run/${run.id}"]`).first();
+    await row.waitFor();
+    await preloadPage.waitForLoadState("networkidle");
+    const runReads: number[] = [];
+    preloadPage.on("request", (request) => {
+      if (new URL(request.url()).pathname === `/api/runs/${run.id}`)
+        runReads.push(Date.now());
+    });
+    const box = (await row.boundingBox())!;
+    await preloadPage.mouse.move(box.x + 5, box.y + box.height / 2);
+    await preloadPage.mouse.move(box.x + 5, box.y - 200);
+    await preloadPage.waitForTimeout(300);
+    const passedOver = runReads.length;
+    await row.hover();
+    await preloadPage.waitForTimeout(300);
+    const rested = runReads.length;
+    await row.click();
+    await preloadPage.locator(".run-layout").waitFor();
+    await preloadPage.waitForLoadState("networkidle");
+    receipts.push({
+      case: "run preload",
+      passedOver,
+      rested,
+      afterOpen: runReads.length,
+    });
+    await writeFile(
+      `${output}/receipt.json`,
+      JSON.stringify(receipts, null, 2),
+    );
+    assert.equal(passedOver, 0);
+    assert.equal(rested, 1);
+    assert.equal(runReads.length, 1);
+  } finally {
+    await preloadPage.close();
   }
   // Direct navigation from one finding to another must reset FindingView and attachment state.
   const evA = app.store.insert("evidence", {

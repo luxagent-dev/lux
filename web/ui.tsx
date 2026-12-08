@@ -568,6 +568,7 @@ export function DialogFrame({
   id,
   title,
   headingIcon,
+  headingAction,
   description,
   children,
   footer,
@@ -580,6 +581,7 @@ export function DialogFrame({
   id: string;
   title: string;
   headingIcon?: ReactNode;
+  headingAction?: ReactNode;
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
@@ -615,6 +617,7 @@ export function DialogFrame({
               <Dialog.Description>{description}</Dialog.Description>
             ) : null}
           </div>
+          {headingAction}
           {showCloseLabel ? (
             <Button
               type="button"
