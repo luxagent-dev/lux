@@ -3,11 +3,10 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { CloseIcon } from "./icons.tsx";
 import {
-  parseFindingTag,
-  MAX_FINDING_TAG_LENGTH,
+  findingTag,
   MAX_FINDING_TAGS,
   hasFindingTag,
-} from "../src/finding-tag-values.ts";
+} from "../src/finding-tag-rules.ts";
 
 export function FindingTagList({ tags }: { tags?: string[] }) {
   if (!tags?.length) return null;
@@ -41,7 +40,7 @@ export function FindingTagsField({
   };
   const add = async () => {
     if (saving) return;
-    const tag = parseFindingTag(draft);
+    const tag = findingTag(draft);
     if (!tag) return;
     if (hasFindingTag(tags, tag)) {
       setDraft("");
@@ -79,7 +78,7 @@ export function FindingTagsField({
             aria-label="Add tag"
             className="finding-tag-input"
             placeholder={tags.length ? "Add tag" : "Add a tag"}
-            maxLength={MAX_FINDING_TAG_LENGTH}
+            maxLength={40}
             value={draft}
             onValueChange={setDraft}
             onKeyDown={(event) => {

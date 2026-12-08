@@ -1,18 +1,17 @@
 import * as z from "zod";
 import {
-  MAX_FINDING_TAGS,
   MAX_FINDING_TAG_LENGTH,
+  MAX_FINDING_TAGS,
   normalizeFindingTags,
-} from "./finding-tag-values.ts";
+} from "./finding-tag-rules.ts";
+
 export {
+  hasFindingTag,
   MAX_FINDING_TAGS,
   normalizeFindingTags,
   sameFindingTags,
-  hasFindingTag,
-} from "./finding-tag-values.ts";
+} from "./finding-tag-rules.ts";
 
-// Tags are short team labels. Two spellings that differ only by case are the
-// same tag; the first spelling wins so a team's chosen casing is kept.
 export const findingTagSchema = z
   .string()
   .trim()

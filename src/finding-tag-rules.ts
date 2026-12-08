@@ -1,10 +1,13 @@
-// Browser-safe tag values. Server schemas share the same length limit.
+// Tags are short team labels. Two spellings that differ only by case are the
+// same tag; the first spelling wins so a team's chosen casing is kept. This
+// module has no schema library, so the browser can load it on first paint.
 export const MAX_FINDING_TAGS = 20;
 export const MAX_FINDING_TAG_LENGTH = 40;
 
-export function parseFindingTag(raw: string) {
-  const tag = raw.trim();
-  return tag.length > 0 && tag.length <= MAX_FINDING_TAG_LENGTH ? tag : null;
+// The trimmed tag, or undefined when it is empty or too long.
+export function findingTag(value: string) {
+  const tag = value.trim();
+  return tag && tag.length <= MAX_FINDING_TAG_LENGTH ? tag : undefined;
 }
 
 export function normalizeFindingTags(tags: readonly string[]) {
