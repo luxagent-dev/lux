@@ -187,9 +187,9 @@ jobs:
           compression-level: 0
         if: always()
   unit:
-    needs: [prepare]
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         shard:
           - 1
@@ -607,7 +607,6 @@ jobs:
           compression-level: 0
         if: always()
   security:
-    needs: [prepare]
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
     env: *a4
