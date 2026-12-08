@@ -2,7 +2,7 @@ import { allowanceChangeSchema } from "./allowance-inputs.ts";
 import * as z from "zod";
 export const projectLimitsInput = z
   .object({
-    monthlyMinutes: z.number().int().min(0).max(1000000).nullable(),
+    monthlyCents: z.number().int().min(0).max(100000000).nullable(),
     concurrentRuns: z.number().int().min(0).max(20).nullable(),
     thresholdCents: z.number().int().min(1).max(100000000).nullable(),
   })
@@ -51,8 +51,8 @@ export type ProjectUsage = {
   editable: boolean;
   projectId: string;
   name: string;
-  usedMinutes: number;
-  reservedMinutes: number;
+  usedCents: number;
+  reservedCents: number;
   activeRuns: number;
   estimatedMicros: number;
   incomplete: boolean;

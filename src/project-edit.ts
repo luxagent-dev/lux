@@ -1,0 +1,46 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  ensure,
+  projectAccessFields,
+  projectSchema,
+  validateAgentProject,
+} from "./domain.ts";
+import type { Agent, ProjectInput } from "./domain.ts";
+import type * as z from "zod";
+import type { projectPatchSchema } from "./domain.ts";
+
+// Applies a project edit. The caller checks the revision and, when
+// accessChanged is true, that the project has no active runs.
+export function editProject(
+  current: ProjectInput,
+  patch: z.infer<typeof projectPatchSchema>,
+  others: readonly ProjectInput[],
+  agents: readonly Pick<Agent, "mcpTools">[],
+) {
+  const next = projectSchema.parse({
+    name: current.name,
+    origin: current.origin,
+    notes: current.notes,
+    references: current.references,
+    allowLocal: current.allowLocal,
+    mcps: current.mcps,
+    ...patch,
+  });
+  next.name ||= next.origin.slice(0, 200);
+  ensure(
+    !others.some((p) => p.origin === next.origin),
+    "A project already exists for this application URL.",
+    409,
+  );
+  ensure(
+    !others.some((p) => p.name.toLowerCase() === next.name.toLowerCase()),
+    "Another project already uses this name.",
+    409,
+  );
+  const accessChanged = projectAccessFields.some(
+    (field) => !isDeepStrictEqual(current[field], next[field]),
+  );
+  if (accessChanged)
+    for (const agent of agents) validateAgentProject(agent, next);
+  return { next, accessChanged };
+}

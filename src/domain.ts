@@ -1,3 +1,4 @@
+import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 export { httpUrl } from "./http-url.ts";
@@ -27,14 +28,9 @@ import { DEFAULT_TEST } from "./test-defaults.ts";
 
 import { MODEL_IDS } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
+import { UserError } from "./user-error.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
-export class UserError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export { UserError };
 // Another agent's unfinished run overlaps this scope. Manual starts wait for it.
 export class ScopeConflictError extends UserError {
   readonly runId: string;
@@ -95,6 +91,26 @@ export const projectSchema = z.object({
     .max(10)
     .default([]),
 });
+// Change only the supplied project fields. Name, notes and references apply to
+// later runs at any time; origin, private network access and MCP servers
+// decide what agents can reach, so they change only while the project is idle.
+export const projectPatchSchema = z
+  .object({
+    name: z.string().trim().max(200),
+    origin: originUrl,
+    notes: z.string().max(20000),
+    references: z.array(httpUrl).max(5),
+    allowLocal: z.boolean(),
+    mcps: projectSchema.shape.mcps.unwrap(),
+  })
+  .partial()
+  .strict()
+  .refine(
+    (patch) => Object.keys(patch).length > 0,
+    "Supply a field to change.",
+  );
+export { projectRevision } from "./project-revision.ts";
+export const projectAccessFields = ["origin", "allowLocal", "mcps"] as const;
 export function prepareProject(
   project: z.infer<typeof projectSchema>,
   existing: readonly { name: string; origin: string }[],
@@ -293,12 +309,21 @@ const agentFields = {
   software: softwarePlanSchema.optional(),
   mode: z
     .enum(["first", "coverage", "vanilla"])
-    .default("first")
+    .default("coverage")
     .describe(
       "Legacy execution compatibility. Use maxFindings to set the finding limit and execution to choose where the agent runs.",
     ),
-  maxFindings: z.number().int().min(1).max(50).default(1),
-  maxActions: z.number().int().min(5).max(1000).default(1000),
+  maxFindings: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .default(DEFAULT_TEST.maxFindings),
+  maxActions: z
+    .number()
+    .int()
+    .optional()
+    .describe("No longer used. Runs stop at their cost and time limits."),
   maxMinutes: z
     .number()
     .int()
@@ -518,10 +543,10 @@ export interface QueuedStart {
 }
 export interface UsageLedger {
   month: string;
-  reservedMinutes: number;
-  usedMinutes: number;
-  monthlyMinutes: number;
-  remainingMinutes: number;
+  reservedCents: number;
+  usedCents: number;
+  monthlyCents: number;
+  remainingCents: number;
   activeWorkers: number;
   activeRuns: number;
   concurrentRuns: number;
@@ -639,8 +664,6 @@ export interface Run extends RecordBase {
   continuation?: {
     number: number;
     createdAt: string;
-    actionLimit: number;
-    toolCallLimit: number;
     minutes: number;
     maxCostCents?: number;
   };
@@ -656,6 +679,9 @@ export interface Run extends RecordBase {
   actions: number;
   deadline: number;
   remainingMs?: number;
+  // The last time a hosted run made progress, and the progress counters then.
+  progressAt?: string;
+  progressMark?: string;
   stopReason?: string;
   error?: string;
   cleanPasses?: number;
@@ -690,6 +716,9 @@ export function canSendRunInput(
 export interface Observation {
   file?: { name: string; size: number; sha256: string; data?: string };
   recording?: { mediaType: "video/mp4" | "video/webm"; data: string };
+  screenshot?: { mediaType: "image/jpeg" | "image/png"; data: string };
+  hasScreenshot?: boolean;
+  screenshotBytes?: number;
   targetLabel?: string;
   status?: number;
   body?: string;
@@ -828,7 +857,12 @@ export function evidenceSummary(e: Evidence): Evidence {
         ? { exitCode: e.observation.exitCode }
         : {}),
       ...(e.observation.screenshot || e.observation.hasScreenshot
-        ? { hasScreenshot: true }
+        ? {
+            hasScreenshot: true,
+            screenshotBytes: e.observation.screenshot
+              ? base64Bytes(e.observation.screenshot.data)
+              : (e.observation.screenshotBytes ?? LEGACY_SCREENSHOT_BYTES),
+          }
         : {}),
     },
   };
@@ -1240,7 +1274,11 @@ export const continuationSchema = z
   .object({
     requestId: z.string().uuid(),
     expectedContinuation: z.number().int().min(0).max(1000000),
-    additionalActions: z.number().int().min(1).max(1000),
+    additionalActions: z
+      .number()
+      .int()
+      .optional()
+      .describe("No longer used. Runs stop at their cost and time limits."),
     additionalMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES),
     maxCostCents: agentSchema.shape.maxCostCents.unwrap().optional(),
   })

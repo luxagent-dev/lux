@@ -322,7 +322,6 @@ test("Every editable agent field has a native form and preserves other fields", 
     "budget",
     {
       minutes: "7",
-      actions: "90",
       findings: "8",
       costDollars: "1.00",
       verificationMinutes: "4",
@@ -331,7 +330,6 @@ test("Every editable agent field has a native form and preserves other fields", 
   );
   assert.equal(s.agent.mode, "coverage");
   assert.equal(s.agent.maxMinutes, 7);
-  assert.equal(s.agent.maxActions, 90);
   assert.equal(s.agent.maxFindings, 8);
   assert.equal(s.agent.maxCostCents, 100);
   assert.equal(s.agent.verificationMaxMinutes, 4);
@@ -649,11 +647,11 @@ test("Discord trimming cannot alter an unchanged task when saving the name or ro
 
 // Money fields must never silently multiply legacy cents, round a fractional cent,
 // reset another limit, or enable recurring runs.
-test("Run limits fit five controls and save decimal dollars exactly", async () => {
+test("Run limits fit four controls and save decimal dollars exactly", async () => {
   const s = setup();
   const modal = agentForm("budget", s.agent).toJSON();
   assert.match(modal.custom_id, /form-budget-dollars:/);
-  assert.equal(modal.components.length, 5);
+  assert.equal(modal.components.length, 4);
   for (const [input, cents] of [
     ["0.29", 29],
     [".50", 50],
@@ -661,12 +659,11 @@ test("Run limits fit five controls and save decimal dollars exactly", async () =
   ] as const) {
     await s.save(
       "budget",
-      { minutes: "20", actions: "100", findings: "3", costDollars: input },
+      { minutes: "20", findings: "3", costDollars: input },
       { mode: ["first"] },
     );
     assert.equal(s.agent.maxCostCents, cents);
     assert.equal(s.agent.maxMinutes, 20);
-    assert.equal(s.agent.maxActions, 100);
     assert.equal(s.agent.maxFindings, 3);
     assert.equal(s.agent.intervalMinutes, 0);
   }
@@ -675,7 +672,7 @@ test("Run limits fit five controls and save decimal dollars exactly", async () =
     await assert.rejects(async () =>
       s.save(
         "budget",
-        { minutes: "20", actions: "100", findings: "3", costDollars: input },
+        { minutes: "20", findings: "3", costDollars: input },
         { mode: ["first"] },
       ),
     );
@@ -687,10 +684,7 @@ test("Run limits fit five controls and save decimal dollars exactly", async () =
   await s.execute(
     agentFormCommand(
       legacy,
-      (id) =>
-        ({ minutes: "20", actions: "100", findings: "3", costCents: "29" })[
-          id
-        ]!,
+      (id) => ({ minutes: "20", findings: "3", costCents: "29" })[id]!,
       () => ["first"],
     ),
   );

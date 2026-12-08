@@ -5,6 +5,7 @@ import { prepareEvidenceBucket } from "../src/evidence-bucket.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 import { identityKind } from "../src/identity.ts";
 import { emailInput, MINIMUM_PASSWORD_LENGTH } from "../src/local-accounts.ts";
+import { ssoSettingProblems } from "../src/local-sso.ts";
 import { migrationDatabase } from "../src/postgres.ts";
 import { migrate } from "./migrate.ts";
 
@@ -46,6 +47,7 @@ export function startupProblems(env = process.env) {
       problems.push(
         `LUX_OWNER_PASSWORD must be at least ${MINIMUM_PASSWORD_LENGTH} characters.`,
       );
+    problems.push(...ssoSettingProblems(env));
   }
   return problems;
 }
@@ -159,6 +161,17 @@ export function settingsFile() {
     `LUX_DATABASE_PASSWORD=${hex()}`,
     `LUX_STORAGE_PASSWORD=${hex()}`,
     `LUX_STORAGE_KEY=${randomBytes(32).toString("base64")}`,
+    "# Optional single sign-on through your OpenID Connect identity provider.",
+    "# Register Lux there with the redirect address APP_ORIGIN/sso/callback.",
+    "LUX_OIDC_ISSUER=",
+    "LUX_OIDC_CLIENT_ID=",
+    "LUX_OIDC_CLIENT_SECRET=",
+    "# The provider's name on the sign-in button, such as Okta.",
+    "LUX_OIDC_NAME=",
+    "# true: only the server owner may sign in with a password.",
+    "LUX_REQUIRE_SSO=false",
+    "# A certificate file for an identity provider on an internal certificate authority.",
+    "LUX_CA_CERTIFICATES=",
   ].join("\n")}\n`;
 }
 

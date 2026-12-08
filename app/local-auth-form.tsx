@@ -25,6 +25,7 @@ export default function LocalAuthForm({
   pending: pendingLabel,
   fields,
   hidden = {},
+  lead,
   footer,
 }: {
   title: string;
@@ -34,6 +35,8 @@ export default function LocalAuthForm({
   pending: string;
   fields: LocalAuthField[];
   hidden?: Record<string, string>;
+  // Shown above the fields, such as another way to sign in.
+  lead?: ReactNode;
   footer?: ReactNode;
 }) {
   const [result, run, pending] = useActionState(action, {});
@@ -44,6 +47,7 @@ export default function LocalAuthForm({
         <h1 className={styles.cardTitle}>{title}</h1>
         {subtitle ? <p className={styles.cardSubtitle}>{subtitle}</p> : null}
       </div>
+      {lead}
       {Object.entries(hidden).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}

@@ -25,6 +25,13 @@ export function newBugFinding(finding: Finding) {
 export const newBugFindingSql = (data = "data") =>
   `(${data}->>'status'='confirmed' OR (${ACTIONABLE_FINDING_SQL.replaceAll("data->", `${data}->`)}))`;
 
+// A known bug a run hit again: its finding was matched to an earlier one.
+// The bug still happens on the site, so the run counts as finding bugs.
+export const repeatBugFinding = (finding: Pick<Finding, "status">) =>
+  finding.status === "duplicate";
+export const repeatBugFindingSql = (data = "data") =>
+  `(${data}->>'status'='duplicate')`;
+
 // What run notifications report: new bugs and regressions that came back.
 export function reportableFinding(finding: Finding) {
   return (

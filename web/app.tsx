@@ -20,9 +20,11 @@ import {
   agentListGroups,
   plannedScheduleStop,
   runOutcome as listRunOutcome,
+  statusRun,
   type AgentListGroup,
   type RunOutcome,
 } from "../src/agent-status.ts";
+import { repeatBugFinding } from "../src/bug-suggestions.ts";
 import {
   sortAgents,
   type AgentSort,
@@ -43,7 +45,7 @@ import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
 import { FindingContent } from "./finding-content.tsx";
 import { FindingFixStatus } from "./finding-fix-status.tsx";
-import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
+import { FindingTagsField } from "./finding-tags.tsx";
 import {
   FindingReportActions,
   ExternalLink,
@@ -74,6 +76,7 @@ import {
   type ReactElement,
   type Dispatch,
   type SetStateAction,
+  type ReactPromise,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -90,6 +93,7 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
+  FullscreenIcon,
   AdminIcon,
   BugIcon,
   PreviousIcon,
@@ -139,6 +143,7 @@ import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
   newBugCounts,
+  repeatBugCounts,
   describeEvidence,
   date,
   relativeDate,
@@ -160,6 +165,8 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
+import { EvidenceBody, Facts } from "./evidence-detail.tsx";
+import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
   EmptyState,
   DialogFrame,
@@ -167,6 +174,7 @@ import {
   Disclosure,
   ControlTooltip,
   IconLabelButton,
+  SpendMeter,
   StatusBadge,
   SessionNotice,
   RunButton,
@@ -201,19 +209,30 @@ import {
 import { leaveFor } from "./leave.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
-let loadedDetailParts: DetailParts | undefined;
-let detailPartsLoad: Promise<DetailParts> | undefined;
-const detailParts = () =>
-  (detailPartsLoad ??= import("./detail-parts.ts").then(
-    (parts) => (loadedDetailParts = parts),
-  ));
+// React's use() reads status and value, so once the chunk has loaded every
+// caller gets it without suspending. Callers always call use(): skipping it
+// after the first load changes the hooks React replays and it warns.
+let detailPartsLoad: ReactPromise<DetailParts> | undefined;
+function detailParts() {
+  if (!detailPartsLoad) {
+    const load = import("./detail-parts.ts");
+    detailPartsLoad = load;
+    void load.then((parts) => {
+      detailPartsLoad = Object.assign(load, {
+        status: "fulfilled" as const,
+        value: parts,
+      });
+    });
+  }
+  return detailPartsLoad;
+}
 // DetailPage waits for the chunk once; after that each part renders at once,
 // so opening a menu or panel never swaps the page back to its skeleton.
 function detailPart<P extends object>(
   pick: (parts: DetailParts) => ComponentType<P>,
 ) {
   return function DetailPart(props: P) {
-    const Part = pick(loadedDetailParts ?? use(detailParts()));
+    const Part = pick(use(detailParts()));
     return <Part {...props} />;
   };
 }
@@ -1095,6 +1114,31 @@ export function Dashboard({
     },
     [refresh],
   );
+  // The workspace list holds project summaries; load the full project first.
+  const editProject = async (id: string) => {
+    try {
+      const project = await request<State["projects"][number]>(
+        `/api/projects/${id}`,
+      );
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              projects: [
+                ...current.projects.filter((p) => p.id !== project.id),
+                project,
+              ],
+            }
+          : current,
+      );
+      closeSettings();
+      setEditor({ type: "project", id });
+    } catch (cause) {
+      setNotice(
+        cause instanceof Error ? cause.message : "Cannot load project.",
+      );
+    }
+  };
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
@@ -1407,6 +1451,7 @@ export function Dashboard({
                         ) : null}
                         <WorkspaceDialog
                           openProjectFixSettings={openProjectFixSettings}
+                          editProject={(id) => void editProject(id)}
                           state={state}
                           request={request}
                           close={closeSettings}
@@ -1886,7 +1931,7 @@ export function Dashboard({
 }
 
 function sectionFor(route: Route) {
-  return route.name === "run"
+  return route.name === "run" || route.name === "logs"
     ? "runs"
     : route.name === "finding"
       ? "feed"
@@ -1897,6 +1942,12 @@ function sectionFor(route: Route) {
 
 function backLinkFor(route: Route, origin?: Route) {
   if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
+  if (route.name === "logs")
+    return route.finding ? (
+      <BackLink href={`#finding/${route.finding}`}>Back to finding</BackLink>
+    ) : (
+      <BackLink href={`#run/${route.id}`}>Back to run</BackLink>
+    );
   if (route.name === "agent")
     return <BackLink href="#agents">All agents</BackLink>;
   if (route.name !== "finding") return null;
@@ -2019,6 +2070,10 @@ function pageCopy(
   if (route.name === "runs")
     return {
       title: "Runs",
+    };
+  if (route.name === "logs")
+    return {
+      title: "Logs",
     };
   if (route.name === "run")
     return {
@@ -2475,6 +2530,18 @@ function WorkspaceView(props: {
         <AgentView key={props.route.id} {...props} id={props.route.id} />
       </DetailPage>
     );
+  if (props.route.name === "logs")
+    return (
+      <RunLogs
+        key={`${props.route.id}:${props.route.finding || ""}`}
+        page
+        runId={props.route.id}
+        findingId={props.route.finding}
+        record={props.route.record}
+        request={props.request}
+        notify={props.notify}
+      />
+    );
   if (props.route.name === "finding")
     return props.queueFinding?.finding.id === props.route.id ? (
       <DetailPage placeholder={<FindingPlaceholder />}>
@@ -2562,7 +2629,7 @@ function DetailPage({
   );
 }
 function DetailPartsReady({ children }: { children: ReactNode }) {
-  if (!loadedDetailParts) use(detailParts());
+  use(detailParts());
   return children;
 }
 
@@ -2776,17 +2843,20 @@ function AgentOrganizationControls({
   );
 }
 
-// The latest run, its new bug count and the last ten outcomes, from the paged
-// item or, in a local workspace, from the full run list.
+// The latest run, its bug counts and the last ten outcomes, from the paged
+// item or, in a local workspace, from the full run list. Drafted fixes don't
+// test the site, so they're left out: see statusRun.
 function agentRunFacts(agent: AgentListItem, state: State) {
   const runs = agent.recentRuns
     ? undefined
-    : state.runs.filter((run) => run.agentId === agent.id);
+    : state.runs.filter((run) => run.agentId === agent.id && statusRun(run));
   const run = agent.latestRun || runs?.[0];
   const counts = newBugCounts(state.findings);
+  const repeats = repeatBugCounts(state.findings);
   const withCount = (item: RunSummary) => ({
     ...item,
     newBugs: item.newBugs ?? counts.get(item.id) ?? 0,
+    repeatBugs: item.repeatBugs ?? repeats.get(item.id) ?? 0,
   });
   const facts = run && withCount(run);
   const recent =
@@ -2798,6 +2868,7 @@ function agentRunFacts(agent: AgentListItem, state: State) {
   return {
     run,
     newBugs: facts?.newBugs ?? 0,
+    repeatBugs: facts?.repeatBugs ?? 0,
     recent,
     outcome: facts && listRunOutcome(facts),
     group: agent.listGroup ?? agentListGroup(agent, facts),
@@ -2808,13 +2879,11 @@ function AgentGroupHeader({
   group,
   count,
   collapsed,
-  names,
   toggle,
 }: {
   group: AgentListGroup;
   count: number;
   collapsed: boolean;
-  names: string[];
   toggle: () => void;
 }) {
   return (
@@ -2832,33 +2901,25 @@ function AgentGroupHeader({
           <span className="agent-group-count">{count}</span>
         </Button>
       </h3>
-      {collapsed ? (
-        <span className="agent-group-names">{names.join(", ")}</span>
-      ) : null}
     </div>
   );
 }
 
 const outcomeNames: Record<RunOutcome, string> = {
   passed: "no findings",
-  findings: "findings",
-  failed: "couldn't finish",
+  findings: "found bugs",
+  failed: "didn't finish",
   stopped: "stopped",
   active: "in progress",
 };
 function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
   if (!outcomes.length) return <span className="agent-run-marks" />;
-  const counts = new Map<RunOutcome, number>();
-  for (const outcome of outcomes)
-    counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
   return (
     <span
       className="agent-run-marks"
       role="img"
-      aria-label={`Last ${plural(outcomes.length, "run")}, oldest first: ${[
-        ...counts,
-      ]
-        .map(([outcome, count]) => `${count} ${outcomeNames[outcome]}`)
+      aria-label={`Last ${outcomes.length === 1 ? "run" : `${outcomes.length} runs`}, oldest first: ${outcomes
+        .map((outcome) => outcomeNames[outcome])
         .join(", ")}`}
     >
       {Array.from({ length: 10 - outcomes.length }, (_, index) => (
@@ -3108,7 +3169,6 @@ function AgentsView({
                 group={group}
                 count={counts?.[group] ?? members.length}
                 collapsed={closed}
-                names={members.map((agent) => agent.name)}
                 toggle={() =>
                   setToggled((current) => new Map(current).set(group, !closed))
                 }
@@ -3218,7 +3278,10 @@ const activeLabels: Record<string, string> = {
 };
 // What the row says about the latest result, and the one next step it offers.
 function agentRowSummary(agent: AgentListItem, state: State) {
-  const { run, newBugs, recent, outcome, group } = agentRunFacts(agent, state);
+  const { run, newBugs, repeatBugs, recent, outcome, group } = agentRunFacts(
+    agent,
+    state,
+  );
   const when = run ? relativeDate(run.createdAt) : undefined;
   const regression = Boolean(run?.regressionResult);
   const scheduleError =
@@ -3248,7 +3311,11 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     label = "Not run yet";
     action = "run";
   } else if (outcome === "findings") {
-    label = regression ? "Regression failed" : plural(newBugs, "finding");
+    label = regression
+      ? "Regression failed"
+      : newBugs
+        ? plural(newBugs, "finding")
+        : repeatedBugs(repeatBugs);
     tone = "findings";
     action = "review";
   } else if (outcome === "failed") {
@@ -3689,7 +3756,7 @@ function AgentView({
               {agent.mode !== "vanilla" ? (
                 <SettingsRow
                   label="Limits"
-                  value={`${agent.maxMinutes} minutes · ${agent.maxActions.toLocaleString("en-US")} actions`}
+                  value={`${agent.maxMinutes} minutes`}
                 />
               ) : null}
               <SettingsRow
@@ -4010,6 +4077,10 @@ function RunList({
   setPage?: (page: number) => void;
 }) {
   const counts = useMemo(() => newBugCounts(state.findings), [state.findings]);
+  const repeats = useMemo(
+    () => repeatBugCounts(state.findings),
+    [state.findings],
+  );
   const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
   return (
@@ -4020,9 +4091,11 @@ function RunList({
             <div>
               <span className="name">{run.agentName}</span>
               <span className="sub">
-                {runFacts(run, run.newBugs ?? counts.get(run.id) ?? 0).join(
-                  " · ",
-                )}
+                {runFacts(
+                  run,
+                  run.newBugs ?? counts.get(run.id) ?? 0,
+                  run.repeatBugs ?? repeats.get(run.id) ?? 0,
+                ).join(" · ")}
               </span>
               <span className="sub">{runOutcome(run, titles)}</span>
             </div>
@@ -4155,21 +4228,32 @@ type FindingTitles = {
   byId: Map<string, string>;
   // Titles of each run's new bugs.
   byRun: Map<string, string[]>;
+  // Titles of the known bugs each run hit again.
+  repeatsByRun: Map<string, string[]>;
 };
 
 function findingTitles(findings: FindingSummary[]): FindingTitles {
   const byId = new Map<string, string>();
   const byRun = new Map<string, string[]>();
+  const repeatsByRun = new Map<string, string[]>();
+  for (const finding of findings) byId.set(finding.id, finding.title);
   for (const finding of findings) {
-    byId.set(finding.id, finding.title);
-    if (finding.newBug)
-      byRun.set(finding.runId, [
-        ...(byRun.get(finding.runId) ?? []),
-        finding.title,
-      ]);
+    const titles = finding.newBug
+      ? byRun
+      : repeatBugFinding(finding)
+        ? repeatsByRun
+        : undefined;
+    titles?.set(finding.runId, [
+      ...(titles.get(finding.runId) ?? []),
+      (finding.duplicateOf && byId.get(finding.duplicateOf)) || finding.title,
+    ]);
   }
-  return { byId, byRun };
+  return { byId, byRun, repeatsByRun };
 }
+const repeatedBugs = (count: number) =>
+  count === 1 ? "Bug happened again" : `${count} bugs happened again`;
+const titleList = (titles: string[]) =>
+  `${titles[0]}${titles.length > 1 ? ` · ${titles.length - 1} more` : ""}`;
 
 // What a run did, under its facts. Fix checks and drafted fixes say which bug
 // they were for; test runs name the bugs they found.
@@ -4189,8 +4273,9 @@ function runOutcome(run: RunSummary, titles: FindingTitles) {
           : ""
     }`;
   const found = titles.byRun.get(run.id) ?? [];
-  if (found.length)
-    return `${found[0]}${found.length > 1 ? ` · ${found.length - 1} more` : ""}`;
+  if (found.length) return titleList(found);
+  const repeated = titles.repeatsByRun.get(run.id) ?? [];
+  if (repeated.length) return titleList(repeated);
   return run.stopReason ?? "";
 }
 
@@ -4203,7 +4288,7 @@ function runLength(run: RunSummary) {
 }
 
 // The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, newBugs: number) {
+function runFacts(run: RunSummary, newBugs: number, repeatBugs: number) {
   const length = runLength(run);
   return [
     date(run.createdAt),
@@ -4211,7 +4296,13 @@ function runFacts(run: RunSummary, newBugs: number) {
     ...(run.actions ? [plural(run.actions, "action")] : []),
     // Fix checks and drafted fixes don't look for new bugs.
     ...(testsSite(run)
-      ? [newBugs ? plural(newBugs, "finding") : "No findings"]
+      ? [
+          newBugs
+            ? plural(newBugs, "finding")
+            : repeatBugs
+              ? repeatedBugs(repeatBugs)
+              : "No findings",
+        ]
       : []),
   ];
 }
@@ -4423,6 +4514,21 @@ function FindingView({
     setActionsOpen(false);
     actionsTrigger.current?.focus();
   };
+  // A press outside the list closes it. Its
+  // own dialogs render outside the list and must keep it mounted.
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const close = (event: PointerEvent) => {
+      if (
+        !(event.target as Element).closest?.(
+          ".finding-action-menu, [role=dialog]",
+        )
+      )
+        setActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [actionsOpen]);
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
@@ -4527,144 +4633,148 @@ function FindingView({
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <FindingLocation finding={finding} url={surfaceUrl} />
-          <FindingReportActions
-            finding={finding}
-            url={surfaceUrl}
-            notify={notify}
-          />
-          {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
-            <DeferredContent
-              placeholder={
-                <Pending inline label="Loading Linear">
-                  <PlaceholderButton width={56} />
-                </Pending>
-              }
-            >
-              <LinearFindingAction
-                key={finding.id}
-                finding={finding}
-                request={request}
-                resume={resumeLinearFindingId === id}
-                onResumeHandled={clearResumeLinearFinding}
-              />
-            </DeferredContent>
-          ) : null}
-          {canMarkFixed ? (
-            <Button
-              variant="secondary"
-              icon={<CheckIcon size={14} />}
-              loading={markingFixed}
-              onClick={() => void markFixed()}
-            >
-              Mark fixed
-            </Button>
-          ) : null}
-          {hasMoreActions ? (
-            <Collapsible.Root
-              className="finding-action-menu"
-              open={actionsOpen}
-              onOpenChange={setActionsOpen}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && actionsOpen) {
-                  event.preventDefault();
-                  closeActions();
-                }
-              }}
-            >
-              <Collapsible.Trigger
-                render={
-                  <Button
-                    variant="secondary"
-                    className="finding-more-trigger"
-                    aria-label="More finding actions"
-                    ref={actionsTrigger}
-                  />
+          <div className="finding-actions">
+            <FindingReportActions
+              finding={finding}
+              url={surfaceUrl}
+              notify={notify}
+            />
+            {["confirmed", "suspected", "duplicate"].includes(
+              finding.status,
+            ) ? (
+              <DeferredContent
+                placeholder={
+                  <Pending inline label="Loading Linear">
+                    <PlaceholderButton width={56} />
+                  </Pending>
                 }
               >
-                More
-              </Collapsible.Trigger>
-              <Collapsible.Panel
-                className="finding-action-list"
-                role="group"
-                aria-label="Finding actions"
+                <LinearFindingAction
+                  key={finding.id}
+                  finding={finding}
+                  request={request}
+                  resume={resumeLinearFindingId === id}
+                  onResumeHandled={clearResumeLinearFinding}
+                />
+              </DeferredContent>
+            ) : null}
+            {canMarkFixed ? (
+              <Button
+                variant="secondary"
+                icon={<CheckIcon size={14} />}
+                loading={markingFixed}
+                onClick={() => void markFixed()}
               >
-                {!finding.note ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setNoteOpen(true);
-                    }}
-                  >
-                    Add note
-                  </Button>
-                ) : null}
-                {canSnooze ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setSnoozeOpen(true);
-                    }}
-                  >
-                    Snooze finding
-                  </Button>
-                ) : null}
-                {canMarkNotABug ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setError("");
-                      setTransition({
-                        state: notABugState.key,
-                        reason: "",
-                        phase: "editing",
-                      });
-                    }}
-                  >
-                    Not a bug
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" && !finding.duplicateOf ? (
-                  <Button
-                    variant="ghost"
-                    icon={<ServiceLogo service="github" />}
-                    onClick={() => {
-                      closeActions();
-                      setGithubIssueOpen(true);
-                    }}
-                  >
-                    GitHub issue
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" && !finding.duplicateOf ? (
-                  <Button
-                    variant="ghost"
-                    icon={<ServiceLogo service="jira" />}
-                    onClick={() => {
-                      closeActions();
-                      setJiraOpen(true);
-                    }}
-                  >
-                    Jira issue
-                  </Button>
-                ) : null}
-                {canVerify &&
-                (finding.status === "confirmed" ||
-                  // A closed suspected finding needs no verification.
-                  (finding.status === "suspected" && canSnooze)) ? (
-                  <FindingResolution
-                    finding={finding}
-                    state={state}
-                    request={request}
-                    act={act}
-                    closeActions={closeActions}
-                  />
-                ) : null}
-              </Collapsible.Panel>
-            </Collapsible.Root>
-          ) : null}
+                Mark fixed
+              </Button>
+            ) : null}
+            {hasMoreActions ? (
+              <Collapsible.Root
+                className="finding-action-menu"
+                open={actionsOpen}
+                onOpenChange={setActionsOpen}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && actionsOpen) {
+                    event.preventDefault();
+                    closeActions();
+                  }
+                }}
+              >
+                <Collapsible.Trigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      className="finding-more-trigger"
+                      aria-label="More finding actions"
+                      ref={actionsTrigger}
+                    />
+                  }
+                >
+                  More
+                </Collapsible.Trigger>
+                <Collapsible.Panel
+                  className="finding-action-list"
+                  role="group"
+                  aria-label="Finding actions"
+                >
+                  {!finding.note ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setNoteOpen(true);
+                      }}
+                    >
+                      Add note
+                    </Button>
+                  ) : null}
+                  {canSnooze ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setSnoozeOpen(true);
+                      }}
+                    >
+                      Snooze finding
+                    </Button>
+                  ) : null}
+                  {canMarkNotABug ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setError("");
+                        setTransition({
+                          state: notABugState.key,
+                          reason: "",
+                          phase: "editing",
+                        });
+                      }}
+                    >
+                      Not a bug
+                    </Button>
+                  ) : null}
+                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                    <Button
+                      variant="ghost"
+                      icon={<ServiceLogo service="github" />}
+                      onClick={() => {
+                        closeActions();
+                        setGithubIssueOpen(true);
+                      }}
+                    >
+                      GitHub issue
+                    </Button>
+                  ) : null}
+                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                    <Button
+                      variant="ghost"
+                      icon={<ServiceLogo service="jira" />}
+                      onClick={() => {
+                        closeActions();
+                        setJiraOpen(true);
+                      }}
+                    >
+                      Jira issue
+                    </Button>
+                  ) : null}
+                  {canVerify &&
+                  (finding.status === "confirmed" ||
+                    // A closed suspected finding needs no verification.
+                    (finding.status === "suspected" && canSnooze)) ? (
+                    <FindingResolution
+                      finding={finding}
+                      state={state}
+                      request={request}
+                      act={act}
+                      closeActions={closeActions}
+                    />
+                  ) : null}
+                </Collapsible.Panel>
+              </Collapsible.Root>
+            ) : null}
+          </div>
         </header>
         {fixStatus ? (
           <FindingFixStatus
@@ -4676,7 +4786,6 @@ function FindingView({
             refresh={() => refresh(true)}
           />
         ) : null}
-        <FindingTagList tags={finding.tags} />
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
@@ -4700,12 +4809,86 @@ function FindingView({
             <p>{finding.note}</p>
           </section>
         ) : null}
-        <FindingContent
-          finding={finding}
-          evidence={runDetail?.evidence}
-          evidenceExpired={runDetail?.evidenceExpired}
-          fix={
-            canVerify && ["confirmed", "suspected"].includes(finding.status) ? (
+        <div className="finding-layout">
+          <FindingContent finding={finding} rows />
+          <aside className="finding-rail" aria-label="Triage">
+            <div className="queue-controls">
+              <Select
+                label="State"
+                value={finding.queueState || "triage"}
+                items={Object.fromEntries(
+                  workflow.map((item) => [item.key, item.name]),
+                )}
+                onValueChange={(value) => {
+                  const next = workflow.find((item) => item.key === value);
+                  const current = workflow.find(
+                    (item) => item.key === (finding.queueState || "triage"),
+                  );
+                  if (!next || next.key === (finding.queueState || "triage"))
+                    return;
+                  if (
+                    next.category === "canceled" ||
+                    (current?.category !== "open" && next.category === "open")
+                  ) {
+                    setError("");
+                    setTransition({
+                      state: next.key,
+                      reason: "",
+                      phase: "editing",
+                    });
+                  } else void update({ state: next.key });
+                }}
+              />
+              <Select
+                label="Priority"
+                value={finding.priority || "normal"}
+                items={{
+                  urgent: "Urgent",
+                  high: "High",
+                  normal: "Normal",
+                  low: "Low",
+                }}
+                onValueChange={(value) =>
+                  void update({ priority: String(value) })
+                }
+              />
+              <Select
+                label="Assignee"
+                value={finding.assigneeId || ""}
+                items={{ "": "Unassigned", ...memberItems }}
+                onValueChange={(value) =>
+                  void update({ assigneeId: String(value || "") || null })
+                }
+              />
+            </div>
+            <FindingTagsField
+              tags={finding.tags || []}
+              save={(tags) => update({ tags })}
+            />
+            {error ? (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {finding.closeReason ? (
+              <p className="queue-close-reason">{finding.closeReason}</p>
+            ) : null}
+            <dl className="finding-rail-facts">
+              <div>
+                <dt>Found</dt>
+                <dd>{date(finding.createdAt)}</dd>
+              </div>
+              <div>
+                <dt>Seen</dt>
+                <dd>
+                  {(finding.occurrenceCount || 1) === 1
+                    ? "Once"
+                    : `${finding.occurrenceCount} times`}
+                </dd>
+              </div>
+            </dl>
+            {canVerify &&
+            ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
                   key={`${finding.id}-${fixesRevision}`}
@@ -4716,9 +4899,25 @@ function FindingView({
                   onChange={() => void refresh(true)}
                 />
               </DeferredContent>
-            ) : null
-          }
-        >
+            ) : null}
+          </aside>
+        </div>
+        <section className="finding-evidence-section" aria-label="Evidence">
+          <header>
+            <div>
+              <h3>Evidence</h3>
+              <p className="sub">
+                Everything saved from the run that found this.
+              </p>
+            </div>
+            <LinkButton
+              variant="secondary"
+              icon={<FullscreenIcon size={14} />}
+              href={runLogHref(finding.runId, finding.id)}
+            >
+              Open full logs
+            </LinkButton>
+          </header>
           {evidenceState.state === "failed" ? (
             <div role="alert">
               <p>{evidenceState.message}</p>
@@ -4729,30 +4928,23 @@ function FindingView({
                 Retry evidence
               </Button>
             </div>
-          ) : (
-            <p role="status">Loading evidence…</p>
+          ) : runDetail?.evidenceExpired ? (
+            <p className="hint">Evidence expired.</p>
+          ) : runDetail &&
+            findingEvidenceItem(finding, runDetail.evidence)?.observation
+              .hasScreenshot ? (
+            <FindingEvidence finding={finding} evidence={runDetail.evidence} />
+          ) : null}
+          {runDetail?.evidenceExpired ? null : (
+            <RunLogs
+              key={finding.id}
+              runId={finding.runId}
+              findingId={finding.id}
+              request={request}
+              notify={notify}
+            />
           )}
-        </FindingContent>
-        {runDetail &&
-        !runDetail.evidenceExpired &&
-        runDetail.evidence.some((item) =>
-          finding.evidenceIds.includes(item.id),
-        ) ? (
-          <Collapsible.Root className="finding-linked-evidence">
-            <Collapsible.DefaultTrigger>
-              All linked evidence
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel>
-              <EvidenceList
-                evidence={runDetail.evidence.filter((item) =>
-                  finding.evidenceIds.includes(item.id),
-                )}
-                request={request}
-                defaultOpen
-              />
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : null}
+        </section>
         {runDetail ? (
           <FindingAttachments
             key={finding.id}
@@ -4825,93 +5017,29 @@ function FindingView({
         ) : null}
 
         <Collapsible.Root>
-          <Collapsible.DefaultTrigger>Manage bug</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultTrigger>Activity</Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel className="options-panel" keepMounted>
-            <div className="queue-controls">
-              <Select
-                label="Priority"
-                value={finding.priority || "normal"}
-                items={{
-                  urgent: "Urgent",
-                  high: "High",
-                  normal: "Normal",
-                  low: "Low",
-                }}
-                onValueChange={(value) =>
-                  void update({ priority: String(value) })
-                }
-              />
-              <Select
-                label="State"
-                value={finding.queueState || "triage"}
-                items={Object.fromEntries(
-                  workflow.map((item) => [item.key, item.name]),
-                )}
-                onValueChange={(value) => {
-                  const next = workflow.find((item) => item.key === value);
-                  const current = workflow.find(
-                    (item) => item.key === (finding.queueState || "triage"),
-                  );
-                  if (!next || next.key === (finding.queueState || "triage"))
-                    return;
-                  if (
-                    next.category === "canceled" ||
-                    (current?.category !== "open" && next.category === "open")
-                  ) {
-                    setError("");
-                    setTransition({
-                      state: next.key,
-                      reason: "",
-                      phase: "editing",
-                    });
-                  } else void update({ state: next.key });
-                }}
-              />
-              <Select
-                label="Assignee"
-                value={finding.assigneeId || ""}
-                items={{ "": "Unassigned", ...memberItems }}
-                onValueChange={(value) =>
-                  void update({ assigneeId: String(value || "") || null })
-                }
-              />
-            </div>
-            <FindingTagsField
-              tags={finding.tags || []}
-              save={(tags) => update({ tags })}
-            />
-            {error ? (
-              <p className="error-text" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {finding.closeReason ? (
-              <p className="queue-close-reason">{finding.closeReason}</p>
-            ) : null}
-            <section>
-              <h3>Queue activity</h3>
-              {activity.length ? (
-                activity
-                  // Older releases saved the closing reason as its own row.
-                  .filter((event) => event.kind !== "closeReason")
-                  .map((event) => (
-                    <div className="queue-activity-row" key={event.id}>
-                      <span className="queue-activity-change">
-                        {queueActivityLabel(event, workflow, memberItems)}
-                      </span>
-                      <span className="sub">
-                        {event.actor || event.actorUserId} ·{" "}
-                        {date(event.createdAt)}
-                      </span>
-                      {event.reason ? (
-                        <p className="queue-activity-reason">{event.reason}</p>
-                      ) : null}
-                    </div>
-                  ))
-              ) : (
-                <p className="sub">No queue changes yet.</p>
-              )}
-            </section>
+            {activity.length ? (
+              activity
+                // Older releases saved the closing reason as its own row.
+                .filter((event) => event.kind !== "closeReason")
+                .map((event) => (
+                  <div className="queue-activity-row" key={event.id}>
+                    <span className="queue-activity-change">
+                      {queueActivityLabel(event, workflow, memberItems)}
+                    </span>
+                    <span className="sub">
+                      {event.actor || event.actorUserId} ·{" "}
+                      {date(event.createdAt)}
+                    </span>
+                    {event.reason ? (
+                      <p className="queue-activity-reason">{event.reason}</p>
+                    ) : null}
+                  </div>
+                ))
+            ) : (
+              <p className="sub">No queue changes yet.</p>
+            )}
           </Collapsible.DefaultPanel>
         </Collapsible.Root>
         <FindingHistoryPanel
@@ -5499,7 +5627,7 @@ function RunView(
             key={run.id}
             run={run}
             cost={detail.cost}
-            remainingMinutes={state.usage?.remainingMinutes}
+            remainingCents={state.usage?.remainingCents}
             request={request}
             close={() => setShowContinue(false)}
             done={refresh}
@@ -5677,11 +5805,25 @@ function RunCostSummary({
     >
       <section aria-label="Run cost summary">
         <div className="run-cost-line">
-          <p>
-            {unknown
-              ? "Cost unknown"
-              : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
-          </p>
+          {!unknown && cost.budgetMicros ? (
+            <SpendMeter
+              className="run-cost-meter"
+              label={settled ? "Charged" : "Estimated cost"}
+              value={`${amount} of ${dollars(cost.budgetMicros)} limit`}
+              spent={
+                settled
+                  ? cost.prepaid!.chargedMicros || 0
+                  : cost.totalEstimatedMicros
+              }
+              limit={cost.budgetMicros}
+            />
+          ) : (
+            <p>
+              {unknown
+                ? "Cost unknown"
+                : `${settled ? "Charged" : "Estimated cost"} ${amount}${cost.budgetMicros !== null ? ` of ${dollars(cost.budgetMicros)} limit` : ""}`}
+            </p>
+          )}
           {unknown && cost.budgetMicros !== null ? (
             <p className="hint">
               Projected cost limit: {dollars(cost.budgetMicros)}
@@ -5871,10 +6013,7 @@ function RunDetails({ detail }: { detail: Detail }) {
                   ] as [string, string],
                 ]
               : ([
-                  [
-                    "Actions used",
-                    `${run.actions} / ${runLimits(run).actionLimit}`,
-                  ],
+                  ["Actions used", String(run.actions)],
                   ["Time limit", `${runLimits(run).minutes} minutes`],
                 ] as [string, string][])),
             ...(detail.worker
@@ -6085,11 +6224,24 @@ function RunOverview({
         severityOrder[left.severity] - severityOrder[right.severity],
     );
   const reopened = repeats.filter((finding) => finding.regressionOf).length;
+  const reported = [...suspected, ...pending].toSorted(
+    (left, right) =>
+      severityOrder[left.severity] - severityOrder[right.severity],
+  );
+  const reports = reported.map((finding) => (
+    <FindingReport
+      key={finding.id}
+      finding={finding}
+      detail={detail}
+      request={request}
+    />
+  ));
   return (
     <div className="run-overview">
       {run.stopReason &&
       !repeats.length &&
-      (!confirmed.length || ["failed", "blocked"].includes(run.state)) ? (
+      (["failed", "blocked"].includes(run.state) ||
+        (!confirmed.length && !reported.length)) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
       {run.state === "failed" && !findings.length ? (
@@ -6161,7 +6313,9 @@ function RunOverview({
           </div>
         </div>
       ) : null}
-      {suspected.length || pending.length ? (
+      {/* With confirmed bugs on screen, reported ones sit under their own
+          heading. Alone, the run heading already names them. */}
+      {reported.length && confirmed.length ? (
         <Collapsible.Root
           className="run-disclosure"
           data-run-disclosure="observations"
@@ -6169,16 +6323,12 @@ function RunOverview({
           onOpenChange={(open) => setDisclosure("observations", open)}
         >
           <Collapsible.DefaultTrigger>Reported bugs</Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel>
-            {[...suspected, ...pending].map((finding) => (
-              <FindingSummaryCard
-                key={finding.id}
-                finding={finding}
-                detail={detail}
-              />
-            ))}
-          </Collapsible.DefaultPanel>
+          <Collapsible.DefaultPanel>{reports}</Collapsible.DefaultPanel>
         </Collapsible.Root>
+      ) : reported.length ? (
+        <section className="finding-reports" aria-label="Reported bugs">
+          {reports}
+        </section>
       ) : null}
       {repeats.length ? (
         <section className="run-repeat-bugs" aria-label="Bugs seen again">
@@ -6483,6 +6633,65 @@ function RepeatBugCard({
   );
 }
 
+// A reported bug read in place: every finding has a title, expected and
+// actual behavior, and steps; impact, evidence, and a fix show when saved.
+function FindingReport({
+  finding,
+  detail,
+  request,
+}: {
+  finding: Finding;
+  detail: Detail;
+  request: RequestFn;
+}) {
+  return (
+    <article className="finding-report" data-finding-id={finding.id}>
+      <header className="finding-report-heading">
+        <p className="finding-report-meta">
+          <span className="finding-severity" data-severity={finding.severity}>
+            {finding.severity.charAt(0).toUpperCase() +
+              finding.severity.slice(1)}
+          </span>
+          <span>
+            {finding.status === "suspected"
+              ? "Reported"
+              : "Awaiting verification"}
+          </span>
+        </p>
+        <h3>
+          <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
+        </h3>
+      </header>
+      <FindingContent
+        finding={finding}
+        evidence={detail.evidence}
+        evidenceExpired={detail.evidenceExpired}
+        facts={false}
+      />
+      <div className="finding-report-actions">
+        {finding.status === "suspected" ? (
+          <DeferredContent
+            placeholder={
+              <Pending inline label="Loading Linear">
+                <PlaceholderButton width={132} />
+              </Pending>
+            }
+          >
+            <LinearFindingAction
+              finding={finding}
+              request={request}
+              onResumeHandled={() => {}}
+            />
+          </DeferredContent>
+        ) : null}
+        <Link className="finding-review-link" href={`#finding/${finding.id}`}>
+          Review report
+        </Link>
+      </div>
+    </article>
+  );
+}
+
 function FindingSummaryCard({
   finding,
   detail,
@@ -6610,6 +6819,57 @@ function RunProgress({ detail }: { detail: Detail }) {
   );
 }
 
+// The run Timeline: saved events in the order they happened, under the
+// phase they ran in. Consecutive routine browser and network actions fold
+// into one row with the pages they captured. While the run is active the
+// newest row is the step in progress. Nothing is simulated.
+const ACTIVITY_PHASES = {
+  explore: "Explore",
+  verify: "Verify",
+  cleanup: "Cleanup",
+} as const;
+type ActivityPhase = keyof typeof ACTIVITY_PHASES;
+const RESULT_TOTALS = [
+  ["passed", "passed"],
+  ["bug", "found a bug"],
+  ["blocked", "blocked"],
+  ["planned", "planned"],
+] as const;
+const GROUP_SCREENSHOTS = 5;
+
+function routineActivity(event: Activity) {
+  return (
+    event.details?.outcome !== "failed" &&
+    (event.details?.tool === "browser" ||
+      event.details?.tool === "http_request" ||
+      event.message.startsWith("Browser action ("))
+  );
+}
+
+// The mark beside a row. The row's words already state the result.
+function activityTone(event: Activity) {
+  const details = event.details;
+  if (!details) return "neutral";
+  if (details.outcome === "failed") return "failed";
+  if (details.coverageStatus) return details.coverageStatus;
+  if (details.tool === "report_blocker") return "blocked";
+  if (details.tool === "candidate" || details.tool === "report_finding")
+    return "suspected";
+  if (
+    details.tool === "verdict" &&
+    event.message.startsWith("Finding confirmed")
+  )
+    return "bug";
+  return "neutral";
+}
+
+function activityTime(value: string) {
+  return new Date(value).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function ActivityView({
   detail,
   request,
@@ -6619,55 +6879,153 @@ function ActivityView({
 }) {
   if (!detail.events.length) return <Empty title="No activity yet" />;
   const groups: Activity[][] = [];
-  const routine = (event: Activity) =>
-    event.details?.outcome !== "failed" &&
-    (event.details?.tool === "browser" ||
-      event.details?.tool === "http_request" ||
-      event.message.startsWith("Browser action ("));
-  for (const event of [...detail.events].reverse()) {
+  for (const event of detail.events) {
     const previous = groups.at(-1);
-    if (routine(event) && previous?.length && routine(previous[0]!)) {
+    if (
+      routineActivity(event) &&
+      previous?.length &&
+      routineActivity(previous[0]!)
+    )
       previous.push(event);
-    } else {
-      groups.push([event]);
-    }
+    else groups.push([event]);
   }
+  const active =
+    !terminalRun(detail.run.state) && detail.run.state !== "paused";
+  let phase: ActivityPhase | undefined;
+  const items = groups.flatMap((group, index) => {
+    const next = group[0]!.details?.phase ?? phase ?? "explore";
+    const heading = next !== phase;
+    phase = next;
+    const current = active && index === groups.length - 1;
+    return [
+      ...(heading
+        ? [
+            <li key={`phase-${group[0]!.id}`} className="activity-log-phase">
+              <h3>{ACTIVITY_PHASES[next]}</h3>
+            </li>,
+          ]
+        : []),
+      <li
+        key={group[0]!.id}
+        className="activity-log-row"
+        data-activity-row=""
+        data-tone={group.length > 1 ? "neutral" : activityTone(group[0]!)}
+        data-current={current ? "" : undefined}
+        aria-current={current ? "step" : undefined}
+      >
+        <span className="activity-log-mark" aria-hidden="true" />
+        <div className="activity-log-body">
+          {group.length > 1 ? (
+            <ActivityGroup group={group} detail={detail} request={request} />
+          ) : (
+            <>
+              <p>
+                {group[0]!.message === "coverage completed."
+                  ? "Test plan updated (legacy event)."
+                  : group[0]!.message}
+              </p>
+              <ActivityDetails
+                event={group[0]!}
+                detail={detail}
+                request={request}
+              />
+            </>
+          )}
+        </div>
+        <time dateTime={group[0]!.createdAt}>
+          {activityTime(group[0]!.createdAt)}
+        </time>
+      </li>,
+    ];
+  });
   return (
-    <LayerCard className="feed">
-      {groups.map((group) =>
-        group.length > 1 && routine(group[0]!) ? (
-          <Collapsible.Root
-            key={group[0]!.id}
-            className="activity-action-group"
-          >
-            <Collapsible.DefaultTrigger>
-              {group.length} browser and network actions ·{" "}
-              {new Date(group[0]!.createdAt).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel>
-              {group.map((event) => (
-                <ActivityEntry
-                  key={event.id}
-                  event={event}
-                  detail={detail}
-                  request={request}
+    <section className="activity-log" aria-label="Run activity">
+      {detail.coverage.length ? (
+        <ul className="activity-log-totals" aria-label="Test plan results">
+          {RESULT_TOTALS.map(([status, label]) => (
+            <li key={status} data-status={status}>
+              <span>
+                {
+                  detail.coverage.filter((check) => check.status === status)
+                    .length
+                }
+              </span>{" "}
+              {label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <LayerCard className="activity-log-card">
+        <ol aria-live="polite">{items}</ol>
+      </LayerCard>
+    </section>
+  );
+}
+
+function ActivityGroup({
+  group,
+  detail,
+  request,
+}: {
+  group: Activity[];
+  detail: Detail;
+  request: RequestFn;
+}) {
+  const ids = new Set(
+    group.flatMap((event) => event.details?.evidenceIds ?? []),
+  );
+  const shots = detail.evidence
+    .filter(
+      (item) =>
+        ids.has(item.id) &&
+        (item.observation.hasScreenshot ||
+          Boolean(item.observation.screenshot)),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .slice(-GROUP_SCREENSHOTS);
+  return (
+    <Collapsible.Root className="activity-log-group">
+      <Collapsible.DefaultTrigger>
+        {group.length} browser and network actions
+      </Collapsible.DefaultTrigger>
+      {shots.length ? (
+        <div className="activity-log-shots">
+          {shots.map((shot) => {
+            let page = "a page";
+            try {
+              page = new URL(String(shot.observation.url)).pathname;
+            } catch {
+              /* Some screenshots have no page URL. */
+            }
+            return (
+              <a
+                key={shot.id}
+                href={`/api/evidence/${shot.id}/screenshot`}
+                target="_blank"
+                rel="noopener"
+                aria-label={`Open screenshot of ${page}`}
+              >
+                <img
+                  src={`/api/evidence/${shot.id}/screenshot`}
+                  alt=""
+                  loading="lazy"
                 />
-              ))}
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : (
+              </a>
+            );
+          })}
+        </div>
+      ) : null}
+      <Collapsible.DefaultPanel>
+        {group.map((event) => (
           <ActivityEntry
-            key={group[0]!.id}
-            event={group[0]!}
+            key={event.id}
+            event={event}
             detail={detail}
             request={request}
           />
-        ),
-      )}
-    </LayerCard>
+        ))}
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
@@ -6682,64 +7040,71 @@ function ActivityEntry({
 }) {
   return (
     <div className="event">
-      <time>
-        {new Date(event.createdAt).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </time>
+      <time dateTime={event.createdAt}>{activityTime(event.createdAt)}</time>
       <div className="event-content">
         <span>
           {event.message === "coverage completed."
             ? "Test plan updated (legacy event)."
             : event.message}
         </span>
-        {event.details ? (
-          <Collapsible.Root>
-            <Collapsible.DefaultTrigger>
-              {event.details.evidenceIds.length ? "View evidence" : "Details"}
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel className="event-details">
-              {event.details.description ? (
-                <p>{event.details.description}</p>
-              ) : null}
-              {event.details.coverageStatus ? (
-                <p>
-                  Status at this time:{" "}
-                  <StatusBadge value={event.details.coverageStatus} />
-                </p>
-              ) : null}
-              {event.details.coverageStatus === "planned" ? (
-                <p>This is a planned check, not a completed test.</p>
-              ) : null}
-              {event.details.evidenceIds.length ? (
-                <EvidenceList
-                  evidence={detail.evidence.filter((item) =>
-                    event.details!.evidenceIds.includes(item.id),
-                  )}
-                  request={request}
-                />
-              ) : (
-                <p>No evidence attached to this event.</p>
-              )}
-              <Collapsible.Root>
-                <Collapsible.DefaultTrigger>
-                  Technical details
-                </Collapsible.DefaultTrigger>
-                <Collapsible.DefaultPanel>
-                  <pre>{JSON.stringify(event.details, null, 2)}</pre>
-                </Collapsible.DefaultPanel>
-              </Collapsible.Root>
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : event.message === "coverage completed." ? (
-          <p className="hint">
-            This entry records a successful tool call, not a passed test.
-            Details were not saved.
-          </p>
-        ) : null}
+        <ActivityDetails event={event} detail={detail} request={request} />
       </div>
     </div>
+  );
+}
+
+function ActivityDetails({
+  event,
+  detail,
+  request,
+}: {
+  event: Activity;
+  detail: Detail;
+  request: RequestFn;
+}) {
+  if (!event.details)
+    return event.message === "coverage completed." ? (
+      <p className="hint">
+        This entry records a successful tool call, not a passed test. Details
+        were not saved.
+      </p>
+    ) : null;
+  const details = event.details;
+  return (
+    <Collapsible.Root>
+      <Collapsible.DefaultTrigger>
+        {details.evidenceIds.length ? "View evidence" : "Details"}
+      </Collapsible.DefaultTrigger>
+      <Collapsible.DefaultPanel className="event-details">
+        {details.description ? <p>{details.description}</p> : null}
+        {details.coverageStatus ? (
+          <p>
+            Status at this time: <StatusBadge value={details.coverageStatus} />
+          </p>
+        ) : null}
+        {details.coverageStatus === "planned" ? (
+          <p>This is a planned check, not a completed test.</p>
+        ) : null}
+        {details.evidenceIds.length ? (
+          <EvidenceList
+            evidence={detail.evidence.filter((item) =>
+              details.evidenceIds.includes(item.id),
+            )}
+            request={request}
+          />
+        ) : (
+          <p>No evidence attached to this event.</p>
+        )}
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>
+            Technical details
+          </Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel>
+            <pre>{JSON.stringify(details, null, 2)}</pre>
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+      </Collapsible.DefaultPanel>
+    </Collapsible.Root>
   );
 }
 
@@ -6898,11 +7263,7 @@ function EvidenceCard({
         ),
       );
   }, [error, evidence.id, loaded, open, request]);
-  const observation = loaded
-    ? (({ screenshot: _screenshot, ...value }) => value)(loaded.observation)
-    : undefined;
   const facts = describeEvidence(loaded || evidence);
-  const contractChecks = (loaded || evidence).observation.contractChecks;
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.DefaultTrigger>
@@ -6934,61 +7295,7 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            {facts.result ? <Facts items={[["Result", facts.result]]} /> : null}
-            {loaded.observation.url &&
-            loaded.observation.url !== facts.target ? (
-              <Facts items={[["Page", loaded.observation.url]]} />
-            ) : null}
-            {contractChecks?.length ? (
-              <section
-                className="contract-checks"
-                aria-label="OpenAPI contract checks"
-              >
-                <h3>OpenAPI contract checks</h3>
-                {contractChecks.map((check, index) => (
-                  <div
-                    key={`${check.source.name}-${check.source.location}-${index}`}
-                  >
-                    <strong>
-                      {check.result === "mismatch"
-                        ? "Possible contract mismatch"
-                        : check.result === "partial"
-                          ? "Contract partly checked"
-                          : "Response matches the selected contract"}
-                    </strong>
-                    {check.issues.map((issue, position) => (
-                      <p key={`${issue.location}-${position}`}>
-                        {issue.message} Source: {check.source.name},{" "}
-                        {issue.location}
-                      </p>
-                    ))}
-                    {!check.issues.length ? (
-                      <p>
-                        Source: {check.source.name}, {check.source.location}
-                      </p>
-                    ) : null}
-                  </div>
-                ))}
-              </section>
-            ) : null}
-            <Collapsible.Root>
-              <Collapsible.DefaultTrigger>
-                Technical details
-              </Collapsible.DefaultTrigger>
-              <Collapsible.DefaultPanel>
-                <JsonCodeBlock label="Inputs" value={loaded.action} />
-                <JsonCodeBlock label="Result" value={observation} />
-              </Collapsible.DefaultPanel>
-            </Collapsible.Root>
-            {loaded.observation.screenshot ? (
-              <Link
-                href={`/api/evidence/${loaded.id}/screenshot`}
-                target="_blank"
-                rel="noopener"
-              >
-                View private screenshot
-              </Link>
-            ) : null}
+            <EvidenceBody loaded={loaded} />
           </>
         ) : (
           <div className="loading-line">
@@ -6997,31 +7304,6 @@ function EvidenceCard({
         )}
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
-  );
-}
-
-function JsonCodeBlock({ label, value }: { label: string; value: unknown }) {
-  const [copyStatus, setCopyStatus] = useState("");
-  const code = JSON.stringify(value, null, 2);
-  return (
-    <div className="json-code-block">
-      <div className="json-code-heading">
-        <h3>{label}</h3>
-        <Button
-          variant="secondary"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(code)
-              .then(() => setCopyStatus("Copied"))
-              .catch(() => setCopyStatus("Copy failed"))
-          }
-        >
-          Copy {label.toLowerCase()}
-        </Button>
-        <span role="status">{copyStatus}</span>
-      </div>
-      <pre>{code}</pre>
-    </div>
   );
 }
 
@@ -7064,19 +7346,6 @@ function MessageForm({
       />
       <Button type="submit">Send</Button>
     </form>
-  );
-}
-
-function Facts({ items }: { items: [string, string][] }) {
-  return (
-    <dl className="facts">
-      {items.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd className={label === "Surface" ? "scope" : undefined}>{value}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 

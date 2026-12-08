@@ -22,6 +22,7 @@ const help = `Usage: lux <command>
   default-model [model|reset] Read, set or reset the account default
   config get|set|unset default-model [model]
   METHOD /path [--data JSON]   Call any public API operation
+  connector <command>          Run tests on a private network (connector --help)
 
 To choose a model and execution in one request:
   api PATCH /agents/<ID> '{"model":"gpt-6-luna","execution":"local_worker"}'

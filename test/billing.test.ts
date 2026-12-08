@@ -43,7 +43,7 @@ test(
     const env = new Map<string, string | undefined>();
     for (const [name, value] of Object.entries({
       DATABASE_URL: url.toString(),
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       APP_ORIGIN: "https://lux.example",
       STRIPE_SECRET_KEY: "sk_test_billing",
       STRIPE_WEBHOOK_SECRET: secret,
@@ -181,7 +181,7 @@ test(
       assert.equal((await billingStatus(store)).cardPresent, false);
       paid = true;
       card = true;
-      delete process.env.LUX_BILLING_MODE;
+      delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       const event = Buffer.from(
         JSON.stringify({
           type: "checkout.session.completed",
@@ -198,7 +198,7 @@ test(
         }),
       );
       assert.equal(webhook.status, 200);
-      process.env.LUX_BILLING_MODE = "prepaid";
+      process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
       assert.equal((await billingStatus(store)).availableUsdMicros, 670_000);
       assert.equal((await billingStatus(store)).availableUsdMicros, 670_000);
       assert.equal((await billingStatus(store)).cardPresent, true);

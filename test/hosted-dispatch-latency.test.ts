@@ -67,7 +67,7 @@ test(
       CLERK_WEBHOOK_SIGNING_SECRET: "test",
       CRON_SECRET: "test",
     });
-    process.env.LUX_BILLING_MODE = "";
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const pool = database();
     const calls: string[] = [];
     let status = "running";

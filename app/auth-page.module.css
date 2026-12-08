@@ -256,6 +256,19 @@
 .localCard .cardTitle {
   margin-bottom: var(--space-2);
 }
+.ssoButton {
+  composes: secondary;
+  justify-content: center;
+  width: 100%;
+}
+.ssoButton:focus-visible {
+  outline: 2px solid var(--auth-text);
+  outline-offset: 2px;
+}
+.localDivider {
+  composes: divider;
+  margin: 0;
+}
 .localSubmit {
   composes: primary;
   justify-content: center;

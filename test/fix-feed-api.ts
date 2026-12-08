@@ -590,7 +590,6 @@ try {
     assert(manual.nativeCheck);
     assert.equal(manual.snapshot.agent.maxMinutes, 8);
     assert.equal(manual.snapshot.agent.maxCostCents, 20);
-    assert.equal(manual.snapshot.agent.maxActions, 50);
     await api("/account/launch-defaults", "PATCH", {
       verificationMaxMinutes: 35,
     });

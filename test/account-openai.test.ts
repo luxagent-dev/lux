@@ -46,10 +46,8 @@ test("OpenAI errors never return provider messages or key values", async () => {
 });
 
 test("prepaid access uses the Lux OpenAI key", async () => {
-  const mode = process.env.LUX_BILLING_MODE;
   const key = process.env.OPENAI_API_KEY;
   try {
-    process.env.LUX_BILLING_MODE = "prepaid";
     process.env.OPENAI_API_KEY = "sk-platform-test";
     const store = { owner: "clerk:test" } as PostgresStore;
     assert.equal(
@@ -68,15 +66,12 @@ test("prepaid access uses the Lux OpenAI key", async () => {
       { status: 503 },
     );
   } finally {
-    if (mode === undefined) delete process.env.LUX_BILLING_MODE;
-    else process.env.LUX_BILLING_MODE = mode;
     if (key === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = key;
   }
 });
 
 test("active runs keep their original OpenAI payer after a mode switch", async () => {
-  const previousMode = process.env.LUX_BILLING_MODE;
   const previousKey = process.env.OPENAI_API_KEY;
   const previousEncryption = process.env.LUX_ENCRYPTION_KEY;
   try {
@@ -93,7 +88,6 @@ test("active runs keep their original OpenAI payer after a mode switch", async (
         ],
       }),
     } as unknown as PostgresStore;
-    process.env.LUX_BILLING_MODE = "prepaid";
     assert.equal(
       (
         await accountProvider(store, false, {
@@ -102,7 +96,6 @@ test("active runs keep their original OpenAI payer after a mode switch", async (
       ).client.apiKey,
       "sk-customer-test",
     );
-    delete process.env.LUX_BILLING_MODE;
     assert.equal(
       (
         await accountProvider(store, false, {
@@ -112,8 +105,6 @@ test("active runs keep their original OpenAI payer after a mode switch", async (
       "sk-lux-test",
     );
   } finally {
-    if (previousMode === undefined) delete process.env.LUX_BILLING_MODE;
-    else process.env.LUX_BILLING_MODE = previousMode;
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;
     if (previousEncryption === undefined) delete process.env.LUX_ENCRYPTION_KEY;

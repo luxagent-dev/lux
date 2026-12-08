@@ -465,25 +465,31 @@ async function verify() {
   );
   await page.keyboard.press("Escape");
   await pool.query(
-    "INSERT INTO lux_allowances(owner,monthly_minutes) VALUES($1,3000)",
+    "INSERT INTO lux_allowances(owner,monthly_cents) VALUES($1,3000)",
     [owner],
   );
   await openSetting("Workspace settings");
   await page.waitForFunction(
     () =>
-      document.querySelector<HTMLInputElement>("#account-minutes")?.max ===
-      "3000",
+      document.querySelector<HTMLInputElement>("#account-monthly-limit")
+        ?.max === "30",
   );
   assert.equal(
     await page
-      .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
+      .getByRole("spinbutton", {
+        name: "Monthly spending limit ($)",
+        exact: true,
+      })
       .getAttribute("max"),
-    "3000",
+    "30",
   );
-  for (const minutes of [2500, 2900]) {
+  for (const dollars of [25, 29]) {
     await page
-      .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
-      .fill(String(minutes));
+      .getByRole("spinbutton", {
+        name: "Monthly spending limit ($)",
+        exact: true,
+      })
+      .fill(String(dollars));
     const saved = page.waitForResponse(
       (r) => r.url().endsWith("/api/account") && r.request().method() === "PUT",
     );
@@ -514,7 +520,10 @@ async function verify() {
       assert.equal((await saved).status(), 200);
       assert.equal(
         await page
-          .getByRole("spinbutton", { name: "Monthly minutes", exact: true })
+          .getByRole("spinbutton", {
+            name: "Monthly spending limit ($)",
+            exact: true,
+          })
           .isDisabled(),
         true,
       );
@@ -531,18 +540,18 @@ async function verify() {
     }
     assert.equal((await reloaded).status(), 200);
     await page.waitForFunction((expected) => {
-      const input =
-        document.querySelector<HTMLInputElement>("#account-minutes");
+      const input = document.querySelector<HTMLInputElement>(
+        "#account-monthly-limit",
+      );
       return input?.value === String(expected);
-    }, minutes);
+    }, dollars);
   }
   assert.equal(
     (
-      await pool.query(
-        "SELECT monthly_minutes FROM lux_limits WHERE owner=$1",
-        [owner],
-      )
-    ).rows[0].monthly_minutes,
+      await pool.query("SELECT monthly_cents FROM lux_limits WHERE owner=$1", [
+        owner,
+      ])
+    ).rows[0].monthly_cents,
     2900,
   );
   // New agents follow the account default model. Other launch defaults stay.
@@ -605,7 +614,9 @@ async function verify() {
   await page.setViewportSize({ width: 1440, height: 960 });
   await openSetting("Usage and billing");
   await page.waitForFunction(() =>
-    document.querySelector("#usage-ledger")?.textContent?.includes("0 / 2,900"),
+    document
+      .querySelector("#usage-ledger")
+      ?.textContent?.includes("$0.00 / $29.00"),
   );
   await page.getByRole("button", { name: "Agents", exact: true }).click();
   await openSetting("Lux API tokens");
@@ -797,7 +808,6 @@ async function verify() {
   );
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
-  await page.getByLabel("Action limit").fill("");
   await page
     .getByRole("group", { name: "How often" })
     .getByRole("button", { name: "Hourly" })
@@ -814,7 +824,7 @@ async function verify() {
     .scrollIntoViewIfNeeded();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
   await pool.query(
-    "INSERT INTO lux_limits(owner,monthly_minutes) VALUES($1,30) ON CONFLICT(owner) DO UPDATE SET monthly_minutes=30",
+    "INSERT INTO lux_limits(owner,monthly_cents) VALUES($1,250) ON CONFLICT(owner) DO UPDATE SET monthly_cents=250",
     [owner],
   );
   const editorSaved = page.waitForRequest(
@@ -877,7 +887,7 @@ async function verify() {
       "sk-test-browser-openai",
     ),
   );
-  await pool.query("UPDATE lux_limits SET monthly_minutes=25 WHERE owner=$1", [
+  await pool.query("UPDATE lux_limits SET monthly_cents=200 WHERE owner=$1", [
     owner,
   ]);
   // Hosted runs reject the scope rule saved above, and Lux now checks a run as
@@ -910,7 +920,7 @@ async function verify() {
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
-  await pool.query("UPDATE lux_limits SET monthly_minutes=25 WHERE owner=$1", [
+  await pool.query("UPDATE lux_limits SET monthly_cents=200 WHERE owner=$1", [
     owner,
   ]);
   await openSetting("Credentials");
@@ -949,7 +959,7 @@ async function verify() {
       .locator(".facts")
       .allTextContents()
       .then((items) => items.join(" ")),
-    /0 \/ 1000/,
+    /Actions used\s*0/,
   );
   const stoppingRunUrl = page.url();
   let releaseUsage!: () => void, usageRequested!: () => void;
@@ -973,15 +983,21 @@ async function verify() {
   await page.locator("#usage-ledger").waitFor();
   assert.equal(
     await page
-      .getByRole("meter", { name: "Monthly minutes", exact: true })
+      .getByRole("meter", { name: "Monthly spending", exact: true })
       .getAttribute("aria-valuemax"),
-    "25",
+    "100",
   );
   assert.equal(
     await page
-      .getByRole("meter", { name: "Monthly minutes", exact: true })
+      .getByRole("meter", { name: "Monthly spending", exact: true })
       .getAttribute("aria-valuenow"),
-    "25",
+    "100",
+  );
+  assert.equal(
+    await page
+      .getByRole("meter", { name: "Monthly spending", exact: true })
+      .getAttribute("aria-valuetext"),
+    "$2.00 / $2.00",
   );
   await usageStarted;
   const refreshedRun = page.waitForResponse(

@@ -30,7 +30,8 @@ export function missingIdentitySettings() {
 }
 
 // Single sign-on and directory sync for company workspaces are Clerk
-// organization features, so only Clerk sign-in offers them.
+// organization features, so only Clerk sign-in offers them. A server with its
+// own accounts has server-wide single sign-on instead (local-sso.ts).
 export function usesClerkOrganizations() {
   return identityKind() === "clerk";
 }
@@ -38,7 +39,7 @@ export function usesClerkOrganizations() {
 export function requireClerkOrganizations() {
   ensure(
     usesClerkOrganizations(),
-    "Workspace single sign-on and directory sync need Clerk sign-in. This server signs people in with its own accounts.",
+    "Workspace single sign-on and directory sync need Clerk sign-in. On this server, single sign-on covers the whole server: set the LUX_OIDC_ settings.",
     409,
   );
 }

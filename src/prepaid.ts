@@ -7,7 +7,6 @@ import { workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 import { HOSTED_MARKUP_PERCENT } from "./pricing.ts";
 
-export const prepaidMode = () => process.env.LUX_BILLING_MODE === "prepaid";
 // Lux credits run only on providers whose sessions stop at a spending limit
 // partway through a turn. OpenAI's session limit applies between turns, and
 // one Lux test is usually one long turn, so OpenAI is not on this list.
@@ -15,8 +14,8 @@ export const hostedCreditKey = (provider: string) =>
   provider === "anthropic"
     ? process.env.LUX_HOSTED_ANTHROPIC_API_KEY || undefined
     : undefined;
-export const hostedCreditsEnabled = () =>
-  prepaidMode() && Boolean(hostedCreditKey("anthropic"));
+// Lux credits are on exactly when Lux has its own key for a credit provider.
+export const hostedCreditsEnabled = () => Boolean(hostedCreditKey("anthropic"));
 
 export function creditUnavailableReason(model?: string) {
   if (!hostedCreditsEnabled())

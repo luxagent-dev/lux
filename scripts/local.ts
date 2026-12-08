@@ -10,6 +10,7 @@ import { checkedSourceSha } from "./checked-source.mjs";
 import { S3Client } from "@aws-sdk/client-s3";
 import { prepareEvidenceBucket } from "../src/evidence-bucket.ts";
 import { podman, Podman } from "../src/podman.ts";
+import { installSeccompVolume } from "../src/podman-engine-files.ts";
 import { localControlOrigin } from "../src/runtime.ts";
 import { provisionRuntimeRole } from "../src/database-permissions.ts";
 import { withDatabaseClient } from "../src/database-client.ts";
@@ -116,6 +117,8 @@ export function localEnvironment(
 ) {
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
+  // Lux credits run locally only when .env.local has Lux's own Anthropic key.
+  const credits = Boolean(clerk.LUX_HOSTED_ANTHROPIC_API_KEY);
   const runtimePassword = createHash("sha256")
     .update(`lux-runtime:${saved.password}`)
     .digest("hex");
@@ -144,20 +147,11 @@ export function localEnvironment(
     AWS_ENDPOINT_URL: "",
     AWS_EC2_METADATA_DISABLED: "true",
     S3_BUCKET: "lux-evidence",
-    LUX_BILLING_MODE: clerk.LUX_BILLING_MODE || "",
-    OPENAI_API_KEY:
-      clerk.LUX_BILLING_MODE === "prepaid" ? clerk.OPENAI_API_KEY || "" : "",
-    LUX_HOSTED_ANTHROPIC_API_KEY:
-      clerk.LUX_BILLING_MODE === "prepaid"
-        ? clerk.LUX_HOSTED_ANTHROPIC_API_KEY || ""
-        : "",
+    OPENAI_API_KEY: credits ? clerk.OPENAI_API_KEY || "" : "",
+    LUX_HOSTED_ANTHROPIC_API_KEY: clerk.LUX_HOSTED_ANTHROPIC_API_KEY || "",
     LUX_HOSTED_DAILY_LIMIT_CENTS: clerk.LUX_HOSTED_DAILY_LIMIT_CENTS || "",
-    METRONOME_API_TOKEN:
-      clerk.LUX_BILLING_MODE === "prepaid"
-        ? clerk.METRONOME_API_TOKEN || ""
-        : "",
-    STRIPE_SECRET_KEY:
-      clerk.LUX_BILLING_MODE === "prepaid" ? clerk.STRIPE_SECRET_KEY || "" : "",
+    METRONOME_API_TOKEN: credits ? clerk.METRONOME_API_TOKEN || "" : "",
+    STRIPE_SECRET_KEY: credits ? clerk.STRIPE_SECRET_KEY || "" : "",
     LUX_METRONOME_RATE_CARD_ID: clerk.LUX_METRONOME_RATE_CARD_ID || "",
     LUX_METRONOME_CREDIT_PRODUCT_ID:
       clerk.LUX_METRONOME_CREDIT_PRODUCT_ID || "",
@@ -168,7 +162,7 @@ export function localEnvironment(
     LUX_RUN_ID: "",
     LUX_RUN_TOKEN: "",
     LUX_MAX_MACHINES: "2",
-    LUX_MONTHLY_MINUTES: "300",
+    LUX_MONTHLY_CENTS: "300",
   };
 }
 async function clerkEnvironment() {
@@ -195,7 +189,6 @@ async function clerkEnvironment() {
       "CLERK_WEBHOOK_SIGNING_SECRET",
       "CLERK_JWT_KEY",
       "LUX_CLERK_RELAY_TOKEN",
-      "LUX_BILLING_MODE",
       "OPENAI_API_KEY",
       "LUX_HOSTED_ANTHROPIC_API_KEY",
       "LUX_HOSTED_DAILY_LIMIT_CENTS",
@@ -309,46 +302,10 @@ async function ownedContainers() {
 }
 async function installSeccomp() {
   const profile = resolve(root, "infra/chromium-seccomp.json");
-  if (process.platform !== "darwin") {
-    process.env.LUX_WORKER_SECCOMP = profile;
-    return;
-  }
-  const volumeName = `${instance}-security`;
-  const [volume] = JSON.parse(
-    await podman(["volume", "inspect", volumeName]),
-  ) as { Mountpoint: string; Labels?: Record<string, string> }[];
-  if (
-    !volume ||
-    volume.Labels?.lux_instance !== instance ||
-    !volume.Mountpoint.startsWith("/")
-  )
-    throw new Error("Local security volume ownership does not match.");
-  const installer = `${instance}-security-install-${randomBytes(4).toString("hex")}`;
-  await podman([
-    "create",
-    "--name",
-    installer,
-    "--label",
-    `lux_instance=${instance}`,
-    "--label",
-    "lux_role=security-install",
-    "--volume",
-    `${volumeName}:/profile`,
-    postgresImage,
-    "true",
-  ]);
-  try {
-    // Podman copies into the mounted volume on the engine host, including Lima.
-    // The worker receives the same source profile through its absolute host path.
-    await podman([
-      "cp",
-      profile,
-      `${installer}:/profile/chromium-seccomp.json`,
-    ]);
-  } finally {
-    await podman(["rm", "--force", installer]);
-  }
-  process.env.LUX_WORKER_SECCOMP = `${volume.Mountpoint}/chromium-seccomp.json`;
+  process.env.LUX_WORKER_SECCOMP =
+    process.platform === "darwin"
+      ? await installSeccompVolume(instance, profile, postgresImage)
+      : profile;
 }
 // Both startup branches must settle before main() can stop local containers.
 export async function serviceReadiness(
@@ -744,7 +701,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
           ...process.env,
           LUX_RUNTIME: "hosted",
           LUX_CONTAINER_ENGINE: "podman",
-          LUX_MONTHLY_MINUTES: "10000",
+          LUX_MONTHLY_CENTS: "10000",
           LUX_WORKER_PLATFORM: workerPlatform,
           LUX_WORKER_IMAGE_TAG: `${instance}-worker`,
           CONTAINER_CONNECTION: process.env.LUX_PODMAN_CONNECTION,
@@ -771,7 +728,7 @@ The local scheduler runs only while start:local runs. Workers have independent h
       await command(["test/hosted-browser.ts"], {
         ...process.env,
         LUX_BROWSER_LOCAL: "1",
-        LUX_MONTHLY_MINUTES: "10000",
+        LUX_MONTHLY_CENTS: "10000",
       });
       await mkdir("test-results", { recursive: true });
       await writeFile(

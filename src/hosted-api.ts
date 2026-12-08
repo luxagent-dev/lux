@@ -5,6 +5,7 @@ import {
   identityKind,
   requireClerkOrganizations,
 } from "./identity.ts";
+import { centsText } from "./pricing.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -2406,11 +2407,6 @@ async function handleHostedAPI(
           );
           protectRegression(current, input);
           requireSchedulePermission(access, current);
-          ensure(
-            !(await store.active()).some((r) => r.agentId === id),
-            "Stop the current run before editing.",
-            409,
-          );
           requireHostedPolicy({ ...input, regression: current.regression });
         } else requireHostedPolicy(input);
         const data = {
@@ -2616,46 +2612,46 @@ async function handleHostedAPI(
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
-    const reservedMinutes =
+    const committedCents =
       (
         await store.query(
-          "SELECT minutes FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
+          "SELECT cents FROM lux_usage WHERE owner=$1 AND month=date_trunc('month',now())::date",
           [owner],
         )
-      ).rows[0]?.minutes || 0;
+      ).rows[0]?.cents || 0;
     const activeRuns = await activeRunCount(store);
-    const reservation = result.agent.maxMinutes + 10;
-    const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
-    const globalReserved =
+    const reservation = result.agent.maxCostCents || 0;
+    const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
+    const globalCommitted =
       (
         await store.query(
-          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
-      ).rows[0]?.minutes || 0;
+      ).rows[0]?.cents || 0;
     const activeHosted = await hostedRunCount(store);
     result.checks.push({
       label: "Account allowance",
       status:
-        reservedMinutes + reservation > limits.monthly_minutes
+        committedCents + reservation > limits.monthly_cents
           ? "fail"
           : activeRuns >= limits.concurrent_runs
             ? "warning"
             : "pass",
-      detail: `${ledger.usedMinutes} minutes used and ${ledger.reservedMinutes} reserved of your ${limits.monthly_minutes}-minute monthly limit. This run reserves ${reservation} more minutes. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are occupied.`,
+      detail: `${centsText(ledger.usedCents)} spent and ${centsText(ledger.reservedCents)} held of your ${centsText(limits.monthly_cents)} monthly limit. This run holds up to ${centsText(reservation)}. ${activeRuns} of ${limits.concurrent_runs} concurrent run slots are in use.`,
     });
     result.checks.push({
-      label: "Platform allowance",
+      label: "Platform capacity",
       status:
         Number.isInteger(globalLimit) &&
         globalLimit > 0 &&
-        globalReserved + reservation <= globalLimit
+        globalCommitted + reservation <= globalLimit
           ? result.agent.execution !== "local_worker" &&
             activeHosted >= HOSTED_RUN_LIMIT
             ? "warning"
             : "pass"
           : "fail",
       detail:
-        "Lux checked hosted agent capacity and the platform time allowance.",
+        "Lux checked hosted agent capacity and the platform spending limit.",
     });
     return send({
       ready:
@@ -2672,12 +2668,11 @@ async function handleHostedAPI(
       },
       checks: result.checks,
       reservation: {
-        minutes: reservation,
-        actions: 0,
+        cents: reservation,
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,
-          limits.monthly_minutes - reservedMinutes - reservation,
+          limits.monthly_cents - committedCents - reservation,
         ),
       },
     });
@@ -2731,7 +2726,7 @@ async function handleHostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|diagnostics))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -2746,6 +2741,20 @@ async function handleHostedAPI(
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
       return send(await readRunDiagnostics(store, run));
+    if (runMatch[2] === "logs" && method === "GET") {
+      const { runLogPage } = await import("./run-logs.ts");
+      const [evidence, findings] = await Promise.all([
+        store.forRun("evidence", id, false),
+        store.forRun("finding", id),
+      ]);
+      return send(
+        runLogPage(
+          evidence,
+          findings,
+          Object.fromEntries(new URL(request.url).searchParams),
+        ),
+      );
+    }
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(

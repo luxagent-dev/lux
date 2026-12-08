@@ -42,7 +42,6 @@ export function fixReview(
     name: snapshot.agent.name,
     target: snapshot.project.origin,
     maxMinutes: snapshot.agent.maxMinutes,
-    maxActions: snapshot.agent.maxActions,
     maxCostCents: snapshot.agent.maxCostCents,
     revision,
   };
@@ -383,7 +382,6 @@ function prepareProcedure(
       intervalMinutes: 0,
       cronExpression: undefined,
       maxMinutes: Math.min(10, source.snapshot.agent.maxMinutes),
-      maxActions: Math.min(40, source.snapshot.agent.maxActions),
     },
   };
   return {
