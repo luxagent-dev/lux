@@ -25,9 +25,11 @@ import { Collapsible, DialogFrame } from "./ui.tsx";
 const expiryChoices = [1, 7, 30, 90] as const;
 const day = 86400000;
 
-// "Read, write, run" for tokens whose scopes match no access level.
+// Show the permissions a token actually grants in the ledger.
 const scopeSummary = (scopes: readonly string[]) => {
-  const text = scopes.join(", ");
+  const text = scopes
+    .map((scope) => (scope === "cleanup" ? "clean up" : scope))
+    .join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 const accessName = (scopes: readonly string[], available: readonly string[]) =>
@@ -38,6 +40,19 @@ const endedLabel = (token: TokenRecord) =>
     : Date.parse(token.expires_at) <= Date.now()
       ? "Expired"
       : "";
+
+const expiryLabel = (value: string) => {
+  const when = new Date(value);
+  const now = new Date();
+  const calendarDay = (date: Date) =>
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((calendarDay(when) - calendarDay(now)) / day);
+  return days === 0
+    ? "Expires today"
+    : days === 1
+      ? "Expires tomorrow"
+      : `Expires in ${days} days`;
+};
 
 type CreatedToken = Omit<TokenRecord, "revoked_at"> & { token: string };
 type TokenFlow =
@@ -96,7 +111,7 @@ export function TokenDialog({
   tokenPath = "/api/tokens",
   allowedScopes,
   supportsRotation = false,
-  title: baseTitle = "Lux API tokens",
+  title: baseTitle = "API tokens",
   request,
   close,
 }: {
@@ -296,7 +311,7 @@ export function TokenDialog({
     <Button
       id="new-token-button"
       variant="secondary"
-      className="primary-action"
+      size="sm"
       icon={<PlusIcon />}
       onClick={() => startCreate()}
     >
@@ -309,23 +324,18 @@ export function TokenDialog({
   const ended = tokens.filter((token) => !current.includes(token));
   const row = (token: TokenRecord) => {
     const ending = endedLabel(token);
-    const left = Date.parse(token.expires_at) - Date.now();
     return (
       <li key={token.id} className="token-row">
         <div className="token-identity">
           <strong>{token.name}</strong>
           <p>
-            <span>{accessName(token.scopes, available)}</span>
+            <span>{scopeSummary(token.scopes)}</span>
             {ending ? null : (
-              <span
-                className={
-                  left < day ? "token-expiry token-expiring" : "token-expiry"
-                }
-              >
+              <span className="token-expiry" title={date(token.expires_at)}>
                 <span className="token-separator" aria-hidden="true">
                   ·
                 </span>
-                Expires {date(token.expires_at)}
+                {expiryLabel(token.expires_at)}
               </span>
             )}
           </p>
@@ -385,6 +395,9 @@ export function TokenDialog({
         id="token-editor"
         title={title}
         description={description}
+        headingAction={
+          flow.step === "list" && tokens.length ? newTokenButton : undefined
+        }
         onClose={close}
         wide
         footer={
@@ -423,8 +436,6 @@ export function TokenDialog({
                 Done
               </Button>
             </>
-          ) : tokens.length ? (
-            newTokenButton
           ) : undefined
         }
       >
@@ -463,8 +474,10 @@ export function TokenDialog({
                 {ended.length ? (
                   <Collapsible.Root className="token-ended-group">
                     <Collapsible.DefaultTrigger>
-                      Expired and revoked{" "}
-                      <span className="token-count">{ended.length}</span>
+                      <span className="token-count">{ended.length}</span>{" "}
+                      {ended.every((token) => token.revoked_at)
+                        ? "revoked"
+                        : "expired and revoked"}
                     </Collapsible.DefaultTrigger>
                     <Collapsible.Panel>
                       <ul className="token-rows">{ended.map(row)}</ul>
