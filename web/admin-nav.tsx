@@ -7,11 +7,15 @@ const LINKS = [
   ["/admin/logs", "Logs"],
 ] as const;
 
-export default function AdminNav() {
+// A self-hosted server keeps its own accounts, so its owner manages people.
+export default function AdminNav({ people = false }: { people?: boolean }) {
   const path = usePathname();
+  const links = people
+    ? [...LINKS, ["/admin/people", "People"] as const]
+    : LINKS;
   return (
     <nav aria-label="Admin tools">
-      {LINKS.map(([href, label]) => (
+      {links.map(([href, label]) => (
         <a
           key={href}
           href={href}

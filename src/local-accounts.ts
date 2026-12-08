@@ -1,0 +1,508 @@
+import {
+  createHash,
+  createHmac,
+  hkdfSync,
+  randomBytes,
+  randomUUID,
+  scrypt,
+  timingSafeEqual,
+} from "node:crypto";
+import { promisify } from "node:util";
+import * as z from "zod";
+import { ensure, UserError } from "./domain.ts";
+import {
+  personId,
+  personOwner,
+  requirePersonId,
+  type Account,
+  type IdentityDirectory,
+} from "./identity.ts";
+import { database, PostgresStore } from "./postgres.ts";
+import { enforceRate } from "./request-rates.ts";
+import { digest as tokenDigest } from "./secrets.ts";
+
+// Accounts kept by a self-hosted server.
+//
+// The owner is defined by the server settings LUX_OWNER_EMAIL and
+// LUX_OWNER_PASSWORD. Everyone else joins through a workspace invitation and
+// has a row in lux_local_people. A browser session is a signed cookie naming
+// the person and their sign-in revision. Changing the owner's password, or a
+// person's password, reset or removal, changes the revision: that ends every
+// session the person had and refuses runs those sessions asked to start.
+
+export const OWNER_ID = "owner";
+export const SESSION_COOKIE = "lux_session";
+export const MINIMUM_PASSWORD_LENGTH = 12;
+const SESSION_DAYS = 30;
+const RESET_HOURS = 24;
+// Password guesses allowed per minute across the whole server.
+const SIGN_IN_ATTEMPTS_PER_MINUTE = 30;
+
+export const localOwner = (id: string) => personOwner(id, "local");
+export const isServerOwner = (owner: string) =>
+  personId(owner, "local") === OWNER_ID;
+
+export const emailInput = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email("Enter an email address.").max(320));
+
+export const newPasswordInput = z
+  .string()
+  .min(
+    MINIMUM_PASSWORD_LENGTH,
+    `Use at least ${MINIMUM_PASSWORD_LENGTH} characters.`,
+  )
+  .max(200, "Use at most 200 characters.");
+
+const linkToken = /^[A-Za-z0-9_-]{20,100}$/;
+
+function chosenPassword(password: string) {
+  const result = newPasswordInput.safeParse(password);
+  if (!result.success)
+    throw new UserError(
+      result.error.issues[0]?.message || "Choose a password.",
+    );
+  return result.data;
+}
+
+// --- The owner, from settings -------------------------------------------------
+
+function ownerSettings() {
+  const email = emailInput.safeParse(process.env.LUX_OWNER_EMAIL || "");
+  const password = process.env.LUX_OWNER_PASSWORD || "";
+  ensure(
+    email.success && password.length >= MINIMUM_PASSWORD_LENGTH,
+    `Set LUX_OWNER_EMAIL, and LUX_OWNER_PASSWORD to at least ${MINIMUM_PASSWORD_LENGTH} characters, to sign in.`,
+    503,
+  );
+  return { email: email.data, password };
+}
+
+function settingsReady() {
+  try {
+    ownerSettings();
+    sessionKey();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// --- Signing ------------------------------------------------------------------
+
+// Session signatures use their own key, derived from the encryption key, so
+// operators manage one fewer secret.
+function sessionKey() {
+  const secret = process.env.LUX_ENCRYPTION_KEY;
+  ensure(secret, "LUX_ENCRYPTION_KEY is required to sign in.", 503);
+  return Buffer.from(hkdfSync("sha256", secret, "", "lux local sessions", 32));
+}
+
+const mac = (value: string) =>
+  createHmac("sha256", sessionKey()).update(value).digest("base64url");
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest();
+
+// --- Password hashes ----------------------------------------------------------
+
+const scryptAsync = promisify(scrypt) as (
+  password: string,
+  salt: Buffer,
+  length: number,
+  options: { N: number; r: number; p: number; maxmem: number },
+) => Promise<Buffer>;
+const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
+async function hashPassword(password: string) {
+  const salt = randomBytes(16);
+  const hash = await scryptAsync(password, salt, 32, SCRYPT);
+  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("base64url")}$${hash.toString("base64url")}`;
+}
+
+// Compared against when the email is unknown, so a wrong email takes as long
+// to refuse as a wrong password.
+let decoy: Promise<string> | undefined;
+
+async function passwordMatches(password: string, stored: string | null) {
+  const [scheme, n, r, p, salt, hash] = (
+    stored || (await (decoy ||= hashPassword(randomUUID())))
+  ).split("$");
+  if (scheme !== "scrypt" || !salt || !hash) return false;
+  const expected = Buffer.from(hash, "base64url");
+  const actual = await scryptAsync(
+    password,
+    Buffer.from(salt, "base64url"),
+    expected.length,
+    { N: Number(n), r: Number(r), p: Number(p), maxmem: SCRYPT.maxmem },
+  );
+  return timingSafeEqual(actual, expected) && stored !== null;
+}
+
+// --- People -------------------------------------------------------------------
+
+interface LocalPerson {
+  id: string;
+  email: string;
+  // Changes whenever this person's sign-in changes.
+  revision: string;
+  passwordHash: string | null;
+}
+
+function ownerPerson(): LocalPerson {
+  const { email, password } = ownerSettings();
+  return {
+    id: OWNER_ID,
+    email,
+    revision: mac(`owner-password:${password}`).slice(0, 22),
+    passwordHash: null,
+  };
+}
+
+const personRow = (row: Record<string, unknown>): LocalPerson => ({
+  id: row.id as string,
+  email: row.email as string,
+  revision: row.sign_in_revision as string,
+  passwordHash: row.password_hash as string | null,
+});
+
+async function findPerson(id: string) {
+  if (id === OWNER_ID) return ownerPerson();
+  if (!z.uuid().safeParse(id).success) return undefined;
+  const row = (
+    await database().query(
+      "SELECT * FROM lux_local_people WHERE id=$1 AND removed_at IS NULL",
+      [id],
+    )
+  ).rows[0];
+  return row ? personRow(row) : undefined;
+}
+
+async function findPersonByEmail(email: string) {
+  if (email === ownerSettings().email) return ownerPerson();
+  const row = (
+    await database().query(
+      "SELECT * FROM lux_local_people WHERE email=$1 AND removed_at IS NULL",
+      [email],
+    )
+  ).rows[0];
+  return row ? personRow(row) : undefined;
+}
+
+// The owner's address comes from the operator. Everyone else's came from an
+// invitation link given to that address, so both count as verified.
+const account = (person: LocalPerson): Account => ({
+  label: person.email,
+  primaryEmail: person.email,
+  verifiedEmail: person.email,
+});
+
+// --- Sessions -----------------------------------------------------------------
+
+export interface LocalSession {
+  value: string;
+  maxAge: number;
+}
+
+function startSession(person: LocalPerson, now = Date.now()): LocalSession {
+  const expires = Math.floor(now / 1000) + SESSION_DAYS * 86400;
+  const body = `${expires}.${person.id}.${person.revision}`;
+  return { value: `${body}.${mac(body)}`, maxAge: SESSION_DAYS * 86400 };
+}
+
+const sessionId = (person: LocalPerson) => `${person.id}.${person.revision}`;
+
+// The person behind a valid, unexpired cookie whose revision is current.
+export async function readSession(value: string | undefined, now = Date.now()) {
+  const parts = (value || "").split(".");
+  if (parts.length !== 4 || !settingsReady()) return;
+  const [expires, id, revision, signature] = parts as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  const expected = Buffer.from(mac(`${expires}.${id}.${revision}`));
+  const actual = Buffer.from(signature);
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
+    return;
+  if (!(Number(expires) * 1000 > now)) return;
+  const person = await findPerson(id);
+  if (!person || person.revision !== revision) return;
+  return { personId: person.id, sessionId: sessionId(person) };
+}
+
+async function limitSignInAttempts() {
+  await enforceRate(database, {
+    key: "password-sign-in",
+    bucket: "write",
+    limit: SIGN_IN_ATTEMPTS_PER_MINUTE,
+    storage: "refuse",
+  });
+}
+
+export async function signIn(email: string, password: string) {
+  await limitSignInAttempts();
+  const address = emailInput.safeParse(email);
+  const person = address.success
+    ? await findPersonByEmail(address.data)
+    : undefined;
+  const matches =
+    person?.id === OWNER_ID
+      ? timingSafeEqual(sha256(password), sha256(ownerSettings().password))
+      : await passwordMatches(password, person?.passwordHash ?? null);
+  if (!person || !matches)
+    throw new UserError("That email and password don't match.", 401);
+  return startSession(person);
+}
+
+// --- Joining through an invitation ---------------------------------------------
+
+// The two kinds of invitation link, by their query parameter. Each names the
+// address it was sent to; either can be used to make an account.
+export const INVITATION_LINKS = {
+  workspaceInvite: `SELECT i.email,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
+     WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
+       AND i.expires_at>now() AND w.deleted_at IS NULL`,
+  findingInvite: `SELECT email,'a shared findings queue' AS name FROM lux_finding_team_invites
+     WHERE token_hash=$1 AND cancelled_at IS NULL AND accepted_at IS NULL AND expires_at>now()`,
+} as const;
+export type InvitationLink = keyof typeof INVITATION_LINKS;
+
+// The invitation an app path carries, such as /?workspaceInvite=…
+export function invitationInPath(path: string) {
+  const params = new URL(path, "https://lux.invalid").searchParams;
+  for (const link of Object.keys(INVITATION_LINKS) as InvitationLink[]) {
+    const token = params.get(link);
+    if (token) return { link, token };
+  }
+}
+
+// The invitation behind a link, while someone can still use it to join.
+export async function pendingInvitation(link: InvitationLink, token: string) {
+  if (!linkToken.test(token)) return;
+  const row = (
+    await database().query(INVITATION_LINKS[link], [tokenDigest(token)])
+  ).rows[0];
+  return row
+    ? { email: row.email as string, joining: row.name as string }
+    : undefined;
+}
+
+const alreadyJoined = (email: string) =>
+  `${email} already has an account. Sign in, then open the invitation link again.`;
+
+// Makes an account for the invited address. The person then joins through
+// the usual invitation flow, signed in.
+export async function createAccountFromInvitation(
+  link: InvitationLink,
+  token: string,
+  password: string,
+) {
+  await limitSignInAttempts();
+  const invitation = await pendingInvitation(link, token);
+  ensure(
+    invitation,
+    "This invitation has expired or was cancelled. Ask for a new link.",
+    404,
+  );
+  const chosen = chosenPassword(password);
+  ensure(
+    !(await findPersonByEmail(invitation.email)),
+    alreadyJoined(invitation.email),
+    409,
+  );
+  const person: LocalPerson = {
+    id: randomUUID(),
+    email: invitation.email,
+    revision: randomUUID(),
+    passwordHash: await hashPassword(chosen),
+  };
+  try {
+    await database().query(
+      "INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision) VALUES($1,$2,$3,$4)",
+      [person.id, person.email, person.passwordHash, person.revision],
+    );
+  } catch (error) {
+    // Two tabs creating the same account: the unique email index decides.
+    if ((error as { code?: string }).code === "23505")
+      throw new UserError(alreadyJoined(invitation.email), 409);
+    throw error;
+  }
+  return startSession(person);
+}
+
+// --- Changing and resetting passwords ------------------------------------------
+
+const ownerPasswordNote =
+  "The owner's password is the LUX_OWNER_PASSWORD setting. Change it there and restart the server.";
+
+async function setPassword(id: string, password: string) {
+  const revision = randomUUID();
+  const updated = await database().query(
+    "UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3 WHERE id=$1 AND removed_at IS NULL",
+    [id, await hashPassword(password), revision],
+  );
+  ensure(updated.rowCount, "Account not found.", 404);
+}
+
+// Changes a person's own password. Their other sessions end; this browser
+// gets a new session.
+export async function changePassword(
+  id: string,
+  current: string,
+  next: string,
+) {
+  ensure(id !== OWNER_ID, ownerPasswordNote, 409);
+  await limitSignInAttempts();
+  const person = await findPerson(id);
+  ensure(person, "Account not found.", 404);
+  ensure(
+    await passwordMatches(current, person.passwordHash),
+    "Your current password is incorrect.",
+    401,
+  );
+  await setPassword(id, chosenPassword(next));
+  const updated = await findPerson(id);
+  ensure(updated, "Account not found.", 404);
+  return startSession(updated);
+}
+
+// A reset link is pending until it is used, it expires, or the owner makes a
+// newer link for the same person. Using it sets the password and ends every
+// session the person had.
+export async function createPasswordReset(id: string) {
+  ensure(id !== OWNER_ID, ownerPasswordNote, 409);
+  const token = randomBytes(32).toString("base64url");
+  const store = new PostgresStore("__local_accounts__");
+  await store.transaction(async () => {
+    const person = (
+      await store.query(
+        "SELECT id FROM lux_local_people WHERE id=$1 AND removed_at IS NULL FOR UPDATE",
+        [z.uuid().parse(id)],
+      )
+    ).rows[0];
+    ensure(person, "Account not found.", 404);
+    await store.query(
+      "DELETE FROM lux_local_password_resets WHERE person_id=$1 AND used_at IS NULL",
+      [id],
+    );
+    await store.query(
+      "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) VALUES($1,$2,$3,now()+make_interval(hours=>$4))",
+      [randomUUID(), id, tokenDigest(token), RESET_HOURS],
+    );
+  });
+  return `${process.env.APP_ORIGIN}/reset-password?token=${token}`;
+}
+
+// The address a reset link is for, while the link can still be used.
+export async function pendingReset(token: string) {
+  if (!linkToken.test(token)) return;
+  const row = (
+    await database().query(
+      `SELECT p.email FROM lux_local_password_resets r JOIN lux_local_people p ON p.id=r.person_id
+       WHERE r.token_hash=$1 AND r.used_at IS NULL AND r.expires_at>now() AND p.removed_at IS NULL`,
+      [tokenDigest(token)],
+    )
+  ).rows[0];
+  return row ? { email: row.email as string } : undefined;
+}
+
+export async function resetPassword(token: string, password: string) {
+  await limitSignInAttempts();
+  const chosen = chosenPassword(password);
+  const hash = await hashPassword(chosen);
+  const store = new PostgresStore("__local_accounts__");
+  // Using the link and setting the password happen together, so a link can't
+  // be used twice and a failed update leaves it usable.
+  const id = await store.transaction(async () => {
+    const reset = (
+      await store.query(
+        `SELECT r.id,r.person_id FROM lux_local_password_resets r JOIN lux_local_people p ON p.id=r.person_id
+         WHERE r.token_hash=$1 AND r.used_at IS NULL AND r.expires_at>now() AND p.removed_at IS NULL
+         FOR UPDATE OF r,p`,
+        [tokenDigest(linkToken.test(token) ? token : "")],
+      )
+    ).rows[0];
+    ensure(
+      reset,
+      "This reset link has expired or was already used. Ask the server owner for a new one.",
+      404,
+    );
+    await store.query(
+      "UPDATE lux_local_password_resets SET used_at=now() WHERE id=$1",
+      [reset.id],
+    );
+    await store.query(
+      "UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3 WHERE id=$1",
+      [reset.person_id, hash, randomUUID()],
+    );
+    return reset.person_id as string;
+  });
+  const person = await findPerson(id);
+  ensure(person, "Account not found.", 404);
+  return startSession(person);
+}
+
+// --- Server administration ------------------------------------------------------
+
+export async function listPeople() {
+  const owner = ownerPerson();
+  const rows = (
+    await database().query(
+      "SELECT id,email,created_at FROM lux_local_people WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000",
+    )
+  ).rows;
+  return [
+    { id: owner.id, email: owner.email, owner: true, joinedAt: null },
+    ...rows.map((row) => ({
+      id: row.id as string,
+      email: row.email as string,
+      owner: false,
+      joinedAt: (row.created_at as Date).toISOString(),
+    })),
+  ];
+}
+
+// Removes a person from the server: their sessions end, they leave every
+// workspace, and their API tokens and agent connections stop working. Company
+// workspace records stay with the workspace. The address can be invited again.
+// Removing someone already removed finishes any step that failed before.
+export async function removePerson(id: string) {
+  ensure(id !== OWNER_ID, "The server owner can't be removed.", 409);
+  const found = await database().query(
+    `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
+     WHERE id=$1 RETURNING id`,
+    [z.uuid().parse(id), randomUUID()],
+  );
+  ensure(found.rowCount, "Account not found.", 404);
+  const owner = localOwner(id);
+  for (const table of ["lux_customer_tokens", "lux_agent_connections"])
+    await database().query(
+      `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,
+      [owner],
+    );
+  const { revokeActorWorkspaces } = await import("./workspaces.ts");
+  await revokeActorWorkspaces(owner, localOwner(OWNER_ID));
+}
+
+// --- The identity directory --------------------------------------------------
+
+export async function localAccount(owner: string) {
+  const person = await findPerson(requirePersonId(owner));
+  ensure(person, "Account access is disabled.", 403);
+  return account(person);
+}
+
+export const localDirectory: IdentityDirectory = {
+  requireActiveAccount: localAccount,
+  async requireActiveSession(owner, session) {
+    const person = await findPerson(requirePersonId(owner));
+    ensure(
+      person && session === sessionId(person),
+      "The session that requested this start has expired or been revoked.",
+      403,
+    );
+  },
+};

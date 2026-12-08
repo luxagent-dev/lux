@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { identityKind } from "../../src/identity.ts";
 import { adminOwner } from "./access.ts";
 import AdminNav from "../../web/admin-nav.tsx";
 import "@cloudflare/kumo/styles/standalone";
@@ -20,7 +21,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
         <a href="/">Back to workspace</a>
       </header>
       <div className="admin-layout">
-        <AdminNav />
+        <AdminNav people={identityKind() === "local"} />
         {children}
       </div>
     </div>

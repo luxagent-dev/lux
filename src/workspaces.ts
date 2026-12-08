@@ -413,7 +413,10 @@ export async function workspaceAPI(
 // A deleted identity loses its memberships; company records and running work
 // retain workspace ownership. A remaining administrator can explicitly appoint
 // a new owner if the deleted identity owned the workspace.
-export async function revokeActorWorkspaces(actor: string) {
+export async function revokeActorWorkspaces(
+  actor: string,
+  by = "system:clerk",
+) {
   const personal = new PostgresStore(actor);
   const memberships = await personal.query(
     "SELECT owner FROM lux_workspace_members WHERE actor=$1 AND revoked_at IS NULL ORDER BY owner",
@@ -427,7 +430,7 @@ export async function revokeActorWorkspaces(actor: string) {
         [owner, actor],
       );
       await recordWorkspaceAudit(store, {
-        actor: "system:clerk",
+        actor: by,
         action: "workspace.member.revoked",
         resourceId: actor,
       });

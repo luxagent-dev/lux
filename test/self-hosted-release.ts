@@ -1,8 +1,11 @@
 // Release check for a self-hosted server. It starts the server image with
-// compose.yaml and empty volumes, then acts as the owner: sign in with the
-// password, save a model key, test a fixture shop, and read the report. It
-// restarts the server with a new password and checks that the report and its
-// evidence remain while the old browser session ends.
+// compose.yaml and empty volumes, then acts as the owner: sign in, save a
+// model key, test a fixture shop, and read the report. The owner invites a
+// person to a company workspace; the person makes an account from the link,
+// joins, and changes their password. The owner makes a reset link the person
+// uses, then removes them. Last, it restarts the server with a new owner
+// password and checks that the report and its evidence remain while the old
+// browser session ends.
 //
 // The image runs unchanged. Only the model provider and the provider's sandbox
 // are simulated, by this process: a fetch preload in the server sends OpenAI
@@ -11,9 +14,13 @@
 //
 // Failures this catches: the image or compose file does not start from
 // nothing; settings are missing; migrations or evidence storage are not
-// prepared; password sign-in, rate limits or sign-out break; the scheduler
-// never advances runs; provider callbacks are refused; data or evidence is
-// lost on restart; a password change leaves old sessions signed in.
+// prepared; sign-in, rate limits or sign-out break; invitation links don't
+// lead to account creation or the account can't join; password changes,
+// reset links or removal leave old sessions signed in; removal leaves a
+// person in the workspace or able to sign in; a person who isn't the owner
+// reaches the admin area; the scheduler never advances runs; provider
+// callbacks are refused; data or evidence is lost on restart; an owner
+// password change leaves old sessions signed in.
 //
 // Needs the image (LUX_SERVER_IMAGE, built by `bun run test:self-hosted`) and
 // Podman. Containers reach this machine at LUX_TEST_HOST_FROM_CONTAINER.
@@ -36,6 +43,8 @@ const hostFromContainer =
 const output = resolve("test-results/self-hosted-release");
 const providerKey = "sk-test-release";
 const findingTitle = "Cart total ignores the second item";
+const ownerEmail = "owner@release.test";
+const memberEmail = "member@release.test";
 const receipts: Record<string, unknown>[] = [];
 const step = (name: string, detail: Record<string, unknown> = {}) => {
   receipts.push({ step: name, at: new Date().toISOString(), ...detail });
@@ -213,6 +222,7 @@ const overridePath = resolve(output, "compose.test.yaml");
 const settings = (password: string) =>
   settingsFile()
     .replace(/^APP_ORIGIN=.*$/m, `APP_ORIGIN=${origin}`)
+    .replace(/^LUX_OWNER_EMAIL=.*$/m, `LUX_OWNER_EMAIL=${ownerEmail}`)
     .replace(/^LUX_OWNER_PASSWORD=.*$/m, `LUX_OWNER_PASSWORD=${password}`) +
   `LUX_IMAGE=${image}\nLUX_PORT=${appPort}\n`;
 const firstPassword = randomBytes(18).toString("base64url");
@@ -268,6 +278,14 @@ async function healthy() {
 }
 
 const browser = await chromium.launch({ headless: true });
+// Uncaught errors in any page fail the check at the end.
+const pageErrors: string[] = [];
+const watchErrors = (context: import("playwright").BrowserContext) =>
+  context.on("weberror", (error) =>
+    pageErrors.push(
+      `${error.page()?.url()}: ${error.error().stack || error.error().message}`,
+    ),
+  );
 try {
   await compose("up", "-d");
   await healthy();
@@ -276,6 +294,7 @@ try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 960 },
   });
+  watchErrors(context);
   const page = await context.newPage();
   await page.goto(origin);
   await page.waitForURL(/\/sign-in(?:\?|$)/);
@@ -287,39 +306,25 @@ try {
   await phone.getByLabel("Password").waitFor();
   await phone.screenshot({ path: `${output}/sign-in-phone.png` });
   await phone.goto(`${origin}/sign-up`);
-  assert.match(phone.url(), /\/sign-in(?:\?|$)/);
+  await phone
+    .getByText("To make an account, open the invitation link you were sent.")
+    .waitFor();
   await phone.close();
-  step("signed-out visits open password sign-in");
+  step("signed-out visits open sign-in; sign-up needs an invitation");
 
-  await signIn(page, "wrong-password-for-release");
+  await signIn(page, ownerEmail, "wrong-password-for-release");
   await page
     .getByRole("alert")
-    .filter({ hasText: "That password is incorrect." })
+    .filter({ hasText: "That email and password don't match." })
     .waitFor();
-  await signIn(page, firstPassword);
+  await signIn(page, ownerEmail, firstPassword);
   await page.waitForURL(`${origin}/`);
-  const csrf = await workspaceCsrf(page);
-  step("owner signed in with the password");
+  const api = await apiFor(page);
+  step("owner signed in with email and password");
 
-  const api = (path: string, method = "GET", body?: unknown) =>
-    page.evaluate(
-      async ({ path, method, body, csrf }) => {
-        const response = await fetch(`/api${path}`, {
-          method,
-          headers: { "content-type": "application/json", "x-lux-csrf": csrf },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-        return { status: response.status, body: await response.json() };
-      },
-      { path, method, body, csrf },
-    );
   const state = (await api("/state")).body;
   assert.equal(state.operator, true);
-  assert.equal(state.canAddPeople, false);
-  assert.equal(
-    (await api("/workspaces", "POST", { name: "Team" })).status,
-    409,
-  );
+  assert.equal(state.identity, "local");
 
   assert.equal(
     (await api("/account/openai-key", "PUT", { apiKey: providerKey })).status,
@@ -359,6 +364,8 @@ try {
   await page.screenshot({ path: `${output}/report-desktop.png` });
   step("report shows the finding", { evidenceId });
 
+  await people(page, api);
+
   envFile = envFile.replace(
     `LUX_OWNER_PASSWORD=${firstPassword}`,
     `LUX_OWNER_PASSWORD=${secondPassword}`,
@@ -371,7 +378,7 @@ try {
   await page.waitForURL(/\/sign-in(?:\?|$)/);
   step("restart with a new password ended the old session");
 
-  await signIn(page, secondPassword);
+  await signIn(page, ownerEmail, secondPassword);
   await page.waitForURL(`${origin}/`);
   await page.getByText(findingTitle).first().waitFor();
   const csrfAfter = await workspaceCsrf(page);
@@ -389,7 +396,9 @@ try {
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(/\/sign-in$/);
   step("owner signed out");
+  assert.deepEqual(pageErrors, [], "Pages had uncaught errors.");
 } catch (error) {
+  if (pageErrors.length) console.error("Page errors:", pageErrors);
   await serverLogs();
   throw error;
 } finally {
@@ -408,17 +417,185 @@ try {
 }
 console.log("Self-hosted release check passed.");
 
-async function signIn(page: Page, password: string) {
+async function signIn(page: Page, email: string, password: string) {
+  await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
-// The workspace page carries the CSRF token its API requests send.
-async function workspaceCsrf(page: Page) {
-  return page.evaluate(async () => {
-    const response = await fetch("/api/state");
+type Api = (
+  path: string,
+  method?: string,
+  body?: unknown,
+  workspace?: string,
+) => Promise<{ status: number; body: any }>;
+
+// API requests as the browser's signed-in person, with the CSRF token the
+// workspace page sends.
+async function apiFor(page: Page): Promise<Api> {
+  // Each workspace has its own CSRF token.
+  const tokens = new Map<string, string>();
+  return async (path, method = "GET", body, workspace) => {
+    const key = workspace || "";
+    if (!tokens.has(key)) tokens.set(key, await workspaceCsrf(page, workspace));
+    return page.evaluate(
+      async ({ path, method, body, csrf, workspace }) => {
+        const response = await fetch(`/api${path}`, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            "x-lux-csrf": csrf,
+            ...(workspace ? { "x-lux-workspace": workspace } : {}),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      { path, method, body, csrf: tokens.get(key)!, workspace },
+    );
+  };
+}
+
+async function workspaceCsrf(page: Page, workspace?: string) {
+  return page.evaluate(async (workspace) => {
+    const response = await fetch("/api/state", {
+      headers: workspace ? { "x-lux-workspace": workspace } : {},
+    });
     return ((await response.json()) as { csrf: string }).csrf;
+  }, workspace);
+}
+
+// The owner invites a person, who makes an account and joins. The person
+// changes their password; the owner makes a reset link, then removes them.
+async function people(owner: Page, ownerApi: Api) {
+  const created = await ownerApi("/workspaces", "POST", {
+    name: "Release team",
   });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const workspace = created.body.owner as string;
+  const invited = await ownerApi(
+    "/workspace/invitations",
+    "POST",
+    { email: memberEmail, role: "operator" },
+    workspace,
+  );
+  assert.equal(invited.status, 201, JSON.stringify(invited.body));
+  step("owner made a company workspace and invited a person");
+
+  const member = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  watchErrors(member);
+  const memberPage = await member.newPage();
+  await memberPage.goto(invited.body.inviteUrl);
+  await memberPage.waitForURL(/\/sign-up\?/);
+  await memberPage.getByText("To join Release team").waitFor();
+  assert.equal(await memberPage.getByLabel("Email").inputValue(), memberEmail);
+  await memberPage.screenshot({ path: `${output}/create-account-phone.png` });
+  const desktop = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+  });
+  await desktop.goto(invited.body.inviteUrl);
+  await desktop.getByText("To join Release team").waitFor();
+  await desktop.screenshot({ path: `${output}/create-account-desktop.png` });
+  await desktop.close();
+  await memberPage.getByLabel("Password").fill("too-short");
+  await memberPage.getByRole("button", { name: "Create account" }).click();
+  await memberPage
+    .getByRole("alert")
+    .filter({ hasText: "Use at least 12 characters." })
+    .waitFor();
+  const firstMemberPassword = randomBytes(12).toString("base64url");
+  await memberPage.getByLabel("Password").fill(firstMemberPassword);
+  await memberPage.getByRole("button", { name: "Create account" }).click();
+  await memberPage.getByRole("button", { name: "Join Release team" }).click();
+  await memberPage.waitForURL((url) => !url.search.includes("workspaceInvite"));
+  await memberPage.waitForLoadState("networkidle");
+  const memberApi = await apiFor(memberPage);
+  const joined = (await memberApi("/workspaces")).body.workspaces as {
+    owner: string;
+  }[];
+  assert.ok(joined.some((item) => item.owner === workspace));
+  assert.equal((await memberApi("/state")).body.operator, false);
+  step("invited person made an account and joined the workspace");
+
+  await memberPage.goto(`${origin}/admin`);
+  await memberPage.getByText("Admin access required").waitFor();
+  const signedOutAdmin = await browser.newPage();
+  await signedOutAdmin.goto(`${origin}/admin/people`);
+  await signedOutAdmin.waitForURL(/\/sign-in\?/);
+  await signedOutAdmin.close();
+  step("the admin area refuses everyone but the owner");
+
+  const otherSession = await browser.newContext();
+  const otherPage = await otherSession.newPage();
+  await otherPage.goto(`${origin}/sign-in`);
+  await signIn(otherPage, memberEmail, firstMemberPassword);
+  await otherPage.waitForURL(`${origin}/`);
+  const secondMemberPassword = randomBytes(12).toString("base64url");
+  await memberPage.goto(`${origin}/account/password`);
+  await memberPage.getByLabel("Current password").fill(firstMemberPassword);
+  await memberPage.getByLabel("New password").fill(secondMemberPassword);
+  await memberPage.getByRole("button", { name: "Change password" }).click();
+  await memberPage.getByText("Password changed").waitFor();
+  await memberPage.goto(origin);
+  await memberPage.waitForURL(`${origin}/`);
+  await otherPage.goto(origin);
+  await otherPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await otherSession.close();
+  step("a password change kept this session and ended the others");
+
+  await owner.goto(`${origin}/admin/people`);
+  const row = owner.getByRole("row").filter({ hasText: memberEmail });
+  await row.getByRole("button", { name: "Create reset link" }).click();
+  const resetLink = owner.getByLabel(`Reset link for ${memberEmail}`);
+  await resetLink.waitFor();
+  await owner.screenshot({ path: `${output}/people-desktop.png` });
+  const resetUrl = await resetLink.inputValue();
+  const ownerPhone = await owner.context().newPage();
+  await ownerPhone.setViewportSize({ width: 390, height: 844 });
+  await ownerPhone.goto(`${origin}/admin/people`);
+  await ownerPhone.getByRole("cell", { name: memberEmail }).waitFor();
+  await ownerPhone.screenshot({ path: `${output}/people-phone.png` });
+  await ownerPhone.close();
+
+  const resetContext = await browser.newContext();
+  const resetPage = await resetContext.newPage();
+  await resetPage.goto(resetUrl);
+  const thirdMemberPassword = randomBytes(12).toString("base64url");
+  await resetPage.getByLabel("New password").fill(thirdMemberPassword);
+  await resetPage.getByRole("button", { name: "Save password" }).click();
+  await resetPage.waitForURL(`${origin}/`);
+  await memberPage.goto(origin);
+  await memberPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await resetPage.goto(resetUrl);
+  await resetPage
+    .getByText("This reset link has expired or was already used.")
+    .waitFor();
+  step("a reset link set a new password once and ended old sessions");
+
+  await row.getByRole("button", { name: "Remove" }).click();
+  await owner
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await row.waitFor({ state: "detached" });
+  await resetPage.goto(origin);
+  await resetPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await signIn(resetPage, memberEmail, thirdMemberPassword);
+  await resetPage
+    .getByRole("alert")
+    .filter({ hasText: "That email and password don't match." })
+    .waitFor();
+  const members = (await ownerApi("/workspace", "GET", undefined, workspace))
+    .body.members as { email: string }[];
+  assert.deepEqual(
+    members.map((item) => item.email),
+    [ownerEmail],
+  );
+  await resetContext.close();
+  await member.close();
+  step("removing the person signed them out and took them off the workspace");
 }
 
 async function serverLogs() {

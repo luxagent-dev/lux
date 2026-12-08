@@ -9,9 +9,9 @@ const authorizedParty = process.env.APP_ORIGIN || "https://app-origin.invalid";
 
 const SIGNED_OUT_HOMEPAGE = "/signed-out";
 
-// A password server reads its session cookie in pages and routes, so the
-// proxy only keeps the signed-out homepage address closed.
-function passwordProxy(request: NextRequest) {
+// A server with its own accounts reads its session cookie in pages and
+// routes, so the proxy only keeps the signed-out homepage address closed.
+function localProxy(request: NextRequest) {
   if (request.nextUrl.pathname === SIGNED_OUT_HOMEPAGE)
     return NextResponse.redirect(new URL("/", request.url));
 }
@@ -34,7 +34,7 @@ const clerkProxy = clerkMiddleware(
   },
 );
 
-export default identityKind() === "password" ? passwordProxy : clerkProxy;
+export default identityKind() === "local" ? localProxy : clerkProxy;
 
 // Workers and cron use their own scoped credentials, not browser sessions.
 export const config = {

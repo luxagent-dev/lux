@@ -48,7 +48,7 @@ export default function AuthPage({ children }: { children: ReactNode }) {
         <div className={styles.content}>
           {children}
           {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
-          {identityKind() === "password" ? null : (
+          {identityKind() === "local" ? null : (
             <div className={styles.informationFooter}>
               <PublicLinks />
             </div>

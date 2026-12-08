@@ -2,8 +2,8 @@ import {
   isPersonOwner,
   memberId,
   personOwner,
-  requireManyPeople,
-  signsInManyPeople,
+  identityKind,
+  requireClerkOrganizations,
 } from "./identity.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
@@ -540,8 +540,8 @@ async function scopedHostedAPI(
 }
 // Routes that bring other people into an account. A password server has one
 // owner, so these routes, and creating a company workspace, refuse there.
-const PEOPLE_PATHS =
-  /^\/api\/(?:workspace\/(?:invitations|sso|directory)|operator\/workspace-sso|findings\/team\/invites)(?:\/|$)/;
+const CLERK_ORGANIZATION_PATHS =
+  /^\/api\/(?:workspace\/(?:sso|directory)|operator\/workspace-sso)(?:\/|$)/;
 
 async function handleHostedAPI(
   request: Request,
@@ -563,11 +563,7 @@ async function handleHostedAPI(
         ? "api"
         : "web";
   await requireCurrentSchema(store);
-  if (
-    PEOPLE_PATHS.test(path) ||
-    (path === "/api/workspaces" && method === "POST")
-  )
-    requireManyPeople();
+  if (CLERK_ORGANIZATION_PATHS.test(path)) requireClerkOrganizations();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const userId =
@@ -1194,10 +1190,7 @@ async function handleHostedAPI(
       userId,
       access,
     );
-    return send({
-      ...(await findingTeam(workspace)),
-      canInvite: signsInManyPeople(),
-    });
+    return send(await findingTeam(workspace));
   }
   if (path === "/api/findings/team/leave" && method === "POST") {
     const workspace = await requireFindingWorkspace(
@@ -1836,7 +1829,7 @@ async function handleHostedAPI(
       },
       hosted: true,
       operator: isOperator(owner),
-      canAddPeople: signsInManyPeople(),
+      identity: identityKind(),
       localTargets: localRuntime(),
       connectors: await listConnectors(store),
       availableExecutions: [

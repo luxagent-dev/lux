@@ -2,15 +2,18 @@
 #
 # 1. Create the settings file. It holds new random secrets:
 #      podman run --rm ghcr.io/gholtzap/lux:latest node scripts/serve.ts env > .env
-# 2. In .env, set APP_ORIGIN to the public https:// address of this server.
-#    Model providers run tests in their own cloud and call back to it.
-#    Keep LUX_OWNER_PASSWORD or replace it with one of 12 characters or more.
+# 2. In .env, set APP_ORIGIN to the public https:// address of this server,
+#    and LUX_OWNER_EMAIL to your email. Model providers run tests in their own
+#    cloud and call back to APP_ORIGIN. Keep LUX_OWNER_PASSWORD or replace it
+#    with one of 12 characters or more.
 # 3. Start Lux:
 #      podman compose up -d
 #    Put an https proxy in front of port 3000, then sign in at APP_ORIGIN.
+#    Invite people from a company workspace's members settings. Each invited
+#    person makes their own account from the invitation link.
 #
 # Back up .env with the data volumes. Saved keys cannot be read without
-# LUX_ENCRYPTION_KEY. Changing LUX_OWNER_PASSWORD signs out every session.
+# LUX_ENCRYPTION_KEY. Changing LUX_OWNER_PASSWORD signs the owner out.
 name: lux
 
 services:
@@ -26,9 +29,9 @@ services:
       - "${LUX_PORT:-3000}:3000"
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?}
-      LUX_IDENTITY: password
+      LUX_IDENTITY: local
+      LUX_OWNER_EMAIL: ${LUX_OWNER_EMAIL:?}
       LUX_OWNER_PASSWORD: ${LUX_OWNER_PASSWORD:?}
-      LUX_OWNER_EMAIL: ${LUX_OWNER_EMAIL:-}
       LUX_ENCRYPTION_KEY: ${LUX_ENCRYPTION_KEY:?}
       LUX_CSRF_SECRET: ${LUX_CSRF_SECRET:?}
       CRON_SECRET: ${CRON_SECRET:?}

@@ -1201,8 +1201,7 @@ export function Dashboard({
       actions={actions}
       accountAction={accountAction}
       switcher={
-        // A password server has one owner and no company workspaces.
-        state?.hosted && state.canAddPeople !== false
+        state?.hosted
           ? (align) => (
               <WorkspaceSwitcher
                 list={workspaces}
@@ -1229,11 +1228,7 @@ export function Dashboard({
         />
       </DeferredContent>
     );
-  if (
-    route.name === "new-workspace" &&
-    state?.hosted &&
-    state.canAddPeople !== false
-  )
+  if (route.name === "new-workspace" && state?.hosted)
     return (
       <DeferredContent>
         <CreateWorkspace request={request} step={route.step} />
@@ -1442,13 +1437,19 @@ export function Dashboard({
               : []),
             ...(companyAdmin
               ? [
-                  {
-                    id: "security" as const,
-                    label: "Sign-in and security",
-                    content: settingsSurface(
-                      <WorkspaceSecurity request={request} />,
-                    ),
-                  },
+                  // Company single sign-on and directory sync are Clerk
+                  // organization features.
+                  ...(state.identity === "local"
+                    ? []
+                    : [
+                        {
+                          id: "security" as const,
+                          label: "Sign-in and security",
+                          content: settingsSurface(
+                            <WorkspaceSecurity request={request} />,
+                          ),
+                        },
+                      ]),
                   {
                     id: "service-accounts" as const,
                     label: "Service accounts",
@@ -2173,6 +2174,16 @@ function workspaceSettingsActions(
       icon: <ConnectionIcon />,
       select: () => setDialog("integrations"),
     },
+    // On a self-hosted server the owner's password is a server setting.
+    ...(state.identity === "local" && !state.operator
+      ? [
+          {
+            label: "Change password",
+            icon: <KeyIcon />,
+            select: () => window.location.assign("/account/password"),
+          },
+        ]
+      : []),
     {
       label: "Add project",
       icon: <PlusIcon />,
