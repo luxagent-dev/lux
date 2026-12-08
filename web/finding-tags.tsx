@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { CloseIcon } from "./icons.tsx";
+import { ControlTooltip } from "./ui.tsx";
 import {
   findingTag,
   MAX_FINDING_TAGS,
@@ -61,16 +62,24 @@ export function FindingTagsField({
         {tags.map((tag) => (
           <span key={tag} className="finding-tag">
             {tag}
-            <Button
-              variant="ghost"
-              shape="square"
-              size="sm"
-              className="finding-tag-remove"
-              aria-label={`Remove tag ${tag}`}
-              disabled={saving}
-              icon={<CloseIcon size={12} />}
-              onClick={() => void commit(tags.filter((value) => value !== tag))}
-            />
+            <ControlTooltip
+              label={`Remove tag ${tag}`}
+              portal
+              placement="below"
+            >
+              <Button
+                variant="ghost"
+                shape="square"
+                size="sm"
+                className="finding-tag-remove"
+                aria-label={`Remove tag ${tag}`}
+                disabled={saving}
+                icon={<CloseIcon size={12} />}
+                onClick={() =>
+                  void commit(tags.filter((value) => value !== tag))
+                }
+              />
+            </ControlTooltip>
           </span>
         ))}
         {tags.length < MAX_FINDING_TAGS ? (
