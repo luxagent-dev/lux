@@ -9220,6 +9220,10 @@ body:has(.agent-list-resizer[data-dragging]) {
   gap: var(--space-4);
   background: var(--color-kumo-elevated);
 }
+/* Keep each command and name whole so it reads and copies as written. */
+.connector-form p code {
+  white-space: nowrap;
+}
 #connectors-dialog .record-row {
   flex-wrap: wrap;
   gap: var(--space-4);

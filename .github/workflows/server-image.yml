@@ -1,7 +1,9 @@
 name: Publish server image
-# Builds the self-hosted server image from Containerfile and publishes it to
-# ghcr.io/<owner>/lux for amd64 and arm64. Runs only for a published release
-# or by hand, so routine pushes cost nothing.
+# Builds the self-hosted server image from Containerfile and the test worker
+# image from Dockerfile.worker, and publishes them to ghcr.io/<owner>/lux and
+# ghcr.io/<owner>/lux-worker for amd64 and arm64. Private connectors run the
+# worker image. Runs only for a published release or by hand, so routine
+# pushes cost nothing.
 on:
   release:
     types: [published]
@@ -18,28 +20,35 @@ concurrency:
   group: server-image
   cancel-in-progress: false
 env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/lux
+  OWNER_IMAGES: ghcr.io/${{ github.repository_owner }}
   TAG: ${{ inputs.tag || github.event.release.tag_name }}
 jobs:
   build:
     strategy:
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: [amd64, arm64]
+        image:
+          - name: lux
+            file: Containerfile
+            ignore: Containerfile.dockerignore
+          - name: lux-worker
+            file: Dockerfile.worker
+            ignore: .dockerignore
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build
+        env:
+          IMAGE: ${{ env.OWNER_IMAGES }}/${{ matrix.image.name }}
         run: >
-          podman build -f Containerfile --ignorefile Containerfile.dockerignore
+          podman build -f ${{ matrix.image.file }}
+          --ignorefile ${{ matrix.image.ignore }}
           --build-arg LUX_BUILD_SOURCE_SHA=${{ github.sha }}
           -t "$IMAGE:$TAG-${{ matrix.arch }}" .
       - name: Push
         env:
+          IMAGE: ${{ env.OWNER_IMAGES }}/${{ matrix.image.name }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -55,8 +64,11 @@ jobs:
           LATEST: ${{ github.event_name == 'release' && !github.event.release.prerelease }}
         run: |
           echo "$TOKEN" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          podman manifest create "$IMAGE:$TAG" "docker://$IMAGE:$TAG-amd64" "docker://$IMAGE:$TAG-arm64"
-          podman manifest push --all "$IMAGE:$TAG" "docker://$IMAGE:$TAG"
-          if [ "$LATEST" = "true" ]; then
-            podman manifest push --all "$IMAGE:$TAG" "docker://$IMAGE:latest"
-          fi
+          for name in lux lux-worker; do
+            IMAGE="$OWNER_IMAGES/$name"
+            podman manifest create "$IMAGE:$TAG" "docker://$IMAGE:$TAG-amd64" "docker://$IMAGE:$TAG-arm64"
+            podman manifest push --all "$IMAGE:$TAG" "docker://$IMAGE:$TAG"
+            if [ "$LATEST" = "true" ]; then
+              podman manifest push --all "$IMAGE:$TAG" "docker://$IMAGE:latest"
+            fi
+          done

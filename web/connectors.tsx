@@ -75,9 +75,10 @@ export function ConnectorsDialog({
             <Button onClick={() => setToken("")}>Done</Button>
           </div>
           <p>
-            On the customer host, set <code>LUX_CONNECTOR_TOKEN</code> and run{" "}
-            <code>node scripts/connector.ts --help</code> for setup. The host
-            needs Podman and the approved worker image.
+            On a machine in the private network, install the{" "}
+            <code>luxagent</code> package, set <code>LUX_CONNECTOR_TOKEN</code>,
+            and run <code>lux connector --help</code>. The machine needs Podman
+            and the approved worker image.
           </p>
         </section>
       ) : editing ? (

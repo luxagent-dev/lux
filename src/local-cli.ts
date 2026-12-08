@@ -28,7 +28,8 @@ Use an installed Codex CLI with its own sign-in or OPENAI_API_KEY.
 Use --local-provider ollama|lmstudio --model name for local inference.
 Cost limits use completed-turn usage; in-flight usage can exceed them.
 
-lux login <server> signs in to a Lux server. lux help lists the commands that use it.`;
+lux login <server> signs in to a Lux server. lux help lists the commands that use it.
+lux connector runs tests for a company workspace on a private network.`;
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -47,6 +48,11 @@ function standalone([command, target]: string[]) {
 export async function localCli(args: string[]) {
   if (args[0] === "config" && args.includes("--local"))
     return localModelCommand(args);
+  // Runs on a machine inside a private network; loads only when used.
+  if (args[0] === "connector")
+    return (await import("./connector-command.ts")).connectorCommand(
+      args.slice(1),
+    );
   if (!standalone(args) || (args[0] === "run" && args.includes("--key"))) {
     await remoteCli(args);
     return 0;
