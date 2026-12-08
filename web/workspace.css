@@ -1455,18 +1455,196 @@
 .attachment-options > div > a {
   margin-left: var(--space-6);
 }
-.feed {
+.activity-log {
+  display: grid;
+  gap: var(--space-3);
+}
+.activity-log-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-kumo-elevated);
+  color: var(--text-color-kumo-subtle);
+  list-style: none;
+}
+.activity-log-totals span {
+  color: var(--text-color-kumo-default);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+.activity-log-totals [data-status="bug"] span {
+  color: var(--text-color-kumo-danger);
+}
+.activity-log-card {
+  padding: var(--space-2) var(--space-4);
+}
+.activity-log ol {
+  margin: 0;
   padding: 0;
-  max-height: 440px;
-  overflow: auto;
+  list-style: none;
 }
-.activity-action-group {
-  border-bottom: 1px solid var(--color-kumo-line);
+.activity-log-phase h3 {
+  margin: 0;
+  padding: var(--space-4) 0 var(--space-1) var(--space-8);
+  color: var(--text-color-kumo-subtle);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
 }
-.activity-action-group > button {
-  color: var(--color-kumo-subtle);
+.activity-log-phase:first-child h3 {
+  padding-top: var(--space-2);
 }
-.activity-action-group .event {
+.activity-log-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-2) 0;
+  color: var(--text-color-kumo-default);
+  animation: activity-enter 220ms ease-out;
+}
+/* Each mark carries its share of the rail, so no layer sits behind text.
+   The rail runs between the marks of one phase. */
+.activity-log-mark {
+  position: relative;
+  display: flex;
+  align-self: stretch;
+  align-items: flex-start;
+  justify-content: center;
+  margin: calc(var(--space-2) * -1) 0;
+  padding-top: var(--space-4);
+  background: linear-gradient(var(--color-kumo-line), var(--color-kumo-line))
+    center top / 1px 100% no-repeat;
+}
+.activity-log-phase + .activity-log-row .activity-log-mark {
+  background-position: center 18px;
+}
+.activity-log-row:has(+ .activity-log-phase) .activity-log-mark,
+.activity-log-row:last-child .activity-log-mark {
+  background-size: 1px 18px;
+}
+.activity-log-phase
+  + .activity-log-row:has(+ .activity-log-phase)
+  .activity-log-mark,
+.activity-log-phase + .activity-log-row:last-child .activity-log-mark {
+  background-size: 0 0;
+}
+.activity-log-mark::before {
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--text-color-kumo-subtle);
+  border-radius: var(--radius-full);
+  background: var(--text-color-kumo-subtle);
+  box-shadow: 0 0 0 3px var(--color-kumo-elevated);
+  content: "";
+}
+.activity-log-row[data-tone="passed"] .activity-log-mark::before {
+  border-color: var(--color-kumo-success);
+  background: var(--color-kumo-success);
+}
+.activity-log-row[data-tone="bug"] .activity-log-mark::before {
+  border-color: var(--color-kumo-danger);
+  background: var(--color-kumo-danger);
+}
+.activity-log-row[data-tone="suspected"] .activity-log-mark::before {
+  border-color: var(--color-kumo-danger);
+  background: var(--color-kumo-elevated);
+}
+.activity-log-row[data-tone="failed"] .activity-log-mark::before {
+  border-color: var(--color-kumo-warning);
+  background: var(--color-kumo-warning);
+}
+.activity-log-row[data-tone="blocked"] .activity-log-mark::before {
+  border-color: var(--color-kumo-warning);
+  background: var(--color-kumo-elevated);
+}
+.activity-log-row[data-tone="planned"] .activity-log-mark::before {
+  background: var(--color-kumo-elevated);
+}
+.activity-log-row[data-current] {
+  color: var(--color-kumo-contrast);
+}
+.activity-log-row[data-current] .activity-log-mark::before {
+  border-color: var(--color-kumo-brand);
+  background: var(--color-kumo-brand);
+}
+.activity-log-row[data-current] .activity-log-mark::after {
+  position: absolute;
+  top: 14.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-kumo-brand);
+  animation: activity-pulse 1.6s ease-out infinite;
+  content: "";
+}
+@keyframes activity-pulse {
+  from {
+    opacity: 0.4;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+.activity-log-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-log-body > p {
+  margin: 0;
+  line-height: 20px;
+}
+.activity-log-row time {
+  color: var(--text-color-kumo-subtle);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.activity-log-shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-1);
+}
+.activity-log-shots a {
+  display: block;
+  overflow: hidden;
+  width: 72px;
+  height: 46px;
+  border: 1px solid var(--color-kumo-line);
+  border-radius: var(--radius-md);
+  background: var(--color-kumo-recessed);
+}
+.activity-log-shots a:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: 2px;
+}
+.activity-log-shots img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.activity-log-group .event {
+  padding-left: 0;
+  padding-right: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-log-row,
+  .activity-log-row[data-current] .activity-log-mark::after {
+    animation: none;
+  }
+}
+.event {
   padding-left: var(--space-7);
 }
 .event {
