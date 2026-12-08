@@ -201,6 +201,107 @@ try {
       .getByRole("link", { name: "Open ENG-126", exact: true })
       .waitFor();
     assert.equal(linear.created.length, 3);
+    // The menu beside the issue action opens the dialog on linking.
+    const linkFinding = {
+      ...base,
+      id: randomUUID(),
+      title: "Address is lost at checkout",
+      fingerprint: "link-from-menu",
+    };
+    await app.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+      [app.owner, linkFinding.id, linkFinding],
+    );
+    await page.goto(app.origin + `/#finding/${linkFinding.id}`);
+    await page.locator("[data-linear-ready]").waitFor();
+    const options = page.getByRole("button", {
+      name: "More Linear actions",
+      exact: true,
+    });
+    await options.hover();
+    const help = page.getByRole("tooltip", {
+      name: "More Linear actions",
+      exact: true,
+    });
+    await help.waitFor();
+    // The report card clips its own content, so the help renders outside it.
+    assert.equal(
+      await help.evaluate((element) => element.parentElement === document.body),
+      true,
+    );
+    const helpBox = (await help.boundingBox())!;
+    assert(
+      helpBox.y >= 0 && helpBox.x >= 0 && helpBox.x + helpBox.width <= 1440,
+    );
+    await options.click();
+    await help.waitFor({ state: "hidden" });
+    await page
+      .getByRole("menuitem", { name: "Link an existing issue", exact: true })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Search", exact: true })
+      .click();
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: linear.existing.identifier })
+      .getByRole("button", { name: "Link issue", exact: true })
+      .click();
+    await page
+      .getByRole("link", { name: "Open ENG-81", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "More Linear actions", exact: true })
+        .count(),
+      0,
+    );
+    assert.equal(linear.created.length, 3);
+    // Without a connection the action names the first step, not an issue.
+    const connection = await app.pool.query(
+      "DELETE FROM lux_linear_connections WHERE owner=$1 RETURNING *",
+      [app.owner],
+    );
+    assert.equal(connection.rows.length, 1);
+    try {
+      const unconnected = {
+        ...base,
+        id: randomUUID(),
+        title: "Coupon is applied twice",
+        fingerprint: "linear-not-connected",
+      };
+      await app.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+        [app.owner, unconnected.id, unconnected],
+      );
+      await page.goto(app.origin + `/#finding/${unconnected.id}`);
+      await page.locator("[data-linear-ready]").waitFor();
+      const connect = page.getByRole("button", {
+        name: "Connect Linear",
+        exact: true,
+      });
+      await connect.waitFor();
+      for (const name of ["Create Linear issue", "More Linear actions"])
+        assert.equal(
+          await page.getByRole("button", { name, exact: true }).count(),
+          0,
+          `${name} must wait for a Linear connection.`,
+        );
+      await connect.click();
+      const dialog = page.getByRole("dialog", { name: "Connect Linear" });
+      await dialog
+        .getByRole("button", { name: "Continue to Linear", exact: true })
+        .waitFor();
+      assert.equal(await dialog.getByRole("combobox").count(), 0);
+      await page.screenshot({ path: `${output}/not-connected.png` });
+      await page.keyboard.press("Escape");
+      assert.equal(linear.created.length, 3);
+    } finally {
+      await app.pool.query(
+        "INSERT INTO lux_linear_connections SELECT * FROM json_populate_record(null::lux_linear_connections, $1)",
+        [JSON.stringify(connection.rows[0])],
+      );
+    }
     await page.close();
   } finally {
     await browser.close();
@@ -233,6 +334,8 @@ try {
           "lost-response reconciliation",
           "REST/MCP parity",
           "browser error and explicit retry",
+          "linking from the menu beside the issue action",
+          "no issue action before Linear is connected",
         ],
       },
       null,

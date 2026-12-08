@@ -4423,6 +4423,21 @@ function FindingView({
     setActionsOpen(false);
     actionsTrigger.current?.focus();
   };
+  // The list floats over the report, so a press outside it closes it. Its
+  // own dialogs render outside the list and must keep it mounted.
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const close = (event: PointerEvent) => {
+      if (
+        !(event.target as Element).closest?.(
+          ".finding-action-menu, [role=dialog]",
+        )
+      )
+        setActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [actionsOpen]);
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
@@ -4527,144 +4542,148 @@ function FindingView({
       <LayerCard className="queue-detail-card">
         <header className="queue-detail-heading">
           <FindingLocation finding={finding} url={surfaceUrl} />
-          <FindingReportActions
-            finding={finding}
-            url={surfaceUrl}
-            notify={notify}
-          />
-          {["confirmed", "suspected", "duplicate"].includes(finding.status) ? (
-            <DeferredContent
-              placeholder={
-                <Pending inline label="Loading Linear">
-                  <PlaceholderButton width={56} />
-                </Pending>
-              }
-            >
-              <LinearFindingAction
-                key={finding.id}
-                finding={finding}
-                request={request}
-                resume={resumeLinearFindingId === id}
-                onResumeHandled={clearResumeLinearFinding}
-              />
-            </DeferredContent>
-          ) : null}
-          {canMarkFixed ? (
-            <Button
-              variant="secondary"
-              icon={<CheckIcon size={14} />}
-              loading={markingFixed}
-              onClick={() => void markFixed()}
-            >
-              Mark fixed
-            </Button>
-          ) : null}
-          {hasMoreActions ? (
-            <Collapsible.Root
-              className="finding-action-menu"
-              open={actionsOpen}
-              onOpenChange={setActionsOpen}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && actionsOpen) {
-                  event.preventDefault();
-                  closeActions();
-                }
-              }}
-            >
-              <Collapsible.Trigger
-                render={
-                  <Button
-                    variant="secondary"
-                    className="finding-more-trigger"
-                    aria-label="More finding actions"
-                    ref={actionsTrigger}
-                  />
+          <div className="finding-actions">
+            <FindingReportActions
+              finding={finding}
+              url={surfaceUrl}
+              notify={notify}
+            />
+            {["confirmed", "suspected", "duplicate"].includes(
+              finding.status,
+            ) ? (
+              <DeferredContent
+                placeholder={
+                  <Pending inline label="Loading Linear">
+                    <PlaceholderButton width={56} />
+                  </Pending>
                 }
               >
-                More
-              </Collapsible.Trigger>
-              <Collapsible.Panel
-                className="finding-action-list"
-                role="group"
-                aria-label="Finding actions"
+                <LinearFindingAction
+                  key={finding.id}
+                  finding={finding}
+                  request={request}
+                  resume={resumeLinearFindingId === id}
+                  onResumeHandled={clearResumeLinearFinding}
+                />
+              </DeferredContent>
+            ) : null}
+            {canMarkFixed ? (
+              <Button
+                variant="secondary"
+                icon={<CheckIcon size={14} />}
+                loading={markingFixed}
+                onClick={() => void markFixed()}
               >
-                {!finding.note ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setNoteOpen(true);
-                    }}
-                  >
-                    Add note
-                  </Button>
-                ) : null}
-                {canSnooze ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setSnoozeOpen(true);
-                    }}
-                  >
-                    Snooze finding
-                  </Button>
-                ) : null}
-                {canMarkNotABug ? (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      closeActions();
-                      setError("");
-                      setTransition({
-                        state: notABugState.key,
-                        reason: "",
-                        phase: "editing",
-                      });
-                    }}
-                  >
-                    Not a bug
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" && !finding.duplicateOf ? (
-                  <Button
-                    variant="ghost"
-                    icon={<ServiceLogo service="github" />}
-                    onClick={() => {
-                      closeActions();
-                      setGithubIssueOpen(true);
-                    }}
-                  >
-                    GitHub issue
-                  </Button>
-                ) : null}
-                {finding.status === "confirmed" && !finding.duplicateOf ? (
-                  <Button
-                    variant="ghost"
-                    icon={<ServiceLogo service="jira" />}
-                    onClick={() => {
-                      closeActions();
-                      setJiraOpen(true);
-                    }}
-                  >
-                    Jira issue
-                  </Button>
-                ) : null}
-                {canVerify &&
-                (finding.status === "confirmed" ||
-                  // A closed suspected finding needs no verification.
-                  (finding.status === "suspected" && canSnooze)) ? (
-                  <FindingResolution
-                    finding={finding}
-                    state={state}
-                    request={request}
-                    act={act}
-                    closeActions={closeActions}
-                  />
-                ) : null}
-              </Collapsible.Panel>
-            </Collapsible.Root>
-          ) : null}
+                Mark fixed
+              </Button>
+            ) : null}
+            {hasMoreActions ? (
+              <Collapsible.Root
+                className="finding-action-menu"
+                open={actionsOpen}
+                onOpenChange={setActionsOpen}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && actionsOpen) {
+                    event.preventDefault();
+                    closeActions();
+                  }
+                }}
+              >
+                <Collapsible.Trigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      className="finding-more-trigger"
+                      aria-label="More finding actions"
+                      ref={actionsTrigger}
+                    />
+                  }
+                >
+                  More
+                </Collapsible.Trigger>
+                <Collapsible.Panel
+                  className="finding-action-list"
+                  role="group"
+                  aria-label="Finding actions"
+                >
+                  {!finding.note ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setNoteOpen(true);
+                      }}
+                    >
+                      Add note
+                    </Button>
+                  ) : null}
+                  {canSnooze ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setSnoozeOpen(true);
+                      }}
+                    >
+                      Snooze finding
+                    </Button>
+                  ) : null}
+                  {canMarkNotABug ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        closeActions();
+                        setError("");
+                        setTransition({
+                          state: notABugState.key,
+                          reason: "",
+                          phase: "editing",
+                        });
+                      }}
+                    >
+                      Not a bug
+                    </Button>
+                  ) : null}
+                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                    <Button
+                      variant="ghost"
+                      icon={<ServiceLogo service="github" />}
+                      onClick={() => {
+                        closeActions();
+                        setGithubIssueOpen(true);
+                      }}
+                    >
+                      GitHub issue
+                    </Button>
+                  ) : null}
+                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                    <Button
+                      variant="ghost"
+                      icon={<ServiceLogo service="jira" />}
+                      onClick={() => {
+                        closeActions();
+                        setJiraOpen(true);
+                      }}
+                    >
+                      Jira issue
+                    </Button>
+                  ) : null}
+                  {canVerify &&
+                  (finding.status === "confirmed" ||
+                    // A closed suspected finding needs no verification.
+                    (finding.status === "suspected" && canSnooze)) ? (
+                    <FindingResolution
+                      finding={finding}
+                      state={state}
+                      request={request}
+                      act={act}
+                      closeActions={closeActions}
+                    />
+                  ) : null}
+                </Collapsible.Panel>
+              </Collapsible.Root>
+            ) : null}
+          </div>
         </header>
         {fixStatus ? (
           <FindingFixStatus
