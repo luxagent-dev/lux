@@ -21,6 +21,15 @@ import {
   saveAutonomousFindings,
 } from "./autonomous-findings.ts";
 import { modelEstimate } from "./costs.ts";
+
+// The published lux package bundles the browser server next to this code as
+// native-browser-server.mjs; a source checkout runs the TypeScript file.
+const BROWSER_SERVER = resolve(
+  import.meta.dirname,
+  import.meta.filename.endsWith(".ts")
+    ? "native-browser-server.ts"
+    : "native-browser-server.mjs",
+);
 import { terminalRun } from "./run-transitions.ts";
 
 const localReportSchema = evidenceReportSchema.extend({
@@ -139,7 +148,7 @@ export async function runCodexLocal(input: {
       'shell_environment_policy.inherit="core"',
       'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY","LUX_*","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY"]',
       `mcp_servers.lux_browser.command=${JSON.stringify(process.execPath)}`,
-      `mcp_servers.lux_browser.args=${JSON.stringify([resolve(import.meta.dirname, "native-browser-server.ts")])}`,
+      `mcp_servers.lux_browser.args=${JSON.stringify([BROWSER_SERVER])}`,
       "mcp_servers.lux_browser.required=true",
       ...Object.entries(env).map(
         ([name, value]) =>

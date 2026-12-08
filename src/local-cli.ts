@@ -8,6 +8,7 @@ import { DEFAULT_MODEL, modelProvider } from "./models.ts";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { Store } from "./sqlite-store.ts";
 import { runCodexLocal } from "./codex-local.ts";
@@ -16,42 +17,37 @@ import { ruleSchema } from "./scope.ts";
 import { terminalRun } from "./run-transitions.ts";
 
 const help = `Usage: lux run <url> [--instructions text] [--output directory]
-       lux status <directory>
-       lux stop <directory>
-       lux report <directory>
-       lux models
-       lux model <agent name or ID> [model]
-       lux default-model [model|reset]
-       lux config get|set|unset default-model [model] [--local]
-       lux launch <url> --model <model>
+       lux status|stop|report <directory>
+       lux config get|set|unset default-model [model] --local
 
-Account commands use LUX_API_TOKEN and LUX_URL. --local changes only this machine's standalone default.
-
+Standalone runs need no Lux account or web server. Reports stay in the output directory.
 Options: --config path, --methods GET,HEAD, --allow-local,
          --max-minutes number, --max-cost-cents number,
          --max-findings number, --max-actions number, --model name
 Use an installed Codex CLI with its own sign-in or OPENAI_API_KEY.
 Use --local-provider ollama|lmstudio --model name for local inference.
-Standalone runs need no Lux account or web server. Reports stay in the output directory.
-Cost limits use completed-turn usage; in-flight usage can exceed them.`;
+Cost limits use completed-turn usage; in-flight usage can exceed them.
+
+lux login <server> signs in to a Lux server. lux help lists the commands that use it.`;
+
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+// Standalone commands take a target URL or a run directory. Everything else,
+// and anything that names a saved agent or run by ID, goes to the Lux server.
+function standalone([command, target]: string[]) {
+  if (!command || command.startsWith("-")) return true;
+  if (command === "run") return target === "--help" || !UUID.test(target || "");
+  // Standalone runs save into .lux/runs/<uuid>, so an existing directory wins.
+  return (
+    ["status", "stop", "report"].includes(command) &&
+    (!UUID.test(target || "") || existsSync(target!))
+  );
+}
 
 export async function localCli(args: string[]) {
-  if (
-    [
-      "models",
-      "model",
-      "default-model",
-      "config",
-      "launch",
-      "api",
-      "keys",
-      "key",
-      "default-key",
-    ].includes(args[0] || "") ||
-    (args[0] === "run" && args.includes("--key"))
-  ) {
-    if (args[0] === "config" && args.includes("--local"))
-      return localModelCommand(args);
+  if (args[0] === "config" && args.includes("--local"))
+    return localModelCommand(args);
+  if (!standalone(args) || (args[0] === "run" && args.includes("--key"))) {
     await remoteCli(args);
     return 0;
   }
