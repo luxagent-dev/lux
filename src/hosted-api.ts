@@ -2726,7 +2726,7 @@ async function handleHostedAPI(
   if (evidenceMatch && method === "GET")
     return send(await store.get("evidence", evidenceMatch[1]!));
   const runMatch = path.match(
-    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|diagnostics))?$/,
+    /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );
   if (runMatch) {
     const id = runMatch[1]!;
@@ -2741,6 +2741,20 @@ async function handleHostedAPI(
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
       return send(await readRunDiagnostics(store, run));
+    if (runMatch[2] === "logs" && method === "GET") {
+      const { runLogPage } = await import("./run-logs.ts");
+      const [evidence, findings] = await Promise.all([
+        store.forRun("evidence", id, false),
+        store.forRun("finding", id),
+      ]);
+      return send(
+        runLogPage(
+          evidence,
+          findings,
+          Object.fromEntries(new URL(request.url).searchParams),
+        ),
+      );
+    }
     if (runMatch[2] === "trace" && method === "GET") {
       const { traceExport } = await import("./traces.ts");
       const summaries = (await store.forRun("evidence", id, false)).filter(

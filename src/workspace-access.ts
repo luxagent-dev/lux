@@ -313,6 +313,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     policy: "export",
   },
   "GET /runs/{id}/diagnostics": { roles: ["admin", "operator", "viewer"] },
+  "GET /runs/{id}/logs": { roles: ["admin", "operator", "viewer"] },
   "GET /runs/{id}/trace": { roles: ["admin", "operator", "viewer"] },
   "POST /runs/{id}/control": { roles: ["admin", "operator"] },
   "GET /evidence/{id}": { roles: ["admin", "operator", "viewer"] },
