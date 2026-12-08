@@ -456,7 +456,7 @@ export function EditorDialog({
           maxCostDollars !== defaults.maxCostDollars;
         if (
           JSON.stringify(original) === JSON.stringify(edited) &&
-          (runtimeChanged || runActive)
+          runtimeChanged
         ) {
           const current = await request<Agent>(`/api/agents/${editor.id}`);
           await request(`/api/agents/${editor.id}`, "PUT", {
@@ -1008,7 +1008,7 @@ export function EditorDialog({
                       executionUnavailable ? "execution-unavailable" : undefined
                     }
                     value={selectedExecution}
-                    disabled={saving || runActive}
+                    disabled={saving}
                     onChange={(event) =>
                       update("execution", event.target.value as Execution)
                     }
@@ -1045,7 +1045,7 @@ export function EditorDialog({
                   <NativeSelect
                     aria-label="Private connector"
                     value={draft.connectorId}
-                    disabled={saving || runActive}
+                    disabled={saving}
                     onChange={(event) =>
                       update("connectorId", event.target.value)
                     }
@@ -1078,11 +1078,7 @@ export function EditorDialog({
                 </label>
               ) : null}
               {runActive ? (
-                <p className="hint">
-                  Model and billing account changes apply to future runs. Stop
-                  the current run to change the assignment, execution, or
-                  limits.
-                </p>
+                <p className="hint">Changes apply to the next run.</p>
               ) : null}
               <div className="field-row align-start">
                 <Input
@@ -1102,7 +1098,7 @@ export function EditorDialog({
                   max={1000}
                   step={0.01}
                   value={draft.maxCostDollars}
-                  disabled={saving || runActive}
+                  disabled={saving}
                   onValueChange={(value) => update("maxCostDollars", value)}
                   description={
                     <>

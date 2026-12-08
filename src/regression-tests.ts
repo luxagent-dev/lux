@@ -131,11 +131,6 @@ export async function updateRegression(
       "Regression test not found.",
       404,
     );
-    ensure(
-      !(await store.active()).some((run) => run.agentId === id),
-      "Stop the current run before editing.",
-      409,
-    );
     // Total schedule counters are retained. Editing never renews a spent budget.
     const merged = agentSchema.parse({
       ...agent,

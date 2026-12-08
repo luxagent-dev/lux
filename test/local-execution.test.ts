@@ -165,13 +165,13 @@ test(
         ).rows[0].worker_region,
         "local",
       );
-      await assert.rejects(
-        api(`/agents/${agent.id}`, "PUT", {
-          ...agent,
-          execution: "openai_hosted",
-        }),
-        /Stop the current run/,
-      );
+      // The edit applies to future runs; this run keeps its local worker.
+      const edited = await api(`/agents/${agent.id}`, "PUT", {
+        ...agent,
+        execution: "openai_hosted",
+      });
+      assert.equal(edited.execution, "openai_hosted");
+      assert.equal((await store.get("run", run.id)).execution, "local_worker");
       await dispatch(host);
       assert.equal(creates, 1);
       assert.equal(

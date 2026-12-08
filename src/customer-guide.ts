@@ -1104,7 +1104,7 @@ export const customerGuide = {
       "PUT",
       "/agents/{id}",
       "write",
-      "Replace configuration using agent schema. Model and billing-key-only edits apply to future runs and are allowed during unfinished runs; stop active runs before changing other settings. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
+      "Replace configuration using agent schema. Edits are allowed during unfinished runs and apply to future runs; an unfinished run keeps the settings it started with. Send the GET configuration ETag in If-Match to reject changed settings, and an optional Idempotency-Key to recover a lost save response.",
     ],
     [
       "DELETE",
