@@ -772,20 +772,23 @@
   margin: 0;
 }
 .queue-detail-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "location exports";
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
 }
-.queue-detail-heading:has(.finding-more-trigger) {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: "location exports more";
+.queue-detail-heading > .finding-location {
+  flex: 1 1 240px;
 }
-.queue-detail-heading:has(.finding-action-list) {
-  grid-template-areas:
-    "location exports more"
-    "more-panel more-panel more-panel";
+/* One row of actions. It wraps as a unit below the location when the card
+   is narrow, so no single action is left on a line of its own. */
+.finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 .queue-controls {
   display: grid;
@@ -2391,22 +2394,8 @@ input[aria-hidden="true"][id$="-hidden-input"] {
     width: 100%;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .queue-detail-heading {
-    grid-template-areas:
-      "location location"
-      "exports exports";
-  }
-  .queue-detail-heading:has(.finding-more-trigger) {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "location more"
-      "exports exports";
-  }
-  .queue-detail-heading:has(.finding-action-list) {
-    grid-template-areas:
-      "location more"
-      "more-panel more-panel"
-      "exports exports";
+  .finding-actions {
+    justify-content: flex-start;
   }
   .queue-controls {
     grid-template-columns: minmax(0, 1fr);
@@ -4955,39 +4944,42 @@ ol.reproduction-steps li {
 }
 
 .finding-report-actions {
-  grid-area: exports;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-2);
 }
+/* The icon sits in the middle of its 32px hover area. */
 .finding-report-actions .finding-report-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   min-width: 32px;
   height: 32px;
-  gap: var(--space-1);
+  gap: 0;
   padding: 0;
 }
 .finding-report-action-label {
   display: none;
 }
 .finding-action-menu {
-  display: contents;
-}
-.finding-more-trigger {
-  grid-area: more;
-  justify-self: end;
+  position: relative;
 }
 .finding-action-list {
-  grid-area: more-panel;
-  justify-self: end;
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 20;
   display: grid;
   gap: var(--space-2);
+  width: max-content;
   min-width: 224px;
+  max-width: calc(100vw - var(--space-8));
   padding: var(--space-2);
   border: 1px solid var(--color-kumo-line);
   border-radius: var(--radius-md);
   background: var(--color-kumo-base);
+  box-shadow: var(--shadow-popover);
 }
 .finding-action-list a {
   color: var(--text-color-kumo-default);
@@ -4998,28 +4990,42 @@ ol.reproduction-steps li {
   align-items: center;
   justify-content: flex-start;
   gap: var(--space-2);
-  min-height: 36px;
+  min-height: 32px;
   padding: var(--space-2);
   text-align: left;
   text-decoration: none;
 }
 @media (max-width: 900px) {
+  .finding-report-actions {
+    gap: var(--space-2);
+  }
   .finding-report-actions .finding-report-action {
+    display: inline-flex;
     width: auto;
     min-width: 44px;
     min-height: 44px;
+    gap: var(--space-1);
     padding: 0 var(--space-1);
   }
   .finding-report-action-label {
     display: inline;
     white-space: nowrap;
   }
+  .finding-actions > button,
   .finding-more-trigger {
     min-height: 44px;
   }
+  /* On a narrow screen the list takes its own row below the actions, so
+     it never covers the report. */
+  .finding-action-menu {
+    display: contents;
+  }
   .finding-action-list {
-    width: 100%;
-    min-width: 0;
+    position: static;
+    flex-basis: 100%;
+    width: auto;
+    max-width: none;
+    box-shadow: none;
   }
   .finding-action-list button,
   .finding-action-list a {
@@ -8806,24 +8812,23 @@ body:has(.agent-list-resizer[data-dragging]) {
   flex-wrap: wrap;
 }
 
-/* Linear setup is a secondary step beside the issue action. Touch screens
-   show its name because they have no hover tooltip. */
-.linear-options-button svg {
-  width: 16px;
-  height: 16px;
+/* The issue action and its menu read as one control. */
+.linear-create {
+  display: flex;
+  align-items: center;
 }
-.linear-options-label {
-  display: none;
+.linear-create > button:first-child:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
-@media (hover: none), (max-width: 900px) {
-  .linear-options-button {
-    width: auto;
-    gap: var(--space-2);
-    padding: 0 var(--space-2);
-  }
-  .linear-options-label {
-    display: inline;
-  }
+.linear-create .linear-more-trigger {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.linear-more-trigger svg {
+  width: 12px;
+  height: 12px;
 }
 
 .linear-linked-issue {
@@ -8906,6 +8911,9 @@ body:has(.agent-list-resizer[data-dragging]) {
   .linear-linked-issue {
     min-height: 44px;
   }
+  .linear-more-trigger {
+    min-width: 44px;
+  }
 
   .linear-issue-matches li {
     align-items: start;
@@ -8913,35 +8921,13 @@ body:has(.agent-list-resizer[data-dragging]) {
   }
 }
 
-.queue-detail-heading:has(.linear-finding-action) {
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  grid-template-areas: "location exports linear more";
-}
-
-.queue-detail-heading:has(.linear-finding-action):has(.finding-action-list) {
-  grid-template-areas: "location exports linear more" "more-panel more-panel more-panel more-panel";
-}
-
 .queue-detail-heading .linear-finding-action {
   display: contents;
 }
-.queue-detail-heading .linear-finding-buttons {
-  grid-area: linear;
-}
 .queue-detail-heading .linear-finding-action > .form-error {
-  grid-column: 1 / -1;
-  justify-self: end;
-}
-
-@media (max-width: 900px) {
-  .queue-detail-heading:has(.linear-finding-action) {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "location more" "linear linear" "exports exports";
-  }
-
-  .queue-detail-heading:has(.linear-finding-action):has(.finding-action-list) {
-    grid-template-areas: "location more" "more-panel more-panel" "linear linear" "exports exports";
-  }
+  flex-basis: 100%;
+  margin: 0;
+  text-align: right;
 }
 
 .linear-mark {

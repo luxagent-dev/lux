@@ -253,6 +253,7 @@ export function ControlTooltip({
   label,
   children,
   portal = false,
+  placement = "side",
 }: {
   label: string;
   children: ReactElement<{
@@ -260,6 +261,8 @@ export function ControlTooltip({
     "aria-describedby"?: string;
   }>;
   portal?: boolean;
+  /** Portal only. "below" keeps the help off the controls beside this one. */
+  placement?: "side" | "below";
 }) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
@@ -286,8 +289,13 @@ export function ControlTooltip({
         const rect = control.getBoundingClientRect();
         const width = element.offsetWidth;
         const height = element.offsetHeight;
-        const fitsRight = rect.right + 8 + width <= innerWidth - 8;
-        const left = fitsRight ? rect.right + 8 : rect.right - width;
+        const fitsRight =
+          placement === "side" && rect.right + 8 + width <= innerWidth - 8;
+        const left = fitsRight
+          ? rect.right + 8
+          : placement === "below"
+            ? rect.left + (rect.width - width) / 2
+            : rect.right - width;
         const top = fitsRight
           ? rect.top + (rect.height - height) / 2
           : rect.bottom + 8;
@@ -343,7 +351,7 @@ export function ControlTooltip({
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label, portal, mounted, id]);
+  }, [visible, label, portal, placement, mounted, id]);
   const content = (
     <span
       ref={tooltip}
@@ -367,10 +375,14 @@ export function ControlTooltip({
         setDismissed(false);
       }}
       onPointerLeave={() => setHovered(false)}
+      // Pressing the control ends its help, so it never covers a menu it opens.
+      onPointerDown={() => setDismissed(true)}
       onFocus={(event) => {
         // Dialogs focus their first control on open; only keyboard focus shows help.
-        setFocused(event.target.matches(":focus-visible"));
-        setDismissed(false);
+        const keyboard = event.target.matches(":focus-visible");
+        setFocused(keyboard);
+        // A press focuses the control too; that focus must not bring help back.
+        if (keyboard) setDismissed(false);
       }}
       onBlur={() => setFocused(false)}
     >
