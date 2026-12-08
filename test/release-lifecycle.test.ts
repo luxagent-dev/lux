@@ -493,7 +493,6 @@ test("first-attempt runner setup failures release ownership only with complete s
       "Install the checked service dependencies",
       "Prepare the selected production build",
       "Promote the selected production build",
-      "Update the existing Discord service from the checked source",
       "Verify the released application and final billing",
     ];
     const steps = names.map((name, index) => ({

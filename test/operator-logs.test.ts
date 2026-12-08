@@ -9,8 +9,6 @@ import { database, PostgresStore } from "../src/postgres.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { workerAPI } from "../src/worker-api.ts";
-import { ingestDiscordLogs } from "../src/operational-log-ingest.ts";
-import { signDiscordAction } from "../src/discord-action-request.ts";
 import { Runner } from "../src/runner.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { digest } from "../src/secrets.ts";
@@ -173,37 +171,6 @@ test(
         workerAPI(workerRequest("wrong"), "logs"),
         /authorization/,
       );
-      process.env.DISCORD_BOT_TOKEN = "private-discord-test-token";
-      const body = JSON.stringify([event]),
-        timestamp = String(Date.now());
-      const botRequest = (signature: string) =>
-        new Request("https://lux.example.test/api/integrations/discord/logs", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-lux-timestamp": timestamp,
-            "x-lux-signature": signature,
-          },
-          body,
-        });
-      await assert.rejects(
-        ingestDiscordLogs(botRequest("invalid"), store),
-        /invalid/,
-      );
-      const bot = await ingestDiscordLogs(
-        botRequest(
-          signDiscordAction(body, timestamp, process.env.DISCORD_BOT_TOKEN),
-        ),
-        store,
-      );
-      assert.equal(bot.accepted, 1);
-      assert(
-        emitted.some(
-          (record) =>
-            record.message === "Worker crash" &&
-            record.service === "lux-discord",
-        ),
-      );
       await mkdir("test-results/owner-logs", { recursive: true });
       await writeFile(
         "test-results/owner-logs/access.json",
@@ -232,7 +199,6 @@ test(
       await admin.end();
       delete process.env.LUX_OPERATOR_USER_IDS;
       delete process.env.AXIOM_QUERY_TOKEN;
-      delete process.env.DISCORD_BOT_TOKEN;
     }
   },
 );

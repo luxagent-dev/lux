@@ -190,7 +190,6 @@ function runnerSetupFailure(jobs, owner) {
     "Install the checked service dependencies",
     "Prepare the selected production build",
     "Promote the selected production build",
-    "Update the existing Discord service from the checked source",
     "Verify the released application and final billing",
   ];
   if (

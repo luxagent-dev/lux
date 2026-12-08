@@ -1,7 +1,7 @@
 // Ways /lux suggestions could fail, written before the code:
 // 1. A slash option that names an agent or key has no suggestions at all.
-// 2. Suggestions read another account: the owner token is used for a user who
-//    is not the configured owner, or a connected user reaches unlinked data.
+// 2. Suggestions read another account: a bot, a direct message, or a thread
+//    reaches data that is not linked to that person and channel.
 // 3. One keystroke triggers many reads (per-agent lookups) or an unbounded list.
 // 4. Discord rejects the response: more than 25 choices, or names over 100.
 // 5. The chosen value is not accepted by the command handler.
@@ -19,7 +19,8 @@ import {
   discordSlashCommand,
   discordSlashDefinition,
 } from "../src/discord-slash.ts";
-import { autocompleteSource } from "../src/discord-bot.ts";
+import { discordChatInput } from "../src/discord-interactions.ts";
+import type { DiscordInteraction } from "../src/discord-interactions.ts";
 import { discordSlashCommands } from "../src/chat-command-catalog.ts";
 
 const uuid = (n: number) =>
@@ -273,44 +274,52 @@ test("failures and slow reads answer Discord with no suggestions", async () => {
   assert.equal(logged.length, 2);
 });
 
-test("only the configured owner in the configured channel uses the owner token", () => {
-  const config = {
-    guildId: "111111111111111111",
-    channelId: "222222222222222222",
-    userId: "333333333333333333",
+test("every request reads the account linked to its person and channel", () => {
+  const base: DiscordInteraction = {
+    id: "999999999999999999",
+    application_id: "888888888888888888",
+    type: 4,
+    token: "token",
+    guild_id: "111111111111111111",
+    channel_id: "222222222222222222",
+    member: { user: { id: "333333333333333333" } },
   };
-  const owner = { id: config.userId, bot: false };
-  const other = { id: "444444444444444444", bot: false };
+  assert.deepEqual(discordChatInput(base), {
+    kind: "discord",
+    userId: "333333333333333333",
+    workspaceId: "111111111111111111",
+    channelId: "222222222222222222",
+    messageId: "999999999999999999",
+  });
+  // A thread uses the connection of the channel it belongs to.
   assert.equal(
-    autocompleteSource(config, {
-      guildId: config.guildId,
-      channelId: config.channelId,
-      user: owner,
-    }),
-    "owner",
+    discordChatInput({
+      ...base,
+      channel_id: "444444444444444444",
+      channel: {
+        id: "444444444444444444",
+        type: 11,
+        parent_id: "222222222222222222",
+      },
+    }).channelId,
+    "222222222222222222",
   );
-  assert.equal(
-    autocompleteSource(config, {
-      guildId: config.guildId,
-      channelId: config.channelId,
-      user: other,
-    }),
-    "connected",
+  assert.throws(
+    () =>
+      discordChatInput({
+        ...base,
+        guild_id: undefined,
+        member: undefined,
+        user: { id: "333333333333333333" },
+      }),
+    /server channel/,
   );
-  assert.equal(
-    autocompleteSource(config, {
-      guildId: "555555555555555555",
-      channelId: "666666666666666666",
-      user: owner,
-    }),
-    "connected",
-  );
-  assert.equal(
-    autocompleteSource(config, {
-      guildId: null,
-      channelId: config.channelId,
-      user: owner,
-    }),
-    null,
+  assert.throws(
+    () =>
+      discordChatInput({
+        ...base,
+        member: { user: { id: "333333333333333333", bot: true } },
+      }),
+    /server channel/,
   );
 });

@@ -385,12 +385,9 @@ jobs:
       matrix:
         kind:
           - worker
-          - discord
         include:
           - kind: worker
             shard: 1
-          - kind: discord
-            shard: 2
     runs-on: ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
     timeout-minutes: 5
     env: *a4
@@ -403,9 +400,6 @@ jobs:
           mode: container
       - run: node scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
-        env:
-          FLY_APP: ${{ matrix.kind == 'discord' && secrets.FLY_APP || '' }}
-          FLY_API_TOKEN: ${{ matrix.kind == 'discord' && secrets.FLY_API_TOKEN || '' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-image-${{ matrix.kind }}-${{ inputs.candidate }}

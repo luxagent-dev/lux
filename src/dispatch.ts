@@ -241,6 +241,13 @@ async function dispatchCurrent(
           "DELETE FROM lux_agent_connections WHERE id IN (SELECT id FROM lux_agent_connections WHERE expires_at<=now() LIMIT 100)",
         ),
     ],
+    [
+      "Discord saved commands",
+      () =>
+        pool.query(
+          "DELETE FROM lux_discord_commands WHERE (webhook_id,id) IN (SELECT webhook_id,id FROM lux_discord_commands WHERE created_at<=now()-interval '1 day' LIMIT 100)",
+        ),
+    ],
     ["request receipts", () => removeOldRequestReceipts(pool)],
     ["action approvals", () => removeOldActionApprovals(pool)],
   ] as const)

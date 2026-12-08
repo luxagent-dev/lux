@@ -38,7 +38,7 @@ const page: Field = {
 };
 
 // Only the main tasks appear in Discord's /lux list. Hidden commands keep their
-// text form (@Lux keys, @Lux launch …) and are reachable from /lux home buttons.
+// text form through /lux command (keys, launch …) and /lux home buttons.
 export const discordSlashCommands: readonly Command[] = [
   {
     name: "home",
@@ -342,7 +342,7 @@ export const discordSlashCommands: readonly Command[] = [
   },
   {
     name: "command",
-    description: "Use an existing text command",
+    description: "Run a text command, such as keys or launch <URL>",
     fields: [
       {
         name: "text",
@@ -352,6 +352,5 @@ export const discordSlashCommands: readonly Command[] = [
         maxLength: 6000,
       },
     ],
-    hidden: true,
   },
 ];

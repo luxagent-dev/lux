@@ -30,12 +30,7 @@ for (const bundle of bundles) {
   try {
     validateReleaseIdentity(release, bundle.receipt);
     assert(/^https:\/\/lux-[a-z0-9-]+\.vercel\.app$/.test(bundle.receipt.url));
-    assert(
-      bundle.receipt.execution === "openai_hosted" ||
-        /^registry\.fly\.io\/lux-[a-z0-9-]+@sha256:[a-f0-9]{64}$/.test(
-          bundle.receipt.image,
-        ),
-    );
+    assert.equal(bundle.receipt.execution, "openai_hosted");
     if (bundle.acceptance) assert.equal(bundle.acceptance.sha, release.sha);
     valid.push(bundle);
   } catch {
