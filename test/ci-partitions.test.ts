@@ -7,7 +7,27 @@ import {
   verifyPartitions,
   configuredPartitionCounts,
   partitionFailures,
+  validateAdmissionProof,
 } from "../scripts/ci-partitions.mjs";
+
+test("billing evidence must prove the current admission contract", () => {
+  const proof = {
+    passed: true,
+    openaiCreditStartsBlocked: true,
+    ownKeyStartsWithManagedApi: true,
+  };
+  assert.equal(validateAdmissionProof(proof), proof);
+  for (const invalid of [
+    { ...proof, passed: false },
+    {
+      ...proof,
+      openaiCreditStartsBlocked: undefined,
+      prepaidStartsBlocked: true,
+    },
+    { ...proof, ownKeyStartsWithManagedApi: false },
+  ])
+    assert.throws(() => validateAdmissionProof(invalid));
+});
 
 test("the running workflow owns bounded partition counts across a pipeline upgrade", () => {
   assert.deepEqual(configuredPartitionCounts(undefined), {
