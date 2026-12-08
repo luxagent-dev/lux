@@ -1,3 +1,4 @@
+import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 export { httpUrl } from "./http-url.ts";
@@ -700,6 +701,9 @@ export function canSendRunInput(
 export interface Observation {
   file?: { name: string; size: number; sha256: string; data?: string };
   recording?: { mediaType: "video/mp4" | "video/webm"; data: string };
+  screenshot?: { mediaType: "image/jpeg" | "image/png"; data: string };
+  hasScreenshot?: boolean;
+  screenshotBytes?: number;
   targetLabel?: string;
   status?: number;
   body?: string;
@@ -838,7 +842,12 @@ export function evidenceSummary(e: Evidence): Evidence {
         ? { exitCode: e.observation.exitCode }
         : {}),
       ...(e.observation.screenshot || e.observation.hasScreenshot
-        ? { hasScreenshot: true }
+        ? {
+            hasScreenshot: true,
+            screenshotBytes: e.observation.screenshot
+              ? base64Bytes(e.observation.screenshot.data)
+              : (e.observation.screenshotBytes ?? LEGACY_SCREENSHOT_BYTES),
+          }
         : {}),
     },
   };

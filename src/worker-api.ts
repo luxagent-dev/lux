@@ -1,3 +1,7 @@
+import {
+  RUN_SCREENSHOT_BUDGET_BYTES,
+  SCREENSHOT_BUDGET_MESSAGE,
+} from "./screenshot-budget.ts";
 import { invalidateProviderKey } from "./provider-key-storage.ts";
 import { modelProvider } from "./models.ts";
 import { toolCallPhase } from "./tools.ts";
@@ -77,7 +81,7 @@ const storeReads = new Set([
   "active",
   "list",
   "forRun",
-  "countScreenshots",
+  "screenshotBytes",
   "call",
   "knownFindings",
 ]);
@@ -126,9 +130,9 @@ async function storeOperation(
     const kind = z.enum(["run", "finding"]).parse(args[0]);
     return kind === "run" ? [run] : store.forRun("finding", id);
   }
-  if (method === "countScreenshots") {
+  if (method === "screenshotBytes") {
     ensure(args[0] === id, "Wrong run.", 403);
-    return store.countScreenshots(id);
+    return store.screenshotBytes(id);
   }
   if (method === "forRun") {
     ensure(args[1] === id, "Wrong run.", 403);
@@ -195,8 +199,8 @@ async function storeOperation(
       (data.observation as Records["evidence"]["observation"]).screenshot
     )
       ensure(
-        (await store.countScreenshots(id)) < 10,
-        "This run already has 10 screenshots.",
+        (await store.screenshotBytes(id)) < RUN_SCREENSHOT_BUDGET_BYTES,
+        SCREENSHOT_BUDGET_MESSAGE,
       );
     if (kind === "finding")
       ensure(
@@ -860,7 +864,7 @@ async function nativeBrowserOperation(
     "forRun",
     "insert",
     "update",
-    "countScreenshots",
+    "screenshotBytes",
     "reserveAction",
     "event",
   ];
@@ -962,7 +966,13 @@ export async function workerAPI(
   api?: AgentsAPI,
 ) {
   const input = requestSchema.parse(
-    await jsonBody(request, operation === "repair" ? 3_500_000 : 256000),
+    await jsonBody(
+      request,
+      // Store and browser writes can carry one screenshot of up to 2 MB.
+      ["repair", "store", "native-browser"].includes(operation)
+        ? 3_500_000
+        : 256000,
+    ),
   );
   const token =
     request.headers.get("authorization")?.replace(/^Bearer /, "") || "";

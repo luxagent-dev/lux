@@ -1,3 +1,4 @@
+import { RUN_SCREENSHOT_BUDGET_BYTES } from "../src/screenshot-budget.ts";
 import {
   enqueueHistorical,
   historicalWorker,
@@ -1025,7 +1026,7 @@ test(
         assert.notEqual(read, "blocked", "A worker read waited for the lock.");
         assert.equal((read as { id: string }).id, run.id);
         assert.equal((await remote.forRun("event", run.id)).length > 0, true);
-        assert.equal(typeof (await remote.countScreenshots(run.id)), "number");
+        assert.equal(typeof (await remote.screenshotBytes(run.id)), "number");
       } finally {
         await accountLock.query("ROLLBACK");
         accountLock.release();
@@ -1887,8 +1888,8 @@ test(
       assert(!JSON.stringify(encryptedWebhook).includes(deliverySecret));
       assert(!JSON.stringify(encryptedWebhook).includes(webhookUrl));
       // Synthetic JPEG marker bytes test private transport and report selection.
-      assert.equal(await alice.countScreenshots(run.id), 0);
-      await assert.rejects(() => bob.countScreenshots(run.id), /not found/);
+      assert.equal(await alice.screenshotBytes(run.id), 0);
+      await assert.rejects(() => bob.screenshotBytes(run.id), /not found/);
       const shot = await remote.insert("evidence", {
         runId: run.id,
         phase: "explore",
@@ -1900,17 +1901,29 @@ test(
           screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
         },
       });
-      assert.equal(await remote.countScreenshots(run.id), 1);
+      assert.equal(await remote.screenshotBytes(run.id), 4);
       await assert.rejects(async () =>
-        remote.countScreenshots(notificationRun.id),
+        remote.screenshotBytes(notificationRun.id),
       );
       const { id: _shotId, createdAt: _shotCreated, ...shotInput } = shot;
-      for (let i = 1; i < 9; i++) await remote.insert("evidence", shotInput);
-      assert.equal(await remote.countScreenshots(run.id), 9);
+      // Twelve large screenshots leave the run just under its 25 MB budget.
+      const largeShot = {
+        ...shotInput,
+        observation: {
+          ...shotInput.observation,
+          screenshot: {
+            mediaType: "image/jpeg" as const,
+            data: "/9j/" + "A".repeat(2_600_000),
+          },
+        },
+      };
+      for (let i = 0; i < 12; i++) await remote.insert("evidence", largeShot);
+      const nearBudget = await remote.screenshotBytes(run.id);
+      assert(nearBudget < RUN_SCREENSHOT_BUDGET_BYTES);
       const objectCount = objects.size;
       const finalSlots = await Promise.allSettled([
-        remote.insert("evidence", shotInput),
-        remote.insert("evidence", shotInput),
+        remote.insert("evidence", largeShot),
+        remote.insert("evidence", largeShot),
       ]);
       assert.equal(
         finalSlots.filter((result) => result.status === "fulfilled").length,
@@ -1920,10 +1933,13 @@ test(
         String(
           finalSlots.find((result) => result.status === "rejected")?.reason,
         ),
-        /10 screenshots/,
+        /25 MB screenshot budget/,
       );
       assert.equal(objects.size, objectCount + 1);
-      assert.equal(await remote.countScreenshots(run.id), 10);
+      assert.equal(
+        await remote.screenshotBytes(run.id),
+        nearBudget + (nearBudget - 4) / 12,
+      );
       const shotMetadata = (await alice.forRun("evidence", run.id, false)).find(
         (e) => e.id === shot.id,
       )!;

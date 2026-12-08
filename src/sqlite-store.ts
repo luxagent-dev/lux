@@ -1,3 +1,4 @@
+import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readKnownFindings, finalizeFinding } from "./finding-history.ts";
 import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
@@ -258,16 +259,25 @@ export class Store {
           : data;
       });
   }
-  countScreenshots(runId: string): number {
-    const row = this.db
+  screenshotBytes(runId: string): number {
+    const rows = this.db
       .prepare(
-        `SELECT count(*) AS count FROM records WHERE kind='evidence'
+        `SELECT json_extract(data,'$.observation.screenshot.data') AS data,
+           json_extract(data,'$.observation.screenshotBytes') AS bytes
+         FROM records WHERE kind='evidence'
          AND json_extract(data,'$.runId')=?
          AND (json_extract(data,'$.observation.hasScreenshot')=1
            OR json_type(data,'$.observation.screenshot')='object')`,
       )
-      .get(runId);
-    return Number(row!.count);
+      .all(runId) as { data: string | null; bytes: number | null }[];
+    return rows.reduce(
+      (sum, row) =>
+        sum +
+        (row.data
+          ? base64Bytes(row.data)
+          : (row.bytes ?? LEGACY_SCREENSHOT_BYTES)),
+      0,
+    );
   }
   event(runId: string, message: string) {
     return this.insert("event", { runId, message });
