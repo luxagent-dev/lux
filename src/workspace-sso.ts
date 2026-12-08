@@ -1,7 +1,5 @@
-import {
-  requireIdentityEnabled,
-  identityProvider,
-} from "./identity-provider.ts";
+import { clerkClient, requireIdentityEnabled } from "./clerk-identity.ts";
+import { requirePersonId } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
@@ -24,7 +22,7 @@ const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
 async function connection(id: string, organizationId: string, status = 409) {
   const value =
-    await identityProvider().enterpriseConnections.getEnterpriseConnection(id);
+    await clerkClient().enterpriseConnections.getEnterpriseConnection(id);
   ensure(
     value.organizationId === organizationId &&
       value.active &&
@@ -70,10 +68,10 @@ export async function requireWorkspaceSso(
     context.ssoRevision = row.revision;
     return;
   }
-  const client = identityProvider();
+  const client = clerkClient();
   const [session, user, provider] = await Promise.all([
     client.sessions.getSession(context.sessionId),
-    client.users.getUser(context.actor.slice(6)),
+    client.users.getUser(requirePersonId(context.actor)),
     connection(row.connection_id, row.organization_id, 403),
   ]);
   requireIdentityEnabled(user);
@@ -85,7 +83,7 @@ export async function requireWorkspaceSso(
     )
     ?.emailAddress.toLowerCase();
   ensure(
-    session.userId === context.actor.slice(6) &&
+    session.userId === requirePersonId(context.actor) &&
       session.status === "active" &&
       !session.actor &&
       session.expireAt > Date.now() &&
@@ -151,7 +149,7 @@ export async function workspaceSsoAPI(
         binding.connectionId,
         binding.organizationId,
       );
-      const org = await identityProvider().organizations.getOrganization({
+      const org = await clerkClient().organizations.getOrganization({
         organizationId: binding.organizationId,
       });
       ensure(

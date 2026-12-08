@@ -1,3 +1,4 @@
+import { personOwner } from "./identity.ts";
 import { verifyWebhook } from "@clerk/backend/webhooks";
 import * as z from "zod";
 import { directoryNotification } from "./workspace-directory.ts";
@@ -14,8 +15,9 @@ export async function clerkWebhook(request: Request) {
   const id = z.string().min(1).max(200).parse(request.headers.get("svix-id"));
   await directoryNotification(event.type, event.data, id);
   if (event.type === "user.deleted" && event.data.id) {
-    await revokeActorWorkspaces(`clerk:${event.data.id}`);
-    await requestAccountDeletion(new PostgresStore(`clerk:${event.data.id}`));
+    const owner = personOwner(event.data.id, "clerk");
+    await revokeActorWorkspaces(owner);
+    await requestAccountDeletion(new PostgresStore(owner));
   }
   return Response.json({ received: true });
 }

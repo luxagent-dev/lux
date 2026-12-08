@@ -1,9 +1,8 @@
-import { auth } from "@clerk/nextjs/server";
 import "@cloudflare/kumo/styles/standalone";
 import "../../../web/workspace.css";
 import AuthProvider from "../../auth-provider";
+import { requireIdentity } from "../../identity";
 import {
-  appOrigin,
   authorizationRequest,
   consentTicket,
   OAUTH_CONNECTION_DAYS,
@@ -42,19 +41,8 @@ export default async function Page({
       </main>
     );
   }
-  const session = await auth();
-  if (!session.userId)
-    return session.redirectToSignIn({
-      returnBackUrl: `${appOrigin()}/oauth/authorize?${params}`,
-    });
-  const owner = `clerk:${session.userId}`;
-  const user = await requireActiveAccount(owner);
-  const account =
-    user?.emailAddresses.find(
-      (email) => email.id === user.primaryEmailAddressId,
-    )?.emailAddress ||
-    user?.username ||
-    session.userId;
+  const { owner } = await requireIdentity(`/oauth/authorize?${params}`);
+  const { label: account } = await requireActiveAccount(owner);
   return (
     <AuthProvider>
       <OAuthConsent

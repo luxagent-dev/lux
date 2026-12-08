@@ -1,3 +1,4 @@
+import { isPersonOwner, memberId, personOwner } from "./identity.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -516,7 +517,7 @@ async function scopedHostedAPI(
             store,
             gate.approverEmail
               ? {
-                  userId: owner.replace(/^clerk:/, ""),
+                  userId: memberId(owner),
                   email: gate.approverEmail,
                 }
               : identity,
@@ -553,14 +554,13 @@ async function handleHostedAPI(
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const userId =
-    identity?.userId ||
-    (currentWorkspaceRequest()?.actor || owner).replace(/^clerk:/, "");
+    identity?.userId || memberId(currentWorkspaceRequest()?.actor || owner);
   const inviteEmail = identity?.email || "";
   // Browser sessions carry the verified email. API tokens look it up once.
   const signInEmail = async () =>
     identity
       ? identity.email
-      : owner.startsWith("clerk:")
+      : isPersonOwner(owner)
         ? (await import("./customer-account.ts")).verifiedAccountEmail(owner)
         : undefined;
   if (access) {
@@ -695,7 +695,10 @@ async function handleHostedAPI(
   );
   if (operatorAccount) {
     ensure(isOperator(owner), "Operator access is required.", 403);
-    const target = new PostgresStore(`clerk:${operatorAccount[1]}`, store.pool);
+    const target = new PostgresStore(
+      personOwner(operatorAccount[1]!),
+      store.pool,
+    );
     if (method === "GET") return send(await accountLimits(target));
     if (method === "PUT")
       return send(
@@ -712,7 +715,7 @@ async function handleHostedAPI(
     const input = costReconciliationSchema.parse(await jsonBody(request));
     ensure(input.periodEnd > input.periodStart, "Invalid billing period.");
     const target = new PostgresStore(
-      `clerk:${costReconciliation[1]}`,
+      personOwner(costReconciliation[1]!),
       store.pool,
     );
     const result = await target.transaction(async () => {

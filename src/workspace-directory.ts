@@ -3,10 +3,8 @@ import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
-import {
-  identityProvider,
-  requireIdentityEnabled,
-} from "./identity-provider.ts";
+import { clerkClient, requireIdentityEnabled } from "./clerk-identity.ts";
+import { personOwner, requirePersonId } from "./identity.ts";
 import { ensure } from "./domain.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
@@ -32,11 +30,11 @@ async function policy(store: Pick<PostgresStore, "owner" | "query">) {
   ).rows[0];
 }
 async function nativeMember(organizationId: string, actor: string) {
-  const client = identityProvider();
+  const client = clerkClient();
   const result = await client.organizations
     .getOrganizationMembershipList({
       organizationId,
-      userId: [actor.slice(6)],
+      userId: [requirePersonId(actor)],
       limit: 2,
     })
     .catch((error) => {
@@ -51,7 +49,7 @@ async function nativeMember(organizationId: string, actor: string) {
   return result.data.find(
     (m) =>
       m.organization.id === organizationId &&
-      m.publicUserData?.userId === actor.slice(6),
+      m.publicUserData?.userId === requirePersonId(actor),
   );
 }
 export async function directoryRole(
@@ -123,8 +121,8 @@ async function syncMember(
       );
       if (!saved.rowCount) return;
     }
-    const user = await identityProvider()
-      .users.getUser(actor.slice(6))
+    const user = await clerkClient()
+      .users.getUser(requirePersonId(actor))
       .catch((error) => {
         if (error.status === 404) return null;
         throw error;
@@ -209,7 +207,7 @@ export async function directoryNotification(
     if (owner)
       await syncMember(
         new PostgresStore(owner, store.pool),
-        `clerk:${parsed.public_user_data.user_id}`,
+        personOwner(parsed.public_user_data.user_id),
         eventId,
       );
   } else if (type === "user.updated") {
@@ -218,12 +216,12 @@ export async function directoryNotification(
       .parse(data);
     const owners = await store.query(
       "SELECT m.owner FROM lux_workspace_members m JOIN lux_workspace_directory d USING(owner) WHERE m.actor=$1 AND d.enabled ORDER BY m.owner LIMIT 100",
-      [`clerk:${id}`],
+      [personOwner(id)],
     );
     for (const { owner } of owners.rows)
       await syncMember(
         new PostgresStore(owner, store.pool),
-        `clerk:${id}`,
+        personOwner(id),
         eventId,
       );
   }
@@ -262,7 +260,7 @@ export async function workspaceDirectoryAPI(
         409,
       );
       const connection =
-        await identityProvider().enterpriseConnections.getEnterpriseConnection(
+        await clerkClient().enterpriseConnections.getEnterpriseConnection(
           binding.connection_id,
         );
       ensure(
@@ -295,7 +293,7 @@ export async function workspaceDirectoryAPI(
     ensure(current?.enabled, "Enable directory sync first.", 409);
     const { offset } = directorySyncInput.parse(await jsonBody(request));
     const members =
-      await identityProvider().organizations.getOrganizationMembershipList({
+      await clerkClient().organizations.getOrganizationMembershipList({
         organizationId: current.organization_id,
         offset,
         limit: 10,
@@ -303,7 +301,7 @@ export async function workspaceDirectoryAPI(
       });
     for (const member of members.data) {
       if (member.publicUserData)
-        await syncMember(store, `clerk:${member.publicUserData.userId}`);
+        await syncMember(store, personOwner(member.publicUserData.userId));
     }
     return send({
       processed: members.data.length,
@@ -333,8 +331,8 @@ export async function workspaceOwnerActive(
       directoryInput.shape.roles.parse(current.roles)[member.role] !== "admin"
     )
       return false;
-    const user = await identityProvider()
-      .users.getUser(actor.slice(6))
+    const user = await clerkClient()
+      .users.getUser(requirePersonId(actor))
       .catch((error) => {
         if (error.status === 404) return null;
         throw error;

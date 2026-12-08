@@ -1,6 +1,6 @@
 import { withIntegrationWorkspace } from "../../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../../src/agent-oauth";
 import {
@@ -22,11 +22,11 @@ async function execute(
       request.nextUrl.searchParams.get("choice") ?? "channel",
     );
     const agentId = request.nextUrl.searchParams.get("agentId") ?? undefined;
-    const { userId } = await auth();
-    if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
+    const identity = await currentIdentity();
+    if (!identity) return NextResponse.redirect(`${appOrigin()}/sign-in`);
     const workspace = await withWorkspaceRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       undefined,
       async (context) => context.owner,
     );

@@ -1,3 +1,4 @@
+import { isPersonOwner } from "./identity.ts";
 import { MANAGED_BROWSER_PRICE } from "./managed-browser-price.ts";
 import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
@@ -16,7 +17,7 @@ export {
 
 export function isOperator(owner: string) {
   return (
-    /^clerk:user_[A-Za-z0-9_-]+$/.test(owner) &&
+    isPersonOwner(owner) &&
     (process.env.LUX_OPERATOR_USER_IDS || "")
       .split(",")
       .map((v) => v.trim())
@@ -56,8 +57,7 @@ export async function changeAllowance(
 ) {
   const value = allowanceChangeSchema.parse(input);
   ensure(
-    /^clerk:user_[A-Za-z0-9_-]+$/.test(store.owner) ||
-      /^workspace:[a-f0-9-]{36}$/.test(store.owner),
+    isPersonOwner(store.owner) || /^workspace:[a-f0-9-]{36}$/.test(store.owner),
     "Use a stable user or workspace ID.",
   );
   ensure(
