@@ -815,15 +815,29 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         blockers = report.blockers;
         resultText = autonomousReportText(report);
       }
-      if (run.execution === "openai_hosted")
-        await retainNativeArtifacts(
+      if (run.execution === "openai_hosted") {
+        const publish = !blockers.length;
+        const retained = retainNativeArtifacts(
           store,
           run,
           api,
           turn.id,
           secrets,
-          !blockers.length,
+          publish,
         );
+        // A repair needs its artifact to publish. Other copies are evidence
+        // only: a failed copy must not hold back the report. finish() retries
+        // the copy and reports evidence it could not keep.
+        if (run.repair && publish) await retained;
+        else
+          await retained.catch((error) =>
+            log.warn(
+              "Agent output copy failed; cleanup will retry.",
+              run.id,
+              error,
+            ),
+          );
+      }
     } catch (error) {
       if (
         !(
