@@ -25,35 +25,33 @@
 // Needs the image (LUX_SERVER_IMAGE, built by `bun run test:self-hosted`) and
 // Podman. Containers reach this machine at LUX_TEST_HOST_FROM_CONTAINER.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { createServer, type IncomingMessage } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
 import { chromium, type Page } from "playwright";
-import { freePort } from "../scripts/local.ts";
-import { settingsFile } from "../scripts/serve.ts";
 import { remoteConnection } from "../src/remote.ts";
+import {
+  apiFor,
+  image,
+  json,
+  listen,
+  ownerEmail,
+  pageErrors,
+  providerKey,
+  receipts,
+  selfHostedServer,
+  signIn,
+  type Api,
+  type ProviderHandler,
+} from "./self-hosted-server.ts";
 
-const run = promisify(execFile);
-const image = process.env.LUX_SERVER_IMAGE || "localhost/lux-server:dev";
-const hostFromContainer =
-  process.env.LUX_TEST_HOST_FROM_CONTAINER || "host.containers.internal";
 const output = resolve("test-results/self-hosted-release");
-const providerKey = "sk-test-release";
 const findingTitle = "Cart total ignores the second item";
-const ownerEmail = "owner@release.test";
 const memberEmail = "member@release.test";
-const receipts: Record<string, unknown>[] = [];
-const step = (name: string, detail: Record<string, unknown> = {}) => {
-  receipts.push({ step: name, at: new Date().toISOString(), ...detail });
-  console.log(`ok - ${name}`);
-};
+const { step, save } = receipts(output);
 
 // The sandbox posts evidence to the server over plain HTTP on this machine.
 process.env.LUX_TEST_TRANSPORT = "1";
-await mkdir(output, { recursive: true });
 
 // The fixture shop. Two items cost $12 and $8, and the cart says $12.
 const target = createServer((request, response) => {
@@ -71,17 +69,8 @@ const targetPort = await listen(target, "127.0.0.1");
 // The model provider. Starting a session runs the sandbox's work.
 const sessions = new Map<string, Record<string, unknown>>();
 const reports = new Map<string, unknown>();
-const provider = createServer(async (request, response) => {
+const provider: ProviderHandler = async (request, reply) => {
   const path = new URL(request.url || "/", "http://provider").pathname;
-  const reply = (value: unknown, status = 200) => {
-    response.statusCode = status;
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify(value));
-  };
-  if (request.headers.authorization !== `Bearer ${providerKey}`)
-    return reply({ error: { message: "Unknown key" } }, 401);
-  if (path.startsWith("/v1/models") && request.method === "GET")
-    return reply({ id: "gpt-6.2-sol", object: "model", owned_by: "test" });
   if (path === "/v1/agents/sessions" && request.method === "POST") {
     const body = (await json(request)) as {
       metadata: Record<string, string>;
@@ -150,8 +139,7 @@ const provider = createServer(async (request, response) => {
     return reply(session);
   }
   reply({ error: { message: "Unknown simulated provider request" } }, 404);
-});
-const providerPort = await listen(provider, "0.0.0.0");
+};
 
 // What the provider's sandbox does: open the shop, save what it saw through
 // the server's browser callback, then finish with a report.
@@ -213,88 +201,18 @@ async function sandbox(
   });
 }
 
-// Server settings, as an operator would make them, plus the test's preload.
-const appPort = await freePort();
-const origin = `http://localhost:${appPort}`;
-const project = `lux-release-${randomBytes(4).toString("hex")}`;
-const envPath = resolve(output, ".env");
-const overridePath = resolve(output, "compose.test.yaml");
-const settings = (password: string) =>
-  settingsFile()
-    .replace(/^APP_ORIGIN=.*$/m, `APP_ORIGIN=${origin}`)
-    .replace(/^LUX_OWNER_EMAIL=.*$/m, `LUX_OWNER_EMAIL=${ownerEmail}`)
-    .replace(/^LUX_OWNER_PASSWORD=.*$/m, `LUX_OWNER_PASSWORD=${password}`) +
-  `LUX_IMAGE=${image}\nLUX_PORT=${appPort}\n`;
-const firstPassword = randomBytes(18).toString("base64url");
-const secondPassword = randomBytes(18).toString("base64url");
-let envFile = settings(firstPassword);
-await writeFile(envPath, envFile, { mode: 0o600 });
-const preload = `const f=globalThis.fetch,o=process.env.LUX_TEST_PROVIDER_ORIGIN;globalThis.fetch=(i,n)=>{const r=new Request(i,n),u=new URL(r.url);return u.origin==="https://api.openai.com"&&r.headers.get("authorization")==="Bearer ${providerKey}"?f(new Request(o+u.pathname+u.search,r)):f(i,n)}`;
-await writeFile(
-  overridePath,
-  [
-    "services:",
-    "  lux:",
-    "    environment:",
-    `      NODE_OPTIONS: ${JSON.stringify(`--import=data:text/javascript,${encodeURIComponent(preload)}`)}`,
-    `      LUX_TEST_PROVIDER_ORIGIN: http://${hostFromContainer}:${providerPort}`,
-    "",
-  ].join("\n"),
-);
-const compose = (...args: string[]) =>
-  run(
-    "podman",
-    [
-      "compose",
-      "-f",
-      resolve("compose.yaml"),
-      "-f",
-      overridePath,
-      "--env-file",
-      envPath,
-      "-p",
-      project,
-      ...args,
-    ],
-    { maxBuffer: 16 * 1024 * 1024 },
-  );
-
-async function healthy() {
-  const end = Date.now() + 180000;
-  while (Date.now() < end) {
-    try {
-      if ((await fetch(`${origin}/api/health`)).ok) return;
-    } catch {
-      // Starting.
-    }
-    await new Promise((done) => setTimeout(done, 1000));
-  }
-  const logs = await compose("logs", "--tail", "80", "lux").catch(
-    (error: { stdout?: string; stderr?: string }) => error,
-  );
-  throw new Error(
-    `The server did not become healthy.\n${logs.stdout}${logs.stderr}`,
-  );
-}
-
+const server = await selfHostedServer(output, provider);
+const { origin } = server;
 const browser = await chromium.launch({ headless: true });
 // Uncaught errors in any page fail the check at the end.
-const pageErrors: string[] = [];
-const watchErrors = (context: import("playwright").BrowserContext) =>
-  context.on("weberror", (error) =>
-    pageErrors.push(
-      `${error.page()?.url()}: ${error.error().stack || error.error().message}`,
-    ),
-  );
+const errors = pageErrors();
 try {
-  await compose("up", "-d");
-  await healthy();
-  step("server started from empty volumes", { image, project });
+  step("server started from empty volumes", { image, project: server.project });
 
   const context = await browser.newContext({
     viewport: { width: 1440, height: 960 },
   });
-  watchErrors(context);
+  errors.watch(context);
   const page = await context.newPage();
   await page.goto(origin);
   await page.waitForURL(/\/sign-in(?:\?|$)/);
@@ -317,9 +235,9 @@ try {
     .getByRole("alert")
     .filter({ hasText: "That email and password don't match." })
     .waitFor();
-  await signIn(page, ownerEmail, firstPassword);
+  await signIn(page, ownerEmail, server.ownerPassword);
   await page.waitForURL(`${origin}/`);
-  const api = await apiFor(page);
+  const api = apiFor(page);
   step("owner signed in with email and password");
 
   const state = (await api("/state")).body;
@@ -366,14 +284,8 @@ try {
 
   await people(page, api);
 
-  envFile = envFile.replace(
-    `LUX_OWNER_PASSWORD=${firstPassword}`,
-    `LUX_OWNER_PASSWORD=${secondPassword}`,
-  );
-  await writeFile(envPath, envFile, { mode: 0o600 });
-  await compose("down");
-  await compose("up", "-d");
-  await healthy();
+  const secondPassword = randomBytes(18).toString("base64url");
+  await server.changeOwnerPassword(secondPassword);
   await page.goto(origin);
   await page.waitForURL(/\/sign-in(?:\?|$)/);
   step("restart with a new password ended the old session");
@@ -381,14 +293,7 @@ try {
   await signIn(page, ownerEmail, secondPassword);
   await page.waitForURL(`${origin}/`);
   await page.getByText(findingTitle).first().waitFor();
-  const csrfAfter = await workspaceCsrf(page);
-  const evidence = await page.evaluate(
-    async ({ id, csrf }) =>
-      (
-        await fetch(`/api/evidence/${id}`, { headers: { "x-lux-csrf": csrf } })
-      ).json(),
-    { id: evidenceId, csrf: csrfAfter },
-  );
+  const evidence = (await apiFor(page)(`/evidence/${evidenceId}`)).body;
   assert.match(evidence.observation.body, /Total: \$12/);
   step("report and stored evidence survived the restart");
 
@@ -396,74 +301,18 @@ try {
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(/\/sign-in$/);
   step("owner signed out");
-  assert.deepEqual(pageErrors, [], "Pages had uncaught errors.");
+  errors.assertNone();
 } catch (error) {
-  if (pageErrors.length) console.error("Page errors:", pageErrors);
-  await serverLogs();
+  if (errors.errors.length) console.error("Page errors:", errors.errors);
+  console.error(await server.logs());
   throw error;
 } finally {
   await browser.close();
-  await compose("down", "-v").catch((error) =>
-    console.error("Could not remove the test containers.", error),
-  );
+  await server.stop();
   target.close();
-  provider.close();
-  await writeFile(
-    `${output}/result.json`,
-    `${JSON.stringify({ image, steps: receipts }, null, 2)}\n`,
-  );
-  // The settings file holds secrets for containers that no longer exist.
-  await writeFile(envPath, "");
+  await save();
 }
 console.log("Self-hosted release check passed.");
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-}
-
-type Api = (
-  path: string,
-  method?: string,
-  body?: unknown,
-  workspace?: string,
-) => Promise<{ status: number; body: any }>;
-
-// API requests as the browser's signed-in person, with the CSRF token the
-// workspace page sends.
-async function apiFor(page: Page): Promise<Api> {
-  // Each workspace has its own CSRF token.
-  const tokens = new Map<string, string>();
-  return async (path, method = "GET", body, workspace) => {
-    const key = workspace || "";
-    if (!tokens.has(key)) tokens.set(key, await workspaceCsrf(page, workspace));
-    return page.evaluate(
-      async ({ path, method, body, csrf, workspace }) => {
-        const response = await fetch(`/api${path}`, {
-          method,
-          headers: {
-            "content-type": "application/json",
-            "x-lux-csrf": csrf,
-            ...(workspace ? { "x-lux-workspace": workspace } : {}),
-          },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-        return { status: response.status, body: await response.json() };
-      },
-      { path, method, body, csrf: tokens.get(key)!, workspace },
-    );
-  };
-}
-
-async function workspaceCsrf(page: Page, workspace?: string) {
-  return page.evaluate(async (workspace) => {
-    const response = await fetch("/api/state", {
-      headers: workspace ? { "x-lux-workspace": workspace } : {},
-    });
-    return ((await response.json()) as { csrf: string }).csrf;
-  }, workspace);
-}
 
 // The owner invites a person, who makes an account and joins. The person
 // changes their password; the owner makes a reset link, then removes them.
@@ -485,7 +334,7 @@ async function people(owner: Page, ownerApi: Api) {
   const member = await browser.newContext({
     viewport: { width: 390, height: 844 },
   });
-  watchErrors(member);
+  errors.watch(member);
   const memberPage = await member.newPage();
   await memberPage.goto(invited.body.inviteUrl);
   await memberPage.waitForURL(/\/sign-up\?/);
@@ -511,7 +360,7 @@ async function people(owner: Page, ownerApi: Api) {
   await memberPage.getByRole("button", { name: "Join Release team" }).click();
   await memberPage.waitForURL((url) => !url.search.includes("workspaceInvite"));
   await memberPage.waitForLoadState("networkidle");
-  const memberApi = await apiFor(memberPage);
+  const memberApi = apiFor(memberPage);
   const joined = (await memberApi("/workspaces")).body.workspaces as {
     owner: string;
   }[];
@@ -596,26 +445,4 @@ async function people(owner: Page, ownerApi: Api) {
   await resetContext.close();
   await member.close();
   step("removing the person signed them out and took them off the workspace");
-}
-
-async function serverLogs() {
-  const logs = await compose("logs", "--tail", "120", "lux").catch(
-    (error: { stdout?: string; stderr?: string }) => error,
-  );
-  console.error(`${logs.stdout || ""}${logs.stderr || ""}`);
-}
-
-function listen(server: ReturnType<typeof createServer>, host: string) {
-  return new Promise<number>((done) =>
-    server.listen(0, host, () => {
-      const address = server.address();
-      done(typeof address === "object" && address ? address.port : 0);
-    }),
-  );
-}
-
-async function json(request: IncomingMessage) {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(chunk as Buffer);
-  return JSON.parse(Buffer.concat(chunks).toString() || "{}");
 }
