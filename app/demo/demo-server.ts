@@ -29,7 +29,8 @@ import { verificationSettingsSchema } from "../../src/verification-settings.ts";
 import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
 import { runLogPage } from "../../src/run-logs.ts";
-import { newBugFinding } from "../../src/bug-suggestions.ts";
+import { newBugFinding, repeatBugFinding } from "../../src/bug-suggestions.ts";
+import { statusRun } from "../../src/agent-status.ts";
 import {
   agentRecord,
   ago,
@@ -155,6 +156,9 @@ export function createServer(db: Db, onChange: () => void) {
   const newBugCount = (runId: string) =>
     db.findings.filter((item) => item.runId === runId && newBugFinding(item))
       .length;
+  const repeatBugCount = (runId: string) =>
+    db.findings.filter((item) => item.runId === runId && repeatBugFinding(item))
+      .length;
   const runSummary = (item: Run) => ({
     id: item.id,
     agentId: item.agentId,
@@ -171,6 +175,7 @@ export function createServer(db: Db, onChange: () => void) {
     repairFindingId: item.repair?.findingId,
     repairResult: item.repairResult,
     newBugs: newBugCount(item.id),
+    repeatBugs: repeatBugCount(item.id),
   });
   const findingSummary = (item: Finding) => {
     const resolved = resolution(item);
@@ -369,7 +374,7 @@ export function createServer(db: Db, onChange: () => void) {
         )
         .map((item) => {
           const latest = newest(db.runs).find(
-            (value) => value.agentId === item.id,
+            (value) => value.agentId === item.id && statusRun(value),
           );
           const owned = project(item.projectId);
           return {

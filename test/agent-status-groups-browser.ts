@@ -28,6 +28,8 @@ import {
 // - groups repeat or split across hosted pages, or counts cover one page;
 // - run marks are out of order, exceed ten, or misclassify a run;
 // - the run marks' spoken label is out of order or miscounts a run;
+// - a run that hits a known bug again counts as passing, or a drafted fix
+//   replaces the agent's last test result;
 // - a row offers the wrong next step;
 // - collapsing a group, switching sort, a phone width or a color scheme
 //   hides controls, breaks layout or loses the reorder menu;
@@ -42,13 +44,18 @@ type RunSpec =
   | "running"
   | "paused"
   | "fixed"
-  | "still_failing";
+  | "still_failing"
+  | "repair";
 type Spec = {
   name: string;
   site?: "docs";
   // A number of findings: confirmed, or suspected reports from a run that
-  // has no verifier. "unsupported" reports lack evidence.
-  runs: (RunSpec | [RunSpec, number, ("suspected" | "unsupported")?])[];
+  // has no verifier. "unsupported" reports lack evidence. "duplicate" ones
+  // are a known bug the run hit again.
+  runs: (
+    | RunSpec
+    | [RunSpec, number, ("suspected" | "unsupported" | "duplicate")?]
+  )[];
   regression?: boolean;
   scheduleDisabledReason?: string;
   waitsFor?: string;
@@ -159,6 +166,25 @@ const specs: Spec[] = [
     marks: "",
   },
   {
+    name: "Saved addresses",
+    runs: [
+      ["completed", 1],
+      ["completed", 1, "duplicate"],
+    ],
+    group: "findings",
+    label: "Bug happened again",
+    action: "Review",
+    marks: [F, F].join(),
+  },
+  {
+    name: "Search results",
+    runs: [["completed", 1], "repair"],
+    group: "findings",
+    label: "1 finding",
+    action: "Review",
+    marks: F,
+  },
+  {
     name: "docs.stripe.com",
     site: "docs",
     runs: Array<RunSpec>(12).fill("completed"),
@@ -262,7 +288,9 @@ async function seed(insert: Insert, update: Update) {
         ? entry
         : [entry, 0, undefined];
       const state =
-        kind === "fixed" || kind === "still_failing" ? "completed" : kind;
+        kind === "fixed" || kind === "still_failing" || kind === "repair"
+          ? "completed"
+          : kind;
       const ended = ["completed", "stopped", "failed"].includes(state);
       const run = await insert("run", {
         agentId: agent.id,
@@ -278,6 +306,22 @@ async function seed(insert: Insert, update: Update) {
         ...(ended ? { completedAt: new Date().toISOString() } : {}),
         ...(kind === "fixed" || kind === "still_failing"
           ? { fixResult: { status: kind, evidenceId: randomUUID() } }
+          : {}),
+        ...(kind === "repair"
+          ? {
+              repair: {
+                findingId: randomUUID(),
+                repository: "acme/app",
+                baseSha: "a".repeat(40),
+                startSha: "a".repeat(40),
+                branch: "lux/fix",
+                title: "Fix checkout",
+                expected: "The order is placed.",
+                actual: "The order is rejected.",
+                steps: "Open checkout and place the order.",
+                revision: 1,
+              },
+            }
           : {}),
       });
       latest.set(spec.name, run.id);
@@ -295,7 +339,13 @@ async function seed(insert: Insert, update: Update) {
           steps: "Open checkout and place the order.",
           basis: "Checkout accepts saved values.",
           verification: "Reproduced in a fresh session.",
-          status: report ? "suspected" : "confirmed",
+          status:
+            report === "duplicate"
+              ? "duplicate"
+              : report
+                ? "suspected"
+                : "confirmed",
+          ...(report === "duplicate" ? { duplicateOf: randomUUID() } : {}),
           evidenceIds: report === "suspected" ? [randomUUID()] : [],
           fingerprint: `${spec.name}-${position}-${finding}`,
         });
@@ -437,7 +487,7 @@ try {
     cursor = page.nextCursor ?? undefined;
     pages++;
   } while (cursor);
-  assert.equal(pages, 4);
+  assert.equal(pages, Math.ceil(specs.length / 4));
   assert.deepEqual(
     items.map((item) => item.name),
     expectedOrder,

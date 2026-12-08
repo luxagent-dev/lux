@@ -20,9 +20,11 @@ import {
   agentListGroups,
   plannedScheduleStop,
   runOutcome as listRunOutcome,
+  statusRun,
   type AgentListGroup,
   type RunOutcome,
 } from "../src/agent-status.ts";
+import { repeatBugFinding } from "../src/bug-suggestions.ts";
 import {
   sortAgents,
   type AgentSort,
@@ -140,6 +142,7 @@ import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
   newBugCounts,
+  repeatBugCounts,
   describeEvidence,
   date,
   relativeDate,
@@ -2828,17 +2831,20 @@ function AgentOrganizationControls({
   );
 }
 
-// The latest run, its new bug count and the last ten outcomes, from the paged
-// item or, in a local workspace, from the full run list.
+// The latest run, its bug counts and the last ten outcomes, from the paged
+// item or, in a local workspace, from the full run list. Drafted fixes don't
+// test the site, so they're left out: see statusRun.
 function agentRunFacts(agent: AgentListItem, state: State) {
   const runs = agent.recentRuns
     ? undefined
-    : state.runs.filter((run) => run.agentId === agent.id);
+    : state.runs.filter((run) => run.agentId === agent.id && statusRun(run));
   const run = agent.latestRun || runs?.[0];
   const counts = newBugCounts(state.findings);
+  const repeats = repeatBugCounts(state.findings);
   const withCount = (item: RunSummary) => ({
     ...item,
     newBugs: item.newBugs ?? counts.get(item.id) ?? 0,
+    repeatBugs: item.repeatBugs ?? repeats.get(item.id) ?? 0,
   });
   const facts = run && withCount(run);
   const recent =
@@ -2850,6 +2856,7 @@ function agentRunFacts(agent: AgentListItem, state: State) {
   return {
     run,
     newBugs: facts?.newBugs ?? 0,
+    repeatBugs: facts?.repeatBugs ?? 0,
     recent,
     outcome: facts && listRunOutcome(facts),
     group: agent.listGroup ?? agentListGroup(agent, facts),
@@ -3259,7 +3266,10 @@ const activeLabels: Record<string, string> = {
 };
 // What the row says about the latest result, and the one next step it offers.
 function agentRowSummary(agent: AgentListItem, state: State) {
-  const { run, newBugs, recent, outcome, group } = agentRunFacts(agent, state);
+  const { run, newBugs, repeatBugs, recent, outcome, group } = agentRunFacts(
+    agent,
+    state,
+  );
   const when = run ? relativeDate(run.createdAt) : undefined;
   const regression = Boolean(run?.regressionResult);
   const scheduleError =
@@ -3289,7 +3299,11 @@ function agentRowSummary(agent: AgentListItem, state: State) {
     label = "Not run yet";
     action = "run";
   } else if (outcome === "findings") {
-    label = regression ? "Regression failed" : plural(newBugs, "finding");
+    label = regression
+      ? "Regression failed"
+      : newBugs
+        ? plural(newBugs, "finding")
+        : repeatedBugs(repeatBugs);
     tone = "findings";
     action = "review";
   } else if (outcome === "failed") {
@@ -4051,6 +4065,10 @@ function RunList({
   setPage?: (page: number) => void;
 }) {
   const counts = useMemo(() => newBugCounts(state.findings), [state.findings]);
+  const repeats = useMemo(
+    () => repeatBugCounts(state.findings),
+    [state.findings],
+  );
   const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
   return (
@@ -4061,9 +4079,11 @@ function RunList({
             <div>
               <span className="name">{run.agentName}</span>
               <span className="sub">
-                {runFacts(run, run.newBugs ?? counts.get(run.id) ?? 0).join(
-                  " · ",
-                )}
+                {runFacts(
+                  run,
+                  run.newBugs ?? counts.get(run.id) ?? 0,
+                  run.repeatBugs ?? repeats.get(run.id) ?? 0,
+                ).join(" · ")}
               </span>
               <span className="sub">{runOutcome(run, titles)}</span>
             </div>
@@ -4196,21 +4216,32 @@ type FindingTitles = {
   byId: Map<string, string>;
   // Titles of each run's new bugs.
   byRun: Map<string, string[]>;
+  // Titles of the known bugs each run hit again.
+  repeatsByRun: Map<string, string[]>;
 };
 
 function findingTitles(findings: FindingSummary[]): FindingTitles {
   const byId = new Map<string, string>();
   const byRun = new Map<string, string[]>();
+  const repeatsByRun = new Map<string, string[]>();
+  for (const finding of findings) byId.set(finding.id, finding.title);
   for (const finding of findings) {
-    byId.set(finding.id, finding.title);
-    if (finding.newBug)
-      byRun.set(finding.runId, [
-        ...(byRun.get(finding.runId) ?? []),
-        finding.title,
-      ]);
+    const titles = finding.newBug
+      ? byRun
+      : repeatBugFinding(finding)
+        ? repeatsByRun
+        : undefined;
+    titles?.set(finding.runId, [
+      ...(titles.get(finding.runId) ?? []),
+      (finding.duplicateOf && byId.get(finding.duplicateOf)) || finding.title,
+    ]);
   }
-  return { byId, byRun };
+  return { byId, byRun, repeatsByRun };
 }
+const repeatedBugs = (count: number) =>
+  count === 1 ? "Bug happened again" : `${count} bugs happened again`;
+const titleList = (titles: string[]) =>
+  `${titles[0]}${titles.length > 1 ? ` · ${titles.length - 1} more` : ""}`;
 
 // What a run did, under its facts. Fix checks and drafted fixes say which bug
 // they were for; test runs name the bugs they found.
@@ -4230,8 +4261,9 @@ function runOutcome(run: RunSummary, titles: FindingTitles) {
           : ""
     }`;
   const found = titles.byRun.get(run.id) ?? [];
-  if (found.length)
-    return `${found[0]}${found.length > 1 ? ` · ${found.length - 1} more` : ""}`;
+  if (found.length) return titleList(found);
+  const repeated = titles.repeatsByRun.get(run.id) ?? [];
+  if (repeated.length) return titleList(repeated);
   return run.stopReason ?? "";
 }
 
@@ -4244,7 +4276,7 @@ function runLength(run: RunSummary) {
 }
 
 // The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, newBugs: number) {
+function runFacts(run: RunSummary, newBugs: number, repeatBugs: number) {
   const length = runLength(run);
   return [
     date(run.createdAt),
@@ -4252,7 +4284,13 @@ function runFacts(run: RunSummary, newBugs: number) {
     ...(run.actions ? [plural(run.actions, "action")] : []),
     // Fix checks and drafted fixes don't look for new bugs.
     ...(testsSite(run)
-      ? [newBugs ? plural(newBugs, "finding") : "No findings"]
+      ? [
+          newBugs
+            ? plural(newBugs, "finding")
+            : repeatBugs
+              ? repeatedBugs(repeatBugs)
+              : "No findings",
+        ]
       : []),
   ];
 }
