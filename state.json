@@ -14571,10 +14571,18 @@
       "number": 1049,
       "head": "42cc7c6c8f004cadf1696315d786aae5a674e2f2",
       "devSha": "42cc7c6c8f004cadf1696315d786aae5a674e2f2",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-08T07:09:35.055Z",
       "requestedAt": "2026-12-08T07:09:18.000Z",
-      "separateRelease": true
+      "separateRelease": true,
+      "base": "23719a5576447cc08a0ffa9a4cb95eacc5b712b7",
+      "candidate": {
+        "sha": "12b7ba28e935db34e8f8a411b8099a56870dfa39",
+        "tree": "d57616e66eae14e37da297d51704783305e93338",
+        "base": "23719a5576447cc08a0ffa9a4cb95eacc5b712b7",
+        "head": "42cc7c6c8f004cadf1696315d786aae5a674e2f2",
+        "branch": "lux-queue/candidate/1049-42cc7c6c8f00-23719a557644"
+      }
     }
   ],
   "release": null,
