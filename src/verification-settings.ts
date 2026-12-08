@@ -85,7 +85,6 @@ export function verificationLimits(agent: Agent, project: Project) {
   );
   return {
     maxMinutes: agent.maxMinutes,
-    maxActions: Math.min(agent.maxActions, 50),
     maxCostCents: Math.min(
       agent.maxCostCents || settings.maxCostCents,
       settings.maxCostCents,

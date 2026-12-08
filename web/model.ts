@@ -311,8 +311,7 @@ export interface Preflight {
     detail: string;
   }[];
   reservation: {
-    minutes: number;
-    actions: number;
+    cents: number;
     maxCostCents?: number;
     remainingAfterRun?: number;
   };

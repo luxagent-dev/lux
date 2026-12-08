@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readKnownFindings, finalizeFinding } from "./finding-history.ts";
 import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
-import { runLimits } from "./run-limits.ts";
 // Single-operator local runs and isolated workflow checks share this store.
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
@@ -381,10 +380,7 @@ export class Store {
       "Run is not accepting actions.",
     );
     if (!cleanup) {
-      ensure(
-        Date.now() < run.deadline && run.actions < runLimits(run).actionLimit,
-        "Run limit reached.",
-      );
+      ensure(Date.now() < run.deadline, "Run limit reached.");
       this.update("run", runId, { actions: run.actions + 1 });
     }
   }

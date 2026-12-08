@@ -806,7 +806,6 @@ async function verify() {
   );
   await page.getByLabel("User role").fill("");
   await page.getByLabel("Time limit (minutes)").fill("");
-  await page.getByLabel("Action limit").fill("");
   await page
     .getByRole("group", { name: "How often" })
     .getByRole("button", { name: "Hourly" })

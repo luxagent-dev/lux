@@ -117,7 +117,6 @@ type Draft = {
   software?: SoftwarePlan;
   maxFindings: string;
   maxMinutes: string;
-  maxActions: string;
   maxCostDollars: string;
   scheduled: boolean;
   scheduleType: "interval" | "cron";
@@ -209,7 +208,6 @@ function draftFor(editor: EditorState, state: State): Draft {
     software: source?.software,
     maxFindings: String(source?.maxFindings ?? 1),
     maxMinutes: String(source?.maxMinutes ?? DEFAULT_TEST.maxMinutes),
-    maxActions: String(source?.maxActions ?? 1000),
     maxCostDollars: source?.maxCostCents
       ? (source.maxCostCents / 100).toFixed(2)
       : (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
@@ -511,7 +509,6 @@ export function EditorDialog({
       }
       const role = draft.role.trim() || defaults.role;
       const maxMinutes = Number(draft.maxMinutes.trim() || defaults.maxMinutes);
-      const maxActions = Number(draft.maxActions.trim() || defaults.maxActions);
       const costText = draft.maxCostDollars.trim();
       if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(costText) || Number(costText) <= 0)
         throw new Error(
@@ -630,7 +627,6 @@ export function EditorDialog({
             : undefined,
         maxFindings,
         maxMinutes,
-        maxActions,
         maxCostCents,
         intervalMinutes,
         cronExpression,
@@ -2299,28 +2295,15 @@ function AgentOptions({
           value={draft.role}
           onValueChange={(value) => update("role", value)}
         />
-        <div className="field-row">
-          <Input
-            label={marker("Maximum findings", false)}
-            type="number"
-            min={1}
-            max={50}
-            placeholder={defaults.maxFindings}
-            value={draft.maxFindings}
-            onValueChange={(value) => update("maxFindings", value)}
-          />
-          {
-            <Input
-              label={marker("Action limit", false)}
-              type="number"
-              min={5}
-              max={1000}
-              placeholder={defaults.maxActions}
-              value={draft.maxActions}
-              onValueChange={(value) => update("maxActions", value)}
-            />
-          }
-        </div>
+        <Input
+          label={marker("Maximum findings", false)}
+          type="number"
+          min={1}
+          max={50}
+          placeholder={defaults.maxFindings}
+          value={draft.maxFindings}
+          onValueChange={(value) => update("maxFindings", value)}
+        />
         {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}

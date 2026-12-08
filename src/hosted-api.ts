@@ -2669,7 +2669,6 @@ async function handleHostedAPI(
       checks: result.checks,
       reservation: {
         cents: reservation,
-        actions: 0,
         maxCostCents: result.agent.maxCostCents || 0,
         remainingAfterRun: Math.max(
           0,

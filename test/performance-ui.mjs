@@ -67,7 +67,7 @@ try {
       });
       await check("editor-options");
       await page.getByLabel("Application URL").fill("https://example.test");
-      await page.getByLabel("Action limit").fill("0");
+      await page.getByLabel("Maximum findings").fill("0");
       await page.getByRole("button", { name: /^Agent options/ }).click();
       await page.waitForFunction(
         () =>
@@ -76,7 +76,7 @@ try {
           ),
       );
       await page.locator("#save-editor").click();
-      await page.getByLabel("Action limit").waitFor({ state: "visible" });
+      await page.getByLabel("Maximum findings").waitFor({ state: "visible" });
       await page.waitForFunction(
         () =>
           document
@@ -84,7 +84,7 @@ try {
             ?.style.getPropertyValue("--collapsible-panel-height") === "auto",
       );
       const invalidField = await page
-        .getByLabel("Action limit")
+        .getByLabel("Maximum findings")
         .evaluate((input) => {
           const box = input.getBoundingClientRect();
           const body = input.closest(".dialog-body").getBoundingClientRect();

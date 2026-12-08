@@ -106,7 +106,6 @@ const checkout = agent(1, {
   task: "Add two items to the cart, apply a discount code, and check that the order total matches the cart.",
   maxMinutes: 20,
   maxCostCents: 300,
-  maxActions: 200,
   rules: [
     {
       path: "/cart/*",
@@ -340,7 +339,6 @@ const fixReview: FixReview = {
   name: checkout.name,
   target: project.origin,
   maxMinutes: 10,
-  maxActions: 50,
   maxCostCents: 100,
   revision: "rev-fix-1",
 };

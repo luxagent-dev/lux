@@ -29,7 +29,6 @@ export function formVersion(agent: Agent, section: FormSection) {
     budget: [
       "maxMinutes",
       "verificationMaxMinutes",
-      "maxActions",
       "maxFindings",
       "maxCostCents",
       "mode",
@@ -132,7 +131,6 @@ export function parseFormSave(argument: string, agent: Agent) {
     budget: [
       "maxMinutes",
       "verificationMaxMinutes",
-      "maxActions",
       "maxFindings",
       "maxCostCents",
       "mode",

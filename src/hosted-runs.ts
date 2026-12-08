@@ -253,10 +253,8 @@ export async function validateTestAgent(
       409,
     );
     ensure(
-      agent.maxActions <= 40 &&
-        agent.maxMinutes <= 10 &&
-        !scheduleEnabled(agent),
-      "Tests allow at most 40 actions, 10 minutes, and no repeat schedule.",
+      agent.maxMinutes <= 10 && !scheduleEnabled(agent),
+      "Tests allow at most 10 minutes and no repeat schedule.",
     );
   }
   return test;
@@ -865,9 +863,8 @@ export async function continueRun(
     const test = await validateTestAgent(store, run.snapshot.agent);
     if (test)
       ensure(
-        run.actions + data.additionalActions <= 40 &&
-          data.additionalMinutes <= 10,
-        "Disposable tests allow at most 40 total actions and 10 minutes per allocation.",
+        data.additionalMinutes <= 10,
+        "Disposable tests allow at most 10 minutes per allocation.",
         409,
       );
     const active = (await store.active()).filter((other) => other.id !== runId);
@@ -930,8 +927,6 @@ export async function continueRun(
     const continuation = {
       number: data.expectedContinuation + 1,
       createdAt: new Date().toISOString(),
-      actionLimit: run.actions + data.additionalActions,
-      toolCallLimit: (run.toolCalls || 0) + data.additionalActions * 4,
       minutes: data.additionalMinutes,
       maxCostCents,
     };

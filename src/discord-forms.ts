@@ -324,7 +324,6 @@ export function agentForm(
           String(agent.maxMinutes),
           4,
         ),
-        discordField("actions", "Maximum actions", String(agent.maxActions), 4),
         discordField(
           "findings",
           "Maximum findings",
@@ -714,7 +713,6 @@ export function agentFormCommand(
                         ? number("verificationMinutes", 1, MAX_RUN_MINUTES)
                         : null,
                     }),
-                maxActions: number("actions", 5, 1000),
                 maxFindings: number("findings", 1, 50),
                 maxCostCents:
                   action === "form-budget-dollars"

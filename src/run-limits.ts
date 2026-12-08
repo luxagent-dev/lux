@@ -36,14 +36,14 @@ export function hasCompleteRunCost(cost?: {
 
 export function runLimits(run: Run) {
   return {
-    ...(run.continuation || {
-      actionLimit: run.snapshot.agent.maxActions,
-      toolCallLimit: run.snapshot.agent.maxActions * 4,
-      minutes: run.snapshot.agent.maxMinutes,
-    }),
+    minutes: run.continuation?.minutes ?? run.snapshot.agent.maxMinutes,
     maxCostCents: runCostLimit(run),
   };
 }
+
+// A hosted run that makes no model or tool progress for this long is stopped,
+// so a stuck session does not hold a run slot until its time limit.
+export const IDLE_RUN_MS = 30 * 60000;
 
 export function nativeRunExpiresAt(run: Run) {
   return (

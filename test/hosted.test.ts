@@ -2200,7 +2200,6 @@ test(
           agent: {
             ...beforeSessions.snapshot.agent,
             maxFindings: 1,
-            maxActions: 5,
           },
         },
         sessionId: undefined,
@@ -2211,29 +2210,16 @@ test(
         (await rpc<{ id: string }>("provider", "create", [run.id, nextAttempt]))
           .id,
       );
+      // A run can start at most MAX_RUN_SESSIONS sessions.
       await pool.query(
         "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
-        [run.id, extraAttempts.slice(2, 8)],
+        [run.id, extraAttempts.slice(2)],
       );
       const deniedAttempt = randomUUID();
       await alice.update("run", run.id, {
         sessionId: undefined,
         sessionCreating: true,
         sessionAttempt: deniedAttempt,
-      });
-      await assert.rejects(
-        rpc("provider", "create", [run.id, deniedAttempt]),
-        /verification session limit/,
-      );
-      await pool.query(
-        "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
-        [run.id, extraAttempts.slice(8)],
-      );
-      await alice.update("run", run.id, {
-        snapshot: {
-          ...beforeSessions.snapshot,
-          agent: { ...beforeSessions.snapshot.agent, maxActions: 1000 },
-        },
       });
       await assert.rejects(
         rpc("provider", "create", [run.id, deniedAttempt]),
@@ -2757,15 +2743,16 @@ test(
           }),
         /immutable/,
       );
-      await alice.update("run", run.id, { actions: agent.maxActions - 2 });
+      // Concurrent actions are each counted once, with no action limit.
+      const actionsBefore = (await alice.get("run", run.id)).actions;
       const reservations = await Promise.allSettled(
         Array.from({ length: 5 }, () => remote.reserveAction(run.id, false)),
       );
       assert.equal(
         reservations.filter((r) => r.status === "fulfilled").length,
-        2,
+        5,
       );
-      assert.equal((await alice.get("run", run.id)).actions, agent.maxActions);
+      assert.equal((await alice.get("run", run.id)).actions, actionsBefore + 5);
       await command(alice, run.id, "pause");
       await assert.rejects(
         async () => remote.reserveAction(run.id, false),

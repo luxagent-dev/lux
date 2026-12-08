@@ -135,6 +135,26 @@ test(
           (call) => call === "DELETE /v1/agents/sessions/session-test",
         ),
       );
+      // A running session with no new usage or actions for 30 minutes ends,
+      // so a stuck session does not hold a run slot until its time limit.
+      status = "running";
+      const stuck = await new Runner(store).startRun(agent.id);
+      await dispatchVanilla(5, true, api);
+      await dispatchVanilla(5, true, api);
+      const watched = await store.get("run", stuck.id);
+      assert.equal(watched.state, "running");
+      assert(watched.progressMark);
+      await dispatchVanilla(5, true, api);
+      assert.equal((await store.get("run", stuck.id)).state, "running");
+      await store.update("run", stuck.id, {
+        progressAt: new Date(Date.now() - 31 * 60000).toISOString(),
+      });
+      await dispatchVanilla(5, true, api);
+      await dispatchVanilla(5, false, api);
+      await dispatchVanilla(5, false, api);
+      const idle = await store.get("run", stuck.id);
+      assert.equal(idle.state, "stopped");
+      assert.equal(idle.stopReason, "No progress for 30 minutes");
       const paused = await new Runner(store).startRun(agent.id);
       await command(store, paused.id, "pause");
       await dispatchVanilla(5, false, api);
