@@ -14571,7 +14571,7 @@
       "number": 1049,
       "head": "42cc7c6c8f004cadf1696315d786aae5a674e2f2",
       "devSha": "42cc7c6c8f004cadf1696315d786aae5a674e2f2",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-08T07:09:35.055Z",
       "requestedAt": "2026-12-08T07:09:18.000Z",
       "separateRelease": true,
@@ -14583,7 +14583,63 @@
         "head": "42cc7c6c8f004cadf1696315d786aae5a674e2f2",
         "branch": "lux-queue/candidate/1049-42cc7c6c8f00-23719a557644"
       },
-      "checkId": 147279692813
+      "checkId": 147279692813,
+      "integrationRunId": 48008273308,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "12b7ba28e935db34e8f8a411b8099a56870dfa39",
+        "runId": "48008273308",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 763633052,
+              "files": [
+                "test/fix-feed-api.ts",
+                "test/deletion-webhook-http.ts",
+                "test/operational-health-http.ts",
+                "test/request-alerts-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/linear-sync-browser.ts",
+                "test/enterprise-audit-browser.ts",
+                "test/enterprise-billing-controls-browser.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-directory-browser.ts",
+                "test/enterprise-operations.ts",
+                "test/enterprise-private-connectors.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-service-accounts.ts",
+                "test/enterprise-sso.ts",
+                "test/enterprise-workspaces-http.ts",
+                "test/synthetics-report-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/enterprise-audit-browser.ts",
+                  "name": "test/enterprise-audit-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/48008273308 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
