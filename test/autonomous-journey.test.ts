@@ -364,7 +364,7 @@ test(
       assert.equal(ownKey.status, 200);
       await assert.rejects(
         request(`/agents/${setup.agent.id}/runs`, { paymentMethod: "prepaid" }),
-        /Prepaid runs are unavailable/,
+        /Lux credits are unavailable/,
       );
       process.env.LUX_BILLING_MODE = "";
       checking = true;
