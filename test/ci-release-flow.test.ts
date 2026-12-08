@@ -49,14 +49,19 @@ test("release selection proceeds immediately and completion wakes the controller
   });
 });
 
-// The production build must not compete with the test fanout for the shared
-// VM's memory. Consumers must not starve their queued artifact producers.
+// Independent checks may overlap the build, but only one unit shard may use
+// the shared VM during it. Artifact consumers still wait for their producers.
 test("validation waits for its artifacts without starving builds or omitting receipts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  for (const name of ["unit", "browser", "contracts", "security"])
+  for (const name of ["browser", "contracts"])
     assert.deepEqual(jobs[name].needs, ["prepare"]);
+  for (const name of ["unit", "security"])
+    assert.equal(jobs[name].needs, undefined);
+  assert.equal(jobs.unit.strategy["max-parallel"], 1);
+  for (const name of ["prepare", "unit", "security"])
+    assert(jobs.gate.needs.includes(name));
   assert.deepEqual(jobs.images.needs, ["prepare"]);
   assert.deepEqual(jobs.test.needs, ["prepare", "images"]);
   assert.deepEqual(jobs.hosted.needs, ["prepare"]);
@@ -65,6 +70,23 @@ test("validation waits for its artifacts without starving builds or omitting rec
   assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_BUILD, "true");
   assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.equal(jobs.local.env.LUX_CI_PRODUCTION_BUILD, "true");
+  assert.equal(
+    parse(await readFile(".github/workflows/queue-integration.yml", "utf8")).env
+      .LUX_CI_SHARED_BROWSER_BUILD,
+    "true",
+  );
+  for (const name of ["browser", "contracts"]) {
+    assert(
+      jobs[name].steps.some((step: any) =>
+        step.run?.includes("restore-browser"),
+      ),
+    );
+    assert(
+      !jobs[name].steps.some((step: any) =>
+        step.run?.includes("bun run build:local"),
+      ),
+    );
+  }
   for (const name of [
     "unit",
     "browser",
