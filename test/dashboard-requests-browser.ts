@@ -309,6 +309,49 @@ try {
       await overlapPage.close();
     }
   }
+  // Resting the pointer on a run link reads the run once, and opening it
+  // soon after uses that read. Passing over a link quickly reads nothing.
+  const preloadPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await preloadPage.goto(`${app.origin}/#runs`);
+    const row = preloadPage.locator(`a[href="#run/${run.id}"]`).first();
+    await row.waitFor();
+    await preloadPage.waitForLoadState("networkidle");
+    const runReads: number[] = [];
+    preloadPage.on("request", (request) => {
+      if (new URL(request.url()).pathname === `/api/runs/${run.id}`)
+        runReads.push(Date.now());
+    });
+    const box = (await row.boundingBox())!;
+    await preloadPage.mouse.move(box.x + 5, box.y + box.height / 2);
+    await preloadPage.mouse.move(box.x + 5, box.y - 200);
+    await preloadPage.waitForTimeout(300);
+    const passedOver = runReads.length;
+    await row.hover();
+    await preloadPage.waitForTimeout(300);
+    const rested = runReads.length;
+    await row.click();
+    await preloadPage.locator(".run-layout").waitFor();
+    await preloadPage.waitForLoadState("networkidle");
+    receipts.push({
+      case: "run preload",
+      passedOver,
+      rested,
+      afterOpen: runReads.length,
+    });
+    await writeFile(
+      `${output}/receipt.json`,
+      JSON.stringify(receipts, null, 2),
+    );
+    assert.equal(passedOver, 0);
+    assert.equal(rested, 1);
+    assert.equal(runReads.length, 1);
+  } finally {
+    await preloadPage.close();
+  }
   // Direct navigation from one finding to another must reset FindingView and attachment state.
   const evA = app.store.insert("evidence", {
     runId: run.id,

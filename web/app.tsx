@@ -393,6 +393,9 @@ const LinearFindingAction = lazy(() =>
   })),
 );
 
+// How long a run read started from a resting pointer stays usable.
+const RUN_PRELOAD_MS = 10000;
+
 const navigationItems = [
   { path: "feed", label: "Fixes", icon: BugIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
@@ -656,6 +659,47 @@ export function Dashboard({
   );
   const workspaces = useWorkspaceList(request, !!state?.hosted);
 
+  // Resting the pointer on a run link, or moving keyboard focus to one, starts
+  // reading that run so it opens without waiting. A read is used once, within
+  // 10 seconds; the open run page then checks for newer changes as usual.
+  const runPreloads = useRef(
+    new Map<string, { at: number; read: Promise<Detail | undefined> }>(),
+  );
+  useEffect(() => {
+    let timer: number | undefined;
+    const rest = (event: Event) => {
+      window.clearTimeout(timer);
+      const id =
+        event.target instanceof Element
+          ? event.target
+              .closest('a[href^="#run/"]')
+              ?.getAttribute("href")
+              ?.slice("#run/".length)
+          : undefined;
+      if (!id || !/^[\w-]+$/.test(id)) return;
+      const current = routeRef.current;
+      if (current.name === "run" && current.id === id) return;
+      timer = window.setTimeout(() => {
+        const saved = runPreloads.current;
+        const existing = saved.get(id);
+        if (existing && Date.now() - existing.at < RUN_PRELOAD_MS) return;
+        saved.delete(id);
+        saved.set(id, {
+          at: Date.now(),
+          read: request<Detail>(`/api/runs/${id}`).catch(() => undefined),
+        });
+        if (saved.size > 10) saved.delete(saved.keys().next().value!);
+      }, 100);
+    };
+    document.addEventListener("pointerover", rest);
+    document.addEventListener("focusin", rest);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerover", rest);
+      document.removeEventListener("focusin", rest);
+    };
+  }, [request]);
+
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
       // Queued -> workspace read (with the run, agent or finding page's
@@ -668,9 +712,19 @@ export function Dashboard({
         // their results below. The agent's project comes from the loaded workspace;
         // an agent the workspace does not list yet reads its project after.
         const readsRoute = !stateOnly && routeRef.current === route;
+        const preloaded =
+          readsRoute && route.name === "run"
+            ? runPreloads.current.get(route.id)
+            : undefined;
+        if (route.name === "run") runPreloads.current.delete(route.id);
         const runRead =
           readsRoute && route.name === "run"
-            ? request<Detail>(`/api/runs/${route.id}`)
+            ? preloaded && Date.now() - preloaded.at < RUN_PRELOAD_MS
+              ? preloaded.read.then(
+                  (detail) =>
+                    detail ?? request<Detail>(`/api/runs/${route.id}`),
+                )
+              : request<Detail>(`/api/runs/${route.id}`)
             : undefined;
         const agentRead =
           readsRoute && route.name === "agent"
