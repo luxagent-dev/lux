@@ -551,8 +551,8 @@ try {
     assert.equal(await passing.getAttribute("aria-expanded"), "false");
     assert.equal(await page.locator("#agent-group-passing").isHidden(), true);
     assert.equal(
-      await page.locator(".agent-group-names").textContent(),
-      "docs.stripe.com, Marketing site, Report without evidence",
+      await page.locator(".agent-group-header", { has: passing }).textContent(),
+      "Passing3",
     );
     await passing.click();
     assert.equal(await page.locator("#agent-group-passing").isVisible(), true);
