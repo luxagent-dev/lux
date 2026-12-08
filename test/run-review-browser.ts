@@ -620,8 +620,12 @@ try {
     .getByRole("button", { name: "All linked evidence", exact: true })
     .waitFor();
   // Queue conflicts keep the closing reason editable until retry succeeds.
+  // Triage controls stay beside the report; nothing has to be opened first.
+  const rail = screenshotPage.getByRole("complementary", { name: "Triage" });
+  for (const label of ["State", "Priority", "Assignee"])
+    assert(await rail.getByRole("combobox", { name: label }).isVisible());
   await screenshotPage
-    .getByRole("button", { name: "Manage bug", exact: true })
+    .getByRole("button", { name: "Activity", exact: true })
     .click();
   const activityRows = screenshotPage.locator(".queue-activity-row");
   await activityRows.first().waitFor();

@@ -168,8 +168,9 @@ try {
         .waitFor({ state: "detached" });
       await page.locator(`[data-finding-id="${second.id}"]`).waitFor();
       await page.goto(app.origin + `/#finding/${second.id}`);
-      await page.getByText("Manage bug", { exact: true }).click();
+      // The tag field is beside the report; nothing has to be opened first.
       const input = page.getByLabel("Add tag", { exact: true });
+      await input.waitFor();
       app.failNext(`/${second.id}/queue`);
       await input.fill("Regression");
       await input.press("Enter");
