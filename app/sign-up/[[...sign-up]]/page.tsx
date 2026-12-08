@@ -1,4 +1,6 @@
 import { ClerkFailed, ClerkLoading, SignUp } from "@clerk/nextjs";
+import { redirect } from "next/navigation";
+import { identityKind } from "../../../src/identity.ts";
 import { AuthCardFailed, AuthCardPending } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
 import { authUrl, safeAuthRedirect } from "../../auth-redirect";
@@ -12,6 +14,8 @@ export default async function Page({
 }) {
   const redirectUrl = safeAuthRedirect((await searchParams).redirect_url);
   const switchUrl = authUrl("/sign-in", redirectUrl);
+  // A password server has one owner and no accounts to create.
+  if (identityKind() === "password") redirect(switchUrl);
   return (
     <AuthPage>
       <ClerkLoading>

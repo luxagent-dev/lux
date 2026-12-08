@@ -87,6 +87,9 @@ export interface State {
   usage?: UsageLedger;
   hosted?: boolean;
   operator?: boolean;
+  // False on a password server, which has one owner and no invitations,
+  // single sign-on or directory sync.
+  canAddPeople?: boolean;
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];

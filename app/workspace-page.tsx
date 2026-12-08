@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { sessionRequest } from "../src/customer-requests";
+import AuthProvider from "./auth-provider";
 import { currentIdentity } from "./identity";
 import Workspace, { WorkspaceLoading } from "./workspace";
 import type { State } from "../web/model";
@@ -9,9 +10,11 @@ import type { BugFeedResult } from "../web/bug-feed.tsx";
 // Sends the workspace frame at once, then the workspace when its data is read.
 export default function WorkspacePage({ feed }: { feed: boolean }) {
   return (
-    <Suspense fallback={<WorkspaceLoading />}>
-      <SignedInWorkspace feed={feed} />
-    </Suspense>
+    <AuthProvider>
+      <Suspense fallback={<WorkspaceLoading />}>
+        <SignedInWorkspace feed={feed} />
+      </Suspense>
+    </AuthProvider>
   );
 }
 
