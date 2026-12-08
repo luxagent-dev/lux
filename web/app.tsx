@@ -1098,6 +1098,31 @@ export function Dashboard({
     },
     [refresh],
   );
+  // The workspace list holds project summaries; load the full project first.
+  const editProject = async (id: string) => {
+    try {
+      const project = await request<State["projects"][number]>(
+        `/api/projects/${id}`,
+      );
+      setState((current) =>
+        current
+          ? {
+              ...current,
+              projects: [
+                ...current.projects.filter((p) => p.id !== project.id),
+                project,
+              ],
+            }
+          : current,
+      );
+      closeSettings();
+      setEditor({ type: "project", id });
+    } catch (cause) {
+      setNotice(
+        cause instanceof Error ? cause.message : "Cannot load project.",
+      );
+    }
+  };
   const openEditor = (next: EditorState) => {
     void openEditorWithSettings(next);
   };
@@ -1410,6 +1435,7 @@ export function Dashboard({
                         ) : null}
                         <WorkspaceDialog
                           openProjectFixSettings={openProjectFixSettings}
+                          editProject={(id) => void editProject(id)}
                           state={state}
                           request={request}
                           close={closeSettings}

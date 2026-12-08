@@ -1051,6 +1051,12 @@ export const customerGuide = {
     ["GET", "/projects/{id}", "read", "Get a project"],
     ["POST", "/projects", "write", "Create using project schema"],
     [
+      "PATCH",
+      "/projects/{id}",
+      "write",
+      "Change only the supplied project fields: name, notes, references, origin, allowLocal or mcps. Runs keep the project they started with; edits apply to later runs. Changing origin, allowLocal or mcps requires no active runs and must keep every agent's selected MCP tools available. Send the GET ETag in If-Match to reject changed settings.",
+    ],
+    [
       "POST",
       "/setup",
       "write",

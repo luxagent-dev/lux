@@ -96,6 +96,26 @@ export const projectSchema = z.object({
     .max(10)
     .default([]),
 });
+// Change only the supplied project fields. Name, notes and references apply to
+// later runs at any time; origin, private network access and MCP servers
+// decide what agents can reach, so they change only while the project is idle.
+export const projectPatchSchema = z
+  .object({
+    name: z.string().trim().max(200),
+    origin: originUrl,
+    notes: z.string().max(20000),
+    references: z.array(httpUrl).max(5),
+    allowLocal: z.boolean(),
+    mcps: projectSchema.shape.mcps.unwrap(),
+  })
+  .partial()
+  .strict()
+  .refine(
+    (patch) => Object.keys(patch).length > 0,
+    "Supply a field to change.",
+  );
+export { projectRevision } from "./project-revision.ts";
+export const projectAccessFields = ["origin", "allowLocal", "mcps"] as const;
 export function prepareProject(
   project: z.infer<typeof projectSchema>,
   existing: readonly { name: string; origin: string }[],

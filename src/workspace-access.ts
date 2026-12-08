@@ -286,6 +286,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /projects/{id}": { roles: ["admin", "operator", "viewer"] },
   "POST /projects": { roles: ["admin", "operator"] },
   "POST /setup": { roles: ["admin", "operator"] },
+  "PATCH /projects/{id}": { roles: ["admin", "operator"] },
   "DELETE /projects/{id}": { roles: ["admin", "operator"] },
   "PUT /projects/{id}/credentials": { roles: ["admin"], policy: "credentials" },
   "DELETE /projects/{id}/credentials": {

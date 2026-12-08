@@ -11,7 +11,15 @@ import { localRuntime } from "./runtime.ts";
 import { accountLimits } from "./account-allowances.ts";
 import { randomUUID } from "node:crypto";
 import * as z from "zod";
-import { ensure, prepareProject, projectSchema } from "./domain.ts";
+import {
+  ensure,
+  prepareProject,
+  projectPatchSchema,
+  projectRevision,
+  projectSchema,
+} from "./domain.ts";
+import { editProject } from "./project-edit.ts";
+import { requireProjectAccessIdle } from "./project-access.ts";
 import { PostgresStore } from "./postgres.ts";
 import type { Run, Resource } from "./domain.ts";
 import { jsonBody } from "./hosted-api.ts";
@@ -276,19 +284,52 @@ export async function customerLifecycle(
         },
       });
     }
+    if (entity[2]) {
+      const project = await store.get("project", entity[2]);
+      return Response.json(project, {
+        headers: {
+          "Cache-Control": "no-store",
+          ETag: projectRevision(project),
+        },
+      });
+    }
     return send(
-      entity[2]
-        ? await store.get(kind, entity[2])
-        : (await workspaceHistory(store, { kind, pageSize: 100 })).items.map(
-            ({
-              latestRun: _latestRun,
-              projectName: _projectName,
-              projectOrigin: _projectOrigin,
-              credentialNames: _credentialNames,
-              ...record
-            }) => record,
-          ),
+      (await workspaceHistory(store, { kind, pageSize: 100 })).items.map(
+        ({
+          latestRun: _latestRun,
+          projectName: _projectName,
+          projectOrigin: _projectOrigin,
+          credentialNames: _credentialNames,
+          ...record
+        }) => record,
+      ),
     );
+  }
+  if (entity?.[2] && entity[1] === "projects" && method === "PATCH") {
+    const id = entity[2];
+    const body = await jsonBody(request);
+    const patch = projectPatchSchema.parse(body);
+    return store.transaction(async () => {
+      const current = await store.get("project", id);
+      const expected = request.headers.get("if-match");
+      ensure(
+        !expected || expected === projectRevision(current),
+        "This project changed. Review it again.",
+        412,
+      );
+      const { next, accessChanged } = editProject(
+        current,
+        patch,
+        (await store.list("project")).filter((p) => p.id !== id),
+        (await store.list("agent")).filter((a) => a.projectId === id),
+      );
+      hostedProject(next);
+      if (accessChanged) await requireProjectAccessIdle(store, id);
+      const saved = await store.update("project", id, next);
+      return Response.json(saved, {
+        headers: { "Cache-Control": "no-store", ETag: projectRevision(saved) },
+      });
+    });
   }
   if (entity?.[2] && method === "DELETE") {
     const id = entity[2],
