@@ -30,6 +30,7 @@ permissions:
   checks: read
   statuses: read
 env:
+  LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
   LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":2,"hosted":2}'
 jobs:
@@ -285,7 +286,8 @@ jobs:
         with:
           mode: browser
       - run: node scripts/ci-partitions.mjs plan
-      - run: bun run build:local
+      - run: node scripts/ci-artifact.mjs app
+      - run: node scripts/ci-production-build.mjs restore-browser
       - run: node scripts/test-suite.mjs browser --concurrency=2
       - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }}
         if: always()
@@ -580,7 +582,8 @@ jobs:
         with:
           mode: browser
       - run: node scripts/ci-partitions.mjs plan
-      - run: bun run build:local
+      - run: node scripts/ci-artifact.mjs app
+      - run: node scripts/ci-production-build.mjs restore-browser
       - run: node test/traces-browser.ts
       - run: node test/review-browser.ts --cli-only
       - run: node scripts/ci-partitions.mjs receipt contracts 1

@@ -70,6 +70,23 @@ test("validation waits for its artifacts without starving builds or omitting rec
   assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_BUILD, "true");
   assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.equal(jobs.local.env.LUX_CI_PRODUCTION_BUILD, "true");
+  assert.equal(
+    parse(await readFile(".github/workflows/queue-integration.yml", "utf8")).env
+      .LUX_CI_SHARED_BROWSER_BUILD,
+    "true",
+  );
+  for (const name of ["browser", "contracts"]) {
+    assert(
+      jobs[name].steps.some((step: any) =>
+        step.run?.includes("restore-browser"),
+      ),
+    );
+    assert(
+      !jobs[name].steps.some((step: any) =>
+        step.run?.includes("bun run build:local"),
+      ),
+    );
+  }
   for (const name of [
     "unit",
     "browser",

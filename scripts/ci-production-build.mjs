@@ -58,12 +58,28 @@ export async function reuseProductionBuild() {
   );
   return receipt;
 }
-export async function saveProductionBuild({ clerkPublishableKey } = {}) {
+export async function saveProductionBuild({
+  clerkPublishableKey,
+  browserAssets = false,
+} = {}) {
   const buildId = (await readFile(".next/BUILD_ID", "utf8")).trim();
   assert(buildId, "Production build is incomplete.");
-  await createArchive("next-build.tgz", [".next", "dist"], {
-    exclude: [".next/cache"],
-  });
+  if (browserAssets) {
+    assert(
+      (await readFile("dist/web/app.js")).length,
+      "Browser bundle is missing.",
+    );
+    JSON.parse(
+      await readFile("public/design-thumbnails/manifest.json", "utf8"),
+    );
+  }
+  await createArchive(
+    "next-build.tgz",
+    [".next", "dist", ...(browserAssets ? ["public/design-thumbnails"] : [])],
+    {
+      exclude: [".next/cache"],
+    },
+  );
   await writeFile(
     "next-build.json",
     JSON.stringify(
@@ -71,6 +87,7 @@ export async function saveProductionBuild({ clerkPublishableKey } = {}) {
         ...productionBuildIdentity(),
         passed: true,
         buildId,
+        ...(browserAssets ? { browserAssets: true } : {}),
         publicConfiguration: { clerkPublishableKey },
         archiveSha256: await hash("next-build.tgz"),
       },
@@ -79,10 +96,39 @@ export async function saveProductionBuild({ clerkPublishableKey } = {}) {
     ) + "\n",
   );
 }
+
+export async function restoreBrowserBuild() {
+  const receipt = JSON.parse(await readFile("next-build.json", "utf8"));
+  await validateProductionBuild(
+    receipt,
+    productionBuildIdentity(),
+    "next-build.tgz",
+  );
+  assert.equal(
+    receipt.browserAssets,
+    true,
+    "The checked build has no browser assets.",
+  );
+  await rm("dist", { recursive: true, force: true });
+  await rm("public/design-thumbnails", { recursive: true, force: true });
+  execFileSync(
+    "tar",
+    ["-xzf", "next-build.tgz", "dist", "public/design-thumbnails"],
+    { stdio: "inherit" },
+  );
+  assert(
+    (await readFile("dist/web/app.js")).length,
+    "Restored browser bundle is missing.",
+  );
+  JSON.parse(await readFile("public/design-thumbnails/manifest.json", "utf8"));
+  return receipt;
+}
 async function main() {
   const operation = process.argv[2];
-  assert(["create", "restore"].includes(operation));
-  if (operation === "create") {
+  assert(["create", "restore", "restore-browser"].includes(operation));
+  if (operation === "restore-browser") {
+    await restoreBrowserBuild();
+  } else if (operation === "create") {
     const result = spawnSync("bun", ["run", "build"], { stdio: "inherit" });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, "Production build failed.");
