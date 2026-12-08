@@ -29,7 +29,7 @@ test(
     const env = new Map<string, string | undefined>();
     for (const [name, value] of Object.entries({
       DATABASE_URL: url.toString(),
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       APP_ORIGIN: "https://lux.example",
       OPENAI_API_KEY: "sk-test-not-real",
       STRIPE_SECRET_KEY: "sk_test_not_real",

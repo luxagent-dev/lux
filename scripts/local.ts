@@ -117,6 +117,8 @@ export function localEnvironment(
 ) {
   if (process.env.VERCEL)
     throw new Error("Local services cannot run on Vercel.");
+  // Lux credits run locally only when .env.local has Lux's own Anthropic key.
+  const credits = Boolean(clerk.LUX_HOSTED_ANTHROPIC_API_KEY);
   const runtimePassword = createHash("sha256")
     .update(`lux-runtime:${saved.password}`)
     .digest("hex");
@@ -145,20 +147,11 @@ export function localEnvironment(
     AWS_ENDPOINT_URL: "",
     AWS_EC2_METADATA_DISABLED: "true",
     S3_BUCKET: "lux-evidence",
-    LUX_BILLING_MODE: clerk.LUX_BILLING_MODE || "",
-    OPENAI_API_KEY:
-      clerk.LUX_BILLING_MODE === "prepaid" ? clerk.OPENAI_API_KEY || "" : "",
-    LUX_HOSTED_ANTHROPIC_API_KEY:
-      clerk.LUX_BILLING_MODE === "prepaid"
-        ? clerk.LUX_HOSTED_ANTHROPIC_API_KEY || ""
-        : "",
+    OPENAI_API_KEY: credits ? clerk.OPENAI_API_KEY || "" : "",
+    LUX_HOSTED_ANTHROPIC_API_KEY: clerk.LUX_HOSTED_ANTHROPIC_API_KEY || "",
     LUX_HOSTED_DAILY_LIMIT_CENTS: clerk.LUX_HOSTED_DAILY_LIMIT_CENTS || "",
-    METRONOME_API_TOKEN:
-      clerk.LUX_BILLING_MODE === "prepaid"
-        ? clerk.METRONOME_API_TOKEN || ""
-        : "",
-    STRIPE_SECRET_KEY:
-      clerk.LUX_BILLING_MODE === "prepaid" ? clerk.STRIPE_SECRET_KEY || "" : "",
+    METRONOME_API_TOKEN: credits ? clerk.METRONOME_API_TOKEN || "" : "",
+    STRIPE_SECRET_KEY: credits ? clerk.STRIPE_SECRET_KEY || "" : "",
     LUX_METRONOME_RATE_CARD_ID: clerk.LUX_METRONOME_RATE_CARD_ID || "",
     LUX_METRONOME_CREDIT_PRODUCT_ID:
       clerk.LUX_METRONOME_CREDIT_PRODUCT_ID || "",
@@ -196,7 +189,6 @@ async function clerkEnvironment() {
       "CLERK_WEBHOOK_SIGNING_SECRET",
       "CLERK_JWT_KEY",
       "LUX_CLERK_RELAY_TOKEN",
-      "LUX_BILLING_MODE",
       "OPENAI_API_KEY",
       "LUX_HOSTED_ANTHROPIC_API_KEY",
       "LUX_HOSTED_DAILY_LIMIT_CENTS",

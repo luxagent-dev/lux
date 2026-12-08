@@ -38,7 +38,7 @@ test(
     const pool = new Pool({ connectionString: url.toString() });
     Object.assign(process.env, {
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       OPENAI_API_KEY: "sk-managed-platform",
       LUX_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
     });

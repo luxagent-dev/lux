@@ -52,7 +52,7 @@ test(
       AWS_REGION: "us-east-1",
       AWS_ACCESS_KEY_ID: "test-only",
       AWS_SECRET_ACCESS_KEY: "test-only",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
     });
     const pool = database();
     await migrate(pool);

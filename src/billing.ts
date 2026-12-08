@@ -3,7 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
-import { prepaidMode, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
+import { hostedCreditsEnabled, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { CREDIT_PURCHASE_CENTS } from "./pricing.ts";
 
 const creditEnd = "2099-12-31T00:00:00.000Z";
@@ -223,7 +223,7 @@ export async function billingStatus(store: PostgresStore, historyOnly = false) {
       purchases: purchases.rows,
     };
   }
-  if (!prepaidMode()) return { enabled: false };
+  if (!hostedCreditsEnabled()) return { enabled: false };
   const pendingPayment = (
     await store.query(
       "SELECT id,stripe_checkout_session_id FROM lux_prepaid_purchases WHERE owner=$1 AND state='pending' ORDER BY created_at DESC LIMIT 1",
@@ -284,7 +284,7 @@ async function hasBillingCard(customerId?: string) {
 }
 
 export async function createCheckout(store: PostgresStore, input: unknown) {
-  ensure(prepaidMode(), "Prepaid billing is not enabled.", 404);
+  ensure(hostedCreditsEnabled(), "Lux credits are not enabled.", 404);
   ensure(process.env.APP_ORIGIN, "App origin is unavailable.", 503);
   const { amountCents } = amountSchema.parse(input);
   return store.transaction(async () => {

@@ -50,7 +50,7 @@ test(
     const values = {
       DATABASE_URL: url.toString(),
       APP_ORIGIN: "https://lux.example",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       LUX_CSRF_SECRET: "test",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",

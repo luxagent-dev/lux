@@ -34,7 +34,7 @@ test(
     Object.assign(process.env, {
       DATABASE_URL: isolated.toString(),
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       OPENAI_API_KEY: "sk-test-paid",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       APP_ORIGIN: "https://lux.test",
@@ -273,7 +273,7 @@ test(
       // Exercise the real Lux API contract used by release acceptance. Creating
       // an agent leaves model unset; preflight resolves it, and PUT replaces
       // the full agent settings. Admission must preserve the cheaper model.
-      process.env.LUX_BILLING_MODE = "customer_key";
+      delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       await store.query(
         "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true) ON CONFLICT(owner) DO UPDATE SET value=EXCLUDED.value,validated=true",
         [store.owner, seal("sk-test-release", `${store.owner}:openai`)],
