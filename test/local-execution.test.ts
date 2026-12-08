@@ -34,7 +34,7 @@ test(
       DATABASE_URL: url.toString(),
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
       LUX_MONTHLY_CENTS: "1000",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     });

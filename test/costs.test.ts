@@ -48,7 +48,7 @@ test("token and worker estimates keep cached tokens and sub-cent charges", () =>
 });
 
 test("saved run terms survive a billing mode and model price change", async () => {
-  const previous = process.env.LUX_BILLING_MODE;
+  const previous = process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
   const usage = {
     input_tokens: 1000,
     input_tokens_details: { cached_tokens: 0 },
@@ -116,16 +116,16 @@ test("saved run terms survive a billing mode and model price change", async () =
         markupPercent: 30,
       },
     } as Run;
-    process.env.LUX_BILLING_MODE = "prepaid";
+    process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
     assert.equal((await runCost(store, byok)).model.estimatedMicros, 1000);
     assert.equal((await runCost(store, byok)).budgetKind, "projected");
-    process.env.LUX_BILLING_MODE = "";
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const report = await runCost(store, prepaid);
     assert.equal(report.model.estimatedMicros, 1300);
     assert.equal(report.markupPercent, 30);
   } finally {
-    if (previous === undefined) delete process.env.LUX_BILLING_MODE;
-    else process.env.LUX_BILLING_MODE = previous;
+    if (previous === undefined) delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+    else process.env.LUX_HOSTED_ANTHROPIC_API_KEY = previous;
   }
 });
 
@@ -318,19 +318,20 @@ test(
         "idle",
         usage,
       );
-      const previousMode = process.env.LUX_BILLING_MODE;
+      const previousMode = process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       try {
-        process.env.LUX_BILLING_MODE = "prepaid";
+        process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
         assert.equal((await accountCost(store)).modelEstimatedMicros, 43640);
-        delete process.env.LUX_BILLING_MODE;
+        delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
         assert.equal((await accountCost(store)).modelEstimatedMicros, 43640);
         assert.equal(
           (await runCost(store, prepaidRun)).model.estimatedMicros,
           32240,
         );
       } finally {
-        if (previousMode === undefined) delete process.env.LUX_BILLING_MODE;
-        else process.env.LUX_BILLING_MODE = previousMode;
+        if (previousMode === undefined)
+          delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+        else process.env.LUX_HOSTED_ANTHROPIC_API_KEY = previousMode;
       }
       const activeAttempt = randomUUID();
       await store.query(

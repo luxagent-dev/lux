@@ -22,7 +22,7 @@ test(
     url.searchParams.set("options", `-c search_path=${schema}`);
     Object.assign(process.env, {
       DATABASE_URL: url.toString(),
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       APP_ORIGIN: "https://lux.test",
       STRIPE_SECRET_KEY: "test",
       STRIPE_WEBHOOK_SECRET: "test",

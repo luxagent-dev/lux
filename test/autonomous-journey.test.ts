@@ -35,7 +35,7 @@ test(
       DATABASE_URL: isolated.toString(),
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       LUX_CSRF_SECRET: "test-only",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
@@ -357,7 +357,7 @@ test(
         await dispatchVanilla(5, false, api);
         assert.equal((await store.get("run", migrated.id)).state, "stopped");
       }
-      process.env.LUX_BILLING_MODE = "prepaid";
+      process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
       const ownKey = await request(`/agents/${setup.agent.id}/preflight`, {
         paymentMethod: "customer_key",
       });
@@ -366,7 +366,7 @@ test(
         request(`/agents/${setup.agent.id}/runs`, { paymentMethod: "prepaid" }),
         /Lux credits are unavailable/,
       );
-      process.env.LUX_BILLING_MODE = "";
+      delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       checking = true;
       sessionId = "check-session";
       status = "running";
