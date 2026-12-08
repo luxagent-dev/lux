@@ -1,6 +1,6 @@
 import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { linearAuthorization } from "../../../../../src/linear";
 import { failure } from "../../../../../src/hosted-api";
@@ -11,11 +11,11 @@ export const dynamic = "force-dynamic";
 
 async function execute(request: NextRequest) {
   try {
-    const { userId } = await auth();
-    if (!userId) return NextResponse.redirect(`${appOrigin()}/sign-in`);
+    const identity = await currentIdentity();
+    if (!identity) return NextResponse.redirect(`${appOrigin()}/sign-in`);
     const workspace = await withWorkspaceRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       undefined,
       async (context) => context.owner,
     );

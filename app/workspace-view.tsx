@@ -1,8 +1,8 @@
 "use client";
 
-import { SignOutButton, useClerk, useUser } from "@clerk/nextjs";
 import { Dashboard, WorkspaceLoading } from "../web/app.tsx";
 import AuthProvider from "./auth-provider";
+import { useAccountSession } from "./account-session";
 import "@cloudflare/kumo/styles/standalone";
 import "../web/workspace.css";
 import type { State } from "../web/model";
@@ -28,25 +28,24 @@ export default function WorkspaceView({
   );
 }
 
-// Clerk hooks need the provider above them.
+// The account session needs its provider above it.
 function SignedInDashboard(
   props: Omit<
     Parameters<typeof Dashboard>[0],
     "accountAction" | "accountEmail" | "signOut"
   >,
 ) {
-  const { user } = useUser();
-  const { signOut } = useClerk();
+  const { email, signOut } = useAccountSession();
   return (
     <Dashboard
       {...props}
-      accountEmail={user?.primaryEmailAddress?.emailAddress}
-      signOut={() => void signOut()}
+      accountEmail={email}
+      signOut={signOut}
       accountAction={
-        <SignOutButton>
-          {/* design-system: native button: Clerk SignOutButton needs a plain child element. */}
-          <button className="account-action">Sign out</button>
-        </SignOutButton>
+        // design-system: native button: the account row's text action, styled by .account-action.
+        <button className="account-action" onClick={signOut}>
+          Sign out
+        </button>
       }
     />
   );

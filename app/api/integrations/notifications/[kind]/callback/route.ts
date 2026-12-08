@@ -1,7 +1,7 @@
 import { withIntegrationWorkspace } from "../../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { log } from "../../../../../../src/operational-logs.ts";
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../../src/agent-oauth";
 import {
@@ -26,14 +26,14 @@ async function execute(
   let result = "failed";
   let agentId: string | undefined;
   try {
-    const { userId } = await auth();
-    if (!userId) throw new Error("Account session ended.");
+    const identity = await currentIdentity();
+    if (!identity) throw new Error("Account session ended.");
     const state = request.nextUrl.searchParams.get("state");
     const cookie = request.cookies.get(`lux_chat_${kind.data}_oauth`)?.value;
     if (!state || !cookie) throw new Error("Connection state is missing.");
     const owner = await withWorkspaceRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       undefined,
       async (context) => context.owner,
     );

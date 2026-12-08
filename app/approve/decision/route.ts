@@ -1,11 +1,8 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../identity";
 import { timingSafeEqual } from "node:crypto";
 import { appOrigin } from "../../../src/agent-oauth";
 import { decideActionApproval } from "../../../src/action-approvals";
-import {
-  requireActiveAccount,
-  verifiedAccountEmail,
-} from "../../../src/customer-account";
+import { requireActiveAccount } from "../../../src/customer-account";
 import { csrf, failure } from "../../../src/hosted-api";
 import { oauthForm } from "../../../src/oauth-http";
 import { PostgresStore } from "../../../src/postgres";
@@ -16,10 +13,10 @@ export const runtime = "nodejs";
 // the app's own origin.
 export async function POST(request: Request) {
   try {
-    const { userId } = await auth();
-    if (!userId || request.headers.get("origin") !== appOrigin())
+    const identity = await currentIdentity();
+    if (!identity || request.headers.get("origin") !== appOrigin())
       throw new UserError("Sign in to Lux and open the request again.", 403);
-    const owner = `clerk:${userId}`;
+    const { owner } = identity;
     const form = await oauthForm(request).catch((error: Error) => {
       throw new UserError(error.message, 400);
     });
@@ -30,16 +27,14 @@ export async function POST(request: Request) {
       !timingSafeEqual(supplied, expected)
     )
       throw new UserError("Open the request again.", 403);
-    await requireActiveAccount(owner);
+    const account = await requireActiveAccount(owner);
     const id = form.id || "";
     try {
       await decideActionApproval(
         new PostgresStore(owner),
         id,
         { decision: form.decision, duration: form.duration || "once" },
-        form.decision === "approve"
-          ? await verifiedAccountEmail(owner)
-          : undefined,
+        form.decision === "approve" ? account.verifiedEmail : undefined,
       );
     } catch (error) {
       // The page shows the request's current state, which explains a

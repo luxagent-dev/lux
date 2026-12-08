@@ -1,13 +1,9 @@
-import { auth } from "@clerk/nextjs/server";
 import "@cloudflare/kumo/styles/standalone";
 import "../../../web/workspace.css";
 import AuthProvider from "../../auth-provider";
-import { appOrigin } from "../../../src/agent-oauth";
+import { requireIdentity } from "../../identity";
 import { readActionApproval } from "../../../src/action-approvals";
-import {
-  requireActiveAccount,
-  verifiedAccountEmail,
-} from "../../../src/customer-account";
+import { requireActiveAccount } from "../../../src/customer-account";
 import { csrf } from "../../../src/hosted-api";
 import { PostgresStore } from "../../../src/postgres";
 import { ActionApproval, MissingApproval } from "../../../web/action-approval";
@@ -18,13 +14,8 @@ export default async function Page({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const session = await auth();
-  if (!session.userId)
-    return session.redirectToSignIn({
-      returnBackUrl: `${appOrigin()}/approve/${encodeURIComponent(id)}`,
-    });
-  const owner = `clerk:${session.userId}`;
-  await requireActiveAccount(owner);
+  const { owner } = await requireIdentity(`/approve/${encodeURIComponent(id)}`);
+  const account = await requireActiveAccount(owner);
   let approval;
   try {
     approval = await readActionApproval(new PostgresStore(owner), id);
@@ -40,7 +31,7 @@ export default async function Page({
     const invited = approval.facts.find(
       (fact) => fact.label === "Invited email",
     )?.value;
-    const email = (await verifiedAccountEmail(owner))?.toLowerCase();
+    const email = account.verifiedEmail?.toLowerCase();
     if (!invited || email !== invited)
       blocked = `Sign in with ${invited} to accept this invitation.`;
   }

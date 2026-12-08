@@ -1,6 +1,6 @@
 import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
 import { appOrigin } from "../../../../../src/agent-oauth";
 import { ensure } from "../../../../../src/domain";
@@ -14,8 +14,8 @@ export const dynamic = "force-dynamic";
 
 async function execute(request: NextRequest) {
   try {
-    const { userId } = await auth();
-    ensure(userId, "Sign in to connect Linear.", 401);
+    const identity = await currentIdentity();
+    ensure(identity, "Sign in to connect Linear.", 401);
     const params = request.nextUrl.searchParams;
     ensure(!params.has("error"), "Linear connection was not approved.");
     const code = params.get("code");
@@ -24,7 +24,7 @@ async function execute(request: NextRequest) {
     ensure(code && state && cookie, "Linear connection expired. Try again.");
     const owner = await withWorkspaceRequest(
       request,
-      `clerk:${userId}`,
+      identity.owner,
       undefined,
       async (context) => context.owner,
     );
