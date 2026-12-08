@@ -1,3 +1,4 @@
+import { personOwner } from "./identity.ts";
 import { cleanupAcknowledgementSchema } from "./deleted-account-recovery-inputs.ts";
 import { requireCleanupAcknowledgementAccess } from "./deleted-account-recovery-access.ts";
 import { eraseDeletedAccountKey } from "./account-openai.ts";
@@ -21,13 +22,13 @@ export async function acknowledgeDeletedAccountCleanup(
   requireCleanupAcknowledgementAccess(actor.owner, access);
   const data = cleanupAcknowledgementSchema.parse(input);
   ensure(
-    `clerk:${data.userId}` !== actor.owner,
+    personOwner(data.userId) !== actor.owner,
     "Choose a deleted customer account.",
     409,
   );
   return actor.transaction(async () => {
     await requireAccountNotDeleted(actor);
-    const store = new PostgresStore(`clerk:${data.userId}`, actor.pool);
+    const store = new PostgresStore(personOwner(data.userId), actor.pool);
     // Authenticate the live actor above; deleted target mutations are permitted
     // only inside this narrowly scoped service boundary.
     return withInternalCleanup(() =>

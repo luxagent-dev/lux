@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { currentIdentity } from "../../identity";
 import { timingSafeEqual } from "node:crypto";
 import {
   appOrigin,
@@ -15,14 +15,14 @@ import { csrf } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export async function POST(request: Request) {
   try {
-    const { userId } = await auth();
-    if (!userId || request.headers.get("origin") !== appOrigin())
+    const identity = await currentIdentity();
+    if (!identity || request.headers.get("origin") !== appOrigin())
       throw new OAuthError(
         "access_denied",
         "Sign in to Lux and open the connection request again.",
         403,
       );
-    const owner = `clerk:${userId}`;
+    const { owner } = identity;
     const form = await oauthForm(request);
     const supplied = Buffer.from(form.csrf || "");
     const expected = Buffer.from(csrf(owner));

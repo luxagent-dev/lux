@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ClerkProvider } from "@clerk/nextjs";
+import { ClerkAccountSession } from "./account-session";
 
 export default function AuthProvider({ children }: { children: ReactNode }) {
   return (
@@ -10,7 +11,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
       signUpFallbackRedirectUrl="/"
       afterSignOutUrl="/"
     >
-      {children}
+      <ClerkAccountSession>{children}</ClerkAccountSession>
     </ClerkProvider>
   );
 }

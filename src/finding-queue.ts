@@ -1,3 +1,4 @@
+import { identityKind, isPersonOwner, memberId } from "./identity.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -104,7 +105,7 @@ export const REMOVED_PROJECT_NAME = "Removed project";
 export async function listFindingQueue(
   store: PostgresStore,
   raw: unknown = {},
-  reader = store.owner.replace(/^clerk:/, ""),
+  reader = memberId(store.owner),
 ) {
   const query = findingQueueQuerySchema.parse(raw);
   // Filter on the resolution the results show, derived from fix checks. The
@@ -404,8 +405,12 @@ export async function updateFindingQueue(
     if (input.assigneeId !== undefined) {
       if (input.assigneeId) {
         const member = await store.query(
-          "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 UNION ALL SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor='clerk:' || $2 AND revoked_at IS NULL",
-          [store.owner, input.assigneeId],
+          "SELECT 1 FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2 UNION ALL SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor=$3 AND revoked_at IS NULL",
+          [
+            store.owner,
+            input.assigneeId,
+            `${identityKind()}:${input.assigneeId}`,
+          ],
         );
         ensure(
           input.assigneeId === findingUserId(store.owner) || member.rowCount,
@@ -711,7 +716,7 @@ export async function requireFindingWorkspace(
     return store;
   }
   ensure(
-    owner === userOwner || /^clerk:user_[A-Za-z0-9_-]+$/.test(owner),
+    owner === userOwner || isPersonOwner(owner),
     "Finding workspace not found.",
     404,
   );
@@ -867,9 +872,7 @@ export async function cancelFindingTeamInvite(
   return { cancelled: true };
 }
 
-export function findingUserId(owner: string) {
-  return owner.startsWith("clerk:") ? owner.slice("clerk:".length) : owner;
-}
+export const findingUserId = memberId;
 
 export function notFound(error: unknown) {
   return error instanceof UserError && error.status === 404;

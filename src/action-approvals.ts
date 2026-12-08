@@ -1,3 +1,4 @@
+import { memberId } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import * as z from "zod";
@@ -76,7 +77,7 @@ const routes: Route[] = [
             value:
               workspace === access.owner
                 ? "Your queue"
-                : `Shared queue of ${workspace.replace(/^clerk:/, "")}`,
+                : `Shared queue of ${memberId(workspace)}`,
           },
         ],
         scope: { workspace, domain: email.split("@")[1]!, role: input.role },

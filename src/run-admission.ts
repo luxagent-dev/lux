@@ -20,10 +20,7 @@ import {
 } from "./workspace-request.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
-import {
-  identityProvider,
-  requireIdentityEnabled,
-} from "./identity-provider.ts";
+import { identityDirectory } from "./identity.ts";
 import { log } from "./operational-logs.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 // Current | event | guard | result
@@ -163,22 +160,10 @@ async function withAuthority<T>(
     "The access that requested this start cannot run agents.",
     403,
   );
-  if (saved.sessionId) {
-    const client = identityProvider();
-    const [session, user] = await Promise.all([
-      client.sessions.getSession(saved.sessionId),
-      client.users.getUser(saved.actor.slice(6)),
-    ]);
-    requireIdentityEnabled(user);
-    ensure(
-      session.userId === saved.actor.slice(6) &&
-        session.status === "active" &&
-        !session.actor &&
-        session.expireAt > Date.now(),
-      "The session that requested this start has expired or been revoked.",
-      403,
-    );
-  }
+  if (saved.sessionId)
+    await (
+      await identityDirectory()
+    ).requireActiveSession(saved.actor, saved.sessionId);
   const context: WorkspaceRequest = {
     ...saved,
     owner: store.owner,

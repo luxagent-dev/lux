@@ -1,3 +1,4 @@
+import { personOwner } from "../src/identity.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { changeAllowance, accountLimits } from "../src/account-allowances.ts";
 import { requireCurrentSchema } from "../src/schema.ts";
@@ -20,7 +21,7 @@ if (
   );
 const pool = database();
 try {
-  const store = new PostgresStore(`clerk:${userId}`, pool);
+  const store = new PostgresStore(personOwner(userId), pool);
   await requireCurrentSchema(store);
   const {
     rows: [identity],
