@@ -249,47 +249,65 @@ try {
       assert.equal(receipt.shown, 0);
     }
   }
-  // Opening a run starts its read without waiting for the workspace read, and
-  // still shows the run once both reads finish.
-  const overlapPage = await browser.newPage({
-    viewport: { width: 1440, height: 960 },
-    reducedMotion: "reduce",
-  });
-  try {
-    await overlapPage.goto(`${app.origin}/#agents`);
-    await overlapPage.getByText(agent.name, { exact: true }).first().waitFor();
-    await overlapPage.waitForLoadState("networkidle");
-    let releaseState!: () => void;
-    let stateHeld!: () => void;
-    const held = new Promise<void>((resolve) => (stateHeld = resolve));
-    const release = new Promise<void>((resolve) => (releaseState = resolve));
-    await overlapPage.route("**/api/state*", async (route) => {
-      stateHeld();
-      await release;
-      await route.continue();
+  // Opening a run or a finding starts its read without waiting for the
+  // workspace read, and still shows the page once both reads finish.
+  for (const overlap of [
+    {
+      case: "run overlap",
+      hash: `run/${run.id}`,
+      path: `/api/runs/${run.id}`,
+      ready: ".run-layout",
+    },
+    {
+      case: "finding overlap",
+      hash: `finding/${finding.id}`,
+      path: `/api/findings/${finding.id}/queue`,
+      ready: `h1:has-text("${finding.title}"), h2:has-text("${finding.title}")`,
+    },
+  ]) {
+    const overlapPage = await browser.newPage({
+      viewport: { width: 1440, height: 960 },
+      reducedMotion: "reduce",
     });
-    const runRead = overlapPage.waitForRequest(
-      (request) => new URL(request.url()).pathname === `/api/runs/${run.id}`,
-      { timeout: 5000 },
-    );
-    await overlapPage.evaluate((id) => {
-      location.hash = `run/${id}`;
-    }, run.id);
-    await held;
-    const startedBeforeState = await runRead.then(
-      () => true,
-      () => false,
-    );
-    releaseState();
-    await overlapPage.locator(".run-layout").waitFor();
-    receipts.push({ case: "run overlap", startedBeforeState });
-    await writeFile(
-      `${output}/receipt.json`,
-      JSON.stringify(receipts, null, 2),
-    );
-    assert.equal(startedBeforeState, true);
-  } finally {
-    await overlapPage.close();
+    try {
+      await overlapPage.goto(`${app.origin}/#agents`);
+      await overlapPage
+        .getByText(agent.name, { exact: true })
+        .first()
+        .waitFor();
+      await overlapPage.waitForLoadState("networkidle");
+      let releaseState!: () => void;
+      let stateHeld!: () => void;
+      const held = new Promise<void>((resolve) => (stateHeld = resolve));
+      const release = new Promise<void>((resolve) => (releaseState = resolve));
+      await overlapPage.route("**/api/state*", async (route) => {
+        stateHeld();
+        await release;
+        await route.continue();
+      });
+      const routeRead = overlapPage.waitForRequest(
+        (request) => new URL(request.url()).pathname === overlap.path,
+        { timeout: 5000 },
+      );
+      await overlapPage.evaluate((hash) => {
+        location.hash = hash;
+      }, overlap.hash);
+      await held;
+      const startedBeforeState = await routeRead.then(
+        () => true,
+        () => false,
+      );
+      releaseState();
+      await overlapPage.locator(overlap.ready).first().waitFor();
+      receipts.push({ case: overlap.case, startedBeforeState });
+      await writeFile(
+        `${output}/receipt.json`,
+        JSON.stringify(receipts, null, 2),
+      );
+      assert.equal(startedBeforeState, true, overlap.case);
+    } finally {
+      await overlapPage.close();
+    }
   }
   // Direct navigation from one finding to another must reset FindingView and attachment state.
   const evA = app.store.insert("evidence", {
