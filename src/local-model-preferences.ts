@@ -1,25 +1,16 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
 import * as z from "zod";
+import {
+  readCliConfig,
+  removeCliConfig,
+  writeCliConfig,
+} from "./cli-config.ts";
 import { MODEL_IDS, DEFAULT_MODEL, modelProvider } from "./models.ts";
 import { acceptedModel } from "./model-command.ts";
 
 const schema = z.object({ model: z.enum(MODEL_IDS).optional() }).strict();
-const path = () =>
-  join(
-    process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
-    "lux",
-    "models.json",
-  );
+const FILE = "models.json";
 export async function localModelPreferences() {
-  try {
-    return schema.parse(JSON.parse(await readFile(path(), "utf8")));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error;
-  }
+  return (await readCliConfig(FILE, schema)) || {};
 }
 export async function localModelCommand(args: string[]) {
   if (args.filter((arg) => arg === "--local").length !== 1)
@@ -33,29 +24,14 @@ export async function localModelCommand(args: string[]) {
     words.length !== (operation === "set" ? 4 : 3)
   )
     throw Error("Use config get|set|unset default-model [model] --local.");
-  const file = path();
   if (operation === "set") {
     const model = acceptedModel(value!);
     if (modelProvider(model) !== "openai")
       throw Error(
         "Standalone runs currently support OpenAI models. Use the connected model command for Claude or Gemini.",
       );
-    await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, JSON.stringify({ model }) + "\n", {
-        mode: 0o600,
-      });
-      await rename(temporary, file);
-    } finally {
-      await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-      });
-    }
-  } else if (operation === "unset")
-    await unlink(file).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    });
+    await writeCliConfig(FILE, { model });
+  } else if (operation === "unset") await removeCliConfig(FILE);
   console.log(
     JSON.stringify({
       scope: "local",

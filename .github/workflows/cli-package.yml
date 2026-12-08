@@ -1,0 +1,39 @@
+name: CLI package
+# Publishes the lux command to npm as luxagent when a release is published.
+# Run it by hand to build and pack without publishing.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: lux-cli-package-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          registry-url: https://registry.npmjs.org
+      - name: Build the package
+        env:
+          LUX_CLI_VERSION: ${{ github.event.release.tag_name || '' }}
+        run: node scripts/build-cli.mjs
+      - name: Pack without publishing
+        if: github.event_name != 'release'
+        run: npm pack --dry-run ./dist/cli
+      - name: Publish to npm
+        if: github.event_name == 'release'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+        run: npm publish ./dist/cli --provenance --access public --tag "$TAG"
