@@ -773,7 +773,8 @@ export function Dashboard({
           // The agent page reads its full agent even when the workspace is
           // unchanged, because navigation reuses the workspace revision.
           let routeAgent:
-            { agent: Agent; project: State["projects"][number] } | undefined;
+            | { agent: Agent; project: State["projects"][number] }
+            | undefined;
           if (agentRead && routeRef.current === route) {
             const agent = await agentRead;
             if (routeRef.current === route) {
