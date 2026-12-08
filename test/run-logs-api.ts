@@ -211,6 +211,25 @@ try {
   // Counts describe the run, so a filter never hides what else is there.
   assert.deepEqual(none.body.counts, all.body.counts);
 
+  // The timeline spans the whole run and counts only what matches, so the
+  // chart can show where failures and cited records fall.
+  const sum = (
+    page: { body: RunLogPage },
+    key: "count" | "failed" | "linked",
+  ) => page.body.timeline!.bins.reduce((total, bin) => total + bin[key], 0);
+  assert.equal(all.body.timeline!.bins.length, 48);
+  assert.equal(all.body.timeline!.from, all.body.logs[0]!.at);
+  assert.equal(all.body.timeline!.to, all.body.logs.at(-1)!.at);
+  assert.deepEqual(
+    [sum(all, "count"), sum(all, "failed"), sum(all, "linked")],
+    [9, 3, 1],
+  );
+  const failedOnly = await hosted("?status=5xx");
+  assert.equal(sum(failedOnly, "count"), 1);
+  assert.equal(failedOnly.body.timeline!.from, all.body.timeline!.from);
+  assert.equal(none.body.timeline!.bins.length, 48);
+  assert.equal(sum(none, "count"), 0);
+
   // Pages neither repeat nor skip, and a stale cursor is refused.
   const seen: string[] = [];
   let cursor: string | null = null;
@@ -277,6 +296,7 @@ try {
           "record types, counts and linked findings",
           "query strings and fragments withheld",
           "combined filters and case-insensitive search",
+          "timeline spans the run and counts only matching records",
           "pages without repeats or gaps; stale cursor refused",
           "invalid filters refused",
           "another workspace denied",

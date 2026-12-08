@@ -393,12 +393,22 @@ export type Route =
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
-  | { name: "agent" | "run" | "finding"; id: string };
+  | { name: "agent" | "run" | "finding"; id: string }
+  // Every record saved from a run. A finding marks its own records.
+  | { name: "logs"; id: string; finding?: string; record?: string };
 
 export const routeFromHash = (hash: string): Route => {
   const [name, id] = hash.replace(/^#/, "").split("?", 1)[0]!.split("/");
   if ((name === "agent" || name === "run" || name === "finding") && id)
     return { name, id };
+  if (name === "logs" && id) {
+    const query = new URLSearchParams(hash.split("?")[1] || "");
+    const part = (key: string) =>
+      /^[a-f0-9-]{36}$/.test(query.get(key) || "")
+        ? { [key]: query.get(key)! }
+        : {};
+    return { name, id, ...part("finding"), ...part("record") };
+  }
   if (name === "new-workspace")
     return { name, step: id === "invite" ? "invite" : "name" };
   if (name === "workspace")

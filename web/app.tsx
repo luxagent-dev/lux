@@ -90,6 +90,7 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
+  FullscreenIcon,
   AdminIcon,
   BugIcon,
   PreviousIcon,
@@ -160,6 +161,8 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
+import { EvidenceBody, Facts } from "./evidence-detail.tsx";
+import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
   EmptyState,
   DialogFrame,
@@ -1886,7 +1889,7 @@ export function Dashboard({
 }
 
 function sectionFor(route: Route) {
-  return route.name === "run"
+  return route.name === "run" || route.name === "logs"
     ? "runs"
     : route.name === "finding"
       ? "feed"
@@ -1897,6 +1900,12 @@ function sectionFor(route: Route) {
 
 function backLinkFor(route: Route, origin?: Route) {
   if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
+  if (route.name === "logs")
+    return route.finding ? (
+      <BackLink href={`#finding/${route.finding}`}>Back to finding</BackLink>
+    ) : (
+      <BackLink href={`#run/${route.id}`}>Back to run</BackLink>
+    );
   if (route.name === "agent")
     return <BackLink href="#agents">All agents</BackLink>;
   if (route.name !== "finding") return null;
@@ -2019,6 +2028,10 @@ function pageCopy(
   if (route.name === "runs")
     return {
       title: "Runs",
+    };
+  if (route.name === "logs")
+    return {
+      title: "Logs",
     };
   if (route.name === "run")
     return {
@@ -2474,6 +2487,18 @@ function WorkspaceView(props: {
       <DetailPage placeholder={<AgentPlaceholder />}>
         <AgentView key={props.route.id} {...props} id={props.route.id} />
       </DetailPage>
+    );
+  if (props.route.name === "logs")
+    return (
+      <RunLogs
+        key={`${props.route.id}:${props.route.finding || ""}`}
+        page
+        runId={props.route.id}
+        findingId={props.route.finding}
+        record={props.route.record}
+        request={props.request}
+        notify={props.notify}
+      />
     );
   if (props.route.name === "finding")
     return props.queueFinding?.finding.id === props.route.id ? (
@@ -4719,26 +4744,7 @@ function FindingView({
           </section>
         ) : null}
         <div className="finding-layout">
-          <FindingContent
-            finding={finding}
-            evidence={runDetail?.evidence}
-            evidenceExpired={runDetail?.evidenceExpired}
-            rows
-          >
-            {evidenceState.state === "failed" ? (
-              <div role="alert">
-                <p>{evidenceState.message}</p>
-                <Button
-                  variant="secondary"
-                  onClick={() => setEvidenceAttempt((value) => value + 1)}
-                >
-                  Retry evidence
-                </Button>
-              </div>
-            ) : (
-              <p role="status">Loading evidence…</p>
-            )}
-          </FindingContent>
+          <FindingContent finding={finding} rows />
           <aside className="finding-rail" aria-label="Triage">
             <div className="queue-controls">
               <Select
@@ -4830,26 +4836,49 @@ function FindingView({
             ) : null}
           </aside>
         </div>
-        {runDetail &&
-        !runDetail.evidenceExpired &&
-        runDetail.evidence.some((item) =>
-          finding.evidenceIds.includes(item.id),
-        ) ? (
-          <Collapsible.Root className="finding-linked-evidence">
-            <Collapsible.DefaultTrigger>
-              All linked evidence
-            </Collapsible.DefaultTrigger>
-            <Collapsible.DefaultPanel>
-              <EvidenceList
-                evidence={runDetail.evidence.filter((item) =>
-                  finding.evidenceIds.includes(item.id),
-                )}
-                request={request}
-                defaultOpen
-              />
-            </Collapsible.DefaultPanel>
-          </Collapsible.Root>
-        ) : null}
+        <section className="finding-evidence-section" aria-label="Evidence">
+          <header>
+            <div>
+              <h3>Evidence</h3>
+              <p className="sub">
+                Everything saved from the run that found this.
+              </p>
+            </div>
+            <LinkButton
+              variant="secondary"
+              icon={<FullscreenIcon size={14} />}
+              href={runLogHref(finding.runId, finding.id)}
+            >
+              Open full logs
+            </LinkButton>
+          </header>
+          {evidenceState.state === "failed" ? (
+            <div role="alert">
+              <p>{evidenceState.message}</p>
+              <Button
+                variant="secondary"
+                onClick={() => setEvidenceAttempt((value) => value + 1)}
+              >
+                Retry evidence
+              </Button>
+            </div>
+          ) : runDetail?.evidenceExpired ? (
+            <p className="hint">Evidence expired.</p>
+          ) : runDetail &&
+            findingEvidenceItem(finding, runDetail.evidence)?.observation
+              .hasScreenshot ? (
+            <FindingEvidence finding={finding} evidence={runDetail.evidence} />
+          ) : null}
+          {runDetail?.evidenceExpired ? null : (
+            <RunLogs
+              key={finding.id}
+              runId={finding.runId}
+              findingId={finding.id}
+              request={request}
+              notify={notify}
+            />
+          )}
+        </section>
         {runDetail ? (
           <FindingAttachments
             key={finding.id}
@@ -6928,11 +6957,7 @@ function EvidenceCard({
         ),
       );
   }, [error, evidence.id, loaded, open, request]);
-  const observation = loaded
-    ? (({ screenshot: _screenshot, ...value }) => value)(loaded.observation)
-    : undefined;
   const facts = describeEvidence(loaded || evidence);
-  const contractChecks = (loaded || evidence).observation.contractChecks;
   return (
     <Collapsible.Root open={open} onOpenChange={setOpen}>
       <Collapsible.DefaultTrigger>
@@ -6964,61 +6989,7 @@ function EvidenceCard({
           <p className="form-error">{error}</p>
         ) : loaded ? (
           <>
-            {facts.result ? <Facts items={[["Result", facts.result]]} /> : null}
-            {loaded.observation.url &&
-            loaded.observation.url !== facts.target ? (
-              <Facts items={[["Page", loaded.observation.url]]} />
-            ) : null}
-            {contractChecks?.length ? (
-              <section
-                className="contract-checks"
-                aria-label="OpenAPI contract checks"
-              >
-                <h3>OpenAPI contract checks</h3>
-                {contractChecks.map((check, index) => (
-                  <div
-                    key={`${check.source.name}-${check.source.location}-${index}`}
-                  >
-                    <strong>
-                      {check.result === "mismatch"
-                        ? "Possible contract mismatch"
-                        : check.result === "partial"
-                          ? "Contract partly checked"
-                          : "Response matches the selected contract"}
-                    </strong>
-                    {check.issues.map((issue, position) => (
-                      <p key={`${issue.location}-${position}`}>
-                        {issue.message} Source: {check.source.name},{" "}
-                        {issue.location}
-                      </p>
-                    ))}
-                    {!check.issues.length ? (
-                      <p>
-                        Source: {check.source.name}, {check.source.location}
-                      </p>
-                    ) : null}
-                  </div>
-                ))}
-              </section>
-            ) : null}
-            <Collapsible.Root>
-              <Collapsible.DefaultTrigger>
-                Technical details
-              </Collapsible.DefaultTrigger>
-              <Collapsible.DefaultPanel>
-                <JsonCodeBlock label="Inputs" value={loaded.action} />
-                <JsonCodeBlock label="Result" value={observation} />
-              </Collapsible.DefaultPanel>
-            </Collapsible.Root>
-            {loaded.observation.screenshot ? (
-              <Link
-                href={`/api/evidence/${loaded.id}/screenshot`}
-                target="_blank"
-                rel="noopener"
-              >
-                View private screenshot
-              </Link>
-            ) : null}
+            <EvidenceBody loaded={loaded} />
           </>
         ) : (
           <div className="loading-line">
@@ -7027,31 +6998,6 @@ function EvidenceCard({
         )}
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
-  );
-}
-
-function JsonCodeBlock({ label, value }: { label: string; value: unknown }) {
-  const [copyStatus, setCopyStatus] = useState("");
-  const code = JSON.stringify(value, null, 2);
-  return (
-    <div className="json-code-block">
-      <div className="json-code-heading">
-        <h3>{label}</h3>
-        <Button
-          variant="secondary"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(code)
-              .then(() => setCopyStatus("Copied"))
-              .catch(() => setCopyStatus("Copy failed"))
-          }
-        >
-          Copy {label.toLowerCase()}
-        </Button>
-        <span role="status">{copyStatus}</span>
-      </div>
-      <pre>{code}</pre>
-    </div>
   );
 }
 
@@ -7094,19 +7040,6 @@ function MessageForm({
       />
       <Button type="submit">Send</Button>
     </form>
-  );
-}
-
-function Facts({ items }: { items: [string, string][] }) {
-  return (
-    <dl className="facts">
-      {items.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd className={label === "Surface" ? "scope" : undefined}>{value}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
