@@ -3,10 +3,10 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { CloseIcon } from "./icons.tsx";
 import {
-  findingTagSchema,
+  findingTag,
   MAX_FINDING_TAGS,
   hasFindingTag,
-} from "../src/finding-tags.ts";
+} from "../src/finding-tag-rules.ts";
 
 export function FindingTagList({ tags }: { tags?: string[] }) {
   if (!tags?.length) return null;
@@ -40,13 +40,13 @@ export function FindingTagsField({
   };
   const add = async () => {
     if (saving) return;
-    const tag = findingTagSchema.safeParse(draft);
-    if (!tag.success) return;
-    if (hasFindingTag(tags, tag.data)) {
+    const tag = findingTag(draft);
+    if (!tag) return;
+    if (hasFindingTag(tags, tag)) {
       setDraft("");
       return;
     }
-    if (await commit([...tags, tag.data])) setDraft("");
+    if (await commit([...tags, tag])) setDraft("");
   };
   return (
     <div className="finding-tags-field">
