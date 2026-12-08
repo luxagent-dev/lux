@@ -137,8 +137,8 @@ test(
       LUX_WORKER_IMAGE: "b".repeat(64),
       LUX_WORKER_ORIGIN: "http://host.containers.internal:3100",
       LUX_WORKER_SECCOMP: "/tmp/chromium-seccomp.json",
-      LUX_BILLING_MODE: "",
-      LUX_MONTHLY_MINUTES: "1000",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
+      LUX_MONTHLY_CENTS: "1000",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     });
     for (const name of [

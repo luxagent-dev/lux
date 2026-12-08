@@ -139,7 +139,7 @@ test(
         [owner],
       );
       await changes(
-        "INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now())::date,1)",
+        "INSERT INTO lux_usage(owner,month,cents) VALUES($1,date_trunc('month',now())::date,1)",
         [owner],
       );
       await changes(
@@ -161,11 +161,11 @@ test(
         jobId,
       ]);
       await changes(
-        "INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes) VALUES($1,2,300)",
+        "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,2,300)",
         [owner],
       );
       await changes(
-        "INSERT INTO lux_allowances(owner,concurrent_runs,monthly_minutes) VALUES($1,2,300)",
+        "INSERT INTO lux_allowances(owner,concurrent_runs,monthly_cents) VALUES($1,2,300)",
         [owner],
       );
       const beforeRepeat = await revision();

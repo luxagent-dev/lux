@@ -60,7 +60,7 @@ test(
       AWS_SECRET_ACCESS_KEY: "local-test-only",
       S3_BUCKET: "lux-test",
     });
-    delete process.env.LUX_BILLING_MODE;
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const pool = database();
     await migrate(pool);
     const objects = new Map<string, Buffer>();

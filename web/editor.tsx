@@ -31,6 +31,7 @@ import type {
   ContractExpectation,
   ProjectInput,
 } from "../src/domain.ts";
+import { projectRevision } from "../src/project-revision.ts";
 import {
   importOpenApi,
   importWorkflow,
@@ -117,7 +118,6 @@ type Draft = {
   software?: SoftwarePlan;
   maxFindings: string;
   maxMinutes: string;
-  maxActions: string;
   maxCostDollars: string;
   scheduled: boolean;
   scheduleType: "interval" | "cron";
@@ -166,6 +166,10 @@ const newRule = (): ScopeRow => ({
 });
 
 function draftFor(editor: EditorState, state: State): Draft {
+  const project =
+    editor.type === "project" && editor.id
+      ? state.projects.find((item) => item.id === editor.id)
+      : undefined;
   const source =
     editor.type === "agent"
       ? (editor.rerun ?? state.agents.find((agent) => agent.id === editor.id))
@@ -187,15 +191,15 @@ function draftFor(editor: EditorState, state: State): Draft {
     connectorId: source?.connectorId ?? "",
     projectId: source?.projectId ?? state.projects[0]?.id ?? "",
     additionalOrigins: (source?.additionalOrigins ?? []).join("\n"),
-    projectOrigin: "",
-    projectName: "",
-    projectNotes: "",
+    projectOrigin: project?.origin ?? "",
+    projectName: project?.name ?? "",
+    projectNotes: project?.notes ?? "",
     tokenName: "",
     credentialHosts: "",
     apiCredentials: source?.apiCredentials ?? [],
     inputFiles: source?.inputFiles ?? [],
-    allowLocal: false,
-    mcps: "",
+    allowLocal: project?.allowLocal ?? false,
+    mcps: project?.mcps.length ? JSON.stringify(project.mcps, null, 2) : "",
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
@@ -207,9 +211,8 @@ function draftFor(editor: EditorState, state: State): Draft {
     requireCleanup: source ? source.requireCleanup : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
-    maxFindings: String(source?.maxFindings ?? 1),
+    maxFindings: String(source?.maxFindings ?? DEFAULT_TEST.maxFindings),
     maxMinutes: String(source?.maxMinutes ?? DEFAULT_TEST.maxMinutes),
-    maxActions: String(source?.maxActions ?? 1000),
     maxCostDollars: source?.maxCostCents
       ? (source.maxCostCents / 100).toFixed(2)
       : (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
@@ -261,7 +264,9 @@ const actionFor = (editor: EditorState) =>
   editor.type === "setup"
     ? "Create agent"
     : editor.type === "project"
-      ? "Add project"
+      ? editor.id
+        ? "Save project"
+        : "Add project"
       : editor.type === "credential"
         ? "Save credential"
         : editor.copy
@@ -326,7 +331,9 @@ export function EditorDialog({
   const [scopeOpen, setScopeOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filesBusy, setFilesBusy] = useState(false);
-  const [projectOptionsOpen, setProjectOptionsOpen] = useState(false);
+  const [projectOptionsOpen, setProjectOptionsOpen] = useState(
+    editor.type === "project" && Boolean(editor.id),
+  );
   const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(
     Boolean(editor.id || editor.copy || editor.rerun),
@@ -456,7 +463,7 @@ export function EditorDialog({
           maxCostDollars !== defaults.maxCostDollars;
         if (
           JSON.stringify(original) === JSON.stringify(edited) &&
-          (runtimeChanged || runActive)
+          runtimeChanged
         ) {
           const current = await request<Agent>(`/api/agents/${editor.id}`);
           await request(`/api/agents/${editor.id}`, "PUT", {
@@ -504,14 +511,22 @@ export function EditorDialog({
           allowLocal: draft.allowLocal,
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
-        await request("/api/projects", "POST", project);
+        const saved = editor.id
+          ? state.projects.find((item) => item.id === editor.id)
+          : undefined;
+        if (saved) {
+          const { references: _references, ...changes } = project;
+          await request(`/api/projects/${saved.id}`, "PATCH", changes, {
+            "if-match": projectRevision(saved),
+          });
+          notify("Project saved.");
+        } else await request("/api/projects", "POST", project);
         await refresh();
         close();
         return;
       }
       const role = draft.role.trim() || defaults.role;
       const maxMinutes = Number(draft.maxMinutes.trim() || defaults.maxMinutes);
-      const maxActions = Number(draft.maxActions.trim() || defaults.maxActions);
       const costText = draft.maxCostDollars.trim();
       if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(costText) || Number(costText) <= 0)
         throw new Error(
@@ -630,7 +645,6 @@ export function EditorDialog({
             : undefined,
         maxFindings,
         maxMinutes,
-        maxActions,
         maxCostCents,
         intervalMinutes,
         cronExpression,
@@ -1008,7 +1022,7 @@ export function EditorDialog({
                       executionUnavailable ? "execution-unavailable" : undefined
                     }
                     value={selectedExecution}
-                    disabled={saving || runActive}
+                    disabled={saving}
                     onChange={(event) =>
                       update("execution", event.target.value as Execution)
                     }
@@ -1045,7 +1059,7 @@ export function EditorDialog({
                   <NativeSelect
                     aria-label="Private connector"
                     value={draft.connectorId}
-                    disabled={saving || runActive}
+                    disabled={saving}
                     onChange={(event) =>
                       update("connectorId", event.target.value)
                     }
@@ -1078,11 +1092,7 @@ export function EditorDialog({
                 </label>
               ) : null}
               {runActive ? (
-                <p className="hint">
-                  Model and billing account changes apply to future runs. Stop
-                  the current run to change the assignment, execution, or
-                  limits.
-                </p>
+                <p className="hint">Changes apply to the next run.</p>
               ) : null}
               <div className="field-row align-start">
                 <Input
@@ -1102,7 +1112,7 @@ export function EditorDialog({
                   max={1000}
                   step={0.01}
                   value={draft.maxCostDollars}
-                  disabled={saving || runActive}
+                  disabled={saving}
                   onValueChange={(value) => update("maxCostDollars", value)}
                   description={
                     <>
@@ -2303,28 +2313,15 @@ function AgentOptions({
           value={draft.role}
           onValueChange={(value) => update("role", value)}
         />
-        <div className="field-row">
-          <Input
-            label={marker("Maximum findings", false)}
-            type="number"
-            min={1}
-            max={50}
-            placeholder={defaults.maxFindings}
-            value={draft.maxFindings}
-            onValueChange={(value) => update("maxFindings", value)}
-          />
-          {
-            <Input
-              label={marker("Action limit", false)}
-              type="number"
-              min={5}
-              max={1000}
-              placeholder={defaults.maxActions}
-              value={draft.maxActions}
-              onValueChange={(value) => update("maxActions", value)}
-            />
-          }
-        </div>
+        <Input
+          label={marker("Maximum findings", false)}
+          type="number"
+          min={1}
+          max={50}
+          placeholder={defaults.maxFindings}
+          value={draft.maxFindings}
+          onValueChange={(value) => update("maxFindings", value)}
+        />
         {includeMcp ? (
           <InputArea
             label={marker("MCP tool scope", false)}

@@ -34,6 +34,36 @@ const newPage = async (options?: Parameters<typeof browser.newPage>[0]) => {
   );
   return page;
 };
+// The local server keeps no metered usage, so a run's cost is added to its
+// detail response. Only the spend bar's display is under test here.
+const withCost = async (
+  page: Awaited<ReturnType<typeof newPage>>,
+  runId: string,
+  spentMicros: number,
+) =>
+  page.route(`**/api/runs/${runId}`, async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...detail,
+        cost: {
+          currency: "USD",
+          status: "estimated",
+          model: { estimatedMicros: spentMicros, payer: "customer" },
+          worker: { estimatedMicros: 0, payer: "lux", chargedMinutes: 0 },
+          totalEstimatedMicros: spentMicros,
+          tokens: { input: 252133, cachedInput: 212922, output: 4633 },
+          modelUsage: [],
+          workerAttempts: [],
+          unknown: [],
+          meteringUnknown: false,
+          budgetMicros: 2_000_000,
+        },
+      },
+    });
+  });
 try {
   const project = app.store.insert(
     "project",
@@ -93,6 +123,7 @@ try {
     });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await withCost(page, run.id, 167_500);
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
       .getByRole("heading", {
@@ -110,8 +141,37 @@ try {
       .getByRole("heading", { name: "Coupon may be ignored" })
       .waitFor();
     const coupon = page
-      .locator(".finding-summary")
+      .locator(".finding-report")
       .filter({ hasText: "Coupon may be ignored" });
+    // Every report shows what was expected, what happened, and the steps.
+    for (const text of [finding.expected, finding.actual, finding.steps])
+      assert(await coupon.getByText(text, { exact: true }).first().isVisible());
+    assert.equal(
+      await coupon.locator(".finding-severity").textContent(),
+      "High",
+    );
+    assert.equal(
+      await coupon.getByText("Reported", { exact: true }).count(),
+      1,
+    );
+    // Linear actions carry the Linear logo.
+    const linear = coupon.getByRole("button", { name: /Linear/ });
+    await linear.waitFor();
+    assert.equal((await linear.locator("svg, img").count()) > 0, true);
+    // The spend bar shows the share of the limit in color.
+    const spend = page.getByRole("meter", {
+      name: "Estimated cost",
+      exact: true,
+    });
+    await spend.waitFor();
+    assert.equal(
+      await spend.getByText("$0.17 of $2.00 limit", { exact: true }).count(),
+      1,
+    );
+    assert.equal(
+      await page.locator(".run-cost-meter").getAttribute("data-spend"),
+      "low",
+    );
     // Reported bugs are not verified, so they open to the report, as in the feed.
     assert.equal(
       await coupon
@@ -327,7 +387,7 @@ try {
   );
   await screenshotPage.goto(`${app.origin}/#finding/${finding.id}`);
   await screenshotPage
-    .getByRole("button", { name: "All linked evidence", exact: true })
+    .getByRole("link", { name: "Open full logs", exact: true })
     .waitFor();
   assert.equal(
     await screenshotPage
@@ -335,14 +395,10 @@ try {
       .count(),
     1,
   );
-  assert.equal(
-    await screenshotPage
-      .getByRole("button", { name: "All linked evidence", exact: true })
-      .getAttribute("aria-expanded"),
-    "false",
-  );
+  // The record this finding cites opens in place with its saved contents.
   await screenshotPage
-    .getByRole("button", { name: "All linked evidence", exact: true })
+    .locator(".run-log[data-linked] .run-log-row")
+    .first()
     .click();
   await screenshotPage
     .getByRole("button", { name: "Technical details", exact: true })
@@ -406,7 +462,7 @@ try {
       exact: true,
     });
     await actionsPage
-      .getByRole("button", { name: "All linked evidence", exact: true })
+      .getByRole("link", { name: "Open full logs", exact: true })
       .waitFor();
     assert(await download.isVisible());
     assert.equal(await more.getAttribute("aria-expanded"), "false");
@@ -617,11 +673,15 @@ try {
     .getByRole("button", { name: "Retry evidence", exact: true })
     .click();
   await screenshotPage
-    .getByRole("button", { name: "All linked evidence", exact: true })
+    .getByRole("link", { name: "Open full logs", exact: true })
     .waitFor();
   // Queue conflicts keep the closing reason editable until retry succeeds.
+  // Triage controls stay beside the report; nothing has to be opened first.
+  const rail = screenshotPage.getByRole("complementary", { name: "Triage" });
+  for (const label of ["State", "Priority", "Assignee"])
+    assert(await rail.getByRole("combobox", { name: label }).isVisible());
   await screenshotPage
-    .getByRole("button", { name: "Manage bug", exact: true })
+    .getByRole("button", { name: "Activity", exact: true })
     .click();
   const activityRows = screenshotPage.locator(".queue-activity-row");
   await activityRows.first().waitFor();
@@ -859,6 +919,7 @@ try {
     fingerprint: "double-charge",
   });
   const page = await newPage();
+  await withCost(page, run.id, 1_900_000);
   await page.goto(`${app.origin}/#run/${run.id}`);
   // A completed run with only suspected bugs must not claim it found nothing.
   await page
@@ -871,11 +932,52 @@ try {
     0,
   );
   // Without a suggested fix the link names the report, not a fix.
-  await page
-    .locator(".finding-summary")
-    .filter({ hasText: unconfirmed.title })
+  const alone = page
+    .getByRole("region", { name: "Reported bugs" })
+    .locator(".finding-report")
+    .filter({ hasText: unconfirmed.title });
+  await alone
     .getByRole("link", { name: "Review report", exact: true })
     .waitFor();
+  // The run heading already names the bugs, so no second heading repeats it.
+  assert.equal(
+    await page.getByRole("button", { name: "Reported bugs" }).count(),
+    0,
+  );
+  assert.equal(await alone.getByText("Suggested fix").count(), 0);
+  // At 95% of the limit the spend bar turns red.
+  await page.getByRole("meter", { name: "Estimated cost" }).waitFor();
+  assert.equal(
+    await page.locator(".run-cost-meter").getAttribute("data-spend"),
+    "high",
+  );
+  for (const [width, colorScheme] of [
+    [1440, "dark"],
+    [1440, "light"],
+    [390, "dark"],
+    [390, "light"],
+  ] as const) {
+    // A tall phone shows the whole report clear of the fixed phone bars,
+    // as in agent-status-groups-browser.ts.
+    await page.setViewportSize({ width, height: width > 600 ? 1000 : 2000 });
+    await page.emulateMedia({ colorScheme });
+    // Reload so the check reads settled colors, not a theme transition.
+    await page.reload();
+    await alone.waitFor();
+    await page.getByRole("meter", { name: "Estimated cost" }).waitFor();
+    const report = await checkPage(page, policy);
+    reports.push({ width, colorScheme, state: "reported-only", ...report });
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+    );
+    await page.screenshot({
+      path: `${output}/reported-bug-${width}-${colorScheme}.png`,
+      fullPage: true,
+    });
+  }
   app.store.remove("finding", unconfirmed.id);
   await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);

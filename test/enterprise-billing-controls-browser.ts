@@ -97,7 +97,7 @@ try {
         .getByRole("button", { name: "Edit limits for Checkout", exact: true })
         .click();
       await page
-        .getByLabel("Monthly minute limit", { exact: true })
+        .getByLabel("Monthly spending limit (USD)", { exact: true })
         .fill("100");
       await page.getByLabel("Concurrent run limit", { exact: true }).fill("1");
       await page
@@ -122,7 +122,7 @@ try {
           owner,
         )
       ).data;
-      assert.equal(saved.monthlyMinutes, 100);
+      assert.equal(saved.monthlyCents, 10000);
       assert.equal(saved.thresholdCents, 2500);
       await page
         .getByRole("button", { name: "Project budgets", exact: true })

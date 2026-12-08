@@ -1,4 +1,9 @@
 import {
+  LEGACY_SCREENSHOT_BYTES,
+  MAX_SCREENSHOT_BYTES,
+  RUN_SCREENSHOT_BUDGET_BYTES,
+} from "./screenshot-budget.ts";
+import {
   artifactInventory,
   withArtifactInventory,
 } from "./artifact-inventory.ts";
@@ -68,6 +73,14 @@ async function retainArtifactPass(
     }
     bodiesLoaded = true;
   };
+  let artifactBytes = saved.reduce(
+    (sum, item) =>
+      sum +
+      (item.observation.hasScreenshot || item.observation.screenshot
+        ? (item.observation.screenshotBytes ?? LEGACY_SCREENSHOT_BYTES)
+        : 0),
+    0,
+  );
   let recordings = saved.filter(
     (item) => item.observation.hasRecording || item.observation.recording,
   ).length;
@@ -94,13 +107,17 @@ async function retainArtifactPass(
       (a, b) =>
         Number(/\/failure-(context\.json|screenshot\.png)$/.test(b.path)) -
         Number(/\/failure-(context\.json|screenshot\.png)$/.test(a.path)),
-    )
-    .slice(0, 5)) {
+    )) {
     if (saved.some((e) => e.observation.artifactId === artifact.id)) continue;
     const recording = /\.(mp4|webm)$/i.test(artifact.path);
     if (recording && recordings++ >= 2) continue;
-    const maxBytes = recording ? MAX_RECORDING_BYTES : 120000;
+    const maxBytes = recording ? MAX_RECORDING_BYTES : MAX_SCREENSHOT_BYTES;
     if (artifact.size_bytes > maxBytes) continue;
+    // Agent outputs share the run's screenshot budget, so a run that writes
+    // many files can't store unbounded evidence.
+    if (artifactBytes + artifact.size_bytes > RUN_SCREENSHOT_BUDGET_BYTES)
+      continue;
+    artifactBytes += artifact.size_bytes;
     await loadBodies();
     const bytes = await api.artifactFile(
       run.sessionId!,

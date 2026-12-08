@@ -29,7 +29,6 @@ type Proposal = {
     mode: "first";
     maxFindings: number;
     maxMinutes: number;
-    maxActions: number;
     maxCostCents: number;
     intervalMinutes: number;
   };

@@ -80,8 +80,8 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     rows: [row],
   } = await store.query(
     `SELECT to_char(date_trunc('month',now()),'YYYY-MM') AS month,
-      COALESCE(u.minutes,0) AS committed,
-      COALESCE((SELECT sum(reserved_minutes)::int FROM lux_reservations WHERE owner=$1
+      COALESCE(u.cents,0) AS committed,
+      COALESCE((SELECT sum(reserved_cents)::int FROM lux_reservations WHERE owner=$1
         AND month=date_trunc('month',now() AT TIME ZONE 'UTC')::date AND settled_at IS NULL),0) AS reserved,
       (SELECT count(*)::int FROM lux_jobs WHERE owner=$1 AND state IN ('launching','active','retiring')) AS workers
     FROM (VALUES ($1::text)) AS account(owner)
@@ -90,10 +90,10 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
   );
   return {
     month: row!.month,
-    reservedMinutes: row!.reserved,
-    usedMinutes: row!.committed - row!.reserved,
-    monthlyMinutes: limits.monthly_minutes,
-    remainingMinutes: Math.max(0, limits.monthly_minutes - row!.committed),
+    reservedCents: row!.reserved,
+    usedCents: row!.committed - row!.reserved,
+    monthlyCents: limits.monthly_cents,
+    remainingCents: Math.max(0, limits.monthly_cents - row!.committed),
     activeWorkers: row!.workers,
     activeRuns: Number(await activeRunCount(store)),
     concurrentRuns: limits.concurrent_runs,
@@ -253,10 +253,8 @@ export async function validateTestAgent(
       409,
     );
     ensure(
-      agent.maxActions <= 40 &&
-        agent.maxMinutes <= 10 &&
-        !scheduleEnabled(agent),
-      "Tests allow at most 40 actions, 10 minutes, and no repeat schedule.",
+      agent.maxMinutes <= 10 && !scheduleEnabled(agent),
+      "Tests allow at most 10 minutes and no repeat schedule.",
     );
   }
   return test;
@@ -324,39 +322,39 @@ async function requireWorkspaceCapacity(store: PostgresStore, limit?: number) {
 
 async function reserveAllowance(
   store: PostgresStore,
-  reservedMinutes: number,
+  reservedCents: number,
   _replay = false,
   _paymentMethod?: PaymentMethod,
 ) {
   // Provider access is checked for the selected model before admission.
   const defaults = await accountLimits(store);
   await store.query(
-    "INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-    [store.owner, defaults.concurrent_runs, defaults.monthly_minutes],
+    "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+    [store.owner, defaults.concurrent_runs, defaults.monthly_cents],
   );
   const limits = await accountLimits(store);
   await requireWorkspaceCapacity(store, limits.concurrent_runs);
-  const globalLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
+  const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
   ensure(
     Number.isInteger(globalLimit) && globalLimit > 0,
-    "Invalid global run-time limit.",
+    "Invalid global spending limit.",
     503,
   );
   const globalUsage = await store.query(
-    `INSERT INTO lux_usage(owner,month,minutes) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$2 RETURNING minutes`,
-    [reservedMinutes, globalLimit],
+    `INSERT INTO lux_usage(owner,month,cents) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$2 RETURNING cents`,
+    [reservedCents, globalLimit],
   );
-  if (reservedMinutes > globalLimit || globalUsage.rowCount !== 1)
+  if (reservedCents > globalLimit || globalUsage.rowCount !== 1)
     throw new AllowanceError(
-      "The platform has insufficient minutes for this run.",
+      "The platform has reached its monthly spending limit.",
     );
   const usage = await store.query(
-    `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$2) ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes WHERE lux_usage.minutes+EXCLUDED.minutes<=$3 RETURNING minutes`,
-    [store.owner, reservedMinutes, limits.monthly_minutes],
+    `INSERT INTO lux_usage(owner,month,cents) VALUES($1,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$2) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$3 RETURNING cents`,
+    [store.owner, reservedCents, limits.monthly_cents],
   );
-  if (reservedMinutes > limits.monthly_minutes || usage.rowCount !== 1)
+  if (reservedCents > limits.monthly_cents || usage.rowCount !== 1)
     throw new AllowanceError(
-      "Your monthly allowance has insufficient minutes for this run.",
+      "This run's cost limit is more than the rest of your monthly spending limit.",
     );
   return { limits, usage, globalUsage, globalLimit };
 }
@@ -456,7 +454,8 @@ export async function enqueue(
       );
     }
     const reservedMinutes = agent.maxMinutes + 10;
-    await requireProjectAllowance(store, agent.projectId, reservedMinutes);
+    const reservedCents = agent.maxCostCents;
+    await requireProjectAllowance(store, agent.projectId, reservedCents);
     await requireWorkspaceCapacity(store);
     const selectedKey =
       method === "prepaid"
@@ -476,7 +475,7 @@ export async function enqueue(
     );
     const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
-      reservedMinutes,
+      reservedCents,
       false,
       method,
     );
@@ -509,7 +508,7 @@ export async function enqueue(
     const attemptId = randomUUID();
     if (local) {
       run = await store.update("run", run.id, { execution: "local_worker" });
-      await queueLocalWorker(store, run, reservedMinutes);
+      await queueLocalWorker(store, run, reservedMinutes, reservedCents);
     } else {
       run = await store.update("run", run.id, {
         execution: "openai_hosted",
@@ -532,14 +531,15 @@ export async function enqueue(
         run.id,
         attemptId,
         reservedMinutes,
+        reservedCents,
         "hosted",
       );
       reconcileSoon(store.owner, run.id);
     }
     if (
       scheduleEnabled(agent) &&
-      (limits.monthly_minutes - usage.rows[0]!.minutes < reservedMinutes ||
-        globalLimit - globalUsage.rows[0]!.minutes < reservedMinutes)
+      (limits.monthly_cents - usage.rows[0]!.cents < reservedCents ||
+        globalLimit - globalUsage.rows[0]!.cents < reservedCents)
     )
       await store.update("agent", agentId, {
         intervalMinutes: 0,
@@ -863,9 +863,8 @@ export async function continueRun(
     const test = await validateTestAgent(store, run.snapshot.agent);
     if (test)
       ensure(
-        run.actions + data.additionalActions <= 40 &&
-          data.additionalMinutes <= 10,
-        "Disposable tests allow at most 40 total actions and 10 minutes per allocation.",
+        data.additionalMinutes <= 10,
+        "Disposable tests allow at most 10 minutes per allocation.",
         409,
       );
     const active = (await store.active()).filter((other) => other.id !== runId);
@@ -906,10 +905,13 @@ export async function continueRun(
         "Hosted agent capacity is full. Try again later.",
       );
     const reservedMinutes = data.additionalMinutes + 10;
+    // Earlier attempts are settled, so only the raised limit is new exposure.
+    const reservedCents =
+      maxCostCents - Math.ceil(cost.totalEstimatedMicros / 10000);
     await requireProjectAllowance(
       store,
       run.snapshot.project.id,
-      reservedMinutes,
+      reservedCents,
     );
     await checkModelAccess(
       store,
@@ -918,15 +920,13 @@ export async function continueRun(
       run.providerKeyId || "default",
       run.providerKeyRevision || 1,
     );
-    await reserveAllowance(store, reservedMinutes, false, runBillingMode(run));
+    await reserveAllowance(store, reservedCents, false, runBillingMode(run));
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)
       : null;
     const continuation = {
       number: data.expectedContinuation + 1,
       createdAt: new Date().toISOString(),
-      actionLimit: run.actions + data.additionalActions,
-      toolCallLimit: (run.toolCalls || 0) + data.additionalActions * 4,
       minutes: data.additionalMinutes,
       maxCostCents,
     };
@@ -966,6 +966,7 @@ export async function continueRun(
         store,
         await store.get("run", runId),
         reservedMinutes,
+        reservedCents,
       );
     else {
       await recordReservation(
@@ -973,6 +974,7 @@ export async function continueRun(
         runId,
         attemptId,
         reservedMinutes,
+        reservedCents,
         "hosted",
       );
       reconcileSoon(store.owner, runId);

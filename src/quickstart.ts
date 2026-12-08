@@ -40,8 +40,6 @@ export function quickstartDraft(input: unknown) {
     // Name a new agent after its site; the review step lets people rename it.
     name: new URL(project.origin).host,
     ...(prompt === references[0] ? {} : { task: prompt }),
-    mode: "first",
-    maxFindings: 1,
   });
   return { prompt, project, agent };
 }

@@ -35,7 +35,7 @@ test(
       DATABASE_URL: isolated.toString(),
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       LUX_CSRF_SECRET: "test-only",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
@@ -280,10 +280,10 @@ test(
           },
         })
       ).json();
-      assert.equal(setup.agent.mode, "first");
-      assert.equal(setup.agent.maxFindings, 1);
-      assert.equal(setup.agent.maxMinutes, 15);
-      assert.equal(setup.agent.maxCostCents, 25);
+      assert.equal(setup.agent.mode, "coverage");
+      assert.equal(setup.agent.maxFindings, 10);
+      assert.equal(setup.agent.maxMinutes, 1440);
+      assert.equal(setup.agent.maxCostCents, 200);
       await saveApiCredential(store, setup.project.id, {
         name: "Unused",
         value: "private-unused-mcp",
@@ -292,7 +292,7 @@ test(
       const response = await request(`/agents/${setup.agent.id}/runs`, {});
       assert.equal(response.status, 201);
       const run = await response.json();
-      assert((await usageLedger(store)).reservedMinutes > 0);
+      assert((await usageLedger(store)).reservedCents > 0);
       assert.equal(
         (
           await store.query(
@@ -357,16 +357,16 @@ test(
         await dispatchVanilla(5, false, api);
         assert.equal((await store.get("run", migrated.id)).state, "stopped");
       }
-      process.env.LUX_BILLING_MODE = "prepaid";
+      process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
       const ownKey = await request(`/agents/${setup.agent.id}/preflight`, {
         paymentMethod: "customer_key",
       });
       assert.equal(ownKey.status, 200);
       await assert.rejects(
         request(`/agents/${setup.agent.id}/runs`, { paymentMethod: "prepaid" }),
-        /Lux credits are unavailable/,
+        /Lux credits run Anthropic models/,
       );
-      process.env.LUX_BILLING_MODE = "";
+      delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       checking = true;
       sessionId = "check-session";
       status = "running";
@@ -519,7 +519,7 @@ test(
       assert.equal(repairEnded.error, blocker);
       assert.equal(repairEnded.repairResult, undefined);
       const ledger = await usageLedger(store);
-      assert.equal(ledger.reservedMinutes, 0);
+      assert.equal(ledger.reservedCents, 0);
       await dispatchVanilla(5, false, api);
       assert.deepEqual(await usageLedger(store), ledger);
       assert.equal(

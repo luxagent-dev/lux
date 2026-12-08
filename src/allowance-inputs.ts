@@ -2,7 +2,7 @@ import * as z from "zod";
 export const allowanceSchema = z
   .object({
     concurrentRuns: z.number().int().min(1).max(20),
-    monthlyMinutes: z.number().int().min(1).max(1000000),
+    monthlyCents: z.number().int().min(1).max(100000000),
   })
   .strict();
 

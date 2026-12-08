@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import PublicLinks, { publicPages } from "../../public-links";
 import styles from "../../public-information.module.css";
-import Pricing from "../../pricing";
+import Pricing, { pricingSummary } from "../../pricing";
 
 export const dynamicParams = false;
 // Model rates can change on a set date; rebuild the pages daily.
@@ -13,11 +13,17 @@ export function generateStaticParams() {
 type PublicPage = {
   title: string;
   intro: string;
+  description?: string;
   sections: [string, ...(string | string[])[]][];
 };
 
 const pages: Record<string, PublicPage> = {
-  pricing: { title: "Pricing", intro: "", sections: [] },
+  pricing: {
+    title: "Pricing",
+    intro: "",
+    description: pricingSummary,
+    sections: [],
+  },
   privacy: {
     title: "Privacy",
     intro: "",
@@ -130,7 +136,10 @@ function publicPage(information: string) {
 }
 export async function generateMetadata({ params }: PageProps) {
   const page = publicPage((await params).information);
-  return { title: `${page.title} · Lux`, description: page.intro || undefined };
+  return {
+    title: `${page.title} · Lux`,
+    description: page.description ?? (page.intro || undefined),
+  };
 }
 export default async function Page({ params }: PageProps) {
   const information = (await params).information;

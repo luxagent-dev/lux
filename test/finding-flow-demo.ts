@@ -397,10 +397,13 @@ if (process.argv.includes("--serve")) {
         // Link an existing issue rather than creating another one.
         await ticket.goto(app.origin + `/#finding/${samples[2]!.id}`);
         await ticket
-          .getByRole("button", { name: "Linear options", exact: true })
+          .getByRole("button", { name: "More Linear actions", exact: true })
           .click();
         await ticket
-          .getByRole("button", { name: "Link existing issue", exact: true })
+          .getByRole("menuitem", {
+            name: "Link an existing issue",
+            exact: true,
+          })
           .click();
         await ticket
           .getByRole("button", { name: "Search", exact: true })

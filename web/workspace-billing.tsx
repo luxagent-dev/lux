@@ -37,7 +37,7 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
     [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState<ProjectUsage>(),
-    [minutes, setMinutes] = useState(""),
+    [monthlyDollars, setMonthlyDollars] = useState(""),
     [concurrency, setConcurrency] = useState(""),
     [threshold, setThreshold] = useState("");
   useEffect(() => {
@@ -95,10 +95,10 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
   };
   const edit = (project: ProjectUsage) => {
     setEditing(project);
-    setMinutes(
-      project.limits.monthlyMinutes === null
+    setMonthlyDollars(
+      project.limits.monthlyCents === null
         ? ""
-        : String(project.limits.monthlyMinutes),
+        : (project.limits.monthlyCents / 100).toFixed(2),
     );
     setConcurrency(
       project.limits.concurrentRuns === null
@@ -123,8 +123,8 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
         <Collapsible.DefaultTrigger>Project budgets</Collapsible.DefaultTrigger>
         <Collapsible.Panel className="workspace-finance-panel">
           <p>
-            Minute and concurrency limits apply to new allocations. Cost alerts
-            use estimates and do not cap spending.
+            Spending and concurrency limits apply when a run starts. Cost alerts
+            notify you and do not stop runs.
           </p>
           {editing ? (
             <form
@@ -138,7 +138,10 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
                     `/api/workspace/usage/projects/${editing.projectId}`,
                     "PUT",
                     {
-                      monthlyMinutes: minutes === "" ? null : Number(minutes),
+                      monthlyCents:
+                        monthlyDollars === ""
+                          ? null
+                          : Math.round(Number(monthlyDollars) * 100),
                       concurrentRuns:
                         concurrency === "" ? null : Number(concurrency),
                       thresholdCents:
@@ -157,7 +160,7 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
                             ? {
                                 ...item,
                                 limits: {
-                                  monthlyMinutes: result.monthlyMinutes,
+                                  monthlyCents: result.monthlyCents,
                                   concurrentRuns: result.concurrentRuns,
                                   thresholdCents: result.thresholdCents,
                                 },
@@ -173,13 +176,14 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
             >
               <h3>{editing.name}</h3>
               <Input
-                label="Monthly minute limit"
-                description="Leave blank to follow workspace limits. Reservations include cleanup time."
+                label="Monthly spending limit (USD)"
+                description="Leave blank to follow workspace limits. Zero stops new runs."
                 type="number"
                 min={0}
                 max={1000000}
-                value={minutes}
-                onValueChange={setMinutes}
+                step="0.01"
+                value={monthlyDollars}
+                onValueChange={setMonthlyDollars}
                 disabled={busy}
               />
               <Input
@@ -244,8 +248,9 @@ export function WorkspaceBilling({ request }: { request: RequestFn }) {
                     <div>
                       <p>{project.name}</p>
                       <p>
-                        {project.usedMinutes} used and {project.reservedMinutes}{" "}
-                        reserved minutes; {project.activeRuns} active runs.
+                        {exactDollars(project.usedCents * 10000)} charged and{" "}
+                        {exactDollars(project.reservedCents * 10000)} held;{" "}
+                        {project.activeRuns} active runs.
                       </p>
                       <p>
                         Estimated {exactDollars(project.estimatedMicros)}

@@ -66,13 +66,13 @@ try {
     usage.data.projects.find(
       (item: { projectId: string }) => item.projectId === project.id,
     );
-  const save = async (minutes: number, concurrent = 1, threshold = 1) => {
+  const save = async (cents: number, concurrent = 1, threshold = 1) => {
     usage = await call("/workspace/usage", "GET", undefined, billing);
     return call(
       `/workspace/usage/projects/${project.id}`,
       "PUT",
       {
-        monthlyMinutes: minutes,
+        monthlyCents: cents,
         concurrentRuns: concurrent,
         thresholdCents: threshold,
         expectedRevision: row().revision,
@@ -80,10 +80,10 @@ try {
       billing,
     );
   };
-  assert.equal((await save(10)).status, 200);
+  assert.equal((await save(99)).status, 200);
   const denied = await call(`/agents/${agent.id}/runs`, "POST", {});
   assert.equal(denied.status, 409);
-  assert.match(denied.data.error, /project.*minute/i);
+  assert.match(denied.data.error, /project.*spending limit/i);
   assert.equal(
     (
       await f.pool.query(
@@ -93,7 +93,7 @@ try {
     ).rows[0].n,
     0,
   );
-  await save(22);
+  await save(200);
   await f.pool.query(
     "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
     [owner, seal(`offline-${randomUUID()}`, `${owner}:openai`)],
@@ -102,21 +102,21 @@ try {
   assert.equal(started.status, 201, JSON.stringify(started.data));
   const run = started.data;
   usage = await call("/workspace/usage", "GET", undefined, billing);
-  assert.equal(row().reservedMinutes, 11);
+  assert.equal(row().reservedCents, 100);
   assert.equal(row().activeRuns, 1);
   await assert.rejects(
     () => enqueue(new PostgresStore(owner, f.pool), agent.id),
     /project's concurrent run limit/,
   );
   const oldRevision = row().revision;
-  await save(11);
+  await save(100);
   assert.equal(
     (
       await call(
         `/workspace/usage/projects/${project.id}`,
         "PUT",
         {
-          monthlyMinutes: 22,
+          monthlyCents: 200,
           concurrentRuns: 2,
           thresholdCents: 1,
           expectedRevision: oldRevision,
@@ -165,7 +165,7 @@ try {
     completedAt: new Date().toISOString(),
   });
   await f.pool.query(
-    "UPDATE lux_reservations SET charged_minutes=1,settled_at=now(),worker_estimated_usd_micros=0 WHERE owner=$1 AND run_id=$2",
+    "UPDATE lux_reservations SET charged_minutes=1,charged_cents=1,settled_at=now(),worker_estimated_usd_micros=0 WHERE owner=$1 AND run_id=$2",
     [owner, run.id],
   );
   await store.query(
@@ -196,7 +196,7 @@ try {
     "Erasure retains the same source-level financial estimate.",
   );
   usage = await call("/workspace/usage", "GET", undefined, billing);
-  assert.equal(row().usedMinutes, 1);
+  assert.equal(row().usedCents, 1);
   assert(row().estimatedMicros > 0);
   assert.equal(row().activeRuns, 0);
   assert.equal(
@@ -221,7 +221,7 @@ try {
     "PUT",
     {
       workspace: owner,
-      monthlyMinutes: 500,
+      monthlyCents: 500,
       concurrentRuns: 3,
       reason: "Enterprise contract",
       applyToUserLimits: true,
@@ -233,7 +233,7 @@ try {
       await call(
         "/account",
         "PUT",
-        { monthlyMinutes: 400, concurrentRuns: 2 },
+        { monthlyCents: 400, concurrentRuns: 2 },
         billing,
       )
     ).status,
@@ -244,7 +244,7 @@ try {
       await call(
         "/account",
         "PUT",
-        { monthlyMinutes: 501, concurrentRuns: 2 },
+        { monthlyCents: 501, concurrentRuns: 2 },
         billing,
       )
     ).status,

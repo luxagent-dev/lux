@@ -115,10 +115,10 @@ try {
     await page.route("**/api/account", (route) =>
       route.fulfill({
         json: {
-          limits: { concurrent_runs: 2, monthly_minutes: 300 },
-          allowance: { concurrent_runs: 2, monthly_minutes: 300 },
-          usedMinutes: 0,
-          reservedMinutes: 0,
+          limits: { concurrent_runs: 2, monthly_cents: 300 },
+          allowance: { concurrent_runs: 2, monthly_cents: 300 },
+          usedCents: 0,
+          reservedCents: 0,
           evidenceRetention: { days: 30 },
         },
       }),

@@ -14,5 +14,12 @@ export default async function Page() {
   if (identityKind() !== "local") notFound();
   if (!(await adminOwner())) return null;
   const { listPeople } = await import("../../../src/local-accounts.ts");
-  return <AdminPeople people={await listPeople()} />;
+  const { ssoSettings } = await import("../../../src/local-sso.ts");
+  const sso = ssoSettings();
+  return (
+    <AdminPeople
+      people={await listPeople()}
+      sso={sso && { name: sso.name, required: sso.required }}
+    />
+  );
 }

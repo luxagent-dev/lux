@@ -519,8 +519,6 @@ test(
         continuation: {
           number: 1,
           createdAt: new Date().toISOString(),
-          actionLimit: 50,
-          toolCallLimit: 200,
           minutes: 1,
           maxCostCents: 100,
         },

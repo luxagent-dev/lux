@@ -97,7 +97,6 @@ test("verification is opt-in, budgets never reset, and a focused successful repl
       ).snapshot.agent.maxMinutes,
       20,
     );
-    assert.equal(prepared.snapshot.agent.maxActions, 50);
     assert.equal(prepared.snapshot.agent.maxCostCents, 25);
     assert.equal(prepared.snapshot.agent.maxFindings, 1);
     assert.equal(prepared.snapshot.agent.intervalMinutes, 0);

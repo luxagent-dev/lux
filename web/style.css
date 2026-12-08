@@ -67,6 +67,10 @@
   --color-severity-high: light-dark(#a85c19, #e2ad83);
   --color-severity-critical: light-dark(#b4232c, #ec8b91);
   --color-unread: light-dark(#1f6feb, #599dff);
+  /* Spend against a limit: green, then amber from half, red from 90%. */
+  --color-spend-low: light-dark(#12a36b, #22c58b);
+  --color-spend-mid: light-dark(#b97f00, #f5b63f);
+  --color-spend-high: light-dark(#d02a40, #f6566f);
   /* Recordings are screenshots of the tested app, so their frame stays dark. */
   --color-recording-surface: #0e0f0f;
   --color-change-outline: #ffce62;

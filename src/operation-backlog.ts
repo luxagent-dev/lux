@@ -170,7 +170,7 @@ export async function operationalHealth(store: PostgresStore) {
         action:
           "Restore the original customer host and approved image, then run one reconciliation. An offline host cannot confirm removal. Stop the affected run or revoke the connector if it must not execute.",
         command:
-          "node scripts/connector.ts run --config /private/path/connector.json --once",
+          "lux connector run --config /private/path/connector.json --once",
       },
     };
   const backlogs: Backlog[] = (Object.keys(thresholds) as Stage[]).map(

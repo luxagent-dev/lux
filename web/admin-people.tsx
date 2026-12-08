@@ -17,12 +17,36 @@ export interface ServerPerson {
   email: string;
   owner: boolean;
   joinedAt: string | null;
+  // How the person can sign in now.
+  signIn: { password: boolean; sso: boolean };
+}
+
+// The server's identity provider, when it has single sign-on.
+export interface ServerSso {
+  name: string;
+  // Only the server owner may use a password.
+  required: boolean;
+}
+
+function signInMethods(person: ServerPerson, sso: ServerSso) {
+  const methods = [
+    ...(person.signIn.password ? ["Password"] : []),
+    ...(person.signIn.sso ? [sso.name] : []),
+  ];
+  // A person without a link is linked by email the first time they use it.
+  return methods.join(" and ") || `${sso.name}, not used yet`;
 }
 
 // The server owner's list of accounts on a self-hosted server. People join
 // through workspace invitations; here the owner resets passwords and removes
 // people.
-export default function AdminPeople({ people }: { people: ServerPerson[] }) {
+export default function AdminPeople({
+  people,
+  sso,
+}: {
+  people: ServerPerson[];
+  sso?: ServerSso;
+}) {
   const [list, setList] = useState(people);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
@@ -90,6 +114,7 @@ export default function AdminPeople({ people }: { people: ServerPerson[] }) {
           <Table.Row>
             <Table.Head>Email</Table.Head>
             <Table.Head>Joined</Table.Head>
+            {sso ? <Table.Head>Signs in with</Table.Head> : null}
             <Table.Head aria-label="Actions" />
           </Table.Row>
         </Table.Header>
@@ -106,16 +131,23 @@ export default function AdminPeople({ people }: { people: ServerPerson[] }) {
                   "Server owner"
                 )}
               </Table.Cell>
+              {sso ? (
+                <Table.Cell className="admin-people-sign-in">
+                  {signInMethods(person, sso)}
+                </Table.Cell>
+              ) : null}
               <Table.Cell>
                 {person.owner ? null : (
                   <div className="admin-people-actions">
-                    <Button
-                      variant="secondary"
-                      disabled={busy === person.id}
-                      onClick={() => void makeResetLink(person)}
-                    >
-                      Create reset link
-                    </Button>
+                    {sso?.required ? null : (
+                      <Button
+                        variant="secondary"
+                        disabled={busy === person.id}
+                        onClick={() => void makeResetLink(person)}
+                      >
+                        Create reset link
+                      </Button>
+                    )}
                     <Button
                       variant="secondary-destructive"
                       disabled={busy === person.id}

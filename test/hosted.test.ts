@@ -1,3 +1,4 @@
+import { RUN_SCREENSHOT_BUDGET_BYTES } from "../src/screenshot-budget.ts";
 import {
   enqueueHistorical,
   historicalWorker,
@@ -1025,7 +1026,7 @@ test(
         assert.notEqual(read, "blocked", "A worker read waited for the lock.");
         assert.equal((read as { id: string }).id, run.id);
         assert.equal((await remote.forRun("event", run.id)).length > 0, true);
-        assert.equal(typeof (await remote.countScreenshots(run.id)), "number");
+        assert.equal(typeof (await remote.screenshotBytes(run.id)), "number");
       } finally {
         await accountLock.query("ROLLBACK");
         accountLock.release();
@@ -1535,16 +1536,16 @@ test(
           .snapshot,
         undefined,
       );
-      assert.equal(ledger.reservedMinutes, 30);
-      assert.equal(ledger.remainingMinutes, 1420);
+      assert.equal(ledger.reservedCents, 225);
+      assert.equal(ledger.remainingCents, 9775);
       assert.equal(ledger.activeWorkers, 1);
       assert.equal(ledger.concurrentRuns, 2);
       const account = await (
         await hostedAPI(new Request(`${origin}/api/v1/account`), owner)
       ).json();
-      assert.equal(account.reservedMinutes, ledger.reservedMinutes);
-      assert.equal(account.remainingMinutes, ledger.remainingMinutes);
-      assert.equal(account.limits.monthly_minutes, ledger.monthlyMinutes);
+      assert.equal(account.reservedCents, ledger.reservedCents);
+      assert.equal(account.remainingCents, ledger.remainingCents);
+      assert.equal(account.limits.monthly_cents, ledger.monthlyCents);
       const detailResponse = await hostedAPI(
         new Request(`${origin}/api/runs/${run.id}`),
         owner,
@@ -1574,8 +1575,8 @@ test(
         new Date(job.expires_at).getTime(),
       );
       const otherLedger = await usageLedger(bob);
-      assert.equal(otherLedger.reservedMinutes, 0);
-      assert.equal(otherLedger.remainingMinutes, 1450);
+      assert.equal(otherLedger.reservedCents, 0);
+      assert.equal(otherLedger.remainingCents, 10000);
       assert.equal(otherLedger.activeWorkers, 0);
       assert.equal(objects.size, priorObjects + 1);
       const stored = (
@@ -1887,8 +1888,8 @@ test(
       assert(!JSON.stringify(encryptedWebhook).includes(deliverySecret));
       assert(!JSON.stringify(encryptedWebhook).includes(webhookUrl));
       // Synthetic JPEG marker bytes test private transport and report selection.
-      assert.equal(await alice.countScreenshots(run.id), 0);
-      await assert.rejects(() => bob.countScreenshots(run.id), /not found/);
+      assert.equal(await alice.screenshotBytes(run.id), 0);
+      await assert.rejects(() => bob.screenshotBytes(run.id), /not found/);
       const shot = await remote.insert("evidence", {
         runId: run.id,
         phase: "explore",
@@ -1900,17 +1901,29 @@ test(
           screenshot: { mediaType: "image/jpeg", data: "/9j/2Q==" },
         },
       });
-      assert.equal(await remote.countScreenshots(run.id), 1);
+      assert.equal(await remote.screenshotBytes(run.id), 4);
       await assert.rejects(async () =>
-        remote.countScreenshots(notificationRun.id),
+        remote.screenshotBytes(notificationRun.id),
       );
       const { id: _shotId, createdAt: _shotCreated, ...shotInput } = shot;
-      for (let i = 1; i < 9; i++) await remote.insert("evidence", shotInput);
-      assert.equal(await remote.countScreenshots(run.id), 9);
+      // Twelve large screenshots leave the run just under its 25 MB budget.
+      const largeShot = {
+        ...shotInput,
+        observation: {
+          ...shotInput.observation,
+          screenshot: {
+            mediaType: "image/jpeg" as const,
+            data: "/9j/" + "A".repeat(2_600_000),
+          },
+        },
+      };
+      for (let i = 0; i < 12; i++) await remote.insert("evidence", largeShot);
+      const nearBudget = await remote.screenshotBytes(run.id);
+      assert(nearBudget < RUN_SCREENSHOT_BUDGET_BYTES);
       const objectCount = objects.size;
       const finalSlots = await Promise.allSettled([
-        remote.insert("evidence", shotInput),
-        remote.insert("evidence", shotInput),
+        remote.insert("evidence", largeShot),
+        remote.insert("evidence", largeShot),
       ]);
       assert.equal(
         finalSlots.filter((result) => result.status === "fulfilled").length,
@@ -1920,10 +1933,13 @@ test(
         String(
           finalSlots.find((result) => result.status === "rejected")?.reason,
         ),
-        /10 screenshots/,
+        /25 MB screenshot budget/,
       );
       assert.equal(objects.size, objectCount + 1);
-      assert.equal(await remote.countScreenshots(run.id), 10);
+      assert.equal(
+        await remote.screenshotBytes(run.id),
+        nearBudget + (nearBudget - 4) / 12,
+      );
       const shotMetadata = (await alice.forRun("evidence", run.id, false)).find(
         (e) => e.id === shot.id,
       )!;
@@ -2200,7 +2216,6 @@ test(
           agent: {
             ...beforeSessions.snapshot.agent,
             maxFindings: 1,
-            maxActions: 5,
           },
         },
         sessionId: undefined,
@@ -2211,29 +2226,16 @@ test(
         (await rpc<{ id: string }>("provider", "create", [run.id, nextAttempt]))
           .id,
       );
+      // A run can start at most MAX_RUN_SESSIONS sessions.
       await pool.query(
         "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
-        [run.id, extraAttempts.slice(2, 8)],
+        [run.id, extraAttempts.slice(2)],
       );
       const deniedAttempt = randomUUID();
       await alice.update("run", run.id, {
         sessionId: undefined,
         sessionCreating: true,
         sessionAttempt: deniedAttempt,
-      });
-      await assert.rejects(
-        rpc("provider", "create", [run.id, deniedAttempt]),
-        /verification session limit/,
-      );
-      await pool.query(
-        "INSERT INTO lux_session_attempts SELECT $1, unnest($2::uuid[])",
-        [run.id, extraAttempts.slice(8)],
-      );
-      await alice.update("run", run.id, {
-        snapshot: {
-          ...beforeSessions.snapshot,
-          agent: { ...beforeSessions.snapshot.agent, maxActions: 1000 },
-        },
       });
       await assert.rejects(
         rpc("provider", "create", [run.id, deniedAttempt]),
@@ -2757,15 +2759,16 @@ test(
           }),
         /immutable/,
       );
-      await alice.update("run", run.id, { actions: agent.maxActions - 2 });
+      // Concurrent actions are each counted once, with no action limit.
+      const actionsBefore = (await alice.get("run", run.id)).actions;
       const reservations = await Promise.allSettled(
         Array.from({ length: 5 }, () => remote.reserveAction(run.id, false)),
       );
       assert.equal(
         reservations.filter((r) => r.status === "fulfilled").length,
-        2,
+        5,
       );
-      assert.equal((await alice.get("run", run.id)).actions, agent.maxActions);
+      assert.equal((await alice.get("run", run.id)).actions, actionsBefore + 5);
       await command(alice, run.id, "pause");
       await assert.rejects(
         async () => remote.reserveAction(run.id, false),
@@ -2893,11 +2896,11 @@ test(
       );
       assert.equal(
         (
-          await pool.query("SELECT minutes FROM lux_usage WHERE owner=$1", [
+          await pool.query("SELECT cents FROM lux_usage WHERE owner=$1", [
             owner,
           ])
-        ).rows[0]!.minutes,
-        (await usageLedger(alice)).usedMinutes,
+        ).rows[0]!.cents,
+        (await usageLedger(alice)).usedCents,
         "Retirement settles actual time; rejected duplicate admission adds no usage.",
       );
       // A creation response can disappear after the host has created the machine.
@@ -3094,10 +3097,11 @@ test(
       // An allowance rejection rolls back both ledgers and disables the schedule.
       const settledUsage = await usageLedger(alice);
       const committedUsage =
-        settledUsage.usedMinutes + settledUsage.reservedMinutes;
+        settledUsage.usedCents + settledUsage.reservedCents;
+      const runHold = (await alice.get("agent", agent.id)).maxCostCents;
       await pool.query(
-        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
-        [owner, committedUsage + 14],
+        "UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1",
+        [owner, committedUsage + runHold - 1],
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
@@ -3108,9 +3112,9 @@ test(
       });
       const platformBefore = (
         await pool.query(
-          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
-      ).rows[0]!.minutes;
+      ).rows[0]!.cents;
       await withoutHostedLimits(alice, agent.id, () =>
         enqueueScheduled(alice, agent.id),
       );
@@ -3118,18 +3122,18 @@ test(
       assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
       assert.match(
         (await alice.get("agent", agent.id)).scheduleDisabledReason!,
-        /insufficient minutes/,
+        /monthly spending limit/,
       );
       assert.equal(
-        (await usageLedger(alice)).reservedMinutes,
-        settledUsage.reservedMinutes,
+        (await usageLedger(alice)).reservedCents,
+        settledUsage.reservedCents,
       );
       assert.equal(
         (
           await pool.query(
-            "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+            "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
           )
-        ).rows[0]!.minutes,
+        ).rows[0]!.cents,
         platformBefore,
       );
       await withoutHostedLimits(alice, agent.id, () =>
@@ -3139,8 +3143,8 @@ test(
 
       // A full final reservation also disables the schedule immediately.
       await pool.query(
-        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
-        [owner, committedUsage + 15],
+        "UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1",
+        [owner, committedUsage + runHold],
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
@@ -3161,7 +3165,7 @@ test(
       );
       assert.equal((await alice.list("run")).length, 6);
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
-      assert.equal((await usageLedger(alice)).remainingMinutes, 0);
+      assert.equal((await usageLedger(alice)).remainingCents, 0);
       assert.equal(
         (await usageLedger(alice)).activeWorkers,
         0,
@@ -3189,8 +3193,8 @@ test(
         [owner],
       );
       assert.equal(
-        (await usageLedger(alice)).remainingMinutes,
-        committedUsage + 15,
+        (await usageLedger(alice)).remainingCents,
+        committedUsage + runHold,
       );
       assert.equal(
         (await alice.get("agent", agent.id)).intervalMinutes,
@@ -3217,9 +3221,9 @@ test(
       assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
       await command(alice, waitingRun.id, "stop");
       await waitForStoppedRun(waitingRun.id);
-      const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
+      const oldGlobalLimit = process.env.LUX_MONTHLY_CENTS;
       try {
-        process.env.LUX_MONTHLY_MINUTES = "1";
+        process.env.LUX_MONTHLY_CENTS = "1";
         await alice.update("agent", agent.id, {
           nextRunAt: Date.now() - 1,
           lastScheduledRunAt: 1,
@@ -3232,11 +3236,10 @@ test(
           (await alice.get("agent", agent.id)).scheduleDisabledReason!,
           /platform/,
         );
-        assert.equal((await usageLedger(alice)).reservedMinutes, 0);
+        assert.equal((await usageLedger(alice)).reservedCents, 0);
       } finally {
-        if (oldGlobalLimit === undefined)
-          delete process.env.LUX_MONTHLY_MINUTES;
-        else process.env.LUX_MONTHLY_MINUTES = oldGlobalLimit;
+        if (oldGlobalLimit === undefined) delete process.env.LUX_MONTHLY_CENTS;
+        else process.env.LUX_MONTHLY_CENTS = oldGlobalLimit;
       }
       // Sandbox cleanup must not require a browser worker. Keep deletion blocked
       // for active runs, uncertain session creation, and open provider sessions.

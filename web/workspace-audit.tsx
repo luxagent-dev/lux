@@ -166,8 +166,8 @@ export function WorkspaceAuditDialog({
                 secret,
               });
               setSecret("");
-              await refreshDelivery();
               await load();
+              await refreshDelivery();
             });
           }}
         >
