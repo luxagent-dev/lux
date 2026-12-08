@@ -14108,7 +14108,21 @@
       "b76a907a7a1f53539e684f069ba25d453f4f9644"
     ],
     "selectedAt": "2026-12-08T01:14:56.614Z",
-    "phase": "selected"
+    "phase": "failed",
+    "receipt": {
+      "error": "The release failed before paid acceptance."
+    },
+    "outcome": {
+      "owner": "47960899299",
+      "sha": "daa9f83691ac58759c722fb0d0e581012ed18f3d",
+      "mainSha": "320bb35e65f36d69b0281ef5667813cc82d5a104",
+      "tree": "be8045d3ecbbe45b8869d5ac411dddae51b3f61d",
+      "attempt": 1,
+      "phase": "promoting",
+      "at": "2026-12-08T01:15:55.899Z"
+    },
+    "cleanupComplete": true,
+    "passed": false
   },
   "deployed": {
     "requestedAt": "2026-12-07T05:15:55.000Z",
