@@ -295,8 +295,8 @@ test("new agents have a cost limit and maximum technical ceilings", () => {
   };
   const agent = agentSchema.parse(input);
   assert.equal(agent.maxCostCents, 25);
-  assert.equal(agent.maxMinutes, 15);
-  assert.equal(agent.maxActions, 1000);
+  assert.equal(agent.maxMinutes, 1440);
+  assert.equal(agent.maxActions, undefined);
   assert.throws(() =>
     agentSchema.parse({ mode: "first", ...input, maxCostCents: 0 }),
   );

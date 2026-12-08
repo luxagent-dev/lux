@@ -245,7 +245,6 @@ export async function customerLifecycle(
             project,
             limits: {
               maxRuns: 1,
-              maxActions: 40,
               maxMinutes: 10,
               intervalMinutes: 0,
             },

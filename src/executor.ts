@@ -1,5 +1,4 @@
 import { executionSignal } from "./execution-scope.ts";
-import { runLimits } from "./run-limits.ts";
 import {
   screenshotSchema,
   redactEvidence,
@@ -296,10 +295,6 @@ export class Executor {
     );
     if (!cleanup) {
       ensure(Date.now() < current.deadline, "Time limit reached.");
-      ensure(
-        current.actions <= runLimits(current).actionLimit,
-        "Action limit reached.",
-      );
     }
     const u = new URL(url, run.snapshot.project.origin);
     ensure(!startsLuxRun(u, method), "Lux agents cannot start Lux runs.");
@@ -1521,8 +1516,7 @@ export class Executor {
     const current = await this.store.get("run", run.id);
     ensure(
       ["running", "verifying"].includes(current.state) &&
-        Date.now() < current.deadline &&
-        current.actions <= runLimits(current).actionLimit,
+        Date.now() < current.deadline,
       "Run limit reached or run is paused.",
     );
     await this.store.reserveAction(run.id, false);
@@ -1622,8 +1616,7 @@ export class Executor {
     const current = await this.currentRun(run.id, true);
     ensure(
       ["running", "verifying"].includes(current.state) &&
-        Date.now() < current.deadline &&
-        current.actions < runLimits(current).actionLimit,
+        Date.now() < current.deadline,
       "Run limit reached or run is paused.",
     );
     await this.store.reserveAction(run.id, false);

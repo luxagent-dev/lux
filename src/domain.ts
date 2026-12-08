@@ -298,7 +298,11 @@ const agentFields = {
       "Legacy execution compatibility. Use maxFindings to set the finding limit and execution to choose where the agent runs.",
     ),
   maxFindings: z.number().int().min(1).max(50).default(1),
-  maxActions: z.number().int().min(5).max(1000).default(1000),
+  maxActions: z
+    .number()
+    .int()
+    .optional()
+    .describe("No longer used. Runs stop at their cost and time limits."),
   maxMinutes: z
     .number()
     .int()
@@ -639,8 +643,6 @@ export interface Run extends RecordBase {
   continuation?: {
     number: number;
     createdAt: string;
-    actionLimit: number;
-    toolCallLimit: number;
     minutes: number;
     maxCostCents?: number;
   };
@@ -656,6 +658,9 @@ export interface Run extends RecordBase {
   actions: number;
   deadline: number;
   remainingMs?: number;
+  // The last time a hosted run made progress, and the progress counters then.
+  progressAt?: string;
+  progressMark?: string;
   stopReason?: string;
   error?: string;
   cleanPasses?: number;
@@ -1240,7 +1245,11 @@ export const continuationSchema = z
   .object({
     requestId: z.string().uuid(),
     expectedContinuation: z.number().int().min(0).max(1000000),
-    additionalActions: z.number().int().min(1).max(1000),
+    additionalActions: z
+      .number()
+      .int()
+      .optional()
+      .describe("No longer used. Runs stop at their cost and time limits."),
     additionalMinutes: z.number().int().min(1).max(MAX_RUN_MINUTES),
     maxCostCents: agentSchema.shape.maxCostCents.unwrap().optional(),
   })

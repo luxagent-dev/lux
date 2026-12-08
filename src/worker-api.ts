@@ -316,8 +316,7 @@ async function storeOperation(
         await ownedRecord(store, id, "finding", data.candidateId);
       if (typeof data.toolCalls === "number")
         ensure(
-          data.toolCalls >= (run.toolCalls || 0) &&
-            data.toolCalls <= runLimits(run).toolCallLimit,
+          data.toolCalls >= (run.toolCalls || 0),
           "Invalid tool call count.",
           409,
         );
@@ -587,13 +586,7 @@ async function providerOperation(
         )
       ).rows[0]!.count;
       ensure(
-        count <
-          Math.min(
-            MAX_RUN_SESSIONS,
-            runLimits(run).actionLimit +
-              1 +
-              2 * (run.continuation?.number || 0),
-          ),
+        count < MAX_RUN_SESSIONS,
         "The verification session limit is reached.",
         429,
       );

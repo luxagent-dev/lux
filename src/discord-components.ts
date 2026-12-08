@@ -671,7 +671,7 @@ export function renderDiscord(
             description:
               r.mode === "vanilla"
                 ? `$${(r.maxCostCents / 100).toFixed(2)} projected cost limit`
-                : `${r.maxMinutes} minutes · ${r.maxActions} actions`,
+                : `${r.maxMinutes} minutes`,
           })),
         );
       card.addActionRowComponents(
@@ -825,7 +825,7 @@ export function renderDiscord(
       report?.findings.filter((f) => f.status === "suspected") || [];
     card.addTextDisplayComponents(
       text(
-        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.fixCheck || run.nativeCheck ? run.state.charAt(0).toUpperCase() + run.state.slice(1) : discordRunOutcome(run, report?.findings)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0}/${run.continuation?.actionLimit ?? run.snapshot?.agent.maxActions ?? "—"} actions`}`,
+        `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.fixCheck || run.nativeCheck ? run.state.charAt(0).toUpperCase() + run.state.slice(1) : discordRunOutcome(run, report?.findings)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0} actions`}`,
       ),
     );
     const compactComplete =
@@ -1389,5 +1389,5 @@ export function modalCommand(customId: string, get: (id: string) => string) {
   ensure(action === "form-edit", "Unknown Lux form.");
   const number = (id: string, min: number, max: number) =>
     z.coerce.number().int().min(min).max(max).parse(get(id));
-  return `configure ${target} ${JSON.stringify({ name: get("name"), task: get("task"), maxMinutes: number("minutes", 1, MAX_RUN_MINUTES), maxActions: number("actions", 5, 1000), maxFindings: number("findings", 1, 50) })}`;
+  return `configure ${target} ${JSON.stringify({ name: get("name"), task: get("task"), maxMinutes: number("minutes", 1, MAX_RUN_MINUTES), maxFindings: number("findings", 1, 50) })}`;
 }

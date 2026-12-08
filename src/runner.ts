@@ -637,11 +637,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       await this.cleanup(run);
       return;
     }
-    if (
-      Date.now() >= run.deadline ||
-      run.actions >= runLimits(run).actionLimit ||
-      (run.toolCalls || 0) >= runLimits(run).toolCallLimit
-    ) {
+    if (Date.now() >= run.deadline) {
       await this.store.update("run", runId, {
         state: "stopping",
         stopReason: "Run limit reached",

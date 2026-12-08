@@ -38,8 +38,6 @@ test("continuation rejects invalid allowances", () => {
     additionalMinutes: 5,
   };
   for (const patch of [
-    { additionalActions: 0 },
-    { additionalActions: 1001 },
     { additionalMinutes: 1441 },
     { additionalMinutes: 1.5 },
     { expectedContinuation: -1 },
@@ -744,8 +742,6 @@ test(
         "started",
         "Keep the lost control response for audit; never replay it.",
       );
-      assert.equal(runLimits(continued).actionLimit, 1020);
-      assert.equal(runLimits(continued).toolCallLimit, 4080);
       const input = JSON.parse(await new Runner(store).sessionInput(continued));
       assert.equal(input.coverage[0].id, coverage.id);
       assert.equal(input.allowance.maxCostCents, 200);
@@ -768,7 +764,7 @@ test(
       assert.notEqual(job.attempt_id, oldJob.attempt_id);
       assert.notEqual(job.token_hash, oldJob.token_hash);
       await assert.rejects(
-        continueRun(store, run.id, { ...body, additionalActions: 21 }),
+        continueRun(store, run.id, { ...body, additionalMinutes: 21 }),
         /different inputs/,
       );
       await assert.rejects(
@@ -928,7 +924,6 @@ test(
         await new Runner(store).sessionInput(verifying),
       );
       assert.equal(verificationInput.candidate.id, candidate.id);
-      assert.equal(verificationInput.allowance.actionLimit, 1040);
       assert.match(verificationInput.instruction, /fresh identity/);
       await historicalWorker(store, verifying, true);
       // An authenticated heartbeat waiting for the account lock must not cross attempts.

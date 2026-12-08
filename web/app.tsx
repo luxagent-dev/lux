@@ -3689,7 +3689,7 @@ function AgentView({
               {agent.mode !== "vanilla" ? (
                 <SettingsRow
                   label="Limits"
-                  value={`${agent.maxMinutes} minutes · ${agent.maxActions.toLocaleString("en-US")} actions`}
+                  value={`${agent.maxMinutes} minutes`}
                 />
               ) : null}
               <SettingsRow
@@ -5890,10 +5890,7 @@ function RunDetails({ detail }: { detail: Detail }) {
                   ] as [string, string],
                 ]
               : ([
-                  [
-                    "Actions used",
-                    `${run.actions} / ${runLimits(run).actionLimit}`,
-                  ],
+                  ["Actions used", String(run.actions)],
                   ["Time limit", `${runLimits(run).minutes} minutes`],
                 ] as [string, string][])),
             ...(detail.worker

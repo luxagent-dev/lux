@@ -252,16 +252,16 @@ test(
         (await store.get("agent", agent.id)).task,
         "Reviewed assignment",
       );
-      await store.update("agent", agent.id, { maxActions: 41 });
+      await store.update("agent", agent.id, { maxMinutes: 11 });
       await assert.rejects(
         api("/agents", "POST", {
           ...agentSchema.parse(agent),
           intervalMinutes: 1,
         }),
-        /40 actions/,
+        /10 minutes/,
       );
-      await assert.rejects(enqueue(store, agent.id), /40 actions/);
-      await store.update("agent", agent.id, { maxActions: 40 });
+      await assert.rejects(enqueue(store, agent.id), /10 minutes/);
+      await store.update("agent", agent.id, { maxMinutes: 10 });
       const runKey = randomUUID();
       const run = await (
         await api(`/agents/${agent.id}/runs`, "POST", undefined, runKey)

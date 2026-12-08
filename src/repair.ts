@@ -132,7 +132,6 @@ export async function prepareRepair(
       mcpTools: [],
       maxMinutes: settings.maxMinutes,
       maxCostCents: settings.maxCostCents,
-      maxActions: 60,
       task: `Fix only this confirmed bug: ${finding.title}`,
     },
   };

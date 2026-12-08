@@ -241,7 +241,6 @@ export function agentRecord(
     mcpTools: [],
     mode: "first",
     maxFindings: 3,
-    maxActions: 1000,
     maxMinutes: 15,
     maxCostCents: 25,
     scheduleWindow: {

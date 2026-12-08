@@ -27,6 +27,7 @@ import {
   runCostLimit,
   hasFixedRunBudget,
   nativeRunExpiresAt,
+  IDLE_RUN_MS,
   budgetSessionAvailable,
 } from "./run-limits.ts";
 import { observe } from "./observability.ts";
@@ -663,6 +664,27 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     session.status,
     session.usage,
   );
+  // Progress is new model usage or a new tool action. A run without either
+  // for IDLE_RUN_MS is stuck, so end it instead of holding a run slot.
+  const progressMark = `${session.usage?.total_tokens ?? 0}:${run.actions}:${run.toolCalls ?? 0}`;
+  if (progressMark !== run.progressMark)
+    await store.update("run", run.id, {
+      progressMark,
+      progressAt: new Date().toISOString(),
+    });
+  else if (
+    Date.now() -
+      Date.parse(run.progressAt || run.vanillaStartedAt || run.createdAt) >=
+    IDLE_RUN_MS
+  )
+    return finish(
+      store,
+      await store.update("run", run.id, {
+        state: "stopping",
+        stopReason: "No progress for 30 minutes",
+      }),
+      api,
+    );
   if (
     "budgetReached" in session &&
     session.budgetReached &&

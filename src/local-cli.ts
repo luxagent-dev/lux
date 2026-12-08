@@ -23,7 +23,7 @@ const help = `Usage: lux run <url> [--instructions text] [--output directory]
 Standalone runs need no Lux account or web server. Reports stay in the output directory.
 Options: --config path, --methods GET,HEAD, --allow-local,
          --max-minutes number, --max-cost-cents number,
-         --max-findings number, --max-actions number, --model name
+         --max-findings number, --model name
 Use an installed Codex CLI with its own sign-in or OPENAI_API_KEY.
 Use --local-provider ollama|lmstudio --model name for local inference.
 Cost limits use completed-turn usage; in-flight usage can exceed them.
@@ -70,7 +70,6 @@ export async function localCli(args: string[]) {
       "max-minutes": { type: "string" },
       "max-cost-cents": { type: "string" },
       "max-findings": { type: "string" },
-      "max-actions": { type: "string" },
       model: { type: "string" },
       "local-provider": { type: "string" },
     },
@@ -151,9 +150,6 @@ export async function localCli(args: string[]) {
     ...(methods ? { rules: [ruleSchema.parse({ path: "/*", methods })] } : {}),
     ...(values["max-cost-cents"]
       ? { maxCostCents: Number(values["max-cost-cents"]) }
-      : {}),
-    ...(values["max-actions"]
-      ? { maxActions: Number(values["max-actions"]) }
       : {}),
     ...(chosenModel ? { model: chosenModel } : {}),
   });

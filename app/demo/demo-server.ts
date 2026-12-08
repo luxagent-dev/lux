@@ -949,7 +949,6 @@ export function createServer(db: Db, onChange: () => void) {
       checks,
       reservation: {
         cents: item.maxCostCents,
-        actions: item.maxActions,
         maxCostCents: item.maxCostCents,
         remainingAfterRun: Math.max(
           0,
@@ -1757,8 +1756,6 @@ export function createServer(db: Db, onChange: () => void) {
         item.continuation = {
           number: (item.continuation?.number ?? 0) + 1,
           createdAt: new Date().toISOString(),
-          actionLimit: Number(input.additionalActions) || 50,
-          toolCallLimit: 200,
           minutes: Number(input.additionalMinutes) || 10,
         };
         item.completedAt = undefined;
@@ -2105,7 +2102,6 @@ export function createServer(db: Db, onChange: () => void) {
           maxMinutes: override
             ? Number(override)
             : (owned.verificationMaxMinutes ?? owned.maxMinutes),
-          maxActions: owned.maxActions,
           maxCostCents: owned.maxCostCents,
           revision: `demo${item.id.slice(-8)}`,
           threadUrl: null,

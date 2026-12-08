@@ -88,8 +88,6 @@ test(
       const continuation = {
         number: 1,
         createdAt: new Date().toISOString(),
-        actionLimit: 10,
-        toolCallLimit: 40,
         minutes: 1,
         maxCostCents: 10,
       };

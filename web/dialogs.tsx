@@ -1030,7 +1030,6 @@ export function ContinueRunDialog({
   close: () => void;
   done: () => Promise<void>;
 }) {
-  const [actions, setActions] = useState("500");
   const [minutes, setMinutes] = useState("20");
   const [limit, setLimit] = useState(() =>
     (runCostLimit(run) / 100).toFixed(2),
@@ -1053,7 +1052,6 @@ export function ContinueRunDialog({
       await request(`/api/runs/${run.id}/continue`, "POST", {
         requestId,
         expectedContinuation: run.continuation?.number || 0,
-        additionalActions: Number(actions),
         additionalMinutes: Number(minutes),
         maxCostCents: Math.round(Number(limit) * 100),
       });
@@ -1098,21 +1096,6 @@ export function ContinueRunDialog({
       >
         <form id="continue-run-form" onSubmit={(event) => void submit(event)}>
           <Input
-            id="continue-actions"
-            label="Additional actions"
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            required
-            disabled={busy}
-            value={actions}
-            onValueChange={(value) => {
-              setActions(value);
-              setRequestId(crypto.randomUUID());
-            }}
-          />
-          <Input
             id="continue-minutes"
             label="Additional minutes"
             type="number"
@@ -1154,11 +1137,6 @@ export function ContinueRunDialog({
               title={`Only ${centsText(remainingCents)} is left in your monthly spending limit.`}
             />
           ) : null}
-          <p>
-            Browser background requests also use actions. Model charges use your
-            OpenAI key. This action starts one continuation and does not enable
-            a schedule.
-          </p>
           {error ? <Banner variant="error" title={error} /> : null}
         </form>
       </DialogFrame>
