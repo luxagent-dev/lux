@@ -43,6 +43,14 @@ const subscribe = (listener: () => void) => {
 };
 const snapshot = () => location.search;
 const serverSnapshot = () => "";
+// Matches the gallery's narrow layout in gallery.css.
+const narrowQuery = "(max-width: 1000px)";
+const subscribeNarrow = (listener: () => void) => {
+  const query = matchMedia(narrowQuery);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+const narrowSnapshot = () => matchMedia(narrowQuery).matches;
 const groups = [
   "All screens",
   ...new Set(screens.map((screen) => screen.group)),
@@ -147,8 +155,19 @@ function PreviewFrame({
 export default function DesignGallery() {
   const ready = useClientReady();
   const search = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
+  const narrow = useSyncExternalStore(
+    subscribeNarrow,
+    narrowSnapshot,
+    () => false,
+  );
   const selected = readSelection(search);
-  const { screen, device, state, group } = selected;
+  const { screen, state, group } = selected;
+  // Scaling a desktop-width app down on a phone can exhaust the browser's
+  // memory when the user zooms, so narrow screens default to the phone size.
+  const device: Device =
+    narrow && !new URLSearchParams(search).has("device")
+      ? "phone"
+      : selected.device;
   const mode = useColorScheme();
   const modeRef = useRef(mode);
   modeRef.current = mode;
