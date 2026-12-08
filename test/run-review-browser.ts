@@ -587,6 +587,43 @@ try {
     queueState: "invalid",
     fingerprint: "report-without-web-url",
   });
+  // A long assignee email stays inside the triage controls on a phone.
+  app.store.update("finding", finding.id, { assigneeId: "user_long_email" });
+  for (const width of [320, 390]) {
+    const page = await newPage({
+      viewport: { width, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    await page.route(/\/api\/findings\/team\?/, (route) =>
+      route.fulfill({
+        json: {
+          members: [
+            {
+              userId: "user_long_email",
+              email: "maya.rodriguez-hernandez@example.com",
+              role: "member",
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(`${app.origin}/#finding/${finding.id}`);
+    const rail = page.getByRole("complementary", { name: "Triage" });
+    const assignee = rail.getByRole("combobox", { name: "Assignee" });
+    await assignee.filter({ hasText: "maya.rodriguez" }).waitFor();
+    const [box, controls] = await Promise.all([
+      assignee.boundingBox(),
+      rail.locator(".queue-controls").boundingBox(),
+    ]);
+    assert(
+      box!.x + box!.width <= controls!.x + controls!.width + 0.5,
+      `${width}px: the assignee picker stays inside the triage controls`,
+    );
+    await page.screenshot({ path: `${output}/assignee-${width}.png` });
+    await page.close();
+  }
+  app.store.update("finding", finding.id, { assigneeId: undefined });
   const plainPage = await newPage({ viewport: { width: 390, height: 844 } });
   await plainPage.goto(`${app.origin}/#finding/${plainFinding.id}`);
   await plainPage
