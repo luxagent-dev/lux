@@ -15,6 +15,12 @@ import { balancedTestShards } from "./test-shards.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
 export const workerCases = ["pause", "continuation", "lifecycle", "report"];
+export function validateAdmissionProof(proof) {
+  assert.equal(proof.passed, true);
+  assert.equal(proof.openaiCreditStartsBlocked, true);
+  assert.equal(proof.ownKeyStartsWithManagedApi, true);
+  return proof;
+}
 export function configuredPartitionCounts(value) {
   // Keep the previous topology as the upgrade default. The trusted workflow
   // supplies its own counts, so candidate edits cannot reinterpret its matrix.
@@ -262,11 +268,9 @@ export async function savePartition(suite, shard, passed) {
           true,
         );
       if (owns("payment-choice")) {
-        proofs.admission = await read(
-          "test-results/payment-choice/receipt.json",
+        proofs.admission = validateAdmissionProof(
+          await read("test-results/payment-choice/receipt.json"),
         );
-        assert.equal(proofs.admission.prepaidStartsBlocked, true);
-        assert.equal(proofs.admission.ownKeyStartsWithManagedApi, true);
       }
       if (owns("prepaid-settlement"))
         assert.equal(

@@ -9,13 +9,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const script = new URL("../scripts/mini-backup.mjs", import.meta.url).pathname;
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+// Backup checks must execute the same affected feedback command and base as CI.
+test("backup CI retains the affected test command from the workflow", async () => {
+  const { ciCommands } = await import("../scripts/mini-backup.mjs");
+  const root = mkdtempSync(join(tmpdir(), "lux-mini-commands-"));
+  try {
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    writeFileSync(
+      join(root, ".github/workflows/check.yml"),
+      'run: bun run --parallel --no-exit-on-error lint check\nrun: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"\n',
+    );
+    assert.deepEqual(ciCommands(root, "a".repeat(40)), [
+      ["bun", ["run", "lint"]],
+      ["bun", ["run", "check"]],
+      [process.execPath, ["scripts/ci-feedback.mjs", "--base", "a".repeat(40)]],
+    ]);
+    assert.throws(() => ciCommands(root, "not-a-commit"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "lux-mini-backup-"));

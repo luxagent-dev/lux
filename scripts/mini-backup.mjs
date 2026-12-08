@@ -126,14 +126,28 @@ export function sync(repo = BACKUP, github = GITHUB) {
 
 // The commands GitHub runs for a pull request, read from the workflow so the
 // Mac mini cannot drift from CI.
-function ciScripts(directory) {
+export function ciCommands(directory, baseSha) {
   const workflow = readFileSync(
     join(directory, ".github/workflows/check.yml"),
     "utf8",
   );
   const line = workflow.match(/run: .*bun run --parallel ([^\n]+)/);
   if (!line) throw new Error("check.yml has no parallel bun run step.");
-  return line[1].split(/\s+/).filter((word) => word && !word.startsWith("-"));
+  /** @type {Array<[string, string[]]>} */
+  const commands = [];
+  for (const name of line[1]
+    .split(/\s+/)
+    .filter((word) => word && !word.startsWith("-")))
+    commands.push(["bun", ["run", name]]);
+  if (workflow.includes("run: node scripts/ci-feedback.mjs --base")) {
+    if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
+      throw new Error("Affected feedback needs the exact merge base.");
+    commands.push([
+      process.execPath,
+      ["scripts/ci-feedback.mjs", "--base", baseSha],
+    ]);
+  }
+  return commands;
 }
 
 function run(directory, command, args) {
@@ -207,7 +221,7 @@ export function check(args) {
       receipt.mergeSha = git(directory, "rev-parse", "HEAD");
       for (const [command, commandArgs] of [
         ["bun", ["install", "--frozen-lockfile"]],
-        ...ciScripts(directory).map((name) => ["bun", ["run", name]]),
+        ...ciCommands(directory, baseSha),
       ]) {
         const step = run(directory, command, commandArgs);
         receipt.steps.push(step);
