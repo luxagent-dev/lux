@@ -5238,6 +5238,66 @@ ol.reproduction-steps li {
 .admin-event pre {
   max-height: 480px;
 }
+.admin-people {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+}
+.admin-people .admin-heading {
+  margin-bottom: 0;
+}
+.admin-people-intro {
+  margin: 0;
+  color: var(--color-default);
+}
+.admin-people-reset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2) var(--space-4);
+}
+.admin-people-reset p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-default);
+}
+.admin-people-email {
+  overflow-wrap: anywhere;
+}
+.admin-people-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+@media (max-width: 700px) {
+  .admin-people-reset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Each person stacks: email, when they joined, then actions. */
+  .admin-people table,
+  .admin-people tbody,
+  .admin-people tr,
+  .admin-people td {
+    display: block;
+  }
+  .admin-people thead {
+    display: none;
+  }
+  .admin-people tr {
+    padding: var(--space-3) 0;
+  }
+  .admin-people td {
+    padding: var(--space-1) var(--space-3);
+  }
+  .admin-people td:nth-child(2) {
+    color: var(--color-default);
+  }
+  .admin-people-actions {
+    justify-content: flex-start;
+    padding-top: var(--space-2);
+  }
+}
 /* Admin overview: one moving time axis shared by every chart. */
 .overview {
   --chart-surface: var(--color-kumo-base);

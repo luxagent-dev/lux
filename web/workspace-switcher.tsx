@@ -6,6 +6,7 @@ import type { WorkspaceSummary } from "../src/workspace-inputs.ts";
 import { navigate, type RequestFn } from "./model.ts";
 import { PlusIcon, SettingsIcon, UpDownIcon, UserPlusIcon } from "./icons.tsx";
 import { selectWorkspace } from "./workspace-selection.ts";
+import { useClientReady } from "./ui.tsx";
 
 export type WorkspaceList = {
   workspaces: WorkspaceSummary[];
@@ -71,11 +72,9 @@ export function WorkspaceSwitcher({
   align?: "start" | "end";
 }) {
   const current = list?.workspaces.find((w) => w.owner === list.current);
-  const [stored] = useState(() =>
-    typeof sessionStorage === "undefined"
-      ? ""
-      : sessionStorage.getItem(LABEL_KEY) || "",
-  );
+  // The saved name exists only in the browser, so read it after hydration.
+  const client = useClientReady();
+  const stored = client ? sessionStorage.getItem(LABEL_KEY) || "" : "";
   const label = current ? workspaceName(current) : stored;
   const company = current && !current.personal;
   const go = (path: string) => navigate(path);

@@ -1,0 +1,163 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { UserError } from "../src/domain.ts";
+import { identityKind } from "../src/identity.ts";
+import type { LocalSession } from "../src/local-accounts.ts";
+import { log } from "../src/operational-logs.ts";
+import { adminOwner } from "./admin/access.ts";
+import { safeAuthRedirect } from "./auth-redirect.ts";
+import { requireIdentity } from "./identity.ts";
+
+// Browser actions for a server that keeps its own accounts. Next checks that
+// server actions come from this site, so these forms need no CSRF token.
+
+export interface FormResult {
+  error?: string;
+  done?: boolean;
+}
+
+async function accounts() {
+  if (identityKind() !== "local")
+    throw new UserError("This server does not keep its own accounts.", 404);
+  return import("../src/local-accounts.ts");
+}
+
+const field = (form: FormData, name: string) => {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+};
+
+async function keepSession(session: LocalSession) {
+  const { SESSION_COOKIE } = await accounts();
+  (await cookies()).set(SESSION_COOKIE, session.value, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: (process.env.APP_ORIGIN || "").startsWith("https://"),
+    path: "/",
+    maxAge: session.maxAge,
+  });
+}
+
+// Runs a form's work and turns a refusal into the form's error message.
+async function attempt(
+  work: () => Promise<void>,
+  failure: string,
+): Promise<FormResult> {
+  try {
+    await work();
+    return { done: true };
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message };
+    log.error(failure, error);
+    return { error: "That didn't work. Try again in a minute." };
+  }
+}
+
+export async function signInWithEmail(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  const result = await attempt(async () => {
+    const { signIn } = await accounts();
+    await keepSession(
+      await signIn(field(form, "email"), field(form, "password")),
+    );
+  }, "Sign-in failed.");
+  if (result.error) return result;
+  redirect(safeAuthRedirect(field(form, "redirect_url")));
+}
+
+// Creates the invited person's account, then returns to the invitation link,
+// where they accept it signed in.
+export async function createInvitedAccount(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  const destination = safeAuthRedirect(field(form, "redirect_url"));
+  const result = await attempt(async () => {
+    const { createAccountFromInvitation, invitationInPath } = await accounts();
+    const invitation = invitationInPath(destination);
+    if (!invitation)
+      throw new UserError("Open your invitation link to create an account.");
+    await keepSession(
+      await createAccountFromInvitation(
+        invitation.link,
+        invitation.token,
+        field(form, "password"),
+      ),
+    );
+  }, "Account creation failed.");
+  if (result.error) return result;
+  redirect(destination);
+}
+
+export async function resetPasswordWithLink(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  const result = await attempt(async () => {
+    const { resetPassword } = await accounts();
+    await keepSession(
+      await resetPassword(field(form, "token"), field(form, "password")),
+    );
+  }, "Password reset failed.");
+  if (result.error) return result;
+  redirect("/");
+}
+
+export async function changeOwnPassword(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  return attempt(async () => {
+    const { changePassword } = await accounts();
+    const { personId } = await requireIdentity("/");
+    await keepSession(
+      await changePassword(
+        personId,
+        field(form, "current_password"),
+        field(form, "password"),
+      ),
+    );
+  }, "Password change failed.");
+}
+
+export async function signOutOfLocalSession() {
+  const { SESSION_COOKIE } = await accounts();
+  (await cookies()).delete({ name: SESSION_COOKIE, path: "/" });
+  redirect("/sign-in");
+}
+
+// --- Server administration, for the owner -----------------------------------
+
+async function requireServerOwner() {
+  const local = await accounts();
+  const owner = await adminOwner();
+  if (!owner || !local.isServerOwner(owner))
+    throw new UserError("Only the server owner can manage people.", 403);
+  return local;
+}
+
+export interface ResetLinkResult extends FormResult {
+  url?: string;
+}
+
+export async function createResetLink(
+  personId: string,
+): Promise<ResetLinkResult> {
+  let url: string | undefined;
+  const result = await attempt(async () => {
+    url = await (await requireServerOwner()).createPasswordReset(personId);
+  }, "Reset link creation failed.");
+  return { ...result, url };
+}
+
+export async function removePersonFromServer(
+  personId: string,
+): Promise<FormResult> {
+  return attempt(async () => {
+    await (await requireServerOwner()).removePerson(personId);
+  }, "Removing a person failed.");
+}

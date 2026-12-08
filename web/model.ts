@@ -89,7 +89,8 @@ export interface State {
   operator?: boolean;
   // False on a password server, which has one owner and no invitations,
   // single sign-on or directory sync.
-  canAddPeople?: boolean;
+  // Who signs people in. Clerk-only workspace features hide on "local".
+  identity?: "clerk" | "local";
   prepaid?: boolean;
   localTargets?: boolean;
   availableExecutions?: Execution[];

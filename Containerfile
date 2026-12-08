@@ -33,7 +33,7 @@ COPY next.config.ts tsconfig.json tsconfig.production.json ./
 COPY migrations ./migrations
 COPY src ./src
 COPY scripts/serve.ts scripts/migrate.ts ./scripts/
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 LUX_IDENTITY=password
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 LUX_IDENTITY=local
 USER node
 EXPOSE 3000
 CMD ["node", "scripts/serve.ts"]

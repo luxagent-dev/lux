@@ -243,8 +243,8 @@
   color: var(--auth-text);
 }
 
-/* Password sign-in on a self-hosted server. */
-.passwordCard {
+/* Sign-in and account forms on a self-hosted server. */
+.localCard {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -253,29 +253,44 @@
   border-radius: var(--radius-2xl);
   box-shadow: 0 12px 32px var(--auth-shadow);
 }
-.passwordCard .cardTitle {
+.localCard .cardTitle {
   margin-bottom: var(--space-2);
 }
-.passwordSubmit {
+.localSubmit {
   composes: primary;
   justify-content: center;
   width: 100%;
 }
-.passwordSubmit:focus-visible {
+.localSubmit:focus-visible {
   outline: 2px solid var(--auth-text);
   outline-offset: 2px;
 }
-.passwordSubmit:disabled {
+.localSubmit:disabled {
   cursor: default;
   opacity: 0.7;
 }
-.passwordError {
+.localFooter {
+  margin: 0;
+  color: var(--auth-muted);
+  line-height: 20px;
+  text-align: center;
+}
+.localFooter a {
+  color: var(--auth-text);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.localFooter a:focus-visible {
+  outline: 2px solid var(--auth-text);
+  outline-offset: 2px;
+}
+.localError {
   margin: 0;
   color: var(--auth-danger);
   line-height: 20px;
 }
 @media (max-width: 600px) {
-  .passwordCard {
+  .localCard {
     padding: var(--space-6);
   }
 }
