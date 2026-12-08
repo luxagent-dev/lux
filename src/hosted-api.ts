@@ -1,4 +1,10 @@
-import { isPersonOwner, memberId, personOwner } from "./identity.ts";
+import {
+  isPersonOwner,
+  memberId,
+  personOwner,
+  requireManyPeople,
+  signsInManyPeople,
+} from "./identity.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -162,6 +168,7 @@ import { localRuntime } from "./runtime.ts";
 import {
   availableExecutions,
   requireAvailableExecution,
+  modelRuntimeReady,
 } from "./execution-readiness.ts";
 import { saveLogin, LOGIN_CREDENTIAL } from "./login-credentials.ts";
 import {
@@ -531,6 +538,11 @@ async function scopedHostedAPI(
       }),
   );
 }
+// Routes that bring other people into an account. A password server has one
+// owner, so these routes, and creating a company workspace, refuse there.
+const PEOPLE_PATHS =
+  /^\/api\/(?:workspace\/(?:invitations|sso|directory)|operator\/workspace-sso|findings\/team\/invites)(?:\/|$)/;
+
 async function handleHostedAPI(
   request: Request,
   owner: string,
@@ -551,6 +563,11 @@ async function handleHostedAPI(
         ? "api"
         : "web";
   await requireCurrentSchema(store);
+  if (
+    PEOPLE_PATHS.test(path) ||
+    (path === "/api/workspaces" && method === "POST")
+  )
+    requireManyPeople();
   const send = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const userId =
@@ -1177,7 +1194,10 @@ async function handleHostedAPI(
       userId,
       access,
     );
-    return send(await findingTeam(workspace));
+    return send({
+      ...(await findingTeam(workspace)),
+      canInvite: signsInManyPeople(),
+    });
   }
   if (path === "/api/findings/team/leave" && method === "POST") {
     const workspace = await requireFindingWorkspace(
@@ -1816,6 +1836,7 @@ async function handleHostedAPI(
       },
       hosted: true,
       operator: isOperator(owner),
+      canAddPeople: signsInManyPeople(),
       localTargets: localRuntime(),
       connectors: await listConnectors(store),
       availableExecutions: [
@@ -1872,6 +1893,8 @@ async function handleHostedAPI(
         name: MODELS[id].name,
         provider: modelProvider(id),
         allowed: allowed.includes(id),
+        // False when this server lacks what the model's runtime needs.
+        available: modelRuntimeReady(id),
         rates: modelPrice(id),
       })),
     });

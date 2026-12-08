@@ -33,3 +33,23 @@ export function ClerkAccountSession({ children }: { children: ReactNode }) {
     </AccountSessionContext.Provider>
   );
 }
+
+// A password server's one owner. The server reads the email from its settings,
+// and signing out ends the session on the server.
+export function PasswordAccountSession({
+  email,
+  signOut,
+  children,
+}: {
+  email?: string;
+  signOut: () => Promise<void>;
+  children: ReactNode;
+}) {
+  return (
+    <AccountSessionContext.Provider
+      value={{ email, signOut: () => void signOut() }}
+    >
+      {children}
+    </AccountSessionContext.Provider>
+  );
+}

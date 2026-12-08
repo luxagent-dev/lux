@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { auth } from "@clerk/nextjs/server";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
   identityKind,
@@ -33,8 +34,25 @@ const clerkSessions: BrowserSessions = {
   },
 };
 
+const passwordSessions: BrowserSessions = {
+  async current() {
+    const {
+      PASSWORD_PERSON_ID,
+      SESSION_COOKIE,
+      passwordOwner,
+      readPasswordSession,
+    } = await import("../src/password-identity.ts");
+    const sessionId = readPasswordSession(
+      (await cookies()).get(SESSION_COOKIE)?.value,
+    );
+    if (!sessionId) return null;
+    return { owner: passwordOwner(), personId: PASSWORD_PERSON_ID, sessionId };
+  },
+};
+
 const sessions: Record<IdentityKind, BrowserSessions> = {
   clerk: clerkSessions,
+  password: passwordSessions,
 };
 
 export const currentIdentity = cache(() => sessions[identityKind()].current());

@@ -1,6 +1,7 @@
 import { localRuntime } from "./runtime.ts";
 import { ensure } from "./domain.ts";
 import { EXECUTION_IDS, EXECUTIONS, type Execution } from "./execution.ts";
+import { modelProvider } from "./models.ts";
 
 export function executionCheck(execution: Execution = "openai_hosted") {
   const available =
@@ -32,4 +33,25 @@ export function availableExecutions(): Execution[] {
 export function requireAvailableExecution(execution?: Execution) {
   const check = executionCheck(execution);
   ensure(check.status === "pass", check.detail, 409);
+}
+
+// Google models drive a browser in Vercel Sandbox. Vercel supplies sandbox
+// credentials to the hosted service; a self-hosted server needs a token.
+export function modelRuntimeReady(model?: string) {
+  return (
+    modelProvider(model) !== "google" ||
+    !!process.env.VERCEL ||
+    !!process.env.VERCEL_TOKEN
+  );
+}
+
+export function modelRuntimeCheck(model?: string) {
+  const ready = modelRuntimeReady(model);
+  return {
+    label: "Model",
+    status: ready ? ("pass" as const) : ("fail" as const),
+    detail: ready
+      ? "This server can run the selected model."
+      : "Google models need Vercel Sandbox. Set VERCEL_TOKEN, VERCEL_TEAM_ID and VERCEL_PROJECT_ID on this server, or choose an OpenAI or Anthropic model.",
+  };
 }

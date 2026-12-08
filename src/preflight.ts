@@ -7,7 +7,7 @@ import { softwareSecretName } from "./software-plan.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { loginScopeError, usesLogin } from "./scope.ts";
 import { LOGIN_CREDENTIAL } from "./login-credentials.ts";
-import { executionCheck } from "./execution-readiness.ts";
+import { executionCheck, modelRuntimeCheck } from "./execution-readiness.ts";
 
 export interface PreflightCheck {
   label: string;
@@ -85,7 +85,7 @@ export async function preflight(
             detail: "Private connector selected.",
           },
         ]
-      : [executionCheck(agent.execution)]),
+      : [executionCheck(agent.execution), modelRuntimeCheck(agent.model)]),
     ...(usesLogin(agent.task) && agent.mode !== "vanilla"
       ? [
           {

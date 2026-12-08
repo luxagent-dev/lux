@@ -1,7 +1,6 @@
 "use client";
 
 import { Dashboard, WorkspaceLoading } from "../web/app.tsx";
-import AuthProvider from "./auth-provider";
 import { useAccountSession } from "./account-session";
 import "@cloudflare/kumo/styles/standalone";
 import "../web/workspace.css";
@@ -18,13 +17,11 @@ export default function WorkspaceView({
   initialFeed?: BugFeedResult;
 }) {
   return (
-    <AuthProvider>
-      <SignedInDashboard
-        initialState={initialState}
-        initialError={initialError}
-        initialFeed={initialFeed}
-      />
-    </AuthProvider>
+    <SignedInDashboard
+      initialState={initialState}
+      initialError={initialError}
+      initialFeed={initialFeed}
+    />
   );
 }
 

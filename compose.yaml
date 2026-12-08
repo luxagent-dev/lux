@@ -1,0 +1,77 @@
+# Self-hosted Lux: the app, PostgreSQL, and MinIO for test evidence.
+#
+# 1. Create the settings file. It holds new random secrets:
+#      podman run --rm ghcr.io/gholtzap/lux:latest node scripts/serve.ts env > .env
+# 2. In .env, set APP_ORIGIN to the public https:// address of this server.
+#    Model providers run tests in their own cloud and call back to it.
+#    Keep LUX_OWNER_PASSWORD or replace it with one of 12 characters or more.
+# 3. Start Lux:
+#      podman compose up -d
+#    Put an https proxy in front of port 3000, then sign in at APP_ORIGIN.
+#
+# Back up .env with the data volumes. Saved keys cannot be read without
+# LUX_ENCRYPTION_KEY. Changing LUX_OWNER_PASSWORD signs out every session.
+name: lux
+
+services:
+  lux:
+    image: ${LUX_IMAGE:-ghcr.io/gholtzap/lux:latest}
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      evidence:
+        condition: service_started
+    ports:
+      - "${LUX_PORT:-3000}:3000"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?}
+      LUX_IDENTITY: password
+      LUX_OWNER_PASSWORD: ${LUX_OWNER_PASSWORD:?}
+      LUX_OWNER_EMAIL: ${LUX_OWNER_EMAIL:-}
+      LUX_ENCRYPTION_KEY: ${LUX_ENCRYPTION_KEY:?}
+      LUX_CSRF_SECRET: ${LUX_CSRF_SECRET:?}
+      CRON_SECRET: ${CRON_SECRET:?}
+      DATABASE_URL: postgresql://lux@database:5432/lux
+      PGPASSWORD: ${LUX_DATABASE_PASSWORD:?}
+      S3_BUCKET: lux-evidence
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL_S3: http://evidence:9000
+      AWS_ACCESS_KEY_ID: lux
+      AWS_SECRET_ACCESS_KEY: ${LUX_STORAGE_PASSWORD:?}
+      # Google models run in Vercel Sandbox. Leave these empty to use OpenAI
+      # and Anthropic only.
+      VERCEL_TOKEN: ${VERCEL_TOKEN:-}
+      VERCEL_TEAM_ID: ${VERCEL_TEAM_ID:-}
+      VERCEL_PROJECT_ID: ${VERCEL_PROJECT_ID:-}
+
+  database:
+    image: docker.io/library/postgres:17.6-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lux
+      POSTGRES_DB: lux
+      POSTGRES_PASSWORD: ${LUX_DATABASE_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lux", "-d", "lux"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  evidence:
+    # MinIO RELEASE.2025-04-22T22-12-26Z
+    image: ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68
+    restart: unless-stopped
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: lux
+      MINIO_ROOT_PASSWORD: ${LUX_STORAGE_PASSWORD:?}
+      MINIO_KMS_SECRET_KEY: lux-evidence:${LUX_STORAGE_KEY:?}
+    volumes:
+      - evidence:/data
+
+volumes:
+  database:
+  evidence:

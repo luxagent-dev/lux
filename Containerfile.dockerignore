@@ -1,0 +1,19 @@
+# Build context for Containerfile. Dockerfile.worker uses .dockerignore.
+.git
+node_modules
+.next
+dist
+test-results
+playwright-report
+artifacts
+data
+.cache
+.lux-local
+.lux-discord
+.vercel
+.env
+.env.*
+public/app.js
+public/style.css
+public/design-thumbnails
+*.tsbuildinfo
