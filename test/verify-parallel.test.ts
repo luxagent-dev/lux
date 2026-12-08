@@ -405,7 +405,9 @@ test("production integration requires every partition before issuing its source 
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  assert.deepEqual(jobs.unit.needs, ["prepare"]);
+  assert.equal(jobs.unit.needs, undefined);
+  assert.equal(jobs.unit.strategy["max-parallel"], 1);
+  assert.equal(jobs.security.needs, undefined);
   assert.deepEqual(jobs.browser.needs, ["prepare"]);
   assert.deepEqual(jobs.hosted.needs, ["prepare"]);
   assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
