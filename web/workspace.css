@@ -2025,6 +2025,12 @@
   position: relative;
   z-index: 50;
 }
+/* Create agent changes height as Examples come and go. Anchor its top so
+   the field being typed in stays still. */
+.lux-dialog:has(#quickstart-create) {
+  top: max(24px, 12dvh);
+  translate: -50% 0;
+}
 .dialog-frame {
   display: flex;
   max-height: calc(100dvh - 48px);

@@ -749,6 +749,26 @@ try {
     check: "local browser matches hosted",
     screenshot: `${output}/local-desktop.png`,
   });
+  // Typing in Create agent must not move the dialog under the pointer.
+  await page.locator("#new-agent").click();
+  const create = page.getByRole("dialog", { name: "Create agent" });
+  const prompt = create.getByLabel("What should Lux test?");
+  await prompt.waitFor();
+  const before = await prompt.boundingBox();
+  await prompt.pressSequentially("C");
+  await create.getByRole("group", { name: "Examples" }).waitFor({
+    state: "detached",
+  });
+  const after = await prompt.boundingBox();
+  assert.equal(after!.y, before!.y, "the field stays put while typing");
+  await prompt.fill("");
+  await create
+    .getByRole("group", { name: "Examples" })
+    .getByRole("button")
+    .first()
+    .click();
+  assert.notEqual(await prompt.inputValue(), "");
+  await page.keyboard.press("Escape");
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify({ ...receipt, result: "passed" }, null, 2),
