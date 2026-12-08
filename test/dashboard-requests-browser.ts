@@ -10,8 +10,10 @@ import { checkPage } from "./ui-audit.ts";
 
 // Failure cases: a read error restarts itself through a changed callback;
 // visibility refresh or navigation bypasses revisions or misses changes; an
-// unchanged workspace skips the agent page's own read; navigation during
-// a state/agent read starts obsolete dependent reads or loses workspace data.
+// unchanged workspace skips the agent page's own read; the agent page waits
+// for the workspace before reading its agent and project; navigation during a
+// state/agent read starts obsolete reads, shows the old agent or loses
+// workspace data.
 const directory = await mkdtemp(join(tmpdir(), "lux-dashboard-requests-"));
 const output = "test-results/dashboard-requests";
 await mkdir(output, { recursive: true });
@@ -169,6 +171,11 @@ try {
       const started = new Promise<void>((resolve) => (stateStarted = resolve));
       const held = new Promise<void>((resolve) => (releaseState = resolve));
       let hold = true;
+      // The agent and its project are read alongside the workspace. Leaving
+      // the page while the workspace read is held must start no further
+      // reads for it and must not show the agent.
+      let left = false;
+      const early: string[] = [];
       const obsolete: string[] = [];
       page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
@@ -176,7 +183,7 @@ try {
           path === `/api/agents/${agent.id}` ||
           path === `/api/projects/${project.id}`
         )
-          obsolete.push(path);
+          (left ? obsolete : early).push(path);
       });
       await page.route("**/api/state*", async (route) => {
         if (hold) {
@@ -190,6 +197,8 @@ try {
         location.hash = `agent/${id}`;
       }, agent.id);
       await started;
+      await page.waitForTimeout(200);
+      left = true;
       await page.evaluate(() => {
         location.hash = "agents";
       });
@@ -204,7 +213,14 @@ try {
       );
       await page.getByText(agent.name, { exact: true }).first().waitFor();
       await page.waitForTimeout(100);
-      receipts.push({ case: "abandoned agent", width, colorScheme, obsolete });
+      receipts.push({
+        case: "abandoned agent",
+        width,
+        colorScheme,
+        early: [...early].sort(),
+        obsolete,
+        shown: await page.locator(".agent-detail-grid").count(),
+      });
       const report = await checkPage(page, policy);
       await writeFile(
         `${output}/${width}-${colorScheme}.json`,
@@ -224,8 +240,14 @@ try {
       assert.equal(receipt.conditional, true);
       assert.equal(receipt.unchanged, true);
     }
-    if (receipt.case === "abandoned agent")
+    if (receipt.case === "abandoned agent") {
+      assert.deepEqual(receipt.early, [
+        `/api/agents/${agent.id}`,
+        `/api/projects/${project.id}`,
+      ]);
       assert.deepEqual(receipt.obsolete, []);
+      assert.equal(receipt.shown, 0);
+    }
   }
   // Opening a run starts its read without waiting for the workspace read, and
   // still shows the run once both reads finish.
