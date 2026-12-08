@@ -37,8 +37,9 @@ async function assetFiles(folder: string): Promise<string[]> {
   return nested.flat().sort();
 }
 // A changed source invalidates the whole collection; unchanged builds reuse it.
-// Generation is sequential and atomic: readers keep the last complete set
-// until the new manifest is published. Watch mode coalesces edits into one job.
+// Collections publish atomically: readers keep the last complete set until
+// the new manifest is published. Two isolated captures may run at once; watch
+// mode still coalesces edits into one collection at a time.
 export async function generateThumbnails() {
   await mkdir(".cache", { recursive: true });
   const temporary = await mkdtemp(resolve(".cache/design-capture-"));
@@ -181,8 +182,9 @@ export async function generateThumbnails() {
     }
     const generated = join(temporary, "images");
     await mkdir(generated);
-    for (const entry of entries) {
-      const context = await browser.newContext({
+    const captureBrowser = browser;
+    const capture = async (entry: (typeof entries)[number]) => {
+      const context = await captureBrowser.newContext({
         viewport: devices[entry.device],
         colorScheme: entry.mode,
         reducedMotion: "reduce",
@@ -221,12 +223,33 @@ export async function generateThumbnails() {
         if (failure) throw new Error(`${entry.screen}: ${failure}`);
         if (errors.length)
           throw new Error(`${entry.screen}: ${errors.join("; ")}`);
-        await page.screenshot({ path: join(generated, entry.file) });
+        await page.screenshot({
+          path: join(generated, entry.file),
+          animations: "disabled",
+        });
       } finally {
         await context.close();
       }
       console.log(`Captured ${entry.screen} (${entry.device}, ${entry.mode}).`);
-    }
+    };
+    // A failed capture stops new work. Its sibling finishes and closes before
+    // cleanup, and no incomplete collection can replace the current manifest.
+    let next = 0;
+    let failed = false;
+    const worker = async () => {
+      while (!failed && next < entries.length) {
+        const entry = entries[next++]!;
+        try {
+          await capture(entry);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    };
+    const results = await Promise.allSettled([worker(), worker()]);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure?.status === "rejected") throw failure.reason;
     await mkdir(output, { recursive: true });
     const generation = join(output, revision);
     await rm(generation, { recursive: true, force: true });
