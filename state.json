@@ -15007,7 +15007,7 @@
       "number": 1075,
       "head": "257be9dd28216565922ab17294c4b1b06f4fc6d3",
       "devSha": "257be9dd28216565922ab17294c4b1b06f4fc6d3",
-      "phase": "merging",
+      "phase": "failed",
       "queuedAt": "2026-12-08T23:46:03.360Z",
       "requestedAt": "2026-12-08T23:45:47.000Z",
       "separateRelease": true,
@@ -15021,7 +15021,8 @@
         "branch": "lux-queue/candidate/1075-257be9dd2821-23719a557644"
       },
       "integrationRunId": 48189852691,
-      "integrationConclusion": "success"
+      "integrationConclusion": "success",
+      "error": "GitHub PUT /pulls/1075/merge failed (405)."
     }
   ],
   "release": null,
