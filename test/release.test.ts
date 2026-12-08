@@ -110,7 +110,7 @@ globalThis.fetch=async(input,options={})=>{
   if(process.env.DENY_ACCESS)return new Response('',{status:403});
   if(url.origin==='https://luxagent.dev') {
     if(url.pathname==='/api/v1/account/openai-key')return Response.json({configured:true,validated:true,managed:false});
-    assert(promoted);return new Response('ok');
+    assert(promoted);if(url.pathname==='/api/integrations/discord/interactions')return Response.json({error:'Discord request is invalid.'},{status:401});return new Response('ok');
   }
   assert.equal(url.origin,'https://api.vercel.com');assert.equal(url.searchParams.get('teamId'),'team_test');
   assert.equal(options.headers.authorization,'Bearer local-test');

@@ -62,7 +62,7 @@ if(p.includes('/git/commits/'))return Response.json({tree:{sha:'${tree}'}});
 if(p.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:'${newMain}'}});
 if(p.includes('/compare/'))return Response.json({status:process.env.STALE_PRODUCTION&&p.includes('${production}')?'behind':'ahead'});
 throw Error(p);}
-if(u.origin==='https://luxagent.dev'){assert(promoted);return new Response('ok');}
+if(u.origin==='https://luxagent.dev'){assert(promoted);if(p==='/api/integrations/discord/interactions'){assert.equal(options.method,'POST');assert.equal(options.body,'{"type":1}');assert.equal(options.redirect,'error');return Response.json({error:process.env.DISCORD_WRONG_BODY?'Sign in':'Discord request is invalid.'},{status:Number(process.env.DISCORD_STATUS||401)});}return new Response('ok');}
 assert.equal(u.origin,'https://api.vercel.com');
 if(p==='/v4/aliases/luxagent.dev')return Response.json({alias:'luxagent.dev',projectId:'project',deploymentId:promoted?'selected':'old'});
 if(p==='/v13/deployments/old')return Response.json({meta:{luxMainSha:'${production}'}});
@@ -110,6 +110,8 @@ throw Error(p);};`,
     await assert.rejects(run("promote", { GITHUB_RUN_ID: "old" }));
     await assert.rejects(run("promote", { STALE_PRODUCTION: "1" }));
     await assert.rejects(readFile(join(dir, "promoted")));
+    await assert.rejects(run("promote", { DISCORD_STATUS: "404" }));
+    await assert.rejects(run("promote", { DISCORD_WRONG_BODY: "1" }));
     await run("promote");
     const receipt = JSON.parse(
       await readFile(join(dir, "release-receipt.json"), "utf8"),
@@ -118,6 +120,14 @@ throw Error(p);};`,
     assert.equal(receipt.mainSha, mainSha);
     assert.equal(receipt.tree, tree);
     assert(receipt.canonicalVerified);
+    assert.deepEqual(receipt.discord, {
+      transport: "http",
+      commit: sha,
+      deploymentId: "selected",
+      url: "https://luxagent.dev/api/integrations/discord/interactions",
+      status: 401,
+      unsignedRejected: true,
+    });
     await mkdir("test-results/queue", { recursive: true });
     await writeFile(
       "test-results/queue/pinned-release.json",
