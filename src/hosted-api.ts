@@ -2413,11 +2413,6 @@ async function handleHostedAPI(
           );
           protectRegression(current, input);
           requireSchedulePermission(access, current);
-          ensure(
-            !(await store.active()).some((r) => r.agentId === id),
-            "Stop the current run before editing.",
-            409,
-          );
           requireHostedPolicy({ ...input, regression: current.regression });
         } else requireHostedPolicy(input);
         const data = {

@@ -792,11 +792,6 @@ export async function createLux(
             const future = futureModelSettings(store.get("agent", id), input);
             if (future)
               return send(response, 200, store.update("agent", id, future));
-            ensure(
-              !store.active().some((r) => r.agentId === id),
-              "Stop the current run before changing its assignment.",
-              409,
-            );
             if (id) protectRegression(store.get("agent", id), input);
             validateSchedule(input);
             guardLuxTestSchedule(store.active(), input);

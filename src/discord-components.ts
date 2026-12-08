@@ -461,7 +461,7 @@ export function renderDiscord(
     const { agent: a, project, section, page } = view;
     card.addTextDisplayComponents(
       text(
-        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs. Stop an active run before editing.`,
+        `### Edit ${clean(a.name, 150)}\nTarget: ${clean(project.origin)}\nChanges apply to future runs.`,
       ),
     );
     if (section === "menu") {
