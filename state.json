@@ -14645,7 +14645,7 @@
       "number": 1063,
       "head": "64db4e526e26befee898124dacf016cd6adff59c",
       "devSha": "64db4e526e26befee898124dacf016cd6adff59c",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-08T22:47:42.444Z",
       "requestedAt": "2026-12-08T22:47:21.000Z",
       "separateRelease": true,
@@ -14657,7 +14657,262 @@
         "base": "23719a5576447cc08a0ffa9a4cb95eacc5b712b7",
         "head": "64db4e526e26befee898124dacf016cd6adff59c",
         "branch": "lux-queue/candidate/1063-64db4e526e26-23719a557644"
-      }
+      },
+      "integrationRunId": 48180196151,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "1266518358f6df98e85e33056127db2d53e03b15",
+        "runId": "48180196151",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "unit",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 935555895,
+              "files": [
+                "test/access-verification-workflow.test.ts",
+                "test/account-openai.test.ts",
+                "test/agent-brief.test.ts",
+                "test/artifact-evidence-bodies.test.ts",
+                "test/artifact-inventory.test.ts",
+                "test/attachments.test.ts",
+                "test/browser-observations.test.ts",
+                "test/browser-sign-in.test.ts",
+                "test/browser-verification.test.ts",
+                "test/ci-browser-lanes.test.ts",
+                "test/ci-local-validation.test.ts",
+                "test/ci-test-scheduling.test.ts",
+                "test/ci-test-shards.test.ts",
+                "test/ci-vercel-build.test.ts",
+                "test/customer-first-run.test.ts",
+                "test/database-migrations.test.ts",
+                "test/discord-slash.test.ts",
+                "test/discord-suggestion-cancellation.test.ts",
+                "test/discord-suggestions.test.ts",
+                "test/discord.test.ts",
+                "test/evidence-maintenance.test.ts",
+                "test/finding-reading.test.ts",
+                "test/github-deployments.test.ts",
+                "test/google-trace-snapshot.test.ts",
+                "test/hosted-browser-access.test.ts",
+                "test/hosted-session.test.ts",
+                "test/local-relay.test.ts",
+                "test/mini-backup.test.ts",
+                "test/model-commands.test.ts",
+                "test/operational-logs.test.ts",
+                "test/prepaid.test.ts",
+                "test/provider-accounts.test.ts",
+                "test/queue-controller.test.ts",
+                "test/queue-register.test.ts",
+                "test/release-audit.test.ts",
+                "test/release-storage.test.ts",
+                "test/restore-window.test.ts",
+                "test/reviews.test.ts",
+                "test/run-diagnostics.test.ts",
+                "test/scoped-run-history.test.ts",
+                "test/traces.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/hosted-session.test.ts",
+                  "name": "hosted session can pause, resume, expire and clean up without a worker"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "unit",
+            "shard": 3,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 935555895,
+              "files": [
+                "test/account-allowances.test.ts",
+                "test/agent-instructions.test.ts",
+                "test/asset-cache.test.ts",
+                "test/batch-budget.test.ts",
+                "test/batch-held-recovery.test.ts",
+                "test/batch-release-controller.test.ts",
+                "test/batch-release.test.ts",
+                "test/batch-status.test.ts",
+                "test/browser-network.test.ts",
+                "test/browser-observation-runner.test.ts",
+                "test/ci-browser-tools.test.ts",
+                "test/ci-budgets.test.ts",
+                "test/ci-image-retention.test.ts",
+                "test/ci-security.test.ts",
+                "test/cli-evaluation.test.ts",
+                "test/codex-sandbox.test.ts",
+                "test/continuation.test.ts",
+                "test/customer.test.ts",
+                "test/database-disconnect.test.ts",
+                "test/deleted-account-recovery.test.ts",
+                "test/discord-release-setup.test.ts",
+                "test/discord-verification.test.ts",
+                "test/evidence-deletion.test.ts",
+                "test/finding-steps.test.ts",
+                "test/finding-verification.test.ts",
+                "test/google-accounts.test.ts",
+                "test/hosted.test.ts",
+                "test/local-execution.test.ts",
+                "test/login-credentials.test.ts",
+                "test/lookup-indexes.test.ts",
+                "test/named-key-commands.test.ts",
+                "test/native-browser.test.ts",
+                "test/network-tls.test.ts",
+                "test/payment-choice.test.ts",
+                "test/prepaid-fees.test.ts",
+                "test/release-discord-http.test.ts",
+                "test/release-migrations.test.ts",
+                "test/response-validator-cache.test.ts",
+                "test/schedule-form.test.ts",
+                "test/sqlite-contention.test.ts",
+                "test/surface-contract.test.ts",
+                "test/ui-presentation.test.ts",
+                "test/worker-job-rotation.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/continuation.test.ts",
+                  "name": "continuation preserves progress, reserves once, replaces the worker and enforces all admission gates"
+                },
+                {
+                  "file": "test/surface-contract.test.ts",
+                  "name": "customer operations agree across web HTTP, REST, MCP, CLI, Slack and Discord"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "unit",
+            "shard": 4,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 935555895,
+              "files": [
+                "test/api-credentials.test.ts",
+                "test/autonomous-journey.test.ts",
+                "test/billing.test.ts",
+                "test/blocked-report-stop.test.ts",
+                "test/bounded-workspace.test.ts",
+                "test/browser-mcp-http.test.ts",
+                "test/browser-observation-state.test.ts",
+                "test/chat-alerts.test.ts",
+                "test/chat-commands.test.ts",
+                "test/ci-artifact.test.ts",
+                "test/ci-local-host.test.ts",
+                "test/ci-partitions.test.ts",
+                "test/ci-production-build.test.ts",
+                "test/control-imports.test.ts",
+                "test/device-connection.test.ts",
+                "test/discord-finding-threads.test.ts",
+                "test/discord-home.test.ts",
+                "test/discord-schedule.test.ts",
+                "test/finding-queue-deleted-project.test.ts",
+                "test/finding-queue.test.ts",
+                "test/generated-files.test.ts",
+                "test/hosted-dispatch-latency.test.ts",
+                "test/local.test.ts",
+                "test/model-catalog.test.ts",
+                "test/model-selection.test.ts",
+                "test/postgres-active.test.ts",
+                "test/postgres-ssl.test.ts",
+                "test/provider-billing.test.ts",
+                "test/queue-submit.test.ts",
+                "test/queue.test.ts",
+                "test/queued-release.test.ts",
+                "test/regression-tests.test.ts",
+                "test/release-lifecycle.test.ts",
+                "test/release.test.ts",
+                "test/repair.test.ts",
+                "test/request-diagnostics.test.ts",
+                "test/review-hosted.test.ts",
+                "test/run-budget.test.ts",
+                "test/run-overlap.test.ts",
+                "test/schema.test.ts",
+                "test/state-checks.test.ts",
+                "test/state-revision.test.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/autonomous-journey.test.ts",
+                  "name": "a URL starts one standard agent and produces an actionable fix feed"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "browser",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "prepare",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "images",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "missing"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "missing"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/48180196151 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
