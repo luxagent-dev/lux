@@ -237,6 +237,7 @@ export type FindingQueue = {
     category: "open" | "done" | "canceled";
   }[];
   projects: { id: string; name: string; origin: string }[];
+  tags: string[];
 };
 export type FindingQueueHistoryItem = Pick<
   Finding,
@@ -277,6 +278,17 @@ export type FindingQueueDetail = {
     reason?: string;
     createdAt: string;
   }[];
+  // Present after someone marks the finding fixed. See src/fix-request.ts.
+  fixStatus?:
+    | { state: "waiting_for_deploy" }
+    | { state: "checking"; runId: string }
+    | {
+        state: "passed" | "still_broken" | "check_failed";
+        runId: string;
+        checkedAt: string;
+      };
+  // Whether a production deploy of the project starts fix checks.
+  fixDeploys: boolean;
 };
 
 export interface Preflight {

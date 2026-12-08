@@ -468,6 +468,57 @@ test("scheduled releases require matching Discord deployment evidence", () => {
     );
 });
 
+// HTTP Discord shares the checked Vercel deployment. A different source,
+// deployment, route, or response cannot stand in for its signature check.
+test("HTTP Discord release evidence binds signature rejection to the checked deployment", () => {
+  const release = { ...selected(), devSha: "dev", liveAcceptance: false };
+  const receipt: any = {
+    sha: release.sha,
+    mainSha: release.mainSha,
+    tree: release.tree,
+    queueOwner: release.owner,
+    checkRunId: release.integrationRunId,
+    execution: "openai_hosted",
+    promoted: true,
+    canonicalVerified: true,
+    canonicalURL: "https://luxagent.dev",
+    canonicalStatus: 200,
+    canonicalProjectId: "project",
+    canonicalDeploymentId: "deployment",
+    deploymentId: "deployment",
+    discord: {
+      transport: "http",
+      commit: release.sha,
+      deploymentId: "deployment",
+      url: "https://luxagent.dev/api/integrations/discord/interactions",
+      status: 401,
+      unsignedRejected: true,
+      configured: true,
+      applicationId: "900000000000000001",
+    },
+  };
+  validateReleaseReceipts(release, receipt, undefined);
+  for (const bad of [
+    { commit: "other" },
+    { deploymentId: "other" },
+    { transport: "other" },
+    { url: "https://other.test/api/integrations/discord/interactions" },
+    { status: 404 },
+    { status: 503 },
+    { status: 200 },
+    { unsignedRejected: false },
+    { configured: false },
+    { applicationId: undefined },
+  ])
+    assert.throws(() =>
+      validateReleaseReceipts(
+        release,
+        { ...receipt, discord: { ...receipt.discord, ...bad } },
+        undefined,
+      ),
+    );
+});
+
 // A setup failure may release ownership only with first-attempt GitHub proof:
 // missing steps, unknown setup, active work, later retries, or deployment must
 // retain the lease rather than infer that paid work never started.
@@ -493,7 +544,6 @@ test("first-attempt runner setup failures release ownership only with complete s
       "Install the checked service dependencies",
       "Prepare the selected production build",
       "Promote the selected production build",
-      "Update the existing Discord service from the checked source",
       "Verify the released application and final billing",
     ];
     const steps = names.map((name, index) => ({

@@ -1,15 +1,11 @@
-// Failures: selecting a saved agent adds another approval, a delivery retry
-// restores a consumed preview, a budget is presented as a forecast, and empty
+// Failures: selecting a saved agent adds another approval,
+// a budget is presented as a forecast, and empty
 // pagination or generic instructions obscure the only useful action.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { executeDiscordCommand } from "../src/discord-commands.ts";
 import { renderDiscord } from "../src/discord-components.ts";
-import { DiscordStore } from "../src/discord-store.ts";
 
 const agent = {
   ...agentSchema.parse({
@@ -77,43 +73,4 @@ test("list cards show pagination only when another page exists", () => {
     empty,
     /No records|Create an agent to begin|Previous|Next/,
   );
-});
-
-test("a confirmed start consumes a pending preview before delivery can replay it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lux-start-craft-"));
-  const store = new DiscordStore(join(dir, "state.sqlite"), "test");
-  try {
-    store.add("preview", "agent", Date.now());
-    store.reply("preview", "message");
-    store.finish("preview", JSON.stringify({ text: "Start Dailyo?" }));
-    store.watchRun("preview", "run");
-    assert.equal(store.pendingResponses().length, 0);
-    store.watchRun("preview", "run");
-    assert.equal(store.watches().length, 1);
-    assert.equal(store.watches()[0]!.progress_id, "message");
-  } finally {
-    store.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// A pending old delivery must not replace a newer selection in the same card.
-test("navigating in one Discord card supersedes its previous delivery", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lux-card-navigation-"));
-  const store = new DiscordStore(join(dir, "state.sqlite"), "test");
-  try {
-    store.add("list", "agents");
-    store.reply("list", "card");
-    store.finish("list", JSON.stringify({ text: "Agents" }));
-    store.add("selection", "agent", Date.now(), "card");
-    store.reply("selection", "card");
-    store.finish("selection", JSON.stringify({ text: "Start Dailyo?" }));
-    assert.deepEqual(
-      store.pendingResponses().map((row) => row.id),
-      ["selection"],
-    );
-  } finally {
-    store.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
 });

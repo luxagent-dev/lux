@@ -219,7 +219,7 @@ try {
   const csv = await exported.text();
   assert.equal(
     csv.split("\r\n")[0],
-    "Finding ID,Title,Project,Severity,Status,State,Priority,Assignee,Surface,Expected,Actual,Steps,Impact,Suggested fix,Note,Not a bug,Observations,Created,Link",
+    "Finding ID,Title,Project,Severity,Status,State,Priority,Assignee,Tags,Surface,Expected,Actual,Steps,Impact,Suggested fix,Note,Not a bug,Observations,Created,Link",
   );
   assert(csv.includes(finding.id));
   assert(!csv.includes(second.id), "closed findings stay out by default");

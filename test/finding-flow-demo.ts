@@ -253,7 +253,7 @@ if (process.argv.includes("--serve")) {
           .getByRole("button", { name: "Apply filters", exact: true })
           .click();
         await page.waitForFunction(
-          () => document.querySelectorAll(".bug-feed-item").length === 3,
+          () => document.querySelectorAll(".finding-list-row").length === 3,
         );
         const sortedResponse = page.waitForResponse(
           (response) =>
@@ -266,7 +266,7 @@ if (process.argv.includes("--serve")) {
         const sortedData = await (await sortedResponse).json();
         await page.waitForFunction(
           (ids) =>
-            [...document.querySelectorAll(".bug-feed-item")]
+            [...document.querySelectorAll(".finding-list-row")]
               .map((element) => element.getAttribute("data-finding-id"))
               .join(",") === ids.join(","),
           sortedData.items.map((item: { id: string }) => item.id),
@@ -274,11 +274,11 @@ if (process.argv.includes("--serve")) {
         await page.waitForFunction(
           (id) =>
             document
-              .querySelector(".bug-feed-item")
+              .querySelector(".finding-list-row")
               ?.getAttribute("data-finding-id") === id,
           samples[2]!.id,
         );
-        assert(await page.locator(".bug-feed-item").first().isVisible());
+        assert(await page.locator(".finding-list-row").first().isVisible());
         await audit(page, `${suffix}-sorted`);
         await page.screenshot({ path: `${output}/${suffix}-sorted.png` });
         await hold(page, 1500);

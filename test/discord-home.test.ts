@@ -376,8 +376,9 @@ test("existing limits forms still save both explicit limits", async () => {
   ]);
 });
 
-test("home and account controls answer privately; other controls keep the queue", async () => {
-  const { directDiscordCommand } = await import("../src/discord-bot.ts");
+test("home, help and account controls answer privately; other controls post in the channel", async () => {
+  const { directDiscordCommand } =
+    await import("../src/discord-interactions.ts");
   for (const command of [
     "home",
     "default-model",
@@ -388,8 +389,9 @@ test("home and account controls answer privately; other controls keep the queue"
     "limits",
     "limits 1 300",
     "limits 1",
+    "help",
   ])
     assert(directDiscordCommand(command), command);
-  for (const command of ["agents", "feed", "runs 0", "help", "create"])
+  for (const command of ["agents", "feed", "runs 0", "create"])
     assert(!directDiscordCommand(command), command);
 });

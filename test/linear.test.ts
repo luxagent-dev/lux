@@ -10,7 +10,7 @@ test("Linear OAuth binds the callback to the signed-in account and state", () =>
   const findingId = "11111111-1111-4111-8111-111111111111";
   const { url, cookie } = linearAuthorization("clerk:user_test", findingId);
   const params = new URL(url).searchParams;
-  assert.equal(params.get("scope"), "read,issues:create");
+  assert.equal(params.get("scope"), "read,write");
   assert.equal(params.get("code_challenge_method"), "S256");
   assert.equal(
     linearOAuthState(cookie, "clerk:user_test", params.get("state")!).findingId,

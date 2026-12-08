@@ -1,9 +1,6 @@
 import * as z from "zod";
 import { operationalLogs, withLogContext } from "./operational-logs.ts";
 import type { LogContext } from "./operational-logs.ts";
-import { verifyDiscordRequest } from "./discord-action-request.ts";
-import { admitOperationalUsage } from "./operator-logs.ts";
-import type { PostgresStore } from "./postgres.ts";
 
 const eventSchema = z
   .object({
@@ -18,16 +15,6 @@ const eventSchema = z
   })
   .strip();
 export const logBatchSchema = z.array(eventSchema).min(1).max(32);
-export async function ingestDiscordLogs(
-  request: Request,
-  store: Pick<PostgresStore, "query">,
-) {
-  const events = logBatchSchema.parse(
-    await verifyDiscordRequest(request, 120000),
-  );
-  await admitOperationalUsage(store, "discord-logs", events.length, 120, 10000);
-  return receiveOperationalLogs(events, { service: "lux-discord" });
-}
 export function receiveOperationalLogs(raw: unknown, trusted: LogContext) {
   const events = logBatchSchema.parse(raw);
   const before = operationalLogs().status();

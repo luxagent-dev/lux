@@ -1,0 +1,284 @@
+import { randomUUID } from "node:crypto";
+import {
+  findingFixRequestStatus,
+  fixRequestStatus,
+  type FixRequestStatus,
+} from "./fix-request-status.ts";
+import { ensure } from "./domain.ts";
+import type { Finding, FixRequest, Run } from "./domain.ts";
+import { enqueue } from "./hosted-runs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
+import { database, PostgresStore } from "./postgres.ts";
+import { getFindingWorkflow, updateFindingQueue } from "./finding-queue.ts";
+
+// A person marks a finding fixed. Lux then confirms it with a fix check, either
+// after the next production deploy or when someone asks for a check now.
+//
+// The finding stores only the request. Its status comes from the newest fix
+// check run that started after the request:
+//
+//   no request ──mark fixed──▶ waiting_for_deploy
+//   waiting_for_deploy ──deploy or check now──▶ checking   (a check run exists)
+//   checking ──run completes "fixed"──▶ passed        (settled; moves to done)
+//   checking ──run completes "still failing"──▶ still_broken (settled)
+//   checking ──run stops, fails, or is uncertain──▶ check_failed (settled)
+//   waiting_for_deploy or checking ──undo──▶ no request
+//   any settled status ──mark fixed──▶ a new request
+//
+// Each request gets at most one automatic check, which bounds deploy spending.
+
+// Most findings a deploy can check. Each check is a paid run.
+export const DEPLOY_FIX_CHECK_LIMIT = 5;
+
+async function checkRuns(store: PostgresStore, findingId: string) {
+  const result = await store.query(
+    `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
+     AND COALESCE(data->'nativeCheck'->>'findingId',data->'fixCheck'->>'findingId')=$2
+     ORDER BY sequence DESC LIMIT 20`,
+    [store.owner, findingId],
+  );
+  return result.rows.map((row) => row.data as Run);
+}
+
+// The status the finding page shows. Undefined without a request.
+export async function findingFixStatus(store: PostgresStore, finding: Finding) {
+  if (!finding.fixRequest) return undefined;
+  return findingFixRequestStatus(
+    finding.fixRequest,
+    finding.fixRequest.settledAt ? [] : await checkRuns(store, finding.id),
+    finding.id,
+  );
+}
+
+// Whether a successful production deploy of the project starts fix checks.
+export async function projectWatchesDeploys(
+  store: PostgresStore,
+  projectId: string,
+) {
+  const result = await store.query(
+    `SELECT 1 FROM lux_deployment_rules r JOIN lux_records a
+       ON a.owner=r.owner AND a.kind='agent' AND a.id::text=r.agent_id::text
+     WHERE r.owner=$1 AND r.enabled AND a.data->>'projectId'=$2 LIMIT 1`,
+    [store.owner, projectId],
+  );
+  return !!result.rowCount;
+}
+
+async function openState(store: PostgresStore, finding: Finding) {
+  const { states } = await getFindingWorkflow(store);
+  const key = finding.queueState || "triage";
+  const state = states.find((item) => item.key === key) || states[0]!;
+  return { states, state };
+}
+
+type StartFixCheck = (
+  store: PostgresStore,
+  finding: Finding,
+) => Promise<unknown>;
+
+export async function startFixCheck(store: PostgresStore, finding: Finding) {
+  const source = await store.get("run", finding.runId);
+  return enqueue(store, source.agentId, false, finding.id, "api");
+}
+
+// Marks a finding fixed. Repeating the request while it is unsettled changes
+// nothing. With checkNow, it also starts a check unless one is running.
+export async function markFindingFixed(
+  store: PostgresStore,
+  id: string,
+  actor: string,
+  checkNow = false,
+  start: StartFixCheck = startFixCheck,
+) {
+  return store.transaction(async () => {
+    const finding = await store.get("finding", id);
+    ensure(
+      !finding.duplicateOf,
+      "Mark the original finding fixed instead of this duplicate.",
+      409,
+    );
+    ensure(
+      ["confirmed", "suspected"].includes(finding.status),
+      "Only confirmed or suspected findings can be marked fixed.",
+      409,
+    );
+    const { state } = await openState(store, finding);
+    ensure(
+      state.category === "open",
+      "Reopen this finding before you mark it fixed.",
+      409,
+    );
+    let current = finding;
+    if (!finding.fixRequest?.requestedAt || finding.fixRequest.settledAt) {
+      const fixRequest: FixRequest = {
+        requestedAt: new Date().toISOString(),
+        requestedBy: actor,
+      };
+      current = await store.update("finding", id, { fixRequest });
+      await recordActivity(store, id, actor, "fix_requested");
+    }
+    if (checkNow) {
+      const status = fixRequestStatus(
+        current.fixRequest!,
+        await checkRuns(store, id),
+        id,
+      );
+      ensure(
+        status.state !== "checking",
+        "A fix check is already running.",
+        409,
+      );
+      await start(store, current);
+    }
+    return {
+      finding: current,
+      fixStatus: await findingFixStatus(store, current),
+    };
+  });
+}
+
+export async function cancelFixRequest(
+  store: PostgresStore,
+  id: string,
+  actor: string,
+) {
+  return store.transaction(async () => {
+    const finding = await store.get("finding", id);
+    if (!finding.fixRequest?.requestedAt || finding.fixRequest.settledAt)
+      return { finding, fixStatus: await findingFixStatus(store, finding) };
+    const updated = await store.update("finding", id, {
+      fixRequest: undefined,
+    });
+    await recordActivity(store, id, actor, "fix_request_canceled");
+    return { finding: updated, fixStatus: undefined };
+  });
+}
+
+// Starts one fix check for each waiting request on a project after a
+// successful production deploy. A request is checked automatically only once.
+export async function checkFixesAfterDeploy(
+  store: PostgresStore,
+  projectId: string,
+  deploymentId: string,
+  start: StartFixCheck = startFixCheck,
+) {
+  const waiting = (
+    await store.query(
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
+       AND data ? 'fixRequest' AND NOT (data->'fixRequest' ? 'settledAt')
+       AND NOT (data->'fixRequest' ? 'autoCheckedAt') AND data->>'projectId'=$2
+       ORDER BY data#>>'{fixRequest,requestedAt}' LIMIT $3`,
+      [store.owner, projectId, DEPLOY_FIX_CHECK_LIMIT],
+    )
+  ).rows.map((row) => row.data as Finding);
+  const started: string[] = [];
+  for (const finding of waiting) {
+    try {
+      await store.transaction(async () => {
+        const status = fixRequestStatus(
+          finding.fixRequest!,
+          await checkRuns(store, finding.id),
+          finding.id,
+        );
+        // A failed start rolls back with this transaction, so the next
+        // deploy can try again. A started check is the only automatic one.
+        if (status.state !== "checking") await start(store, finding);
+        await store.update("finding", finding.id, {
+          fixRequest: {
+            ...finding.fixRequest!,
+            autoCheckedAt: new Date().toISOString(),
+            deploymentId,
+          },
+        });
+        started.push(finding.id);
+      });
+    } catch (error) {
+      // The request stays waiting. A person can still choose Check now.
+      log.error("A fix check after deploy did not start.", finding.id, error);
+    }
+  }
+  return started;
+}
+
+// Settles a request whose check finished. A confirmed fix moves the finding
+// to the workflow's first done state; other results leave its state alone.
+export async function settleFixRequest(store: PostgresStore, id: string) {
+  return store.transaction(async () => {
+    const finding = await store.get("finding", id);
+    const request = finding.fixRequest;
+    if (!request || request.settledAt) return undefined;
+    const status = fixRequestStatus(request, await checkRuns(store, id), id);
+    if (status.state === "waiting_for_deploy" || status.state === "checking")
+      return undefined;
+    const { states, state } = await openState(store, finding);
+    const done = states.find((item) => item.category === "done");
+    if (status.state === "passed" && state.category === "open" && done)
+      await updateFindingQueue(store, id, "lux", { state: done.key });
+    await store.update("finding", id, {
+      fixRequest: {
+        ...request,
+        settledAt: status.checkedAt,
+        outcome: status.state,
+        runId: status.runId,
+      },
+    });
+    return status;
+  });
+}
+
+// Requests whose check may have finished, oldest first. Uses the
+// lux_findings_fix_request partial index.
+// `settled` runs after each settlement commits, for work outside Lux such as
+// reporting to a linked tracker. Its failure does not undo the settlement.
+export async function settleFixRequests(
+  limit = 20,
+  settled?: (
+    store: PostgresStore,
+    findingId: string,
+    status: FixRequestStatus,
+  ) => Promise<void>,
+) {
+  const rows = (
+    await database().query(
+      `SELECT f.owner,f.id FROM lux_records f
+       WHERE f.kind='finding' AND f.data ? 'fixRequest'
+         AND NOT (f.data->'fixRequest' ? 'settledAt')
+         AND EXISTS (SELECT 1 FROM lux_records r WHERE r.owner=f.owner AND r.kind='run'
+           AND COALESCE(r.data->'nativeCheck'->>'findingId',r.data->'fixCheck'->>'findingId')=f.id::text
+           AND r.data->>'state' IN ('completed','stopped','failed')
+           AND r.data->>'createdAt' >= f.data#>>'{fixRequest,requestedAt}')
+       ORDER BY f.data#>>'{fixRequest,requestedAt}' LIMIT $1`,
+      [limit],
+    )
+  ).rows as { owner: string; id: string }[];
+  for (const row of rows)
+    await withLogContext({ owner: row.owner }, async () => {
+      const store = new PostgresStore(row.owner);
+      const status = await settleFixRequest(store, row.id).catch((error) => {
+        log.error(
+          "A fix request needs another settlement attempt.",
+          row.id,
+          error,
+        );
+        return undefined;
+      });
+      if (status && settled)
+        await settled(store, row.id, status).catch((error) =>
+          log.error("A settled fix check was not reported.", row.id, error),
+        );
+    });
+  return rows.length;
+}
+
+async function recordActivity(
+  store: PostgresStore,
+  findingId: string,
+  actor: string,
+  kind: "fix_requested" | "fix_request_canceled",
+) {
+  await store.query(
+    `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
+     VALUES($1,$2,$3,$4,$5,'null'::jsonb,'null'::jsonb,NULL)`,
+    [store.owner, randomUUID(), findingId, actor, kind],
+  );
+}

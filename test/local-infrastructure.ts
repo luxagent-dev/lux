@@ -629,9 +629,7 @@ try {
     );
     assert(
       !env.some((value) =>
-        /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY|FLY_API_TOKEN)=/.test(
-          value,
-        ),
+        /^(OPENAI_API_KEY|DATABASE_URL|AWS_SECRET_ACCESS_KEY)=/.test(value),
       ),
     );
     assert.equal(inspect.Config.User, "node");

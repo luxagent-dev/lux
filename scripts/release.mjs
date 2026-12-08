@@ -192,7 +192,32 @@ const response = await fetch("https://luxagent.dev", {
   signal: AbortSignal.timeout(30000),
 });
 assert.equal(response.status, 200);
+// The HTTP Discord handler ships in this same checked Vercel deployment. An
+// unsigned ping must reach its configured signature verifier without doing work.
+const discordURL = "https://luxagent.dev/api/integrations/discord/interactions";
+const discordResponse = await fetch(discordURL, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ type: 1 }),
+  redirect: "error",
+  signal: AbortSignal.timeout(30000),
+});
+assert.equal(
+  discordResponse.status,
+  401,
+  "Discord signature verification is unavailable.",
+);
+const discordBody = await discordResponse.json();
+assert.equal(discordBody.error, "Discord request is invalid.");
 Object.assign(receipt, {
+  discord: {
+    transport: "http",
+    commit: sha,
+    deploymentId: detail.id,
+    url: discordURL,
+    status: discordResponse.status,
+    unsignedRejected: true,
+  },
   canonicalURL: "https://luxagent.dev",
   canonicalProjectId: alias.projectId,
   canonicalDeploymentId: alias.deploymentId,

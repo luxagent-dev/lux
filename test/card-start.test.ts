@@ -9,7 +9,6 @@ import { hostedAPI } from "../src/hosted-api.ts";
 import { customerRequest } from "../src/customer-requests.ts";
 import { enqueue, continueRun } from "../src/hosted-runs.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
-import { requireBillingCard } from "../src/billing.ts";
 import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { MODEL } from "../src/domain.ts";
 
@@ -45,9 +44,6 @@ test(
       CLERK_SECRET_KEY: "test",
       CLERK_WEBHOOK_SIGNING_SECRET: "test",
       CRON_SECRET: "test",
-      FLY_APP: "test",
-      FLY_API_TOKEN: "test",
-      FLY_IMAGE: `registry.fly.io/test@sha256:${"a".repeat(64)}`,
       S3_BUCKET: "test",
       AWS_REGION: "us-east-1",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -123,7 +119,6 @@ test(
         "INSERT INTO lux_prepaid_accounts(owner,stripe_customer_id,metronome_customer_id,metronome_contract_id,available_usd_micros) VALUES($1,'cus_test',$2,$3,1000000)",
         [owner, randomUUID(), randomUUID()],
       );
-      await assert.rejects(requireBillingCard(store), /card/i);
       assert.equal((await store.list("run")).length, 0);
       card = true;
       await pool.query(
@@ -132,7 +127,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, saved.agent.id, false, undefined, undefined, "prepaid"),
-        /prepaid.*unavailable|spending limit/i,
+        /credits are unavailable|Claude model/i,
       );
       assert.equal((await store.list("run")).length, 0);
       await pool.query(
@@ -176,7 +171,7 @@ test(
       );
       await assert.rejects(
         enqueue(store, saved.agent.id, false, undefined, undefined, "prepaid"),
-        /prepaid.*unavailable|spending limit/i,
+        /credits are unavailable|Claude model/i,
       );
       await pool.query(
         "INSERT INTO lux_sessions(session_id,owner,run_id,phase,closed) VALUES('sess_card',$1,$2,'explore',true)",

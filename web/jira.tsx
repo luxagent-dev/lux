@@ -20,7 +20,7 @@ type Status =
     };
 type Link = { key: string; url: string };
 type FindingJira = {
-  issue: Link | null;
+  issue: (Link & { status?: { name: string; category: string } | null }) | null;
   project: { key: string; name: string } | null;
 };
 const projectLabel = (status: Extract<Status, { connected: true }>) =>
@@ -97,6 +97,13 @@ export function JiraConnection({
           {status?.connected
             ? `New issues go to ${projectLabel(status)}. Signed in as ${status.email}.`
             : "Create Jira issues from confirmed findings."}
+        </p>
+      ) : null}
+      {!editing ? (
+        <p className="hint">
+          Status sync is not available in Jira. Jira does not send issue updates
+          to API token connections, so moving a Jira issue to Done cannot mark
+          its finding fixed. Linear supports this.
         </p>
       ) : null}
       {editing ? (
@@ -283,7 +290,19 @@ export function JiraFindingDialog({
         }
       >
         {link ? (
-          <p>This finding is linked to {link.key}.</p>
+          <>
+            <p>
+              This finding is linked to {link.key}.
+              {state?.issue?.status
+                ? ` Jira shows it as ${state.issue.status.name}.`
+                : ""}
+            </p>
+            <p className="hint">
+              Status sync is not available in Jira. Jira does not send issue
+              updates to API token connections, so Lux reads the status when you
+              open this.
+            </p>
+          </>
         ) : project ? (
           <p>
             Lux will create an issue in {project.name} ({project.key}) with the

@@ -79,6 +79,8 @@ const DASHBOARD_ONLY = {
   "/integrations/notifications/{id}/start": "Browser OAuth redirect.",
   "/findings/team/members/{id}": "Existing gap before this check.",
   "/operator/logs/open": "Operator console, not a customer operation.",
+  "/account/billing/checkout":
+    "A person pays in Stripe checkout. Agents can read the balance and spend credits.",
 };
 const operations = new Set(customerGuide.operations.map(([, path]) => path));
 const used = new Set();

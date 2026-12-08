@@ -1,7 +1,7 @@
 "use client";
 import { COST_LIMIT_NOTICE, runDuration } from "../src/run-cost-copy.ts";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
@@ -10,12 +10,7 @@ import type { SoftwarePlan } from "../src/software-plan.ts";
 import { softwareSecretName } from "../src/software-secret.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame } from "./ui.tsx";
-import {
-  ArrowRightIcon,
-  DownIcon,
-  GlobeIcon,
-  PullRequestIcon,
-} from "./icons.tsx";
+import { ArrowRightIcon, GlobeIcon, PullRequestIcon } from "./icons.tsx";
 
 type Proposal = {
   prompt: string;
@@ -495,9 +490,17 @@ export function FirstTest({
 }) {
   const [address, setAddress] = useState("");
   const [task, setTask] = useState("");
-  const [open, setOpen] = useState(false);
+  // The checked address while Lux asks what to test; unset otherwise.
+  const [asking, setAsking] = useState<string>();
   const [invalid, setInvalid] = useState(false);
-  const taskRef = useRef<HTMLTextAreaElement>(null);
+  // Counts clicks on the example card, which only looks real. Each click
+  // shows the note again; it hides itself after a few seconds.
+  const [examplePokes, setExamplePokes] = useState(0);
+  useEffect(() => {
+    if (!examplePokes) return;
+    const timer = setTimeout(() => setExamplePokes(0), 3000);
+    return () => clearTimeout(timer);
+  }, [examplePokes]);
   const plan = useTestPlan({
     request,
     refresh,
@@ -508,11 +511,6 @@ export function FirstTest({
     },
   });
 
-  // Opening the instructions moves focus into them.
-  useEffect(() => {
-    if (open) taskRef.current?.focus();
-  }, [open]);
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const url = appAddress(address);
@@ -521,18 +519,29 @@ export function FirstTest({
       document.getElementById("first-test-url")?.focus();
       return;
     }
-    void plan.prepare(`${url} ${open ? task.trim() : ""}`.trim());
+    setAsking(url);
+  }
+
+  // Skipping sends only the address, so Lux explores the whole site.
+  function prepare(instructions: string) {
+    if (!asking) return;
+    setAsking(undefined);
+    void plan.prepare(`${asking} ${instructions.trim()}`.trim());
   }
 
   return (
     <div className="first-test" data-bug-feed-empty data-first-test>
       <section className="first-test-intro" aria-labelledby="first-test-title">
-        <h2 id="first-test-title">Lux tests your app and drafts the fixes</h2>
-        <p>
-          Enter the address of your app. Lux uses it like a person would. When
-          it confirms a bug, it records the steps and opens a pull request for
-          you to review here.
-        </p>
+        <h2 id="first-test-title">
+          Lux finds bugs on your app while you sleep
+        </h2>
+        <p>Enter the address of your app, and Lux will:</p>
+        <ol>
+          <li>Visit your site</li>
+          <li>Poke around and find bugs</li>
+          <li>Report if it finds anything</li>
+          <li>(Optional) draft PRs to fix the bugs!</li>
+        </ol>
       </section>
       <form className="first-test-form" onSubmit={submit} noValidate>
         <div className="first-test-field" data-invalid={invalid || undefined}>
@@ -574,30 +583,6 @@ export function FirstTest({
             {plan.error}
           </p>
         ) : null}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="first-test-more"
-          aria-expanded={open}
-          aria-controls={open ? "first-test-task" : undefined}
-          onClick={() => setOpen(!open)}
-        >
-          Tell Lux what to test
-          <DownIcon />
-        </Button>
-        {open ? (
-          <InputArea
-            id="first-test-task"
-            className="first-test-task"
-            ref={taskRef}
-            aria-label="What should Lux test?"
-            placeholder="Check that a returning customer can check out with a saved address."
-            rows={3}
-            maxLength={11_000}
-            value={task}
-            onValueChange={setTask}
-          />
-        ) : null}
       </form>
       <section
         className="first-test-example"
@@ -606,7 +591,10 @@ export function FirstTest({
         <h3 id="first-test-example-title">
           What a fix looks like <span>· Example</span>
         </h3>
-        <article className="first-test-card">
+        <article
+          className="first-test-card"
+          onClick={() => setExamplePokes((count) => count + 1)}
+        >
           <div className="first-test-shot" aria-hidden="true">
             <div className="first-test-shot-bar">
               <i />
@@ -638,8 +626,77 @@ export function FirstTest({
               <span>Draft fix ready · 1 file changed</span>
             </p>
           </div>
+          <p className="first-test-example-note" role="status">
+            {examplePokes ? (
+              <span key={examplePokes}>
+                Just an example. Start a test to see real fixes.
+              </span>
+            ) : null}
+          </p>
         </article>
       </section>
+      {asking ? (
+        <Dialog.Root
+          open
+          onOpenChange={(next) => {
+            if (!next) setAsking(undefined);
+          }}
+        >
+          <DialogFrame
+            id="first-test-ask"
+            title="What should Lux test?"
+            onClose={() => setAsking(undefined)}
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => prepare("")}>
+                  Skip
+                </Button>
+                <Button
+                  className="primary-action"
+                  disabled={!task.trim()}
+                  onClick={() => prepare(task)}
+                >
+                  Continue
+                </Button>
+              </>
+            }
+          >
+            <div className="quickstart-plan">
+              <InputArea
+                id="first-test-task"
+                autoFocus
+                aria-label="Instructions"
+                placeholder="Check that a returning customer can check out with a saved address."
+                rows={3}
+                maxLength={11_000}
+                value={task}
+                onValueChange={setTask}
+              />
+              <div
+                className="quickstart-choices"
+                role="group"
+                aria-label="Examples"
+              >
+                <span>Examples</span>
+                <div className="quickstart-chips">
+                  {EXAMPLES.map((example) => (
+                    <Button
+                      key={example}
+                      size="sm"
+                      variant="secondary"
+                      aria-pressed={task === example}
+                      onClick={() => setTask(example)}
+                    >
+                      {example}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <p>Skip to let Lux explore the whole site.</p>
+            </div>
+          </DialogFrame>
+        </Dialog.Root>
+      ) : null}
       {plan.review}
     </div>
   );

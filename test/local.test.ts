@@ -104,7 +104,6 @@ test("local infrastructure cannot weaken hosted transport or select production r
     process.env.LUX_RUNTIME = "local";
     Object.assign(process.env, {
       DATABASE_URL: "postgresql://production/db",
-      FLY_API_TOKEN: "production",
       OPENAI_API_KEY: "platform",
       AWS_SECRET_ACCESS_KEY: "production",
     });
@@ -119,7 +118,6 @@ test("local infrastructure cannot weaken hosted transport or select production r
       cron: "local",
       storageKey: "local",
     });
-    assert.equal(env.FLY_API_TOKEN, "");
     assert.equal(env.OPENAI_API_KEY, "");
     assert.equal(env.AWS_SECRET_ACCESS_KEY, "local");
     assert.equal(new URL(env.DATABASE_URL).hostname, "127.0.0.1");

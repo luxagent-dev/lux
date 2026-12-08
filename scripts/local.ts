@@ -148,12 +148,14 @@ export function localEnvironment(
     AWS_ENDPOINT_URL: "",
     AWS_EC2_METADATA_DISABLED: "true",
     S3_BUCKET: "lux-evidence",
-    FLY_APP: "",
-    FLY_API_TOKEN: "",
-    FLY_IMAGE: "",
     LUX_BILLING_MODE: clerk.LUX_BILLING_MODE || "",
     OPENAI_API_KEY:
       clerk.LUX_BILLING_MODE === "prepaid" ? clerk.OPENAI_API_KEY || "" : "",
+    LUX_HOSTED_ANTHROPIC_API_KEY:
+      clerk.LUX_BILLING_MODE === "prepaid"
+        ? clerk.LUX_HOSTED_ANTHROPIC_API_KEY || ""
+        : "",
+    LUX_HOSTED_DAILY_LIMIT_CENTS: clerk.LUX_HOSTED_DAILY_LIMIT_CENTS || "",
     METRONOME_API_TOKEN:
       clerk.LUX_BILLING_MODE === "prepaid"
         ? clerk.METRONOME_API_TOKEN || ""
@@ -199,6 +201,8 @@ async function clerkEnvironment() {
       "LUX_CLERK_RELAY_TOKEN",
       "LUX_BILLING_MODE",
       "OPENAI_API_KEY",
+      "LUX_HOSTED_ANTHROPIC_API_KEY",
+      "LUX_HOSTED_DAILY_LIMIT_CENTS",
       "METRONOME_API_TOKEN",
       "STRIPE_SECRET_KEY",
       "LUX_METRONOME_RATE_CARD_ID",

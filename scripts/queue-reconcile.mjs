@@ -80,12 +80,28 @@ export function validateReleaseReceipts(release, receipt, acceptance) {
       release.sha,
       "Discord source differs from the checked release.",
     );
-    for (const key of ["sameMachine", "sameVolume", "cardVerified"])
+    if (receipt.discord.transport === "http") {
+      assert.equal(receipt.execution, "openai_hosted");
+      assert.equal(receipt.discord.deploymentId, receipt.deploymentId);
+      assert.equal(receipt.discord.deploymentId, receipt.canonicalDeploymentId);
       assert.equal(
-        receipt.discord[key],
-        true,
-        `Discord ${key} is not confirmed.`,
+        receipt.discord.url,
+        "https://luxagent.dev/api/integrations/discord/interactions",
       );
+      assert.equal(receipt.discord.status, 401);
+      assert.equal(receipt.discord.unsignedRejected, true);
+      assert.equal(receipt.discord.configured, true);
+      assert.match(receipt.discord.applicationId || "", /^\d{15,22}$/);
+    } else {
+      // Retain validation for durable receipts from the retired Fly service.
+      assert.equal(receipt.discord.transport, undefined);
+      for (const key of ["sameMachine", "sameVolume", "cardVerified"])
+        assert.equal(
+          receipt.discord[key],
+          true,
+          `Discord ${key} is not confirmed.`,
+        );
+    }
   }
   assert.equal(receipt.promoted, true);
   assert.equal(receipt.canonicalVerified, true);
@@ -190,7 +206,6 @@ function runnerSetupFailure(jobs, owner) {
     "Install the checked service dependencies",
     "Prepare the selected production build",
     "Promote the selected production build",
-    "Update the existing Discord service from the checked source",
     "Verify the released application and final billing",
   ];
   if (

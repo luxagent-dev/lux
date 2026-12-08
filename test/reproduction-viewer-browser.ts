@@ -182,7 +182,7 @@ try {
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.goto(app.origin + "/#findings");
+      await page.goto(app.origin + "/#feed");
       await page
         .getByText(finding.title, { exact: true })
         .first()
@@ -193,7 +193,7 @@ try {
         });
       const row = page.locator(`[data-finding-id="${finding.id}"]`);
       await row
-        .getByRole("button", { name: "View reproduction", exact: true })
+        .getByRole("button", { name: "Watch reproduction", exact: true })
         .click();
       const dialog = page.getByRole("dialog", {
         name: finding.title,

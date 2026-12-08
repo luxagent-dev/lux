@@ -1,88 +1,38 @@
-import { restoreDiscordImage } from "./ci-images.mjs";
 import assert from "node:assert/strict";
-import { readFile, writeFile, appendFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { configureDiscordDeployment } from "./release-migrate.mjs";
+import { GithubQueue } from "./queue-github.mjs";
+import { queuedReleaseGate } from "./release-guard.mjs";
+import { validateReleaseIdentity } from "./queue-reconcile.mjs";
 
-const selection = JSON.parse(await readFile("release-selection.json", "utf8"));
-if (selection.devSha) {
-  assert.equal(selection.owner, process.env.GITHUB_RUN_ID);
-  assert.equal(selection.sha, process.env.RELEASE_SHA);
-  if (process.argv[2] === "restore") {
-    let image;
-    try {
-      const receipt = JSON.parse(
-        await readFile("release-receipt.json", "utf8"),
-      );
-      assert.equal(receipt.sha, selection.sha);
-      assert.equal(receipt.queueOwner, selection.owner);
-      image = receipt.discordPrepared;
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    if (!image) image = await restoreDiscordImage(selection.integrationRunId);
-    if (image) {
-      assert.equal(image.sha, selection.sha);
-      await writeFile(
-        "discord-image.json",
-        JSON.stringify(image, null, 2) + "\n",
-      );
-    }
-    if (process.env.GITHUB_OUTPUT)
-      await appendFile(
-        process.env.GITHUB_OUTPUT,
-        `checked-image=${Boolean(image?.inputs)}\n`,
-      );
-    process.exit(0);
-  }
-  if (process.argv[2] === "prepare") {
-    if (process.env.LUX_RELEASE_CHECKED_IMAGES !== "true")
-      await restoreDiscordImage(selection.integrationRunId);
-    execFileSync(process.execPath, ["scripts/discord-release.mjs", "prepare"], {
-      stdio: "inherit",
-      timeout: 9 * 60 * 1000,
-    });
-    process.exit(0);
-  }
-  const receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
-  assert.equal(receipt.sha, selection.sha);
-  assert.equal(receipt.queueOwner, selection.owner);
-  assert.equal(receipt.canonicalVerified, true);
-  if (receipt.discordPrepared)
-    await writeFile(
-      "discord-image.json",
-      JSON.stringify(receipt.discordPrepared, null, 2) + "\n",
-    );
-  execFileSync(
-    process.execPath,
-    [
-      "scripts/discord-release.mjs",
-      ...(receipt.discordPrepared ? ["--prepared-image"] : []),
-    ],
-    {
-      stdio: "inherit",
-      timeout: 9 * 60 * 1000,
-    },
-  );
-  const discord = JSON.parse(
-    await readFile("discord-release-receipt.json", "utf8"),
-  );
-  assert.equal(discord.commit, selection.sha);
-  for (const key of ["sameMachine", "sameVolume", "cardVerified"])
-    assert.equal(discord[key], true);
-  receipt.devSha = selection.devSha;
-  receipt.discord = Object.fromEntries(
-    [
-      "commit",
-      "machineId",
-      "image",
-      "sourceSha256",
-      "sameMachine",
-      "sameVolume",
-      "cardVerified",
-    ].map((key) => [key, discord[key]]),
-  );
-  await writeFile(
-    "release-receipt.json",
-    JSON.stringify(receipt, null, 2) + "\n",
-  );
-}
+assert.equal(process.env.GITHUB_ACTIONS, "true");
+assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
+assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+assert.equal(process.env.QUEUE_RELEASE, "true");
+const receipt = JSON.parse(await readFile("release-receipt.json", "utf8"));
+const current = () =>
+  queuedReleaseGate(new GithubQueue({ readToken: process.env.GH_TOKEN }), {
+    sha: process.env.RELEASE_SHA,
+    mainSha: process.env.RELEASE_MAIN_SHA,
+    owner: process.env.GITHUB_RUN_ID,
+  });
+validateReleaseIdentity(await current(), receipt);
+assert.equal(receipt.promoted, true);
+assert.equal(receipt.canonicalVerified, true);
+assert.equal(receipt.canonicalURL, "https://luxagent.dev");
+assert.equal(receipt.discord.transport, "http");
+assert.equal(receipt.discord.commit, receipt.sha);
+assert.equal(receipt.discord.deploymentId, receipt.deploymentId);
+assert.equal(receipt.discord.deploymentId, receipt.canonicalDeploymentId);
+assert.equal(receipt.discord.unsignedRejected, true);
+const configured = await configureDiscordDeployment(receipt.url, receipt.sha);
+await current();
+Object.assign(receipt.discord, {
+  configured: true,
+  applicationId: configured.applicationId,
+});
+await writeFile(
+  "release-receipt.json",
+  JSON.stringify(receipt, null, 2) + "\n",
+);

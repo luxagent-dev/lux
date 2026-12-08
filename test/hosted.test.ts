@@ -36,8 +36,8 @@ import {
 } from "../src/remote.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
-import { Fly } from "../src/fly.ts";
-import type { FlyMachine } from "../src/fly.ts";
+import { workerHost } from "../src/worker-host.ts";
+import type { WorkerHost, WorkerMachine } from "../src/worker-host.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 import {
@@ -71,59 +71,30 @@ test("credential encryption binds ciphertext to its owner and project", () => {
   assert.throws(() => unseal(encrypted.slice(0, -4) + "AAAA", "alice:project"));
 });
 
-// Failure cases: legacy callers provision an unbilled worker, or the creation
-// guard prevents listing and deleting a worker that is still costing money.
-test("Fly rejects paid worker creation but preserves legacy cleanup", async (t) => {
-  const previousImage = process.env.FLY_IMAGE;
-  const previousOrigin = process.env.APP_ORIGIN;
-  process.env.FLY_IMAGE = `registry.fly.io/test@sha256:${"a".repeat(64)}`;
-  process.env.APP_ORIGIN = "https://lux.test";
+// Failure case: hosted Lux creates paid worker compute that nothing bills.
+test("hosted Lux owns no worker compute", async (t) => {
+  const previousRuntime = process.env.LUX_RUNTIME;
+  delete process.env.LUX_RUNTIME;
   t.after(() => {
-    if (previousImage === undefined) delete process.env.FLY_IMAGE;
-    else process.env.FLY_IMAGE = previousImage;
-    if (previousOrigin === undefined) delete process.env.APP_ORIGIN;
-    else process.env.APP_ORIGIN = previousOrigin;
+    if (previousRuntime === undefined) delete process.env.LUX_RUNTIME;
+    else process.env.LUX_RUNTIME = previousRuntime;
   });
-  const runId = randomUUID();
-  const attempt = randomUUID();
-  const machine: FlyMachine = {
-    id: "existing-machine",
-    name: `lux-${runId}`,
-    state: "started",
-    config: { metadata: { lux_run: runId, lux_attempt: attempt } },
-  };
-  const calls: { path: string; method: string }[] = [];
-  let deleted = false;
-  class CleanupFly extends Fly {
-    override async request<T>(path: string, method = "GET"): Promise<T> {
-      calls.push({ path, method });
-      if (method === "DELETE") deleted = true;
-      return (path === "" ? [machine] : deleted ? null : machine) as T;
-    }
-  }
-  const fly = new CleanupFly();
+  const workers = await workerHost();
   await assert.rejects(
-    fly.create(runId, attempt, "test-token", Date.now() + 60000),
-    /worker creation.*retired/i,
+    workers.create(
+      randomUUID(),
+      randomUUID(),
+      "test-token",
+      Date.now() + 60000,
+    ),
+    /no worker compute/,
   );
-  assert.equal(
-    calls.length,
-    0,
-    "Creation must fail before any provider request",
-  );
-  assert.deepEqual(await fly.list(), [machine]);
-  assert.equal((await fly.get(machine.id))?.id, machine.id);
-  await fly.destroy(machine, runId, attempt);
-  assert.equal(deleted, true);
-  assert(calls.every((call) => ["GET", "DELETE"].includes(call.method)));
+  assert.deepEqual(await workers.list(), []);
+  assert.equal(await workers.get("existing-machine"), null);
   await mkdir("test-results/billing-worker-guard", { recursive: true });
   await writeFile(
     "test-results/billing-worker-guard/receipt.json",
-    JSON.stringify(
-      { passed: true, creationRequests: 0, cleanupDeleted: deleted, calls },
-      null,
-      2,
-    ),
+    JSON.stringify({ passed: true, hostedMachines: 0 }, null, 2),
   );
 });
 
@@ -150,9 +121,6 @@ test(
     process.env.CLERK_WEBHOOK_SIGNING_SECRET = "local-test";
     process.env.OPENAI_API_KEY = "local-test-not-real";
     process.env.CRON_SECRET = "local-test";
-    process.env.FLY_APP = "lux-test";
-    process.env.FLY_API_TOKEN = "local-test";
-    process.env.FLY_IMAGE = "registry.fly.io/lux-test@sha256:" + "a".repeat(64);
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
     process.env.AWS_REGION = "us-east-1";
     process.env.AWS_ACCESS_KEY_ID = "local-test";
@@ -2810,11 +2778,14 @@ test(
       assert.equal((await alice.get("run", run.id)).state, "stopping");
       await runner.step(run.id);
       assert.equal((await alice.get("run", run.id)).state, "stopped");
-      class FakeFly extends Fly {
-        override async create(): Promise<never> {
+      class FakeWorkers implements WorkerHost {
+        async list() {
+          return this.machine ? [this.machine] : [];
+        }
+        async create(): Promise<never> {
           assert.fail("This check must not create a worker.");
         }
-        machine: FlyMachine | null = {
+        machine: WorkerMachine | null = {
           id: "test-machine",
           name: `lux-${run.id}`,
           state: "started",
@@ -2822,14 +2793,10 @@ test(
             metadata: { lux_run: run.id, lux_attempt: job.attempt_id },
           },
         };
-        override async get(_id: string) {
+        async get(_id: string) {
           return this.machine;
         }
-        override async destroy(
-          machine: FlyMachine,
-          id: string,
-          attempt: string,
-        ) {
+        async destroy(machine: WorkerMachine, id: string, attempt: string) {
           assert.equal(machine.config.metadata?.lux_run, id);
           assert.equal(machine.config.metadata?.lux_attempt, attempt);
           this.machine = null;
@@ -2841,7 +2808,7 @@ test(
         explorerSessionId: undefined,
         verifierSessionIds: [],
       });
-      const fly = new FakeFly();
+      const fakeWorkers = new FakeWorkers();
       let entered!: () => void;
       let release!: () => void;
       const reading = new Promise<void>((resolve) => {
@@ -2851,18 +2818,20 @@ test(
         release = resolve;
       });
       let reads = 0;
-      fly.get = async () => {
+      fakeWorkers.get = async () => {
         reads++;
         if (reads === 1) {
           entered();
           await proceed;
         }
-        return fly.machine;
+        return fakeWorkers.machine;
       };
-      const retiring = dispatch(fly, fakeAPI);
+      const retiring = dispatch(fakeWorkers, fakeAPI);
       await reading;
       try {
-        assert.deepEqual(await dispatch(fly, fakeAPI), { processed: 0 });
+        assert.deepEqual(await dispatch(fakeWorkers, fakeAPI), {
+          processed: 0,
+        });
         assert.equal(
           reads,
           1,
@@ -2880,7 +2849,7 @@ test(
         release();
         await retiring;
       }
-      assert.equal(fly.machine, null);
+      assert.equal(fakeWorkers.machine, null);
       // Due records outside their window, or over their cap, must not queue work.
       const runCount = (await alice.list("run")).length;
       const today = new Date().getUTCDay();
@@ -2895,7 +2864,7 @@ test(
           maxRunsPerMonth: 30,
         },
       });
-      await dispatch(fly);
+      await dispatch(fakeWorkers);
       assert.equal((await alice.list("run")).length, runCount);
       await alice.update("agent", agent.id, {
         nextRunAt: 1,
@@ -2906,7 +2875,7 @@ test(
           maxRunsPerMonth: 1,
         },
       });
-      await dispatch(fly);
+      await dispatch(fakeWorkers);
       assert.equal((await alice.list("run")).length, runCount);
       assert.equal((await alice.get("agent", agent.id)).scheduledRuns, 1);
       await alice.update("agent", agent.id, { intervalMinutes: 0 });
@@ -2931,22 +2900,22 @@ test(
         (await usageLedger(alice)).usedMinutes,
         "Retirement settles actual time; rejected duplicate admission adds no usage.",
       );
-      // A creation response can disappear after Fly has created the machine.
+      // A creation response can disappear after the host has created the machine.
       // Reconcile the existing machine; never submit a second create request.
       const second = await enqueue(alice, agent.id);
       assert.equal(second.billing?.mode, "customer_key");
       assert.equal(second.billing?.modelPayer, "customer");
       assert.equal(second.billing?.markupPercent, 0);
       assert(second.billing?.modelPrice.version);
-      class LostCreateFly extends Fly {
-        machines: FlyMachine[] = [];
+      class LostCreateWorkers implements WorkerHost {
+        machines: WorkerMachine[] = [];
         creates = 0;
-        override async create(
+        async create(
           id: string,
           attempt: string,
           runToken: string,
           _expires: number,
-        ): Promise<FlyMachine> {
+        ): Promise<WorkerMachine> {
           this.creates++;
           assert(runToken && runToken !== process.env.OPENAI_API_KEY);
           this.machines.push({
@@ -2957,28 +2926,24 @@ test(
           });
           throw new Error("Response lost after creation.");
         }
-        override async list() {
+        async list() {
           return this.machines;
         }
-        override async get(id: string) {
+        async get(id: string) {
           return this.machines.find((m) => m.id === id) || null;
         }
-        override async destroy(
-          machine: FlyMachine,
-          id: string,
-          attempt: string,
-        ) {
+        async destroy(machine: WorkerMachine, id: string, attempt: string) {
           assert.equal(machine.config.metadata?.lux_run, id);
           assert.equal(machine.config.metadata?.lux_attempt, attempt);
           this.machines = [];
         }
       }
-      const lostFly = new LostCreateFly();
+      const lostWorkers = new LostCreateWorkers();
       const legacyJob = (
         await pool.query("SELECT * FROM lux_jobs WHERE run_id=$1", [second.id])
       ).rows[0];
       await assert.rejects(
-        lostFly.create(
+        lostWorkers.create(
           second.id,
           legacyJob.attempt_id,
           unseal(legacyJob.token_box, second.id),
@@ -2989,8 +2954,8 @@ test(
         "UPDATE lux_jobs SET state='launching',started_at=now() WHERE run_id=$1",
         [second.id],
       );
-      await dispatch(lostFly, fakeAPI);
-      assert.equal(lostFly.creates, 1);
+      await dispatch(lostWorkers, fakeAPI);
+      assert.equal(lostWorkers.creates, 1);
       assert.equal(
         (
           await pool.query("SELECT machine_id FROM lux_jobs WHERE run_id=$1", [
@@ -3009,16 +2974,16 @@ test(
       class DownAPI extends FakeAPI {
         override async cancel(_id: string): Promise<void> {
           assert.equal(
-            lostFly.machines.length,
+            lostWorkers.machines.length,
             0,
             "Machine removal must precede model cancellation.",
           );
           throw new Error("Provider unavailable.");
         }
       }
-      await dispatch(lostFly, new DownAPI("test"));
+      await dispatch(lostWorkers, new DownAPI("test"));
       assert.equal(
-        lostFly.machines.length,
+        lostWorkers.machines.length,
         0,
         "Provider failure must not prevent machine destruction.",
       );
@@ -3032,7 +2997,7 @@ test(
         "Unconfirmed model cancellation must stay pending.",
       );
       await alice.update("run", second.id, { sessionId: undefined });
-      await dispatch(lostFly, fakeAPI);
+      await dispatch(lostWorkers, fakeAPI);
       assert.equal(
         (
           await pool.query("SELECT state FROM lux_jobs WHERE run_id=$1", [
@@ -3124,7 +3089,7 @@ test(
       assert.equal(code, 0, output);
       assert(!output.includes("private-test-value"));
       assert.equal((await alice.get("run", third.id)).state, "stopped");
-      await dispatch(lostFly, fakeAPI);
+      await dispatch(lostWorkers, fakeAPI);
 
       // An allowance rejection rolls back both ledgers and disables the schedule.
       const settledUsage = await usageLedger(alice);
@@ -3205,7 +3170,7 @@ test(
       const waitForStoppedRun = async (id: string) => {
         const until = Date.now() + 30000;
         do {
-          await dispatch(lostFly, fakeAPI);
+          await dispatch(lostWorkers, fakeAPI);
           if ((await runCleanup(alice, id)).cleanupComplete) return;
           await new Promise((resolve) => setTimeout(resolve, 100));
         } while (Date.now() < until);

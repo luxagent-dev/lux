@@ -149,6 +149,7 @@ import {
   quickstartApprovalSchema,
   deploymentRuleChangeSchema,
   findingReadSchema,
+  customerInputSchemas,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
@@ -172,7 +173,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
-import { billingStatus } from "./billing.ts";
+import { billingStatus, createCheckout } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
@@ -180,7 +181,7 @@ import {
   installationRepositories,
   saveDeploymentRule,
 } from "./github-deployments.ts";
-import { selectedPaymentMethod } from "./prepaid.ts";
+import { creditUnavailableReason, hostedCreditsEnabled } from "./prepaid.ts";
 import {
   endActionGrant,
   gateAgentAction,
@@ -300,6 +301,12 @@ import {
   storeForFindingMember,
   updateFindingQueue,
 } from "./finding-queue.ts";
+import {
+  cancelFixRequest,
+  findingFixStatus,
+  markFindingFixed,
+  projectWatchesDeploys,
+} from "./fix-request.ts";
 
 // A run changes when its record, related records, usage, worker, reservation
 // or evidence retention changes. Clients poll this instead of the full detail.
@@ -891,13 +898,15 @@ async function handleHostedAPI(
     ensure(false, "Method not allowed.", 405);
   }
   if (path === "/api/account/billing" && method === "GET")
-    return send(await billingStatus(store, true));
-  if (path === "/api/account/billing/checkout" && method === "POST")
+    return send(await billingStatus(store, !hostedCreditsEnabled()));
+  if (path === "/api/account/billing/checkout" && method === "POST") {
     ensure(
-      false,
-      "Prepaid purchases have been removed. Use your OpenAI key for runs.",
+      hostedCreditsEnabled(),
+      "Lux credits are unavailable. Use your own provider key.",
       410,
     );
+    return send(await createCheckout(store, await jsonBody(request, 256)));
+  }
   if (path === "/api/reviews/media" && method === "GET")
     return reviewMedia(store, request);
   if (path === "/api/reviews" && method === "GET") {
@@ -1345,11 +1354,31 @@ async function handleHostedAPI(
           ),
         activity,
         workflow: workflow.states,
+        fixStatus: await findingFixStatus(workspace, finding),
+        fixDeploys: await projectWatchesDeploys(workspace, finding.projectId),
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
       return send(await findingQueueActivity(workspace, id));
   }
+  // Fix checks bill the signed-in account, so like verify-fix this works only
+  // on findings in that account.
+  const fixRequest = path.match(
+    /^\/api\/findings\/([a-f0-9-]{36})\/fix-request(\/check)?$/,
+  );
+  const fixRequestId = fixRequest?.[1];
+  if (fixRequestId && method === "POST") {
+    customerInputSchemas[
+      fixRequest[2]
+        ? "POST /findings/{id}/fix-request/check"
+        : "POST /findings/{id}/fix-request"
+    ]!.parse(await jsonBody(request));
+    return send(
+      await markFindingFixed(store, fixRequestId, userId, !!fixRequest[2]),
+    );
+  }
+  if (fixRequestId && !fixRequest[2] && method === "DELETE")
+    return send(await cancelFixRequest(store, fixRequestId, userId));
   const githubIssueId = path.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/github-issue$/,
   )?.[1];
@@ -1735,10 +1764,10 @@ async function handleHostedAPI(
       providerKeyCatalog(store),
       launchDefaults(store),
     ]);
-    const openaiKey =
-      selectedPaymentMethod() === "prepaid"
-        ? await openaiKeyStatus(store, "prepaid")
-        : { ...defaultKeyStatus(catalog.keys, "openai"), model: MODEL };
+    const openaiKey = {
+      ...defaultKeyStatus(catalog.keys, "openai"),
+      model: MODEL,
+    };
     const projects = projectPage.items.map(
         ({ credentialNames: _credentialNames, ...project }) => project,
       ),
@@ -1773,7 +1802,7 @@ async function handleHostedAPI(
       ...(!access ? { csrf: csrf(owner) } : {}),
       model: MODEL,
       defaultModel: launch.model || MODEL,
-      prepaid: false,
+      prepaid: hostedCreditsEnabled(),
       keyPresent: openaiKey.configured && openaiKey.validated,
       openaiKey,
       billingKeys: catalog.keys,
@@ -2401,7 +2430,7 @@ async function handleHostedAPI(
     const input = runStartSchema.parse(
       request.body ? await jsonBody(request, 256) : {},
     );
-    const paymentMethod = selectedPaymentMethod(input.paymentMethod);
+    const paymentMethod = input.paymentMethod ?? "customer_key";
     const policyAgent = await store.get("agent", preflightMatch[1]!);
     const policyProject = await store.get("project", policyAgent.projectId);
     let projectCapacity: string | undefined;
@@ -2501,12 +2530,17 @@ async function handleHostedAPI(
       });
     const selectedProvider = modelProvider(result.agent.model);
     const keyChoice = input.providerKeyId ?? result.agent.providerKeyId;
+    const creditReason =
+      paymentMethod === "prepaid"
+        ? creditUnavailableReason(result.agent.model)
+        : undefined;
     const openaiKey =
-      paymentMethod === "prepaid" && selectedProvider === "openai"
+      paymentMethod === "prepaid"
         ? {
-            ...(await openaiKeyStatus(store, paymentMethod)),
+            configured: !creditReason,
+            validated: !creditReason,
             id: "default",
-            name: "Lux",
+            name: "Lux credits",
             revision: undefined,
           }
         : await storedProviderKey(store, selectedProvider, keyChoice);
@@ -2537,10 +2571,29 @@ async function handleHostedAPI(
         modelError ||
         (openaiKey.configured && openaiKey.validated
           ? `${MODELS[result.agent.model || MODEL].name} is ready.`
-          : paymentMethod === "prepaid"
-            ? "Lux OpenAI access is unavailable."
+          : creditReason
+            ? creditReason
             : `${PROVIDERS[selectedProvider]} billing key "${openaiKey.id}" is unavailable. Choose a saved, validated key in account settings.`),
     });
+    if (paymentMethod === "prepaid" && !creditReason) {
+      const balance = Number(
+        (
+          await store.query(
+            "SELECT available_usd_micros FROM lux_prepaid_accounts WHERE owner=$1",
+            [owner],
+          )
+        ).rows[0]?.available_usd_micros || 0,
+      );
+      const needed = (result.agent.maxCostCents || 0) * 10000;
+      result.checks.push({
+        label: "Credits",
+        status: balance >= needed ? "pass" : "fail",
+        detail:
+          balance >= needed
+            ? `This run holds $${(needed / 1e6).toFixed(2)} of your $${(balance / 1e6).toFixed(2)} in credits. Lux refunds what it doesn't use.`
+            : `This run needs $${(needed / 1e6).toFixed(2)} in credits. You have $${(balance / 1e6).toFixed(2)}. Buy credits or lower the cost limit.`,
+      });
+    }
     result.checks.unshift(hostedServiceCheck());
     const limits = await accountLimits(store);
     const ledger = await usageLedger(store);
