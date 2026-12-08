@@ -303,8 +303,9 @@ const ServiceAccountsDialog = lazy(() =>
   })),
 );
 
+const loadFindingInbox = () => import("./finding-inbox.tsx");
 const FindingInbox = lazy(() =>
-  import("./finding-inbox.tsx").then((m) => ({ default: m.FindingInbox })),
+  loadFindingInbox().then((m) => ({ default: m.FindingInbox })),
 );
 const Checkbox = lazy(() =>
   import("@cloudflare/kumo/components/checkbox").then((module) => ({
@@ -319,8 +320,9 @@ const Tabs = lazy(() =>
 const UsagePage = lazy(() =>
   import("./usage.tsx").then((module) => ({ default: module.UsagePage })),
 );
+const loadReviews = () => import("./reviews.tsx");
 const Reviews = lazy(() =>
-  import("./reviews.tsx").then((module) => ({ default: module.Reviews })),
+  loadReviews().then((module) => ({ default: module.Reviews })),
 );
 const FixSettingsDialog = lazy(() =>
   import("./fix-settings.tsx").then((module) => ({
@@ -401,6 +403,15 @@ const navigationItems = [
 // The mobile bar holds the working destinations beside Settings. Runs is
 // linked from the Agents page on phones.
 const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
+// A section's code starts loading when someone points at or focuses its
+// link, so it is usually ready by the click. A failed early load is ignored
+// here; opening the section reports it as before.
+const sectionCode: Partial<
+  Record<(typeof navigationItems)[number]["path"], () => Promise<unknown>>
+> = { reviews: loadReviews, findings: loadFindingInbox };
+const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
+  void sectionCode[path]?.().catch(() => undefined);
+};
 
 type DialogName =
   | "command"
@@ -1973,6 +1984,8 @@ function WorkspaceSidebar({
                 icon={item.icon}
                 active={section === item.path}
                 tooltip={item.label}
+                onPointerEnter={() => prefetchSection(item.path)}
+                onFocus={() => prefetchSection(item.path)}
                 onClick={() => go(item.path)}
               >
                 {item.label}
@@ -2144,6 +2157,8 @@ function MobileNavigation({
                 key={item.path}
                 type="button"
                 aria-current={section === item.path ? "page" : undefined}
+                onPointerEnter={() => prefetchSection(item.path)}
+                onFocus={() => prefetchSection(item.path)}
                 onClick={() => go(item.path)}
               >
                 <item.icon />
