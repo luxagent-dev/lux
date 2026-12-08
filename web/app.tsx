@@ -439,6 +439,8 @@ export function Dashboard({
 }) {
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [detail, setDetail] = useState<Detail>();
   // Why the current run route has no detail, so the page can say so and retry.
   const [detailError, setDetailError] = useState<RunLoadError>();
@@ -656,19 +658,37 @@ export function Dashboard({
 
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
-      // Queued -> workspace read (with a run page's read) -> current route
-      // read -> settled.
+      // Queued -> workspace read (with the run or agent page's reads) ->
+      // current route read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
-        // A run's read does not depend on the workspace, so it starts with
-        // the workspace read. Navigation still discards its result below.
+        // A run's or agent's reads do not depend on the workspace, so they
+        // start with the workspace read. Navigation still discards their
+        // results below. The agent's project comes from the loaded workspace;
+        // an agent the workspace does not list yet reads its project after.
+        const readsRoute = !stateOnly && routeRef.current === route;
         const runRead =
-          route.name === "run" && !stateOnly && routeRef.current === route
+          readsRoute && route.name === "run"
             ? request<Detail>(`/api/runs/${route.id}`)
             : undefined;
-        // A failed workspace read reports first; the run read is not lost.
-        runRead?.catch(() => undefined);
+        const agentRead =
+          readsRoute && route.name === "agent"
+            ? request<Agent>(`/api/agents/${route.id}`)
+            : undefined;
+        const knownProjectId =
+          agentRead && route.name === "agent"
+            ? stateRef.current?.agents.find((item) => item.id === route.id)
+                ?.projectId
+            : undefined;
+        const projectRead = knownProjectId
+          ? request<State["projects"][number]>(
+              `/api/projects/${knownProjectId}`,
+            )
+          : undefined;
+        // A failed workspace read reports first; these reads are not lost.
+        for (const read of [runRead, agentRead, projectRead])
+          read?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
           const next = await request<
@@ -688,16 +708,15 @@ export function Dashboard({
           let routeAgent:
             | { agent: Agent; project: State["projects"][number] }
             | undefined;
-          if (
-            route.name === "agent" &&
-            !stateOnly &&
-            routeRef.current === route
-          ) {
-            const agent = await request<Agent>(`/api/agents/${route.id}`);
+          if (agentRead && routeRef.current === route) {
+            const agent = await agentRead;
             if (routeRef.current === route) {
-              const project = await request<State["projects"][number]>(
-                `/api/projects/${agent.projectId}`,
-              );
+              const project = await (agent.projectId === knownProjectId &&
+              projectRead
+                ? projectRead
+                : request<State["projects"][number]>(
+                    `/api/projects/${agent.projectId}`,
+                  ));
               if (routeRef.current === route) routeAgent = { agent, project };
             }
           }
