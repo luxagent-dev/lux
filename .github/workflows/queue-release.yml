@@ -108,7 +108,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
       - name: Install the checked service dependencies
-        if: steps.recover.outputs.completed != 'true'
+        if: steps.recover.outputs.completed != 'true' && needs.select.outputs.liveAcceptance != 'false'
         working-directory: source
         run: bun install --frozen-lockfile --ignore-scripts
         env:
@@ -140,9 +140,7 @@ jobs:
       - name: Configure Discord on the released application
         if: steps.recover.outputs.completed != 'true'
         working-directory: source
-        run: |
-          vercel pull --yes --environment=production
-          node ../control/scripts/release-discord.mjs
+        run: node ../control/scripts/release-discord.mjs
         env:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

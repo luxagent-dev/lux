@@ -1,22 +1,15 @@
-// Release configuration must use the checked canonical deployment and current
-// lease. A missing setting, stale owner, or failed Discord call cannot finish it.
+// A stale release cannot reconfigure production. A failed runtime operation
+// never yields a configured receipt, and credentials never enter CLI arguments.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  readFile,
-  symlink,
-  rm,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parse } from "yaml";
 
-test("the release configures HTTP Discord after promotion with installed dependencies", async () => {
+test("the release configures HTTP Discord after promotion through the deployed application", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-release.yml", "utf8"),
   );
@@ -24,14 +17,17 @@ test("the release configures HTTP Discord after promotion with installed depende
   const configure = steps.findIndex((step: any) =>
     step.run?.includes("scripts/release-discord.mjs"),
   );
-  const promote = steps.findIndex(
-    (step: any) => step.name === "Promote the selected production build",
+  assert(
+    configure >
+      steps.findIndex(
+        (step: any) => step.name === "Promote the selected production build",
+      ),
   );
-  assert(configure > promote);
-  const dependencies = steps.find(
-    (step: any) => step.name === "Install the checked service dependencies",
+  assert.equal(
+    steps[configure].if,
+    "steps.recover.outputs.completed != 'true'",
   );
-  assert.equal(dependencies.if, "steps.recover.outputs.completed != 'true'");
+  assert(!steps[configure].run.includes("env pull"));
 });
 
 test("Discord setup records only successful configuration for the current checked release", async () => {
@@ -39,9 +35,8 @@ test("Discord setup records only successful configuration for the current checke
   const sha = "a".repeat(40),
     mainSha = "b".repeat(40),
     tree = "c".repeat(40);
-  const application = "900000000000000001",
-    guild = "222222222222222222";
-  const receipt: any = {
+  const application = "900000000000000001";
+  const receipt = {
     sha,
     mainSha,
     tree,
@@ -50,6 +45,7 @@ test("Discord setup records only successful configuration for the current checke
     promoted: true,
     canonicalVerified: true,
     canonicalURL: "https://luxagent.dev",
+    url: "https://lux-fixture.vercel.app",
     canonicalDeploymentId: "deployment",
     deploymentId: "deployment",
     discord: {
@@ -61,43 +57,41 @@ test("Discord setup records only successful configuration for the current checke
     },
   };
   try {
-    await mkdir(join(root, ".vercel"));
-    await mkdir(join(root, "scripts"));
-    await symlink(
-      resolve("scripts/discord-setup.ts"),
-      join(root, "scripts/discord-setup.ts"),
-    );
-    await writeFile(
-      join(root, ".vercel/.env.production.local"),
-      `DISCORD_BOT_TOKEN=offline-bot\nDISCORD_APPLICATION_ID=${application}\nDISCORD_GUILD_ID=${guild}\nAPP_ORIGIN=https://luxagent.dev\n`,
-    );
+    await mkdir(join(root, "test-results"));
     const hook = join(root, "transport.mjs");
     await writeFile(
       hook,
       `import assert from 'node:assert/strict';import{appendFileSync}from'node:fs';
-      globalThis.fetch=async(input,options={})=>{const u=new URL(input),p=u.pathname;
-      if(u.origin==='https://api.github.com'){
-        if(p.endsWith('/git/ref/heads/lux-queue-state'))return Response.json({object:{sha:'state'}});
-        if(p.endsWith('/contents/state.json'))return Response.json({content:Buffer.from(JSON.stringify({version:1,entries:[],release:{owner:process.env.STALE_OWNER?'other':'123',integrationRunId:10,sha:'${sha}',mainSha:'${mainSha}',tree:'${tree}'}})).toString('base64')});
-        if(p.includes('/git/commits/'))return Response.json({tree:{sha:'${tree}'}});
-        if(p.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:'${mainSha}'}});
-        if(p.includes('/compare/'))return Response.json({status:'identical'});
-        throw Error(p);
+      import{createRequire,syncBuiltinESMExports}from'node:module';
+      createRequire(import.meta.url)('node:child_process').execFileSync=(command,args)=>{
+        assert.equal(command,'vercel');assert.equal(args[0],'curl');assert.equal(args[1],'/api/release/discord');
+        assert(!args.some(a=>a.includes('fixture.identity.signature')));
+        appendFileSync('calls.jsonl',JSON.stringify({path:args[1]})+'\\n');
+        if(process.env.DISCORD_FAIL)throw Error('Discord configuration failed');
+        return JSON.stringify({passed:true,configured:true,applicationId:'${application}',url:'https://luxagent.dev/api/integrations/discord/interactions',sha:'${sha}',runId:'123',runAttempt:'1'});
+      };syncBuiltinESMExports();
+      globalThis.fetch=async(input)=>{const u=new URL(input),p=u.pathname;
+      if(u.origin==='https://fixture.actions.githubusercontent.com'){
+        assert.equal(u.searchParams.get('audience'),'https://luxagent.dev/release-discord/${sha}');
+        return Response.json({value:'fixture.identity.signature'});
       }
-      assert.equal(u.origin,'https://discord.com');assert.equal(options.headers.authorization,'Bot offline-bot');
-      appendFileSync('calls.jsonl',JSON.stringify({path:p,method:options.method,body:JSON.parse(options.body)})+'\\n');
-      return Response.json({}, {status:process.env.DISCORD_FAIL?'503':200});};`,
+      assert.equal(u.origin,'https://api.github.com');
+      if(p.endsWith('/git/ref/heads/lux-queue-state'))return Response.json({object:{sha:'state'}});
+      if(p.endsWith('/contents/state.json'))return Response.json({content:Buffer.from(JSON.stringify({version:1,entries:[],release:{owner:process.env.STALE_OWNER?'other':'123',integrationRunId:10,sha:'${sha}',mainSha:'${mainSha}',tree:'${tree}'}})).toString('base64')});
+      if(p.includes('/git/commits/'))return Response.json({tree:{sha:'${tree}'}});
+      if(p.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:'${mainSha}'}});
+      if(p.includes('/compare/'))return Response.json({status:'identical'});
+      throw Error(p);};`,
     );
     const run = (extra = {}) =>
       promisify(execFile)(
         process.execPath,
-        [resolve("scripts/release-discord.mjs")],
+        ["--import", hook, resolve("scripts/release-discord.mjs")],
         {
           cwd: root,
           timeout: 10000,
           env: {
             ...process.env,
-            NODE_OPTIONS: `--import ${hook}`,
             GH_TOKEN: "offline-read",
             GITHUB_ACTIONS: "true",
             GITHUB_EVENT_NAME: "workflow_dispatch",
@@ -105,8 +99,12 @@ test("Discord setup records only successful configuration for the current checke
             GITHUB_REF: "refs/heads/main",
             QUEUE_RELEASE: "true",
             GITHUB_RUN_ID: "123",
+            GITHUB_RUN_ATTEMPT: "1",
             RELEASE_SHA: sha,
             RELEASE_MAIN_SHA: mainSha,
+            ACTIONS_ID_TOKEN_REQUEST_URL:
+              "https://fixture.actions.githubusercontent.com/id",
+            ACTIONS_ID_TOKEN_REQUEST_TOKEN: "offline-request",
             ...extra,
           },
         },
@@ -130,27 +128,13 @@ test("Discord setup records only successful configuration for the current checke
     );
     await reset();
     await run();
-    const calls = (await readFile(join(root, "calls.jsonl"), "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
     assert.deepEqual(
-      calls.map((call) => [call.method, call.path]),
-      [
-        ["PATCH", "/api/v10/applications/@me"],
-        ["PUT", `/api/v10/applications/${application}/commands`],
-        [
-          "PUT",
-          `/api/v10/applications/${application}/guilds/${guild}/commands`,
-        ],
-      ],
+      (await readFile(join(root, "calls.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+      [{ path: "/api/release/discord" }],
     );
-    assert.equal(
-      calls[0].body.interactions_endpoint_url,
-      "https://luxagent.dev/api/integrations/discord/interactions",
-    );
-    assert.equal(calls[1].body[0].name, "lux");
-    assert.deepEqual(calls[2].body, []);
     const saved = JSON.parse(
       await readFile(join(root, "release-receipt.json"), "utf8"),
     );
@@ -160,7 +144,7 @@ test("Discord setup records only successful configuration for the current checke
     await writeFile(
       "test-results/discord-release-setup/receipt.json",
       JSON.stringify(
-        { passed: true, transport: "offline Discord", calls, receipt: saved },
+        { passed: true, transport: "offline Vercel", receipt: saved },
         null,
         2,
       ),

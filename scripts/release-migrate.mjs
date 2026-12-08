@@ -3,7 +3,11 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
-export async function migrateStagedDeployment(url, sha) {
+export const migrateStagedDeployment = (url, sha) =>
+  releaseOperation(url, sha, "migrate");
+export const configureDiscordDeployment = (url, sha) =>
+  releaseOperation(url, sha, "discord");
+async function releaseOperation(url, sha, operation) {
   assert.match(sha, /^[a-f0-9]{40}$/);
   const deployment = new URL(url);
   assert.equal(deployment.protocol, "https:");
@@ -13,7 +17,7 @@ export async function migrateStagedDeployment(url, sha) {
   assert(requestUrl.hostname.endsWith(".actions.githubusercontent.com"));
   requestUrl.searchParams.set(
     "audience",
-    `https://luxagent.dev/release-migrations/${sha}`,
+    `https://luxagent.dev/${operation === "migrate" ? "release-migrations" : "release-discord"}/${sha}`,
   );
   const response = await fetch(requestUrl, {
     headers: {
@@ -37,7 +41,7 @@ export async function migrateStagedDeployment(url, sha) {
       "vercel",
       [
         "curl",
-        "/api/release/migrate",
+        `/api/release/${operation}`,
         "--deployment",
         url,
         "--",
@@ -60,15 +64,28 @@ export async function migrateStagedDeployment(url, sha) {
       },
     );
     const receipt = JSON.parse(output);
-    assert.equal(receipt.passed, true, "Production migration did not pass.");
+    assert.equal(
+      receipt.passed,
+      true,
+      "Production release operation did not pass.",
+    );
+    assert.equal(receipt.sha, sha);
+    assert.equal(receipt.runId, process.env.GITHUB_RUN_ID);
+    assert.equal(receipt.runAttempt, process.env.GITHUB_RUN_ATTEMPT || "1");
+    if (operation === "discord") {
+      assert.equal(receipt.configured, true);
+      assert.match(receipt.applicationId || "", /^\d{15,22}$/);
+      assert.equal(
+        receipt.url,
+        "https://luxagent.dev/api/integrations/discord/interactions",
+      );
+      return receipt;
+    }
     assert.equal(
       receipt.storage?.passed,
       true,
       "Production evidence storage check did not pass.",
     );
-    assert.equal(receipt.sha, sha);
-    assert.equal(receipt.runId, process.env.GITHUB_RUN_ID);
-    assert.equal(receipt.runAttempt, process.env.GITHUB_RUN_ATTEMPT || "1");
     assert(
       Number.isInteger(receipt.schemaVersion) && receipt.schemaVersion > 0,
     );
