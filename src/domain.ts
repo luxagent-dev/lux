@@ -28,14 +28,9 @@ import { DEFAULT_TEST } from "./test-defaults.ts";
 
 import { MODEL_IDS } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
+import { UserError } from "./user-error.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
-export class UserError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export { UserError };
 // Another agent's unfinished run overlaps this scope. Manual starts wait for it.
 export class ScopeConflictError extends UserError {
   readonly runId: string;

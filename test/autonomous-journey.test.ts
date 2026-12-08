@@ -280,10 +280,10 @@ test(
           },
         })
       ).json();
-      assert.equal(setup.agent.mode, "first");
-      assert.equal(setup.agent.maxFindings, 1);
-      assert.equal(setup.agent.maxMinutes, 15);
-      assert.equal(setup.agent.maxCostCents, 25);
+      assert.equal(setup.agent.mode, "coverage");
+      assert.equal(setup.agent.maxFindings, 10);
+      assert.equal(setup.agent.maxMinutes, 1440);
+      assert.equal(setup.agent.maxCostCents, 200);
       await saveApiCredential(store, setup.project.id, {
         name: "Unused",
         value: "private-unused-mcp",
@@ -364,7 +364,7 @@ test(
       assert.equal(ownKey.status, 200);
       await assert.rejects(
         request(`/agents/${setup.agent.id}/runs`, { paymentMethod: "prepaid" }),
-        /Lux credits are unavailable/,
+        /Lux credits run Anthropic models/,
       );
       delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
       checking = true;

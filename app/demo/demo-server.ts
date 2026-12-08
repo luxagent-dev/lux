@@ -22,6 +22,7 @@ import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
 import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
+import { runLogPage } from "../../src/run-logs.ts";
 import { newBugFinding } from "../../src/bug-suggestions.ts";
 import {
   agentRecord,
@@ -1731,7 +1732,7 @@ export function createServer(db: Db, onChange: () => void) {
     }
     if (
       (m = is(
-        /^\/api\/runs\/([a-f0-9-]{36})\/(control|continue|budget|cost|trace|diagnostics|export|files)$/,
+        /^\/api\/runs\/([a-f0-9-]{36})\/(control|continue|budget|cost|trace|logs|diagnostics|export|files)$/,
       ))
     ) {
       const item = run(m[1]!);
@@ -1771,6 +1772,14 @@ export function createServer(db: Db, onChange: () => void) {
       }
       if (action === "cost") return json(cost(item));
       if (action === "diagnostics") return json(diagnostics(item));
+      if (action === "logs")
+        return json(
+          runLogPage(
+            evidenceFor(item.id),
+            db.findings.filter((value) => value.runId === item.id),
+            Object.fromEntries(url.searchParams),
+          ),
+        );
       if (action === "files") return json([]);
       if (action === "trace")
         return {
