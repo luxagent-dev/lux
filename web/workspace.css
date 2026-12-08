@@ -5290,7 +5290,8 @@ ol.reproduction-steps li {
   .admin-people td {
     padding: var(--space-1) var(--space-3);
   }
-  .admin-people td:nth-child(2) {
+  .admin-people td:nth-child(2),
+  .admin-people-sign-in {
     color: var(--color-default);
   }
   .admin-people-actions {
@@ -9219,6 +9220,10 @@ body:has(.agent-list-resizer[data-dragging]) {
   display: grid;
   gap: var(--space-4);
   background: var(--color-kumo-elevated);
+}
+/* Keep each command and name whole so it reads and copies as written. */
+.connector-form p code {
+  white-space: nowrap;
 }
 #connectors-dialog .record-row {
   flex-wrap: wrap;

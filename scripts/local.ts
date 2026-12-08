@@ -10,6 +10,7 @@ import { checkedSourceSha } from "./checked-source.mjs";
 import { S3Client } from "@aws-sdk/client-s3";
 import { prepareEvidenceBucket } from "../src/evidence-bucket.ts";
 import { podman, Podman } from "../src/podman.ts";
+import { installSeccompVolume } from "../src/podman-engine-files.ts";
 import { localControlOrigin } from "../src/runtime.ts";
 import { provisionRuntimeRole } from "../src/database-permissions.ts";
 import { withDatabaseClient } from "../src/database-client.ts";
@@ -309,46 +310,10 @@ async function ownedContainers() {
 }
 async function installSeccomp() {
   const profile = resolve(root, "infra/chromium-seccomp.json");
-  if (process.platform !== "darwin") {
-    process.env.LUX_WORKER_SECCOMP = profile;
-    return;
-  }
-  const volumeName = `${instance}-security`;
-  const [volume] = JSON.parse(
-    await podman(["volume", "inspect", volumeName]),
-  ) as { Mountpoint: string; Labels?: Record<string, string> }[];
-  if (
-    !volume ||
-    volume.Labels?.lux_instance !== instance ||
-    !volume.Mountpoint.startsWith("/")
-  )
-    throw new Error("Local security volume ownership does not match.");
-  const installer = `${instance}-security-install-${randomBytes(4).toString("hex")}`;
-  await podman([
-    "create",
-    "--name",
-    installer,
-    "--label",
-    `lux_instance=${instance}`,
-    "--label",
-    "lux_role=security-install",
-    "--volume",
-    `${volumeName}:/profile`,
-    postgresImage,
-    "true",
-  ]);
-  try {
-    // Podman copies into the mounted volume on the engine host, including Lima.
-    // The worker receives the same source profile through its absolute host path.
-    await podman([
-      "cp",
-      profile,
-      `${installer}:/profile/chromium-seccomp.json`,
-    ]);
-  } finally {
-    await podman(["rm", "--force", installer]);
-  }
-  process.env.LUX_WORKER_SECCOMP = `${volume.Mountpoint}/chromium-seccomp.json`;
+  process.env.LUX_WORKER_SECCOMP =
+    process.platform === "darwin"
+      ? await installSeccompVolume(instance, profile, postgresImage)
+      : profile;
 }
 // Both startup branches must settle before main() can stop local containers.
 export async function serviceReadiness(
