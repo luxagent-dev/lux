@@ -223,8 +223,8 @@ test(
       const initialUsage = await usageLedger(store);
       async function unchanged() {
         assert.equal(
-          (await usageLedger(store)).reservedMinutes,
-          initialUsage.reservedMinutes,
+          (await usageLedger(store)).reservedCents,
+          initialUsage.reservedCents,
         );
         assert.equal((await store.get("run", run.id)).state, "stopped");
       }
@@ -276,6 +276,9 @@ test(
       await store.update("resource", resource.id, { state: "complete" });
       const priorCost = await runCost(store, await store.get("run", run.id));
       assert.equal(priorCost.meteringUnknown, false);
+      // A continuation holds only its raised limit above recorded cost.
+      const continuationHold =
+        body.maxCostCents - Math.ceil(priorCost.totalEstimatedMicros / 10000);
       assert(
         priorCost.totalEstimatedMicros >
           run.snapshot.agent.maxCostCents * 10000,
@@ -354,24 +357,26 @@ test(
         fingerprint: "saved-cost-finding",
       });
       await store.query(
-        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
-        [store.owner, initialUsage.usedMinutes + 14],
+        "UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1",
+        [store.owner, initialUsage.usedCents + continuationHold - 1],
       );
       await assert.rejects(
         continueRun(store, run.id, body),
-        /insufficient minutes/,
+        /monthly spending limit/,
       );
       await unchanged();
       await store.query(
-        "UPDATE lux_limits SET monthly_minutes=300 WHERE owner=$1",
+        "UPDATE lux_limits SET monthly_cents=300 WHERE owner=$1",
         [store.owner],
       );
-      process.env.LUX_MONTHLY_MINUTES = String(initialUsage.usedMinutes + 14);
+      process.env.LUX_MONTHLY_CENTS = String(
+        initialUsage.usedCents + continuationHold - 1,
+      );
       await assert.rejects(
         continueRun(store, run.id, body),
-        /platform has insufficient/,
+        /platform has reached/,
       );
-      delete process.env.LUX_MONTHLY_MINUTES;
+      delete process.env.LUX_MONTHLY_CENTS;
       await unchanged();
       const other = await enqueue(store, agent.id);
       await assert.rejects(continueRun(store, run.id, body), /overlaps/);
@@ -700,8 +705,8 @@ test(
       assert(!replay.isError, JSON.stringify(replay));
       const continued = await store.get("run", run.id);
       assert.equal(
-        (await usageLedger(store)).reservedMinutes,
-        before.reservedMinutes + 15,
+        (await usageLedger(store)).reservedCents,
+        before.reservedCents + continuationHold,
       );
       assert.equal(continued.id, run.id);
       assert.equal(continued.actions, 1000);

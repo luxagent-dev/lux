@@ -1299,8 +1299,8 @@ export function componentCommand(
   return `${action} ${z.uuid().parse(target)}`;
 }
 export type AccountLimits = {
-  limits: { concurrent_runs: number; monthly_minutes: number };
-  allowance: { concurrent_runs: number; monthly_minutes: number };
+  limits: { concurrent_runs: number; monthly_cents: number };
+  allowance: { concurrent_runs: number; monthly_cents: number };
 };
 export function discordModal(
   action: "create" | "edit" | "message" | "find-runs" | "limits",
@@ -1374,7 +1374,7 @@ export function modalCommand(customId: string, get: (id: string) => string) {
     const concurrent = whole("concurrent", "concurrent runs");
     return action === "form-concurrency"
       ? `limits ${concurrent}`
-      : `limits ${concurrent} ${whole("minutes", "monthly minutes")}`;
+      : `limits ${concurrent} ${whole("dollars", "monthly dollars")}`;
   }
   if (action === "form-create") {
     ensure(

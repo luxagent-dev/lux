@@ -292,7 +292,7 @@ test(
       const response = await request(`/agents/${setup.agent.id}/runs`, {});
       assert.equal(response.status, 201);
       const run = await response.json();
-      assert((await usageLedger(store)).reservedMinutes > 0);
+      assert((await usageLedger(store)).reservedCents > 0);
       assert.equal(
         (
           await store.query(
@@ -519,7 +519,7 @@ test(
       assert.equal(repairEnded.error, blocker);
       assert.equal(repairEnded.repairResult, undefined);
       const ledger = await usageLedger(store);
-      assert.equal(ledger.reservedMinutes, 0);
+      assert.equal(ledger.reservedCents, 0);
       await dispatchVanilla(5, false, api);
       assert.deepEqual(await usageLedger(store), ledger);
       assert.equal(

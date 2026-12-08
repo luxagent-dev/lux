@@ -106,7 +106,7 @@ export async function workspaceBillingAPI(
       "Workspace not found.",
       404,
     );
-    if ("monthlyMinutes" in input) {
+    if ("monthlyCents" in input) {
       const { workspace: _workspace, ...change } = input;
       return send(await changeAllowance(target, context.actor, change));
     }
@@ -168,11 +168,11 @@ export async function workspaceBillingAPI(
         "Project limits changed. Load the latest limits before saving.",
       );
       await store.query(
-        "INSERT INTO lux_project_limits(owner,project_id,monthly_minutes,concurrent_runs,threshold_cents) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,project_id) DO UPDATE SET monthly_minutes=$3,concurrent_runs=$4,threshold_cents=$5,checked_at=NULL",
+        "INSERT INTO lux_project_limits(owner,project_id,monthly_cents,concurrent_runs,threshold_cents) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,project_id) DO UPDATE SET monthly_cents=$3,concurrent_runs=$4,threshold_cents=$5,checked_at=NULL",
         [
           store.owner,
           project[1],
-          input.monthlyMinutes,
+          input.monthlyCents,
           input.concurrentRuns,
           input.thresholdCents,
         ],

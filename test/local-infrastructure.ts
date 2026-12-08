@@ -47,7 +47,7 @@ import { changeAllowance } from "../src/account-allowances.ts";
 import { seedRunState } from "./run-fixture.ts";
 
 assert.equal(process.env.LUX_RUNTIME, "local");
-process.env.LUX_MONTHLY_MINUTES = "2000";
+process.env.LUX_MONTHLY_CENTS = "2000";
 assert.match(
   new URL(process.env.LUX_TEST_DATABASE_URL!).pathname,
   /^\/lux_test_/,
@@ -560,7 +560,7 @@ const s3 = new S3Client({
 try {
   await changeAllowance(store, "local-test", {
     concurrentRuns: 2,
-    monthlyMinutes: 2000,
+    monthlyCents: 2000,
     reason: "Verify the 24-hour worker expiry.",
     applyToUserLimits: true,
   });

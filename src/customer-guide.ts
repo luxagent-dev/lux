@@ -146,7 +146,7 @@ export const customerGuide = {
       "PUT",
       "/workspace/usage/projects/{id}",
       "billing",
-      "Set monthlyMinutes, concurrentRuns, thresholdCents (nullable follows workspace limits/disables alerts) and expectedRevision. Zero minutes or concurrency stops new allocations. Minute and concurrency limits apply at admission, including continuations; lower limits do not cancel existing work. Reservations include cleanup time. Cost thresholds send alerts and do not enforce a dollar ceiling.",
+      "Set monthlyCents, concurrentRuns, thresholdCents (nullable follows workspace limits/disables alerts) and expectedRevision. Zero cents or concurrency stops new runs. A run holds its cost limit at admission, including continuations, and is charged its recorded cost when it ends; lower limits do not cancel existing work. Cost thresholds send alerts and do not stop runs.",
     ],
     [
       "GET",
@@ -176,7 +176,7 @@ export const customerGuide = {
       "PUT",
       "/operator/workspace-allowance",
       "observe",
-      "Operator only, from personal workspace: grant company allowance with workspace, concurrentRuns, monthlyMinutes, reason, and optional applyToUserLimits. Users can lower limits only within this allowance.",
+      "Operator only, from personal workspace: grant company allowance with workspace, concurrentRuns, monthlyCents, reason, and optional applyToUserLimits. Users can lower limits only within this allowance.",
     ],
     [
       "GET",
@@ -485,7 +485,7 @@ export const customerGuide = {
       "PUT",
       "/operator/accounts/{userId}/allowance",
       "observe",
-      "Operators: change an account's run allowance: {concurrentRuns, monthlyMinutes, reason, applyToUserLimits?}. Needs approval.",
+      "Operators: change an account's run allowance: {concurrentRuns, monthlyCents, reason, applyToUserLimits?}. Needs approval.",
     ],
     [
       "PUT",
@@ -1028,7 +1028,7 @@ export const customerGuide = {
       "PUT",
       "/account",
       "write",
-      "Set user limits: {concurrentRuns,monthlyMinutes}, up to the account allowance returned by GET /account. Ask the operator to raise the allowance.",
+      "Set user limits: {concurrentRuns,monthlyCents}, up to the account allowance returned by GET /account. Ask the operator to raise the allowance.",
     ],
     [
       "GET",
@@ -1351,7 +1351,7 @@ export const customerGuide = {
     account:
       "Use /sign-up with a separate account and real email verification. The operator must supply an approved test inbox. Administrative account creation does not prove sign-up.",
     limits:
-      "Lower the dedicated account to 1 concurrent run and a small monthly minute allowance. Compute allowances are not dollar spending caps. Each test project permits one run, 40 actions, 10 minutes, and no schedules.",
+      "Lower the dedicated account to 1 concurrent run and a small monthly spending limit. Each test project permits one run, 40 actions, 10 minutes, and no schedules.",
     flow: [
       "Create a test",
       "Create an agent on its project within the limits",

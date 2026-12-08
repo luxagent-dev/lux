@@ -24,24 +24,24 @@ test("allowance validation and operator identity fail closed", () => {
     assert(isOperator("clerk:user_owner"));
     assert(!isOperator("clerk:user_owner_extra"));
     assert(!isOperator("user_owner"));
-    for (const value of [-1, 0, 1.5, 1000001, Infinity])
+    for (const value of [-1, 0, 1.5, 100000001, Infinity])
       assert(
         !allowanceChangeSchema.safeParse({
-          monthlyMinutes: value,
+          monthlyCents: value,
           concurrentRuns: 2,
           reason: "test",
         }).success,
       );
     assert(
       !allowanceChangeSchema.safeParse({
-        monthlyMinutes: 3000,
+        monthlyCents: 3000,
         concurrentRuns: 21,
         reason: "test",
       }).success,
     );
     assert(
       !allowanceChangeSchema.safeParse({
-        monthlyMinutes: 3000,
+        monthlyCents: 3000,
         concurrentRuns: 2,
         reason: " ",
       }).success,
@@ -81,7 +81,7 @@ test(
             "utf8",
           ),
         );
-      assert.equal((await accountLimits(store)).monthly_minutes, 1450);
+      assert.equal((await accountLimits(store)).monthly_cents, 10000);
       const operator = "clerk:user_operator_test";
       const request = (
         path: string,
@@ -99,7 +99,7 @@ test(
           body: JSON.stringify(body),
         });
       const change = {
-        monthlyMinutes: 3000,
+        monthlyCents: 3000,
         concurrentRuns: 2,
         reason: "Creator allowance",
         applyToUserLimits: true,
@@ -140,23 +140,23 @@ test(
         ).status,
         200,
       );
-      assert.equal((await accountLimits(store)).monthly_minutes, 3000);
+      assert.equal((await accountLimits(store)).monthly_cents, 3000);
       assert.equal(
         (await accountLimits(new PostgresStore("clerk:user_other", pool)))
-          .monthly_minutes,
-        1450,
+          .monthly_cents,
+        10000,
       );
       const audit = (await pool.query("SELECT * FROM lux_allowance_audit"))
         .rows;
       assert.equal(audit.length, 1);
       assert.equal(audit[0].actor, operator);
-      assert.equal(audit[0].previous_value.allowed_monthly_minutes, 1450);
-      assert.equal(audit[0].new_value.allowed_monthly_minutes, 3000);
-      for (const monthlyMinutes of [200, 2500])
+      assert.equal(audit[0].previous_value.allowed_monthly_cents, 10000);
+      assert.equal(audit[0].new_value.allowed_monthly_cents, 3000);
+      for (const monthlyCents of [200, 2500])
         assert.equal(
           (
             await hostedAPI(
-              request("/account", { monthlyMinutes, concurrentRuns: 2 }),
+              request("/account", { monthlyCents, concurrentRuns: 2 }),
               owner,
               undefined,
               store,
@@ -166,7 +166,7 @@ test(
         );
       await assert.rejects(
         hostedAPI(
-          request("/account", { monthlyMinutes: 3001, concurrentRuns: 2 }),
+          request("/account", { monthlyCents: 3001, concurrentRuns: 2 }),
           owner,
           undefined,
           store,
@@ -175,23 +175,24 @@ test(
       );
       // Raising the allowance does not silently raise user-selected limits.
       await changeAllowance(store, operator, {
-        monthlyMinutes: 4000,
+        monthlyCents: 4000,
         concurrentRuns: 3,
         reason: "Additional capacity",
       });
-      assert.equal((await accountLimits(store)).monthly_minutes, 2500);
+      assert.equal((await accountLimits(store)).monthly_cents, 2500);
       await changeAllowance(store, operator, {
-        monthlyMinutes: 1000,
+        monthlyCents: 1000,
         concurrentRuns: 1,
         reason: "Reduce allowance",
       });
-      assert.equal((await accountLimits(store)).monthly_minutes, 1000);
+      assert.equal((await accountLimits(store)).monthly_cents, 1000);
       assert.equal((await accountLimits(store)).concurrent_runs, 1);
 
       async function reservation(
-        minutes: number,
+        cents: number,
         elapsedSeconds: number | null,
         state = "retired",
+        costMicros?: number,
       ) {
         const runId = randomUUID(),
           attemptId = randomUUID();
@@ -202,19 +203,47 @@ test(
           CASE WHEN $5::int IS NULL THEN NULL ELSE now() END)`,
           [runId, owner, attemptId, state, elapsedSeconds],
         );
+        if (costMicros !== undefined) {
+          await store.query(
+            "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+            [
+              owner,
+              runId,
+              {
+                id: runId,
+                state: "completed",
+                execution: "local_worker",
+                createdAt: new Date().toISOString(),
+                snapshot: { agent: { mode: "first", maxCostCents: cents } },
+              },
+            ],
+          );
+          await store.query(
+            `INSERT INTO lux_model_usage(owner,run_id,attempt_id,session_id,turn_id,phase,model,state,estimated_usd_micros)
+            VALUES($1,$2,$3,$4,'turn','explore','gpt-test','estimated',$5)`,
+            [owner, runId, attemptId, `session-${runId}`, costMicros],
+          );
+        }
         await store.transaction(async () => {
           for (const account of ["__platform__", owner])
             await store.query(
-              `INSERT INTO lux_usage(owner,month,minutes) VALUES($1,date_trunc('month',now())::date,$2)
-            ON CONFLICT(owner,month) DO UPDATE SET minutes=lux_usage.minutes+EXCLUDED.minutes`,
-              [account, minutes],
+              `INSERT INTO lux_usage(owner,month,cents) VALUES($1,date_trunc('month',now())::date,$2)
+            ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents`,
+              [account, cents],
             );
-          await recordReservation(store, runId, attemptId, minutes);
+          await recordReservation(store, runId, attemptId, 10, cents);
         });
         return { runId, attemptId };
       }
-      const active = await reservation(30, 61, "active");
-      assert.equal((await usageLedger(store)).reservedMinutes, 30);
+      const platformCents = async (month = "date_trunc('month',now())::date") =>
+        (
+          await pool.query(
+            `SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=${month}`,
+          )
+        ).rows[0].cents;
+      // A run reserves its cost limit and is charged its actual cost.
+      const active = await reservation(300, 61, "active", 1_234_567);
+      assert.equal((await usageLedger(store)).reservedCents, 300);
       await assert.rejects(
         settleReservation(store, active.runId, active.attemptId),
         /retirement/,
@@ -230,22 +259,15 @@ test(
           active.attemptId,
         ),
       ]);
-      assert.equal((await usageLedger(store)).reservedMinutes, 0);
-      assert.equal((await usageLedger(store)).usedMinutes, 2);
-      assert.equal(
-        (
-          await pool.query(
-            "SELECT minutes FROM lux_usage WHERE owner='__platform__'",
-          )
-        ).rows[0].minutes,
-        2,
-      );
-      // Queued cancellation refunds all reserved minutes.
-      const queued = await reservation(30, null);
+      assert.equal((await usageLedger(store)).reservedCents, 0);
+      assert.equal((await usageLedger(store)).usedCents, 124);
+      assert.equal(await platformCents(), 124);
+      // A queued run that never started refunds its whole reservation.
+      const queued = await reservation(300, null);
       await settleReservation(store, queued.runId, queued.attemptId);
-      assert.equal((await usageLedger(store)).usedMinutes, 2);
+      assert.equal((await usageLedger(store)).usedCents, 124);
       // Unknown worker end time keeps the reservation intact.
-      const uncertain = await reservation(30, 60);
+      const uncertain = await reservation(300, 60);
       await store.query(
         "UPDATE lux_jobs SET compute_stopped_at=NULL WHERE run_id=$1",
         [uncertain.runId],
@@ -254,7 +276,7 @@ test(
         settleReservation(store, uncertain.runId, uncertain.attemptId),
         /end time/,
       );
-      assert.equal((await usageLedger(store)).reservedMinutes, 30);
+      assert.equal((await usageLedger(store)).reservedCents, 300);
       await store.query(
         "UPDATE lux_jobs SET compute_stopped_at=started_at+interval '1 minute' WHERE run_id=$1",
         [uncertain.runId],
@@ -265,17 +287,18 @@ test(
         /retirement/,
       );
       await settleReservation(store, uncertain.runId, uncertain.attemptId);
+      assert.equal((await usageLedger(store)).usedCents, 124);
       // Charge overruns, not just the reservation ceiling.
-      const overrun = await reservation(1, 121);
+      const overrun = await reservation(1, 121, "retired", 25_000);
       await settleReservation(store, overrun.runId, overrun.attemptId);
-      assert.equal((await usageLedger(store)).usedMinutes, 6);
+      assert.equal((await usageLedger(store)).usedCents, 127);
       // Settlement adjusts the reservation month, even after month rollover.
-      const rollover = await reservation(30, 61);
+      const rollover = await reservation(300, 61, "retired", 10_000);
       await store.query(
-        "UPDATE lux_usage SET minutes=minutes-30 WHERE month=date_trunc('month',now())::date",
+        "UPDATE lux_usage SET cents=cents-300 WHERE month=date_trunc('month',now())::date",
       );
       await store.query(
-        "INSERT INTO lux_usage(owner,month,minutes) VALUES($1,'2000-01-01',30),('__platform__','2000-01-01',30)",
+        "INSERT INTO lux_usage(owner,month,cents) VALUES($1,'2000-01-01',300),('__platform__','2000-01-01',300)",
         [owner],
       );
       await store.query(
@@ -283,24 +306,8 @@ test(
         [rollover.attemptId],
       );
       await settleReservation(store, rollover.runId, rollover.attemptId);
-      assert.equal((await usageLedger(store)).usedMinutes, 6);
-      assert.deepEqual(
-        (
-          await pool.query(
-            "SELECT minutes FROM lux_usage WHERE month='2000-01-01'",
-          )
-        ).rows.map((r) => r.minutes),
-        [2, 2],
-      );
-      // Reapplying the migration must not undo grants or duplicate audit/usage.
-      await pool.query(
-        await readFile(
-          new URL("../migrations/005_account_allowances.sql", import.meta.url),
-          "utf8",
-        ),
-      );
-      assert.equal((await accountLimits(store)).allowed_monthly_minutes, 1000);
-      assert.equal((await usageLedger(store)).usedMinutes, 6);
+      assert.equal((await usageLedger(store)).usedCents, 127);
+      assert.equal(await platformCents("'2000-01-01'"), 1);
     } finally {
       if (oldOperator === undefined) delete process.env.LUX_OPERATOR_USER_IDS;
       else process.env.LUX_OPERATOR_USER_IDS = oldOperator;

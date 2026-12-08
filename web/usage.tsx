@@ -1,4 +1,5 @@
 import { WorkspaceBilling } from "./workspace-billing.tsx";
+import { centsText } from "../src/pricing.ts";
 import {
   useCallback,
   useEffect,
@@ -130,7 +131,7 @@ export function UsagePage({
     }
   }
   const usage = state.usage;
-  const used = usage ? usage.usedMinutes + usage.reservedMinutes : 0;
+  const used = usage ? usage.usedCents + usage.reservedCents : 0;
   const monthlyTotal = costs
     ? costs.monthly.modelEstimatedMicros +
       costs.monthly.workerEstimatedMicros +
@@ -163,15 +164,15 @@ export function UsagePage({
           <section>
             <Meter
               className="usage-meter"
-              label="Monthly minutes"
+              label="Monthly spending"
               value={used}
-              max={usage.monthlyMinutes}
-              customValue={`${used.toLocaleString("en-US")} / ${usage.monthlyMinutes.toLocaleString("en-US")}`}
+              max={usage.monthlyCents}
+              customValue={`${centsText(used)} / ${centsText(usage.monthlyCents)}`}
               trackClassName="usage-track"
             />
-            {usage.reservedMinutes > 0 && (
+            {usage.reservedCents > 0 && (
               <p className="hint">
-                {usage.reservedMinutes.toLocaleString("en-US")} minutes reserved
+                {centsText(usage.reservedCents)} held for active runs
               </p>
             )}
           </section>

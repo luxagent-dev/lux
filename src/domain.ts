@@ -518,10 +518,10 @@ export interface QueuedStart {
 }
 export interface UsageLedger {
   month: string;
-  reservedMinutes: number;
-  usedMinutes: number;
-  monthlyMinutes: number;
-  remainingMinutes: number;
+  reservedCents: number;
+  usedCents: number;
+  monthlyCents: number;
+  remainingCents: number;
   activeWorkers: number;
   activeRuns: number;
   concurrentRuns: number;

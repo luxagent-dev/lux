@@ -279,7 +279,7 @@ const routes: Route[] = [
           { label: "Runs at once", value: String(input.concurrentRuns) },
           {
             label: "Minutes a month",
-            value: input.monthlyMinutes.toLocaleString("en-US"),
+            value: input.monthlyCents.toLocaleString("en-US"),
           },
           { label: "Reason", value: input.reason },
         ],

@@ -23,7 +23,7 @@ try {
   // The optional check is skipped when unavailable.
 }
 const machineLimit = Number(process.env.LUX_MAX_MACHINES || 10);
-const minuteLimit = Number(process.env.LUX_MONTHLY_MINUTES || 10000);
+const minuteLimit = Number(process.env.LUX_MONTHLY_CENTS || 10000);
 const limitsValid =
   Number.isInteger(machineLimit) &&
   machineLimit > 0 &&

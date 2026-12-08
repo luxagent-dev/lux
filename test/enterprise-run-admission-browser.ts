@@ -18,7 +18,7 @@ const owner = (await f.call(user, "/workspaces", "POST", { name: "Acme" })).data
   .owner;
 const call = (path: string, method = "GET", body?: unknown) =>
   f.call(user, path, method, body, owner);
-await call("/account", "PUT", { monthlyMinutes: 200, concurrentRuns: 1 });
+await call("/account", "PUT", { monthlyCents: 200, concurrentRuns: 1 });
 await f.pool.query(
   "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
   [owner, seal(`offline-${randomUUID()}`, `${owner}:openai`)],
@@ -92,7 +92,7 @@ try {
         undefined,
       );
       await call(`/agents/${agent.id}/runs`, "POST", {});
-      await call("/account", "PUT", { monthlyMinutes: 200, concurrentRuns: 2 });
+      await call("/account", "PUT", { monthlyCents: 200, concurrentRuns: 2 });
       const upstream = globalThis.fetch;
       globalThis.fetch = async (input, init) => {
         const request = new Request(input, init);
@@ -105,7 +105,7 @@ try {
       } finally {
         globalThis.fetch = upstream;
       }
-      await call("/account", "PUT", { monthlyMinutes: 200, concurrentRuns: 1 });
+      await call("/account", "PUT", { monthlyCents: 200, concurrentRuns: 1 });
       await page.reload();
       await page
         .locator("#queued-start")

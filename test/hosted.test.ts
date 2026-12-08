@@ -1535,16 +1535,16 @@ test(
           .snapshot,
         undefined,
       );
-      assert.equal(ledger.reservedMinutes, 30);
-      assert.equal(ledger.remainingMinutes, 1420);
+      assert.equal(ledger.reservedCents, 50);
+      assert.equal(ledger.remainingCents, 9950);
       assert.equal(ledger.activeWorkers, 1);
       assert.equal(ledger.concurrentRuns, 2);
       const account = await (
         await hostedAPI(new Request(`${origin}/api/v1/account`), owner)
       ).json();
-      assert.equal(account.reservedMinutes, ledger.reservedMinutes);
-      assert.equal(account.remainingMinutes, ledger.remainingMinutes);
-      assert.equal(account.limits.monthly_minutes, ledger.monthlyMinutes);
+      assert.equal(account.reservedCents, ledger.reservedCents);
+      assert.equal(account.remainingCents, ledger.remainingCents);
+      assert.equal(account.limits.monthly_cents, ledger.monthlyCents);
       const detailResponse = await hostedAPI(
         new Request(`${origin}/api/runs/${run.id}`),
         owner,
@@ -1574,8 +1574,8 @@ test(
         new Date(job.expires_at).getTime(),
       );
       const otherLedger = await usageLedger(bob);
-      assert.equal(otherLedger.reservedMinutes, 0);
-      assert.equal(otherLedger.remainingMinutes, 1450);
+      assert.equal(otherLedger.reservedCents, 0);
+      assert.equal(otherLedger.remainingCents, 10000);
       assert.equal(otherLedger.activeWorkers, 0);
       assert.equal(objects.size, priorObjects + 1);
       const stored = (
@@ -2893,11 +2893,11 @@ test(
       );
       assert.equal(
         (
-          await pool.query("SELECT minutes FROM lux_usage WHERE owner=$1", [
+          await pool.query("SELECT cents FROM lux_usage WHERE owner=$1", [
             owner,
           ])
-        ).rows[0]!.minutes,
-        (await usageLedger(alice)).usedMinutes,
+        ).rows[0]!.cents,
+        (await usageLedger(alice)).usedCents,
         "Retirement settles actual time; rejected duplicate admission adds no usage.",
       );
       // A creation response can disappear after the host has created the machine.
@@ -3094,10 +3094,11 @@ test(
       // An allowance rejection rolls back both ledgers and disables the schedule.
       const settledUsage = await usageLedger(alice);
       const committedUsage =
-        settledUsage.usedMinutes + settledUsage.reservedMinutes;
+        settledUsage.usedCents + settledUsage.reservedCents;
+      const runHold = (await alice.get("agent", agent.id)).maxCostCents;
       await pool.query(
-        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
-        [owner, committedUsage + 14],
+        "UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1",
+        [owner, committedUsage + runHold - 1],
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
@@ -3108,9 +3109,9 @@ test(
       });
       const platformBefore = (
         await pool.query(
-          "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+          "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
         )
-      ).rows[0]!.minutes;
+      ).rows[0]!.cents;
       await withoutHostedLimits(alice, agent.id, () =>
         enqueueScheduled(alice, agent.id),
       );
@@ -3118,18 +3119,18 @@ test(
       assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
       assert.match(
         (await alice.get("agent", agent.id)).scheduleDisabledReason!,
-        /insufficient minutes/,
+        /monthly spending limit/,
       );
       assert.equal(
-        (await usageLedger(alice)).reservedMinutes,
-        settledUsage.reservedMinutes,
+        (await usageLedger(alice)).reservedCents,
+        settledUsage.reservedCents,
       );
       assert.equal(
         (
           await pool.query(
-            "SELECT minutes FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
+            "SELECT cents FROM lux_usage WHERE owner='__platform__' AND month=date_trunc('month',now())::date",
           )
-        ).rows[0]!.minutes,
+        ).rows[0]!.cents,
         platformBefore,
       );
       await withoutHostedLimits(alice, agent.id, () =>
@@ -3139,8 +3140,8 @@ test(
 
       // A full final reservation also disables the schedule immediately.
       await pool.query(
-        "UPDATE lux_limits SET monthly_minutes=$2 WHERE owner=$1",
-        [owner, committedUsage + 15],
+        "UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1",
+        [owner, committedUsage + runHold],
       );
       await alice.update("agent", agent.id, {
         intervalMinutes: 60,
@@ -3161,7 +3162,7 @@ test(
       );
       assert.equal((await alice.list("run")).length, 6);
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
-      assert.equal((await usageLedger(alice)).remainingMinutes, 0);
+      assert.equal((await usageLedger(alice)).remainingCents, 0);
       assert.equal(
         (await usageLedger(alice)).activeWorkers,
         0,
@@ -3189,8 +3190,8 @@ test(
         [owner],
       );
       assert.equal(
-        (await usageLedger(alice)).remainingMinutes,
-        committedUsage + 15,
+        (await usageLedger(alice)).remainingCents,
+        committedUsage + runHold,
       );
       assert.equal(
         (await alice.get("agent", agent.id)).intervalMinutes,
@@ -3217,9 +3218,9 @@ test(
       assert((await alice.get("agent", agent.id)).nextRunAt! > Date.now());
       await command(alice, waitingRun.id, "stop");
       await waitForStoppedRun(waitingRun.id);
-      const oldGlobalLimit = process.env.LUX_MONTHLY_MINUTES;
+      const oldGlobalLimit = process.env.LUX_MONTHLY_CENTS;
       try {
-        process.env.LUX_MONTHLY_MINUTES = "1";
+        process.env.LUX_MONTHLY_CENTS = "1";
         await alice.update("agent", agent.id, {
           nextRunAt: Date.now() - 1,
           lastScheduledRunAt: 1,
@@ -3232,11 +3233,10 @@ test(
           (await alice.get("agent", agent.id)).scheduleDisabledReason!,
           /platform/,
         );
-        assert.equal((await usageLedger(alice)).reservedMinutes, 0);
+        assert.equal((await usageLedger(alice)).reservedCents, 0);
       } finally {
-        if (oldGlobalLimit === undefined)
-          delete process.env.LUX_MONTHLY_MINUTES;
-        else process.env.LUX_MONTHLY_MINUTES = oldGlobalLimit;
+        if (oldGlobalLimit === undefined) delete process.env.LUX_MONTHLY_CENTS;
+        else process.env.LUX_MONTHLY_CENTS = oldGlobalLimit;
       }
       // Sandbox cleanup must not require a browser worker. Keep deletion blocked
       // for active runs, uncertain session creation, and open provider sessions.

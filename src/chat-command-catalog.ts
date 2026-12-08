@@ -286,8 +286,8 @@ export const discordSlashCommands: readonly Command[] = [
         max: 20,
       },
       {
-        name: "minutes",
-        description: "Maximum monthly minutes",
+        name: "dollars",
+        description: "Monthly spending limit in dollars",
         kind: "integer",
         min: 1,
         max: 1000000,
