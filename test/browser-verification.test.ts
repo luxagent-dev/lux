@@ -65,6 +65,7 @@ test("browser evidence reaches the provider and reports require fresh verificati
     "agent",
     agentSchema.parse({
       mode: "first",
+      maxFindings: 1,
       projectId: project.id,
       task: "Find a real document defect",
       maxActions: 50,

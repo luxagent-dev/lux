@@ -58,6 +58,7 @@ test("browser exploration recovers bad reports and verifies before completion", 
     "agent",
     agentSchema.parse({
       mode: "first",
+      maxFindings: 1,
       projectId: project.id,
       task: "Try document operations",
       stopOnFinding: true,
@@ -210,6 +211,7 @@ test("an unresolved independent review returns to the same explorer", async () =
     "agent",
     agentSchema.parse({
       mode: "first",
+      maxFindings: 1,
       projectId: project.id,
       task: "Find an issue",
     }),

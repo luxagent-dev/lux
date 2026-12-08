@@ -206,7 +206,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     requireCleanup: source ? source.requireCleanup : false,
     mcpTools: source?.mcpTools.join("\n") ?? "",
     software: source?.software,
-    maxFindings: String(source?.maxFindings ?? 1),
+    maxFindings: String(source?.maxFindings ?? DEFAULT_TEST.maxFindings),
     maxMinutes: String(source?.maxMinutes ?? DEFAULT_TEST.maxMinutes),
     maxCostDollars: source?.maxCostCents
       ? (source.maxCostCents / 100).toFixed(2)
