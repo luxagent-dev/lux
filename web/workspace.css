@@ -5177,6 +5177,19 @@ ol.reproduction-steps li {
   align-items: center;
   gap: var(--space-3);
 }
+/* Pickers size to their value but never past their column. A value too
+   long for the column, like a long email, wraps inside the picker. */
+.finding-rail .queue-controls > div > button {
+  max-width: 100%;
+  height: auto;
+  min-height: calc(var(--spacing) * 9);
+}
+.finding-rail .queue-controls > div > button > :first-child {
+  overflow: visible;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .finding-rail .queue-controls > div > :first-child,
 .finding-rail .finding-tags-label {
   color: var(--color-kumo-subtle);
@@ -5274,6 +5287,15 @@ ol.reproduction-steps li {
   .finding-rows > section,
   .finding-rows .finding-comparison > section {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Labels sit above their pickers so values get the full width. */
+  .finding-rail .queue-controls > div,
+  .finding-rail .finding-tags-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+  .finding-rail .finding-tags-label {
+    padding-top: 0;
   }
 }
 .run-findings-list,
