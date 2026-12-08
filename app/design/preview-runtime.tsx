@@ -132,7 +132,8 @@ export default function DesignPreview() {
       const target = [...document.querySelectorAll(special)].find(visible);
       const loading =
         selection.state !== "loading" &&
-        document.querySelector('[role="status"][aria-label="Loading"]');
+        selection.state !== "error" &&
+        document.querySelector('[aria-busy="true"]');
       if (target && !loading) settle = setTimeout(() => finish(), 250);
     };
     const observer = new MutationObserver(advance);
