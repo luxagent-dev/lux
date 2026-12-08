@@ -171,10 +171,7 @@ test(
         execution: "openai_hosted",
       });
       assert.equal(edited.execution, "openai_hosted");
-      assert.equal(
-        (await store.get("run", run.id)).execution,
-        "local_worker",
-      );
+      assert.equal((await store.get("run", run.id)).execution, "local_worker");
       await dispatch(host);
       assert.equal(creates, 1);
       assert.equal(

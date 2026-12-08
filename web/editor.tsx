@@ -1078,9 +1078,7 @@ export function EditorDialog({
                 </label>
               ) : null}
               {runActive ? (
-                <p className="hint">
-                  Changes apply to the next run.
-                </p>
+                <p className="hint">Changes apply to the next run.</p>
               ) : null}
               <div className="field-row align-start">
                 <Input
