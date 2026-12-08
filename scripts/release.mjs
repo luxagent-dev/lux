@@ -195,20 +195,36 @@ assert.equal(response.status, 200);
 // The HTTP Discord handler ships in this same checked Vercel deployment. An
 // unsigned ping must reach its configured signature verifier without doing work.
 const discordURL = "https://luxagent.dev/api/integrations/discord/interactions";
-const discordResponse = await fetch(discordURL, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ type: 1 }),
-  redirect: "error",
-  signal: AbortSignal.timeout(30000),
-});
+// Promoting + old edge response -> keep waiting within the alias deadline.
+// Promoting + exact handler rejection -> canonical verification may finish.
+// The unsigned ping cannot start work; a stale owner cannot continue polling.
+let discordResponse, discordBody;
+do {
+  await current();
+  const remaining = expiresAt - Date.now();
+  if (remaining <= 0) break;
+  discordResponse = await fetch(discordURL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: 1 }),
+    redirect: "error",
+    signal: AbortSignal.timeout(Math.min(30000, remaining)),
+  });
+  discordBody = await discordResponse.json().catch(() => null);
+  if (
+    discordResponse.status === 401 &&
+    discordBody?.error === "Discord request is invalid."
+  )
+    break;
+  const wait = Math.min(2000, expiresAt - Date.now());
+  if (wait > 0) await setTimeout(wait);
+} while (Date.now() < expiresAt);
 assert.equal(
-  discordResponse.status,
+  discordResponse?.status,
   401,
   "Discord signature verification is unavailable.",
 );
-const discordBody = await discordResponse.json();
-assert.equal(discordBody.error, "Discord request is invalid.");
+assert.equal(discordBody?.error, "Discord request is invalid.");
 Object.assign(receipt, {
   discord: {
     transport: "http",
