@@ -29,11 +29,9 @@ export function validateImageReceipt(receipt, expected) {
   );
 }
 export async function imageInputs(kind) {
-  assert(["worker", "discord"].includes(kind));
-  if (kind === "worker") {
-    const inputs = workerDependencyInputs(productionBuildIdentity().sha);
-    if (inputs) return inputs;
-  }
+  assert.equal(kind, "worker");
+  const inputs = workerDependencyInputs(productionBuildIdentity().sha);
+  if (inputs) return inputs;
   const hash = createHash("sha256");
   for (const file of [
     `Dockerfile.${kind}`,
@@ -90,9 +88,8 @@ async function pullImage(image, authfile) {
   throw Error("The registry read did not finish.");
 }
 export function imageRepository(kind) {
-  if (kind === "worker") return "ghcr.io/gholtzap/lux-ci-worker";
-  assert.match(process.env.FLY_APP || "", /^[a-z0-9-]+$/);
-  return `registry.fly.io/${process.env.FLY_APP}`;
+  assert.equal(kind, "worker");
+  return "ghcr.io/gholtzap/lux-ci-worker";
 }
 export function dependencyCacheHit(result) {
   if (result === null) return false;
@@ -222,8 +219,7 @@ export async function buildImage(kind) {
   execFileSync("git", ["diff", "--exit-code", "HEAD"]);
   const repository = imageRepository(kind),
     inputs = await imageInputs(kind);
-  const token =
-    kind === "worker" ? process.env.GH_TOKEN : process.env.FLY_API_TOKEN;
+  const token = process.env.GH_TOKEN;
   assert(token, "The image registry credential is required.");
   const directory = await mkdtemp(join(tmpdir(), "lux-ci-image-"));
   const authfile = join(directory, "auth.json");
@@ -237,13 +233,13 @@ export async function buildImage(kind) {
         "--authfile",
         authfile,
         "--username",
-        kind === "worker" ? "gholtzap" : "x",
+        "gholtzap",
         "--password-stdin",
         repository.split("/")[0],
       ],
       token,
     );
-    const tag = `${repository}:${kind === "discord" ? "discord-" : ""}sha-${identity.sha}`;
+    const tag = `${repository}:sha-${identity.sha}`;
     const args = [
       "build",
       "--layers",
@@ -399,98 +395,6 @@ export async function loadWorkerImage() {
       process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
     ]);
     return image.Id;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
-export async function restoreDiscordImage(runId) {
-  assert.match(String(runId), /^[1-9][0-9]*$/);
-  const api = (path) =>
-    JSON.parse(
-      execFileSync("gh", ["api", `repos/gholtzap/lux/${path}`], {
-        encoding: "utf8",
-        timeout: 15000,
-      }),
-    );
-  const run = api(`actions/runs/${runId}`);
-  assert.equal(run.conclusion, "success");
-  assert.equal(run.event, "workflow_dispatch");
-  assert.equal(run.head_branch, "main");
-  assert.equal(run.head_repository.full_name, "gholtzap/lux");
-  assert.equal(run.path, ".github/workflows/queue-integration.yml");
-  const artifacts = api(
-    `actions/runs/${runId}/artifacts?per_page=100`,
-  ).artifacts;
-  const identity = productionBuildIdentity();
-  const name = `queue-image-discord-${identity.sha}`;
-  await mkdir("test-results", { recursive: true });
-  const directory = await mkdtemp("test-results/discord-image-");
-  try {
-    if (!artifacts.some((a) => a.name === name && !a.expired)) {
-      // Upgrade compatibility for the last archive-based integration. A new
-      // partitioned integration must supply its checked image; it cannot rebuild.
-      execFileSync(
-        "gh",
-        [
-          "run",
-          "download",
-          String(runId),
-          "-R",
-          "gholtzap/lux",
-          "--name",
-          `queue-receipt-${identity.sha}`,
-          "--dir",
-          directory,
-        ],
-        { stdio: "pipe", timeout: 30000 },
-      );
-      const receipt = JSON.parse(
-        await readFile(join(directory, "receipt.json"), "utf8"),
-      );
-      assert.equal(receipt.sha, identity.sha);
-      assert.equal(receipt.tree, identity.tree);
-      assert.equal(receipt.runId, Number(runId));
-      assert.equal(receipt.runAttempt, run.run_attempt);
-      assert.equal(
-        receipt.partitions,
-        undefined,
-        "A checked Discord image is required.",
-      );
-      assert.match(receipt.archiveSha256 || "", /^[a-f0-9]{64}$/);
-      return null;
-    }
-    execFileSync(
-      "gh",
-      [
-        "run",
-        "download",
-        String(runId),
-        "-R",
-        "gholtzap/lux",
-        "--name",
-        name,
-        "--dir",
-        directory,
-      ],
-      { stdio: "pipe", timeout: 30000 },
-    );
-    const receipt = JSON.parse(
-      await readFile(join(directory, "discord-image.json"), "utf8"),
-    );
-    validateImageReceipt(receipt, {
-      ...identity,
-      runId: String(runId),
-      runAttempt: String(run.run_attempt),
-      kind: "discord",
-      inputs: await imageInputs("discord"),
-      platform: "linux/amd64",
-      repository: imageRepository("discord"),
-    });
-    await writeFile(
-      "discord-image.json",
-      JSON.stringify(receipt, null, 2) + "\n",
-    );
-    return receipt;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

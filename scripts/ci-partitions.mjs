@@ -132,7 +132,7 @@ export function partitionPlan(inventory, counts = partitionCounts) {
   }
   for (const suite of ["prepare", "contracts", "security", "local"])
     partitions.push({ suite, shard: 1, tasks: [suite] });
-  for (const [index, task] of ["worker", "discord"].entries())
+  for (const [index, task] of ["worker"].entries())
     partitions.push({ suite: "images", shard: index + 1, tasks: [task] });
   for (const [index, task] of workerCases.entries())
     partitions.push({ suite: "worker", shard: index + 1, tasks: [task] });

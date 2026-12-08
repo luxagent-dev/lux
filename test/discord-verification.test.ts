@@ -2,24 +2,19 @@
 // finding is overwritten, thread destination is lost, or an incomplete check says fixed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DiscordStore } from "../src/discord-store.ts";
 import {
   executeDiscordCommand,
   parseDiscordCommand,
 } from "../src/discord-commands.ts";
 import type { RunReport } from "../src/discord-commands.ts";
 import { componentCommand, renderDiscord } from "../src/discord-components.ts";
-import {
-  deliverDiscordWatch,
-  deliverDiscordResponse,
-  discordCommandSource,
-} from "../src/discord-bot.ts";
+import { editsCard } from "../src/discord-interactions.ts";
 const findingId = "11111111-1111-4111-8111-111111111111",
   runId = "22222222-2222-4222-8222-222222222222",
   sourceRunId = "33333333-3333-4333-8333-333333333333";
 const revision = "a".repeat(24),
   thread = "222222222222222222";
-test("Fix checks review before starting and update one new card in the original thread", async () => {
+test("Fix checks review before starting and post in the original thread", async () => {
   const run = {
     id: runId,
     agentId: findingId,
@@ -72,10 +67,8 @@ test("Fix checks review before starting and update one new card in the original 
     },
   };
   const reviewCommand = `verify-fix ${findingId}`;
-  assert.equal(
-    discordCommandSource(reviewCommand, "finding-card", true),
-    undefined,
-  );
+  // The review opens as a new message; the finding card stays as it is.
+  assert.equal(editsCard(reviewCommand, true), false);
   const review = await executeDiscordCommand(
     api,
     parseDiscordCommand(reviewCommand),
@@ -88,37 +81,8 @@ test("Fix checks review before starting and update one new card in the original 
   assert.match(json, /10 min/);
   assert.match(json, /0.25/);
   assert.match(json, /Lux stops the run at this cost/);
-  const inbox = new DiscordStore(":memory:", "verification-review");
-  inbox.add(
-    "review",
-    reviewCommand,
-    Date.now(),
-    undefined,
-    undefined,
-    "333333333333333333",
-  );
-  inbox.finish("review", JSON.stringify(review));
-  assert.equal(inbox.next(), undefined);
-  assert.equal(inbox.pendingResponses()[0]!.reply_id, null);
-  let sent = 0;
-  await deliverDiscordResponse(inbox, inbox.pendingResponses()[0]!, {
-    async send(result) {
-      sent++;
-      assert.equal(result.channelId, thread);
-      return "new-review";
-    },
-    async edit() {
-      throw Error("Do not edit the original finding");
-    },
-  });
-  assert.equal(sent, 1);
-  assert.equal(inbox.pendingResponses().length, 0);
-  inbox.close();
   const command = componentCommand(`lux:confirm-fix:${findingId}:${revision}`);
-  assert.equal(
-    discordCommandSource(command, "verification-card", true),
-    "verification-card",
-  );
+  assert.equal(editsCard(command, true), true);
   const started = await executeDiscordCommand(
     api,
     parseDiscordCommand(command),
@@ -127,69 +91,11 @@ test("Fix checks review before starting and update one new card in the original 
   assert.equal(posts, 1);
   assert.equal(started.runId, runId);
   assert.equal(started.channelId, thread);
-  const store = new DiscordStore(":memory:", "verify");
-  store.add(
-    "confirm",
-    command,
-    Date.now(),
-    "verification-card",
-    "one-confirmation",
-  );
-  assert.equal(
-    store.add(
-      "repeat",
-      command,
-      Date.now(),
-      "verification-card",
-      "one-confirmation",
-    ),
-    false,
-  );
-  store.finish("confirm", JSON.stringify(started), runId, started.channelId);
-  await deliverDiscordWatch(
-    store,
-    store.watches()[0]!,
-    {
-      ...report,
-      run: { ...run, state: "completed" },
-      worker: { state: "retired" },
-    },
-    api.origin,
-    {
-      async edit() {
-        throw Error("No card delivered yet");
-      },
-      async send() {
-        throw Error("The initial review delivery still owns the one message");
-      },
-    },
-  );
-  store.reply("confirm", "verification-card");
-  assert.equal(store.watches()[0]!.channel_id, thread);
   const done = {
     ...report,
     run: { ...run, state: "completed", fixResult: { status: "fixed" } },
     worker: { state: "retired" },
   } as RunReport;
-  let edits = 0;
-  await deliverDiscordWatch(store, store.watches()[0]!, done, api.origin, {
-    async edit(id, result) {
-      edits++;
-      assert.equal(id, "verification-card");
-      assert.equal(result.channelId, thread);
-      const payload = JSON.stringify(
-        renderDiscord(result, api.origin, "verify-done"),
-      );
-      assert.match(payload, /Fixed/);
-      assert(!payload.includes("Run again"));
-    },
-    async send() {
-      throw Error("Must update the verification message");
-    },
-  });
-  assert.equal(edits, 1);
-  assert.equal(store.watches().length, 0);
-  store.close();
   const incomplete = JSON.stringify(
     renderDiscord(
       {

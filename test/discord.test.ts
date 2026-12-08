@@ -1,23 +1,8 @@
 import { discordMessageResponse } from "../src/discord-components.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { MessageFlags } from "discord.js";
-import { DiscordStore } from "../src/discord-store.ts";
-import {
-  discordHistory,
-  allowedMessage,
-  connectedMention,
-  finalReport,
-  deliverDiscordWatch,
-  discordConfigSchema,
-  immediateDiscordResponse,
-} from "../src/discord-bot.ts";
 import {
   createInput,
-  mentionCommand,
   parseDiscordCommand,
   executeDiscordCommand,
   reportText,
@@ -67,7 +52,7 @@ test("connected command replies carry long results in native components", () => 
     "message-1",
   );
   assert(!("content" in response));
-  assert.equal(response.flags, MessageFlags.IsComponentsV2);
+  assert.equal(response.flags, 1 << 15);
   assert.deepEqual(response.allowedMentions, { parse: [], repliedUser: false });
   const payload = JSON.parse(JSON.stringify(response));
   const text = payload.components
@@ -79,57 +64,7 @@ test("connected command replies carry long results in native components", () => 
   assert(text.includes(long));
 });
 
-test("Discord mentions and identity boundaries reject other users, bots, channels, guilds and DMs", () => {
-  const config = { guildId: "guild", channelId: "channel", userId: "owner" };
-  const message = {
-    guildId: "guild",
-    channelId: "channel",
-    author: { id: "owner", bot: false },
-  };
-  assert(allowedMessage(config, message));
-  for (const change of [
-    { guildId: null },
-    { guildId: "other" },
-    { channelId: "other" },
-    { author: { id: "other", bot: false } },
-    { author: { id: "owner", bot: true } },
-  ])
-    assert(!allowedMessage(config, { ...message, ...change }));
-  const connected = { ...config, applicationId: "123" };
-  const mention = {
-    ...message,
-    id: "987",
-    content: "<@123> find a bug in my app",
-    channelId: "another",
-    author: { id: "another-user", bot: false },
-  };
-  assert.deepEqual(connectedMention(connected, mention), {
-    text: "find a bug in my app",
-    messageId: "987",
-    userId: "another-user",
-    workspaceId: "guild",
-    channelId: "another",
-  });
-  assert.equal(
-    connectedMention(connected, { ...mention, guildId: null }),
-    null,
-  );
-  assert.equal(
-    connectedMention(connected, {
-      ...mention,
-      author: { id: "another-user", bot: true },
-    }),
-    null,
-  );
-  assert.equal(mentionCommand("<@123> start abc", "123"), "start abc");
-  assert.equal(mentionCommand(" <@!123> help", "123"), "help");
-  for (const text of [
-    "hello <@123> start abc",
-    "<@456> help",
-    "@Lux help",
-    "<@1234> help",
-  ])
-    assert.equal(mentionCommand(text, "123"), null);
+test("text commands parse without case and help fits a Discord message", () => {
   assert.deepEqual(parseDiscordCommand(" START abc "), {
     name: "start",
     argument: "abc",
@@ -139,7 +74,8 @@ test("Discord mentions and identity boundaries reject other users, bots, channel
   assert(discordHelp.length < 1900);
 });
 
-test("Help and Command guide reply through the interaction without an API request", async () => {
+test("Help and Command guide answer without an API request", async () => {
+  const { renderDiscord } = await import("../src/discord-components.ts");
   const api = {
     origin: "https://lux.test",
     async request(): Promise<never> {
@@ -147,22 +83,16 @@ test("Help and Command guide reply through the interaction without an API reques
     },
   };
   for (const command of ["help", "commands"]) {
-    const response = await immediateDiscordResponse(command, api, "click-1");
-    assert(response);
-    assert.equal(
-      response.flags,
-      MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+    const result = await executeDiscordCommand(
+      api,
+      parseDiscordCommand(command),
+      "click-1",
     );
     assert.match(
-      JSON.stringify(response.components),
+      JSON.stringify(renderDiscord(result, api.origin, "click-1").components),
       /Lux testing agents|Use \/lux to choose a command/,
     );
   }
-  assert.equal(await immediateDiscordResponse("agents", api, "click-2"), null);
-  assert.equal(
-    await immediateDiscordResponse("help extra", api, "click-3"),
-    null,
-  );
 });
 
 test("create requires an explicit task and defaults to all target paths within a bounded run", () => {
@@ -302,35 +232,6 @@ test("configuration and control cannot bypass existing validation", async () => 
   }
 });
 
-test("durable inbox and watches survive a restart without repeating completed commands", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lux-discord-test-"));
-  const path = join(dir, "state.sqlite");
-  try {
-    let store = new DiscordStore(path, "owner-channel");
-    assert(store.add("message1", "start agent"));
-    assert(!store.add("message1", "different command"));
-    assert.throws(() => new DiscordStore(path, "owner-channel"));
-    store.replyAttempt("message1");
-    store.reply("message1", "reply1");
-    store.finish("message1", "accepted", runId);
-    store.close();
-    store = new DiscordStore(path, "owner-channel");
-    assert.equal(store.next(), undefined);
-    assert.equal(store.pendingResponses()[0]!.reply_id, "reply1");
-    assert.equal(store.pendingResponses("message1").length, 1);
-    assert.equal(store.pendingResponses("other").length, 0);
-    assert.equal(store.watches()[0]!.run_id, runId);
-    store.delivered("message1");
-    store.notified("message1", "final1");
-    assert.equal(store.pendingResponses().length, 0);
-    assert.equal(store.watches().length, 0);
-    store.close();
-    assert.throws(() => new DiscordStore(path, "other-owner"));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("final reports distinguish bugs, incomplete work and cleanup", () => {
   const report = {
     run: {
@@ -344,17 +245,12 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
     resources: [],
     worker: { state: "retired" },
   } as unknown as RunReport;
-  assert(finalReport(report));
   assert.match(
     reportText(report, "https://lux.test"),
     /No issues found in this run/,
   );
   assert(!reportText(report, "https://lux.test").includes("@everyone"));
   report.run.state = "blocked";
-  report.worker = { state: "active" };
-  assert(!finalReport(report));
-  report.worker = { state: "retired" };
-  assert(finalReport(report));
   assert.match(reportText(report, "https://lux.test"), /did not complete/);
   report.findings = [
     { id: "candidate", status: "candidate", title: "Not confirmed" },
@@ -392,57 +288,12 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
   assert(!reportText(report, "https://lux.test").includes("No confirmed bugs"));
 });
 
-test("service configuration requires a specific account, channel, and secure API origin", () => {
-  const good = {
-    token: "x".repeat(30),
-    applicationId: "1549092389191417868",
-    guildId: "624080684541149184",
-    channelId: "1549095175475961927",
-    userId: "175819255013441536",
-    luxToken: "lux_" + "x".repeat(43),
-    origin: "https://lux.test",
-    statePath: "state.sqlite",
-  };
-  assert(discordConfigSchema.safeParse(good).success);
-  for (const field of [
-    "token",
-    "applicationId",
-    "guildId",
-    "channelId",
-    "userId",
-    "luxToken",
-  ])
-    assert(!discordConfigSchema.safeParse({ ...good, [field]: "" }).success);
+test("the Lux API client requires a secure API origin", () => {
+  const good = { luxToken: "lux_" + "x".repeat(43) };
   assert.throws(() => new LuxDiscordAPI("http://remote.test", good.luxToken));
   assert.throws(() => new LuxDiscordAPI("https://u:p@lux.test", good.luxToken));
   assert.throws(
     () => new LuxDiscordAPI("https://lux.test/path", good.luxToken),
-  );
-});
-
-test("history recovery includes all pages and stops without skipping an oversized gap", async () => {
-  const messages = Array.from({ length: 230 }, (_, i) => ({
-    id: String(1000 + i),
-    content: "",
-    author: { id: "owner" },
-  })).reverse();
-  const pages: string[] = [];
-  const recovered = await discordHistory(async (query) => {
-    pages.push(query.toString());
-    return messages
-      .filter((m) =>
-        query.has("before")
-          ? BigInt(m.id) < BigInt(query.get("before")!)
-          : BigInt(m.id) > BigInt(query.get("after")!),
-      )
-      .slice(0, 100);
-  }, "999");
-  assert.equal(recovered.length, 230);
-  assert.equal(new Set(recovered.map((m) => m.id)).size, 230);
-  assert.equal(pages.length, 3);
-  await assert.rejects(
-    discordHistory(async () => messages.slice(0, 100), "999"),
-    /recovery limit/,
   );
 });
 
@@ -680,7 +531,7 @@ test("forms and menus route through command validation and preserve explicit bud
   }
 });
 
-test("agent menus paginate and repeated start controls remain consumed after restart and pruning", async () => {
+test("agent menus paginate", async () => {
   const { renderDiscord } = await import("../src/discord-components.ts");
   const base = {
     ...createInput("https://target.test | Agent | Task").agent,
@@ -712,53 +563,6 @@ test("agent menus paginate and repeated start controls remain consumed after res
   assert(second.card?.kind === "agents" && second.card.agents.length === 1);
   const encoded = JSON.stringify(renderDiscord(second, api.origin, "ack-1"));
   assert.match(encoded, /2 of 2/);
-  const dir = mkdtempSync(join(tmpdir(), "lux-components-"));
-  try {
-    const path = join(dir, "state.sqlite");
-    let store = new DiscordStore(path, "owner");
-    assert(
-      store.add(
-        "interaction1",
-        `start ${agentId}`,
-        1,
-        "source",
-        "stable-button-key",
-      ),
-    );
-    store.reply("interaction1", "card");
-    store.finish("interaction1", JSON.stringify(first), runId);
-    store.delivered("interaction1");
-    store.progress("interaction1", "running");
-    store.close();
-    store = new DiscordStore(path, "owner");
-    assert.equal(store.watches()[0]?.progress_id, "card");
-    assert.equal(store.watches()[0]?.last_state, "running");
-    store.refreshProgress("card");
-    assert.equal(store.watches()[0]?.last_state, null);
-    store.notified("interaction1", "final");
-    store.prune();
-    assert(
-      !store.add(
-        "interaction2",
-        `start ${agentId}`,
-        Date.now(),
-        "source",
-        "stable-button-key",
-      ),
-    );
-    assert(
-      store.add(
-        "interaction3",
-        `start ${agentId}`,
-        Date.now(),
-        "new-source",
-        "new-button-key",
-      ),
-    );
-    store.close();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("run menus use the public summary contract without a private snapshot", async () => {
@@ -934,9 +738,8 @@ test("Recent runs are visible and saved searches preserve date zone and paginati
   );
   assert(filtered.card?.kind === "runs");
   assert.equal(filtered.card.total, 5);
-  const store = new DiscordStore(":memory:", "runs-test");
-  store.add("query-1", command, Date.now());
-  store.finish("query-1", "done");
+  const saved = new Map([["query-1", command]]);
+  const store = { command: (id: string) => saved.get(id) };
   const next = componentCommand("lux:runs-query:query-1:1", [], (id) =>
     store.command(id),
   );
@@ -974,7 +777,6 @@ test("Recent runs are visible and saved searches preserve date zone and paginati
       "bad",
     ),
   );
-  store.close();
 });
 
 // Live cards must show saved public activity only, preserve unknown-cost honesty,
@@ -1075,31 +877,9 @@ test("Live run cards show the latest three recorded actions with complete thread
   assert.equal(history.channelId, "222222222222222222");
   const all = JSON.stringify(renderDiscord(history, api.origin, "history-1"));
   assert.match(all, /Recorded action 0/);
-  assert(
-    allowedMessage(
-      { guildId: "guild", channelId: "parent", userId: "owner" },
-      {
-        guildId: "guild",
-        channelId: "thread",
-        parentId: "parent",
-        author: { id: "owner", bot: false },
-      },
-    ),
-  );
-  assert(
-    !allowedMessage(
-      { guildId: "guild", channelId: "parent", userId: "owner" },
-      {
-        guildId: "guild",
-        channelId: "thread",
-        parentId: "parent",
-        author: { id: "other", bot: false },
-      },
-    ),
-  );
 });
 
-test("Completed run cards stay compact and finish in the original message", async () => {
+test("Completed run cards stay compact", async () => {
   const { renderDiscord } = await import("../src/discord-components.ts");
   const run = {
     id: runId,
@@ -1132,36 +912,6 @@ test("Completed run cards stay compact and finish in the original message", asyn
   assert.match(json, /Open run thread/);
   assert.match(json, /No issues found in this run/);
   assert(!json.includes("0 checks passed"));
-  for (const deleted of [false, true]) {
-    const store = new DiscordStore(":memory:", "completion");
-    store.add("start", "start " + agentId);
-    store.finish("start", "{}", runId);
-    store.reply("start", "original");
-    let edits = 0,
-      sends = 0;
-    await deliverDiscordWatch(
-      store,
-      store.watches()[0]!,
-      report,
-      "https://lux.test",
-      {
-        async edit(id) {
-          assert.equal(id, "original");
-          edits++;
-          if (deleted)
-            throw Object.assign(new Error("Deleted"), { code: 10008 });
-        },
-        async send() {
-          sends++;
-          return "replacement";
-        },
-      },
-    );
-    assert.equal(edits, 1);
-    assert.equal(sends, deleted ? 1 : 0);
-    assert.equal(store.watches().length, 0);
-    store.close();
-  }
 });
 
 test("Findings open inside the original thread with reproduction and evidence on demand", async () => {

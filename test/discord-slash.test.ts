@@ -7,8 +7,12 @@ import {
   discordSlashDefinition,
   discordModelChoices,
 } from "../src/discord-slash.ts";
-import { immediateDiscordResponse } from "../src/discord-bot.ts";
-import { discordHelp, parseDiscordCommand } from "../src/discord-commands.ts";
+import {
+  discordHelp,
+  executeDiscordCommand,
+  parseDiscordCommand,
+} from "../src/discord-commands.ts";
+import { renderDiscord } from "../src/discord-components.ts";
 
 function options(name: string, values: Record<string, string | number> = {}) {
   return {
@@ -25,7 +29,7 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
   assert.equal(definition.name, "lux");
   assert.deepEqual(
     definition.options?.map((option) => option.name),
-    ["home", "run", "create", "runs"],
+    ["home", "run", "create", "runs", "command"],
   );
   assert.equal(
     definition.options?.[0]?.description,
@@ -50,9 +54,10 @@ test("typing /lux lists the main tasks and retains old command handling", () => 
   ])
     assert.equal(parseDiscordCommand(text).name, text.split(" ")[0]);
   assert.match(discordHelp, /\/lux home/);
-  for (const hidden of ["launch", "keys", "default-key", "model", "command"])
+  for (const hidden of ["launch", "keys", "default-key", "model"])
     assert.doesNotMatch(discordHelp, new RegExp(`/lux ${hidden}\\b`));
-  assert.match(discordHelp, /@Lux launch/);
+  assert.match(discordHelp, /\/lux command/);
+  assert.match(discordHelp, /launch <URL>/);
   assert(discordHelp.length < 1900);
 });
 
@@ -87,12 +92,15 @@ test("native slash arguments use the existing command validation path", async ()
       throw new Error("Help must not call Lux or a model.");
     },
   };
-  const help = await immediateDiscordResponse(
-    discordSlashCommand(options("help")),
-    api,
+  const help = renderDiscord(
+    await executeDiscordCommand(
+      api,
+      parseDiscordCommand(discordSlashCommand(options("help"))),
+      "click-1",
+    ),
+    api.origin,
     "click-1",
   );
-  assert(help);
   assert.match(JSON.stringify(help.components), /Run an agent/);
   assert.match(JSON.stringify(help.components), /lux:account-model/);
   assert.match(JSON.stringify(help.components), /\/lux run/);
