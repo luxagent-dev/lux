@@ -830,6 +830,7 @@ test(
         Array.from({ length: 20 }, () => store.reserveAction(run.id, false)),
       );
       assert.equal((await store.get("run", run.id)).actions, 1020);
+      await store.update("run", run.id, { deadline: Date.now() - 1 });
       await assert.rejects(store.reserveAction(run.id, false), /limit/);
       await assert.rejects(
         rpc(token, "store", [run.id, false], "reserveAction"),

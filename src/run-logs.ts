@@ -1,4 +1,5 @@
-import { UserError, type Evidence, type Finding } from "./domain.ts";
+import type { Evidence, Finding } from "./domain.ts";
+import { UserError } from "./user-error.ts";
 import { describeEvidence } from "./evidence-description.ts";
 import {
   RUN_LOG_STATUSES,

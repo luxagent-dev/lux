@@ -46,6 +46,8 @@ test(
     const store = new PostgresStore(owner);
     const calls: string[] = [];
     let status = "running";
+    let sessionCount = 0;
+    let sessionId = "session-test";
     t.mock.method(
       globalThis,
       "fetch",
@@ -61,9 +63,15 @@ test(
         }
         if (path.endsWith("/turns"))
           return Response.json({ data: [], has_more: false });
-        if (request.method === "POST")
-          return Response.json({ id: "session-test", status, usage: null });
-        return Response.json({ id: "session-test", status, usage: null });
+        if (request.method === "POST") {
+          sessionCount += 1;
+          sessionId =
+            sessionCount === 1
+              ? "session-test"
+              : `session-test-${sessionCount}`;
+          return Response.json({ id: sessionId, status, usage: null });
+        }
+        return Response.json({ id: sessionId, status, usage: null });
       },
     );
     const api = new AgentsAPI("sk-test-never-real");
