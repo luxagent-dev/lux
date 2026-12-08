@@ -90,6 +90,8 @@ export function validateReleaseReceipts(release, receipt, acceptance) {
       );
       assert.equal(receipt.discord.status, 401);
       assert.equal(receipt.discord.unsignedRejected, true);
+      assert.equal(receipt.discord.configured, true);
+      assert.match(receipt.discord.applicationId || "", /^\d{15,22}$/);
     } else {
       // Retain validation for durable receipts from the retired Fly service.
       assert.equal(receipt.discord.transport, undefined);

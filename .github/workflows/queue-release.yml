@@ -137,6 +137,15 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      - name: Configure Discord on the released application
+        if: steps.recover.outputs.completed != 'true'
+        working-directory: source
+        run: node ../control/scripts/release-discord.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - name: Verify the released application and final billing
         if: steps.recover.outputs.completed != 'true' && needs.select.outputs.liveAcceptance != 'false'
         working-directory: source

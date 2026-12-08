@@ -493,6 +493,8 @@ test("HTTP Discord release evidence binds signature rejection to the checked dep
       url: "https://luxagent.dev/api/integrations/discord/interactions",
       status: 401,
       unsignedRejected: true,
+      configured: true,
+      applicationId: "900000000000000001",
     },
   };
   validateReleaseReceipts(release, receipt, undefined);
@@ -505,6 +507,8 @@ test("HTTP Discord release evidence binds signature rejection to the checked dep
     { status: 503 },
     { status: 200 },
     { unsignedRejected: false },
+    { configured: false },
+    { applicationId: undefined },
   ])
     assert.throws(() =>
       validateReleaseReceipts(

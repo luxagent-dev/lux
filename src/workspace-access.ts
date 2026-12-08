@@ -40,6 +40,10 @@ export function workspaceAccess(
   return policy ? { roles, policy: policies[policy] } : { roles };
 }
 
+// Infrastructure POST /api/release/discord allows no personal or company role.
+// It acts for the exact deployment through production release GitHub OIDC;
+// no workspace or workspace policy applies.
+
 // The decision for each published operation. `bun run lint` fails when an
 // operation is missing here or the server enforces something else, so every
 // new operation gets an explicit answer for company workspaces. In a personal
