@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dependencyPlan, testInventory } from "./ci-plan.mjs";
+
+const started = performance.now();
+const receipt = { state: "planning", sourceSha: null, base: null, files: [] };
+const git = (...args) =>
+  execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+try {
+  assert.equal(process.argv[2], "--base", "Supply --base and an exact commit.");
+  receipt.base = process.argv[3];
+  assert.match(receipt.base || "", /^[a-f0-9]{40}$/);
+  receipt.sourceSha = git("rev-parse", "HEAD");
+  git("merge-base", "--is-ancestor", receipt.base, receipt.sourceSha);
+  git("diff", "--exit-code", "HEAD");
+  const changed = git(
+    "diff",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    receipt.base,
+    receipt.sourceSha,
+  )
+    .split("\0")
+    .filter(Boolean);
+  const plan = dependencyPlan({ changed });
+  const inventory = testInventory();
+  assert(inventory.feedback.length, "The fast feedback inventory is empty.");
+  assert(
+    inventory.feedback.every((file) => inventory.unit.includes(file)),
+    "Fast feedback must use the existing unit inventory.",
+  );
+  const feedback = new Set(inventory.feedback);
+  const files = plan.unit.filter((file) => feedback.has(file));
+  const deferredFiles = plan.unit.filter((file) => !feedback.has(file));
+  Object.assign(receipt, {
+    files,
+    deferredFiles,
+    full: plan.full,
+    reason: plan.reason,
+  });
+  // planning -> unchanged, or running -> passed/failed. Every error is failed;
+  // this PR feedback receipt can never authorize the full production gate.
+  receipt.state = files.length
+    ? "running"
+    : deferredFiles.length
+      ? "deferred"
+      : "unchanged";
+  if (files.length) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("test-suite.mjs", import.meta.url)),
+        "unit",
+        ...files,
+      ],
+      { stdio: "inherit", timeout: 90000 },
+    );
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, "Affected PR tests failed.");
+    receipt.state = "passed";
+  }
+} catch (error) {
+  receipt.state = "failed";
+  console.error(error.message);
+  process.exitCode = 1;
+} finally {
+  mkdirSync("test-results", { recursive: true });
+  writeFileSync(
+    "test-results/ci-feedback.json",
+    JSON.stringify(
+      { ...receipt, elapsedMs: performance.now() - started },
+      null,
+      2,
+    ) + "\n",
+  );
+}

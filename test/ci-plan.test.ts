@@ -123,6 +123,63 @@ test("configuration, deleted sources, and unknown inputs select the full feedbac
     await f.close();
   }
 });
+
+// Feedback must execute the selected tests, reject a real transitive failure,
+// retain the exact checked revision, and distinguish no work from a test pass.
+test("the PR feedback command blocks a real transitive error and records recovery", async () => {
+  const f = await fixture();
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: f.root, encoding: "utf8" }).trim();
+  const execute = (base: string) => {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    return spawnSync(
+      process.execPath,
+      [resolve("scripts/ci-feedback.mjs"), "--base", base],
+      { cwd: f.root, encoding: "utf8", env },
+    );
+  };
+  try {
+    git("config", "user.name", "CI");
+    git("config", "user.email", "ci@example.test");
+    const base = git("rev-parse", "HEAD");
+    await writeFile(join(f.root, "src/value.ts"), "export const value = 2;\n");
+    git("add", ".");
+    git("commit", "-m", "Broken transitive value");
+    const broken = execute(base);
+    assert.equal(broken.status, 1, broken.stdout + broken.stderr);
+    const receiptPath = join(f.root, "test-results/ci-feedback.json");
+    const failed = JSON.parse(await readFile(receiptPath, "utf8"));
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.sourceSha, git("rev-parse", "HEAD"));
+    assert.deepEqual(failed.files, ["test/value.test.ts"]);
+    await writeFile(
+      join(f.root, "src/value.ts"),
+      "export const value = 1; // repaired\n",
+    );
+    git("add", "src/value.ts");
+    git("commit", "-m", "Repair transitive value");
+    const repaired = execute(base);
+    assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
+    const passed = JSON.parse(await readFile(receiptPath, "utf8"));
+    assert.equal(passed.state, "passed");
+    assert.deepEqual(passed.files, ["test/value.test.ts"]);
+    const empty = execute(git("rev-parse", "HEAD"));
+    assert.equal(empty.status, 0, empty.stdout + empty.stderr);
+    assert.equal(
+      JSON.parse(await readFile(receiptPath, "utf8")).state,
+      "unchanged",
+    );
+    const invalid = execute("not-a-commit");
+    assert.equal(invalid.status, 1);
+    assert.equal(
+      JSON.parse(await readFile(receiptPath, "utf8")).state,
+      "failed",
+    );
+  } finally {
+    await f.close();
+  }
+});
 test("a real error hidden from PR selection still fails the full queue command", async () => {
   const f = await fixture();
   try {
