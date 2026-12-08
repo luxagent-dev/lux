@@ -37,7 +37,8 @@ test("the production release command uses the selected artifact after main advan
     hook,
     `
 import assert from 'node:assert/strict';import{createRequire,syncBuiltinESMExports}from'node:module';
-const require=createRequire(import.meta.url),fs=require('node:fs');let promoted=false;
+const require=createRequire(import.meta.url),fs=require('node:fs');let promoted=false,discordAttempts=0;
+if(process.env.DISCORD_STATUS||process.env.DISCORD_WRONG_BODY){let elapsed=0;const now=Date.now;Date.now=()=>now()+(elapsed+=10000);}
 const realExec=require('node:child_process').execFileSync;
 require('node:child_process').execFileSync=(cmd,args)=>{
 if(cmd==='git')return '${sha}';
@@ -62,7 +63,7 @@ if(p.includes('/git/commits/'))return Response.json({tree:{sha:'${tree}'}});
 if(p.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:'${newMain}'}});
 if(p.includes('/compare/'))return Response.json({status:process.env.STALE_PRODUCTION&&p.includes('${production}')?'behind':'ahead'});
 throw Error(p);}
-if(u.origin==='https://luxagent.dev'){assert(promoted);if(p==='/api/integrations/discord/interactions'){assert.equal(options.method,'POST');assert.equal(options.body,'{"type":1}');assert.equal(options.redirect,'error');return Response.json({error:process.env.DISCORD_WRONG_BODY?'Sign in':'Discord request is invalid.'},{status:Number(process.env.DISCORD_STATUS||401)});}return new Response('ok');}
+if(u.origin==='https://luxagent.dev'){assert(promoted);if(p==='/api/integrations/discord/interactions'){assert.equal(options.method,'POST');assert.equal(options.body,'{"type":1}');assert.equal(options.redirect,'error');return Response.json({error:process.env.DISCORD_WRONG_BODY||++discordAttempts===1?'Sign in to continue.':'Discord request is invalid.'},{status:Number(process.env.DISCORD_STATUS||401)});}return new Response('ok');}
 assert.equal(u.origin,'https://api.vercel.com');
 if(p==='/v4/aliases/luxagent.dev')return Response.json({alias:'luxagent.dev',projectId:'project',deploymentId:promoted?'selected':'old'});
 if(p==='/v13/deployments/old')return Response.json({meta:{luxMainSha:'${production}'}});
