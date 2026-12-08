@@ -27,6 +27,7 @@ import {
 // - Postgres ordering or counting disagrees with the TypeScript rules;
 // - groups repeat or split across hosted pages, or counts cover one page;
 // - run marks are out of order, exceed ten, or misclassify a run;
+// - the run marks' spoken label is out of order or miscounts a run;
 // - a row offers the wrong next step;
 // - collapsing a group, switching sort, a phone width or a color scheme
 //   hides controls, breaks layout or loses the reorder menu;
@@ -311,7 +312,13 @@ async function seed(insert: Insert, update: Update) {
       });
 }
 
-type Row = { name: string; label: string; action: string; marks: number };
+type Row = {
+  name: string;
+  label: string;
+  action: string;
+  marks: number;
+  marksLabel: string;
+};
 async function renderedList(page: Page) {
   await page.locator(".agent-groups").waitFor();
   const headings = await page
@@ -328,6 +335,9 @@ async function renderedList(page: Page) {
         action:
           item.querySelector(".agent-list-action button")?.textContent ?? "",
         marks: item.querySelectorAll(".agent-run-marks i[data-outcome]").length,
+        marksLabel:
+          item.querySelector(".agent-run-marks")!.getAttribute("aria-label") ??
+          "",
       })),
     );
   return { headings, rows };
@@ -350,7 +360,21 @@ function assertList(list: Awaited<ReturnType<typeof renderedList>>) {
       spec.marks ? spec.marks.split(",").length : 0,
       row.name,
     );
+    assert.equal(row.marksLabel, marksLabel(spec.marks), row.name);
   }
+}
+// Screen readers hear each run in the order the marks show.
+const spokenOutcomes: Record<string, string> = {
+  passed: "no findings",
+  findings: "found bugs",
+  failed: "didn't finish",
+  stopped: "stopped",
+  active: "in progress",
+};
+function marksLabel(marks?: string) {
+  if (!marks) return "";
+  const outcomes = marks.split(",");
+  return `Last ${outcomes.length === 1 ? "run" : `${outcomes.length} runs`}, oldest first: ${outcomes.map((outcome) => spokenOutcomes[outcome]).join(", ")}`;
 }
 
 const output = "test-results/agent-status-groups";

@@ -2888,24 +2888,19 @@ function AgentGroupHeader({
 
 const outcomeNames: Record<RunOutcome, string> = {
   passed: "no findings",
-  findings: "findings",
-  failed: "couldn't finish",
+  findings: "found bugs",
+  failed: "didn't finish",
   stopped: "stopped",
   active: "in progress",
 };
 function RunHistoryMarks({ outcomes }: { outcomes: RunOutcome[] }) {
   if (!outcomes.length) return <span className="agent-run-marks" />;
-  const counts = new Map<RunOutcome, number>();
-  for (const outcome of outcomes)
-    counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
   return (
     <span
       className="agent-run-marks"
       role="img"
-      aria-label={`Last ${plural(outcomes.length, "run")}, oldest first: ${[
-        ...counts,
-      ]
-        .map(([outcome, count]) => `${count} ${outcomeNames[outcome]}`)
+      aria-label={`Last ${outcomes.length === 1 ? "run" : `${outcomes.length} runs`}, oldest first: ${outcomes
+        .map((outcome) => outcomeNames[outcome])
         .join(", ")}`}
     >
       {Array.from({ length: 10 - outcomes.length }, (_, index) => (
