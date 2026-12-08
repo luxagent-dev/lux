@@ -656,10 +656,19 @@ export function Dashboard({
 
   const refresh = useCallback(
     (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
-      // Queued -> workspace read -> current route read -> settled.
+      // Queued -> workspace read (with a run page's read) -> current route
+      // read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
+        // A run's read does not depend on the workspace, so it starts with
+        // the workspace read. Navigation still discards its result below.
+        const runRead =
+          route.name === "run" && !stateOnly && routeRef.current === route
+            ? request<Detail>(`/api/runs/${route.id}`)
+            : undefined;
+        // A failed workspace read reports first; the run read is not lost.
+        runRead?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
           const next = await request<
@@ -733,9 +742,8 @@ export function Dashboard({
             queueFindingUpdatedAt.current = 0;
             if (route.name === "run") {
               try {
-                const nextDetail = await request<Detail>(
-                  `/api/runs/${route.id}`,
-                );
+                const nextDetail = await (runRead ??
+                  request<Detail>(`/api/runs/${route.id}`));
                 if (routeRef.current !== route) return;
                 // Without a revision the next poll reads the detail again.
                 runRevision.current = {
