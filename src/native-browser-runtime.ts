@@ -51,7 +51,7 @@ export const nativeBrowserSetup = [
   "set -eu",
   "mkdir -p /workspace/lux-browser/node_modules",
   'ln -sfn "$(npm root -g)/playwright" /workspace/lux-browser/node_modules/playwright',
-  "playwright install --with-deps --only-shell chromium",
+  "playwright install --with-deps --only-shell chromium ffmpeg",
   'if [ "$(id -u)" = 0 ]; then',
   "  id lux-browser >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /tmp/lux-browser-home lux-browser",
   "  install -d -m 0755 -o lux-browser -g lux-browser /workspace/outputs/browser /tmp/lux-browser-home",
