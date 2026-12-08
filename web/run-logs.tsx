@@ -11,7 +11,7 @@ import type {
   RunLogStatus,
   RunLogType,
 } from "../src/run-logs.ts";
-import { runLogStatus } from "../src/run-log-inputs.ts";
+import { runLogStatus } from "../src/run-log-status.ts";
 import { EvidenceRecord } from "./evidence-detail.tsx";
 import { RunLogTimeline, clock, count, records } from "./run-log-timeline.tsx";
 import {
