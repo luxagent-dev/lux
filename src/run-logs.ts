@@ -2,6 +2,7 @@ import { UserError, type Evidence, type Finding } from "./domain.ts";
 import { describeEvidence } from "./evidence-description.ts";
 import {
   RUN_LOG_STATUSES,
+  runLogStatus,
   runLogQuery,
   type RunLogFilter,
   type RunLogQuery,
@@ -18,6 +19,7 @@ export type RunLogType =
   | "file"
   | "other";
 export type RunLogStatus = (typeof RUN_LOG_STATUSES)[number];
+export { runLogStatus };
 export type RunLog = {
   id: string;
   at: string;
@@ -48,7 +50,22 @@ export type RunLogPage = {
   nextCursor: string | null;
   /** Counts over the whole run, whatever the filters. */
   counts: RunLogCounts;
+  /** Matching records over the whole run's time span. Null for an empty run. */
+  timeline: RunLogTimeline | null;
 };
+export type RunLogTimeline = {
+  from: string;
+  to: string;
+  /** Equal spans of time, oldest first. */
+  bins: {
+    count: number;
+    /** Responses with a 4xx or 5xx status. */
+    failed: number;
+    /** Records a finding cites. */
+    linked: number;
+  }[];
+};
+export const RUN_LOG_BINS = 48;
 
 const TYPES: Record<string, RunLogType> = {
   browser: "page",
@@ -59,11 +76,6 @@ const TYPES: Record<string, RunLogType> = {
   agent_artifact: "file",
   generated_file: "file",
 };
-
-export function runLogStatus(status: number | undefined) {
-  if (status === undefined || status < 200 || status > 599) return undefined;
-  return `${Math.floor(status / 100)}xx` as RunLogStatus;
-}
 
 type LogEvidence = Pick<
   Evidence,
@@ -84,6 +96,8 @@ export function runLogRecords(
     evidence
       // A fragment is one stored part of another record, not a record to read.
       .filter((item) => !item.trace?.fragmentOf)
+      // Oldest first. Records saved in the same instant keep their saved order.
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map((item) => {
         const type = TYPES[item.kind] || "other";
         const described = describeEvidence(item);
@@ -179,6 +193,38 @@ export function filterRunLogs(logs: readonly RunLog[], filter: RunLogFilter) {
   });
 }
 
+export function runLogTimeline(
+  logs: readonly RunLog[],
+  matched: readonly RunLog[],
+): RunLogTimeline | null {
+  if (!logs.length) return null;
+  const from = logs[0]!.at,
+    to = logs[logs.length - 1]!.at;
+  const start = Date.parse(from),
+    span = Math.max(Date.parse(to) - start, 1);
+  const bins = Array.from({ length: RUN_LOG_BINS }, () => ({
+    count: 0,
+    failed: 0,
+    linked: 0,
+  }));
+  for (const log of matched) {
+    const bin =
+      bins[
+        Math.min(
+          RUN_LOG_BINS - 1,
+          Math.max(
+            0,
+            Math.floor(((Date.parse(log.at) - start) / span) * RUN_LOG_BINS),
+          ),
+        )
+      ]!;
+    bin.count++;
+    if ((log.status || 0) >= 400) bin.failed++;
+    if (log.findingIds.length) bin.linked++;
+  }
+  return { from, to, bins };
+}
+
 /** One page of a run's records for the given web address query or tool query. */
 export function runLogPage(
   evidence: readonly LogEvidence[],
@@ -205,5 +251,6 @@ export function runLogPage(
     nextCursor:
       start + limit < matched.length ? page[page.length - 1]!.id : null,
     counts: runLogCounts(logs),
+    timeline: runLogTimeline(logs, matched),
   };
 }

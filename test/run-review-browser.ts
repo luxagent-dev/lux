@@ -327,7 +327,7 @@ try {
   );
   await screenshotPage.goto(`${app.origin}/#finding/${finding.id}`);
   await screenshotPage
-    .getByRole("button", { name: "All linked evidence", exact: true })
+    .getByRole("link", { name: "Open full logs", exact: true })
     .waitFor();
   assert.equal(
     await screenshotPage
@@ -335,14 +335,10 @@ try {
       .count(),
     1,
   );
-  assert.equal(
-    await screenshotPage
-      .getByRole("button", { name: "All linked evidence", exact: true })
-      .getAttribute("aria-expanded"),
-    "false",
-  );
+  // The record this finding cites opens in place with its saved contents.
   await screenshotPage
-    .getByRole("button", { name: "All linked evidence", exact: true })
+    .locator(".run-log[data-linked] .run-log-row")
+    .first()
     .click();
   await screenshotPage
     .getByRole("button", { name: "Technical details", exact: true })
@@ -406,7 +402,7 @@ try {
       exact: true,
     });
     await actionsPage
-      .getByRole("button", { name: "All linked evidence", exact: true })
+      .getByRole("link", { name: "Open full logs", exact: true })
       .waitFor();
     assert(await download.isVisible());
     assert.equal(await more.getAttribute("aria-expanded"), "false");
@@ -617,7 +613,7 @@ try {
     .getByRole("button", { name: "Retry evidence", exact: true })
     .click();
   await screenshotPage
-    .getByRole("button", { name: "All linked evidence", exact: true })
+    .getByRole("link", { name: "Open full logs", exact: true })
     .waitFor();
   // Queue conflicts keep the closing reason editable until retry succeeds.
   // Triage controls stay beside the report; nothing has to be opened first.

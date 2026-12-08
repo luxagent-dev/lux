@@ -67,3 +67,9 @@ export type RunLogFilter = Omit<
   z.output<typeof runLogQuery>,
   "cursor" | "limit"
 >;
+
+/** The status range a response falls in. This file is safe to load in a browser. */
+export function runLogStatus(status: number | undefined) {
+  if (status === undefined || status < 200 || status > 599) return undefined;
+  return `${Math.floor(status / 100)}xx` as (typeof RUN_LOG_STATUSES)[number];
+}

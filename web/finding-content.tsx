@@ -96,7 +96,6 @@ export function FindingContent({
         <ReproductionSteps text={finding.steps} />
       </section>
       {fixFirst ? null : suggested}
-      {rows ? saved : null}
       {finding.verification ? (
         <section>
           <h3>Verification</h3>
