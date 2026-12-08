@@ -1156,6 +1156,12 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/runs/{id}/logs",
+      "read",
+      "Search the records saved from a run: page actions, network requests, HTTP checks, agent steps and reports. Filter by text, type, status, host, method or finding, and page with nextCursor",
+    ],
+    [
+      "GET",
       "/runs/{id}/trace",
       "read",
       "Download the saved agent trace as OpenTelemetry OTLP JSON",
