@@ -5,7 +5,13 @@ import {
   sameFindingTags,
 } from "../../src/finding-tags.ts";
 import { centsText } from "../../src/pricing.ts";
-import type { Agent, Finding, Project, Run } from "../../src/domain.ts";
+import type {
+  Agent,
+  Finding,
+  Project,
+  Run,
+  UsageLedger,
+} from "../../src/domain.ts";
 import { displayActivity } from "../../src/activity.ts";
 import { sortAgents } from "../../src/agent-order.ts";
 import { findingQueueQuerySchema } from "../../src/finding-query.ts";
@@ -190,7 +196,7 @@ export function createServer(db: Db, onChange: () => void) {
   const newest = <T extends { id: string }>(items: T[]) =>
     [...items].sort((a, b) => position(db, b.id) - position(db, a.id));
 
-  function usage() {
+  function usage(): UsageLedger {
     const month = new Date().toISOString().slice(0, 7);
     const used = db.runs
       .filter((item) => item.createdAt.startsWith(month) && runFinished(item))
@@ -209,6 +215,7 @@ export function createServer(db: Db, onChange: () => void) {
       monthlyCents: db.limits.monthly_cents,
       remainingCents: Math.max(0, db.limits.monthly_cents - used - held),
       activeWorkers: active,
+      activeRuns: active,
       concurrentRuns: db.limits.concurrent_runs,
     };
   }
