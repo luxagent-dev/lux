@@ -7762,12 +7762,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--color-kumo-subtle);
   font-weight: var(--font-weight-normal);
 }
-.agent-group-names {
-  min-width: 0;
-  font-size: var(--text-xs);
-  color: var(--color-kumo-subtle);
-  overflow-wrap: anywhere;
-}
 .agent-list-row > button {
   min-height: 44px;
 }

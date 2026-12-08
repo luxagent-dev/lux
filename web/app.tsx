@@ -2859,13 +2859,11 @@ function AgentGroupHeader({
   group,
   count,
   collapsed,
-  names,
   toggle,
 }: {
   group: AgentListGroup;
   count: number;
   collapsed: boolean;
-  names: string[];
   toggle: () => void;
 }) {
   return (
@@ -2883,9 +2881,6 @@ function AgentGroupHeader({
           <span className="agent-group-count">{count}</span>
         </Button>
       </h3>
-      {collapsed ? (
-        <span className="agent-group-names">{names.join(", ")}</span>
-      ) : null}
     </div>
   );
 }
@@ -3159,7 +3154,6 @@ function AgentsView({
                 group={group}
                 count={counts?.[group] ?? members.length}
                 collapsed={closed}
-                names={members.map((agent) => agent.name)}
                 toggle={() =>
                   setToggled((current) => new Map(current).set(group, !closed))
                 }
