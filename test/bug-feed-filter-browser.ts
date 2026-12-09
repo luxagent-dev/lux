@@ -170,6 +170,13 @@ try {
         await page.goto(app.origin + "/#feed");
         await count(20);
         const picker = page.getByRole("combobox", { name: "Filter by site" });
+        // The site filter is a field like the search beside it.
+        const fill = (field: typeof picker) =>
+          field.evaluate((node) => getComputedStyle(node).backgroundColor);
+        assert.equal(
+          await fill(picker),
+          await fill(page.getByRole("searchbox").first()),
+        );
         if (width <= 390) await picker.tap();
         else {
           await picker.focus();
