@@ -253,6 +253,7 @@ export function ControlTooltip({
   label,
   children,
   portal = false,
+  placement = "side",
 }: {
   label: string;
   children: ReactElement<{
@@ -260,6 +261,8 @@ export function ControlTooltip({
     "aria-describedby"?: string;
   }>;
   portal?: boolean;
+  /** Portal only. "below" keeps the help off the controls beside this one. */
+  placement?: "side" | "below";
 }) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
@@ -286,8 +289,13 @@ export function ControlTooltip({
         const rect = control.getBoundingClientRect();
         const width = element.offsetWidth;
         const height = element.offsetHeight;
-        const fitsRight = rect.right + 8 + width <= innerWidth - 8;
-        const left = fitsRight ? rect.right + 8 : rect.right - width;
+        const fitsRight =
+          placement === "side" && rect.right + 8 + width <= innerWidth - 8;
+        const left = fitsRight
+          ? rect.right + 8
+          : placement === "below"
+            ? rect.left + (rect.width - width) / 2
+            : rect.right - width;
         const top = fitsRight
           ? rect.top + (rect.height - height) / 2
           : rect.bottom + 8;
@@ -343,7 +351,7 @@ export function ControlTooltip({
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label, portal, mounted, id]);
+  }, [visible, label, portal, placement, mounted, id]);
   const content = (
     <span
       ref={tooltip}
@@ -367,10 +375,14 @@ export function ControlTooltip({
         setDismissed(false);
       }}
       onPointerLeave={() => setHovered(false)}
+      // Pressing the control ends its help, so it never covers a menu it opens.
+      onPointerDown={() => setDismissed(true)}
       onFocus={(event) => {
         // Dialogs focus their first control on open; only keyboard focus shows help.
-        setFocused(event.target.matches(":focus-visible"));
-        setDismissed(false);
+        const keyboard = event.target.matches(":focus-visible");
+        setFocused(keyboard);
+        // A press focuses the control too; that focus must not bring help back.
+        if (keyboard) setDismissed(false);
       }}
       onBlur={() => setFocused(false)}
     >
@@ -406,6 +418,7 @@ const badgeVariant = (value: string) => {
       "paused",
       "unresolved",
       "suspected",
+      "reported",
       "reopened",
     ].includes(value)
   )
@@ -881,5 +894,48 @@ export function Disclosure({
         {children}
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
+  );
+}
+
+// Spending against a limit, as a colored bar so the share needs no math:
+// green below half, amber from half, red from 90%. Plain markup: Base UI's
+// meter adds hidden text that the UI policy reads as clipped.
+export function SpendMeter({
+  label,
+  value,
+  spent,
+  limit,
+  className,
+}: {
+  label: string;
+  /** Formatted amounts, such as "$0.17 of $2.00". */
+  value: string;
+  spent: number;
+  limit: number;
+  className?: string;
+}) {
+  const id = useId();
+  const percent =
+    limit > 0 ? Math.min(100, (Math.max(0, spent) / limit) * 100) : 0;
+  const level = percent >= 90 ? "high" : percent >= 50 ? "mid" : "low";
+  return (
+    <div
+      className={className ? `spend-meter ${className}` : "spend-meter"}
+      role="meter"
+      aria-labelledby={id}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(percent)}
+      aria-valuetext={value}
+      data-spend={level}
+    >
+      <div className="spend-meter-text">
+        <span id={id}>{label}</span>
+        <span>{value}</span>
+      </div>
+      <div className="spend-meter-track">
+        <div className="spend-meter-fill" style={{ width: `${percent}%` }} />
+      </div>
+    </div>
   );
 }

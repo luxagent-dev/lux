@@ -40,12 +40,14 @@ test(
     isolated.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = isolated.toString();
     process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
-    process.env.LUX_BILLING_MODE = "";
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     const pool = database();
     const owner = `clerk:session_${randomUUID()}`;
     const store = new PostgresStore(owner);
     const calls: string[] = [];
     let status = "running";
+    let sessionCount = 0;
+    let sessionId = "session-test";
     t.mock.method(
       globalThis,
       "fetch",
@@ -61,9 +63,15 @@ test(
         }
         if (path.endsWith("/turns"))
           return Response.json({ data: [], has_more: false });
-        if (request.method === "POST")
-          return Response.json({ id: "session-test", status, usage: null });
-        return Response.json({ id: "session-test", status, usage: null });
+        if (request.method === "POST") {
+          sessionCount += 1;
+          sessionId =
+            sessionCount === 1
+              ? "session-test"
+              : `session-test-${sessionCount}`;
+          return Response.json({ id: sessionId, status, usage: null });
+        }
+        return Response.json({ id: sessionId, status, usage: null });
       },
     );
     const api = new AgentsAPI("sk-test-never-real");
@@ -135,6 +143,26 @@ test(
           (call) => call === "DELETE /v1/agents/sessions/session-test",
         ),
       );
+      // A running session with no new usage or actions for 30 minutes ends,
+      // so a stuck session does not hold a run slot until its time limit.
+      status = "running";
+      const stuck = await new Runner(store).startRun(agent.id);
+      await dispatchVanilla(5, true, api);
+      await dispatchVanilla(5, true, api);
+      const watched = await store.get("run", stuck.id);
+      assert.equal(watched.state, "running");
+      assert(watched.progressMark);
+      await dispatchVanilla(5, true, api);
+      assert.equal((await store.get("run", stuck.id)).state, "running");
+      await store.update("run", stuck.id, {
+        progressAt: new Date(Date.now() - 31 * 60000).toISOString(),
+      });
+      await dispatchVanilla(5, true, api);
+      await dispatchVanilla(5, false, api);
+      await dispatchVanilla(5, false, api);
+      const idle = await store.get("run", stuck.id);
+      assert.equal(idle.state, "stopped");
+      assert.equal(idle.stopReason, "No progress for 30 minutes");
       const paused = await new Runner(store).startRun(agent.id);
       await command(store, paused.id, "pause");
       await dispatchVanilla(5, false, api);

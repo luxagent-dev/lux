@@ -290,8 +290,6 @@ test(
         continuation: {
           number: 1,
           createdAt: new Date().toISOString(),
-          actionLimit: 40,
-          toolCallLimit: 100,
           minutes: 1,
         },
       });

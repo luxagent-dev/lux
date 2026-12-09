@@ -6,7 +6,7 @@ import { runFinished } from "./run-transitions.ts";
 import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
-import { workerEstimate, LOCAL_WORKER_PRICE } from "./costs.ts";
+import { runCost, workerEstimate, LOCAL_WORKER_PRICE } from "./costs.ts";
 
 import { allowanceChangeSchema } from "./allowance-inputs.ts";
 export {
@@ -34,22 +34,22 @@ export async function accountLimits(store: PostgresStore) {
   } = await store.query(
     `SELECT
     COALESCE(a.concurrent_runs,$3::int) AS allowed_concurrent_runs,
-    COALESCE(a.monthly_minutes,$2::int) AS allowed_monthly_minutes,
+    COALESCE(a.monthly_cents,$2::int) AS allowed_monthly_cents,
     LEAST(COALESCE(l.concurrent_runs,$3::int),COALESCE(a.concurrent_runs,$3::int)) AS concurrent_runs,
-    LEAST(COALESCE(l.monthly_minutes,$2::int),COALESCE(a.monthly_minutes,$2::int)) AS monthly_minutes
+    LEAST(COALESCE(l.monthly_cents,$2::int),COALESCE(a.monthly_cents,$2::int)) AS monthly_cents
     FROM (VALUES ($1::text)) AS account(owner)
     LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)`,
     [
       store.owner,
-      DEFAULT_ACCOUNT_LIMITS.monthlyMinutes,
+      DEFAULT_ACCOUNT_LIMITS.monthlyCents,
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
     ],
   );
   return row! as {
     concurrent_runs: number;
-    monthly_minutes: number;
+    monthly_cents: number;
     allowed_concurrent_runs: number;
-    allowed_monthly_minutes: number;
+    allowed_monthly_cents: number;
   };
 }
 
@@ -70,24 +70,24 @@ export async function changeAllowance(
   return store.transaction(async () => {
     const previous = await accountLimits(store);
     await store.query(
-      `INSERT INTO lux_allowances(owner,concurrent_runs,monthly_minutes)
+      `INSERT INTO lux_allowances(owner,concurrent_runs,monthly_cents)
       VALUES($1,$2,$3) ON CONFLICT(owner) DO UPDATE SET
-      concurrent_runs=EXCLUDED.concurrent_runs,monthly_minutes=EXCLUDED.monthly_minutes`,
-      [store.owner, value.concurrentRuns, value.monthlyMinutes],
+      concurrent_runs=EXCLUDED.concurrent_runs,monthly_cents=EXCLUDED.monthly_cents`,
+      [store.owner, value.concurrentRuns, value.monthlyCents],
     );
     await store.query(
-      `INSERT INTO lux_limits(owner,concurrent_runs,monthly_minutes)
+      `INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents)
       VALUES($1,$2,$3) ON CONFLICT(owner) DO UPDATE SET
       concurrent_runs=CASE WHEN $4 THEN $2 ELSE LEAST(lux_limits.concurrent_runs,$2) END,
-      monthly_minutes=CASE WHEN $4 THEN $3 ELSE LEAST(lux_limits.monthly_minutes,$3) END`,
+      monthly_cents=CASE WHEN $4 THEN $3 ELSE LEAST(lux_limits.monthly_cents,$3) END`,
       [
         store.owner,
         value.applyToUserLimits
           ? value.concurrentRuns
           : Math.min(previous.concurrent_runs, value.concurrentRuns),
         value.applyToUserLimits
-          ? value.monthlyMinutes
-          : Math.min(previous.monthly_minutes, value.monthlyMinutes),
+          ? value.monthlyCents
+          : Math.min(previous.monthly_cents, value.monthlyCents),
         value.applyToUserLimits,
       ],
     );
@@ -106,6 +106,7 @@ export async function recordReservation(
   runId: string,
   attemptId: string,
   minutes: number,
+  cents: number,
   execution: "worker" | "hosted" | "connector" = "worker",
 ) {
   const googleBrowser =
@@ -131,14 +132,15 @@ export async function recordReservation(
           : LOCAL_WORKER_PRICE;
   await store.query(
     `INSERT INTO lux_reservations
-      (attempt_id,run_id,owner,month,reserved_minutes,worker_region,worker_app,
+      (attempt_id,run_id,owner,month,reserved_minutes,reserved_cents,worker_region,worker_app,
        worker_size,worker_price_version,worker_nanos_per_second,worker_estimated_usd_micros)
-    VALUES($1,$2,$3,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$4,$5,$6,$7,$8,$9,$10)`,
+    VALUES($1,$2,$3,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [
       attemptId,
       runId,
       store.owner,
       minutes,
+      cents,
       price.region,
       null,
       price.size,
@@ -221,12 +223,13 @@ export async function settleReservation(
           ),
         )
       : 0;
-    const adjustment = charged - reservation.reserved_minutes;
+    const chargedCents = await attemptCents(store, runId, attemptId);
+    const adjustment = chargedCents - reservation.reserved_cents;
     // Same lock order as admission: account lock, then platform ledger, then account ledger.
     for (const owner of ["__platform__", store.owner]) {
       const changed = await store.query(
-        `UPDATE lux_usage SET minutes=minutes+$3
-        WHERE owner=$1 AND month=$2 AND minutes+$3>=0 RETURNING minutes`,
+        `UPDATE lux_usage SET cents=cents+$3
+        WHERE owner=$1 AND month=$2 AND cents+$3>=0 RETURNING cents`,
         [owner, reservation.month, adjustment],
       );
       ensure(
@@ -237,7 +240,7 @@ export async function settleReservation(
     }
     await store.query(
       `UPDATE lux_reservations SET charged_minutes=$3,settled_at=now(),
-         worker_estimated_usd_micros=$4
+         worker_estimated_usd_micros=$4,charged_cents=$5
       WHERE owner=$1 AND attempt_id=$2`,
       [
         store.owner,
@@ -256,7 +259,37 @@ export async function settleReservation(
             : job?.started_at
               ? null
               : 0,
+        chargedCents,
       ],
     );
   });
+}
+
+// An attempt is charged the run's recorded cost less what earlier attempts of
+// the same run were charged, so continuations never charge a cost twice.
+async function attemptCents(
+  store: PostgresStore,
+  runId: string,
+  attemptId: string,
+) {
+  const {
+    rows: [record],
+  } = await store.query(
+    "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2",
+    [store.owner, runId],
+  );
+  if (!record) return 0;
+  const run: Run = { ...record.data, id: runId };
+  const cost = await runCost(store, run);
+  const {
+    rows: [earlier],
+  } = await store.query(
+    `SELECT COALESCE(sum(charged_cents),0)::int AS cents FROM lux_reservations
+    WHERE owner=$1 AND run_id=$2 AND attempt_id<>$3 AND settled_at IS NOT NULL`,
+    [store.owner, runId, attemptId],
+  );
+  return Math.max(
+    0,
+    Math.ceil(cost.totalEstimatedMicros / 10000) - earlier.cents,
+  );
 }

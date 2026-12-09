@@ -11,6 +11,8 @@ export function FindingContent({
   evidence,
   evidenceExpired,
   fix,
+  rows,
+  facts = true,
   children,
 }: {
   finding: Finding;
@@ -18,6 +20,10 @@ export function FindingContent({
   evidenceExpired?: boolean;
   /** When set, the suggested fix and this fix panel lead the report. */
   fix?: ReactNode;
+  /** Label beside text, one row per part of the report. The fix sits elsewhere. */
+  rows?: boolean;
+  /** Hide the status and severity badges when the caller shows them. */
+  facts?: boolean;
   children?: ReactNode;
 }) {
   const fixFirst = fix !== undefined;
@@ -29,25 +35,45 @@ export function FindingContent({
       </p>
     </section>
   ) : null;
+  const saved = evidence ? (
+    <FindingEvidence
+      finding={finding}
+      evidence={evidence}
+      expired={evidenceExpired}
+    />
+  ) : (
+    children
+  );
   return (
-    <div className="finding-content">
-      <div className="queue-facts">
-        <StatusBadge value={findingVerificationLabel(finding)} />
-        <StatusBadge value={finding.severity} />
-        {finding.resolution && finding.resolution !== "open" ? (
-          <StatusBadge
-            value={
-              finding.resolution === "fixed"
-                ? "not_reproduced"
-                : finding.resolution
-            }
-          />
-        ) : null}
-      </div>
+    <div className={rows ? "finding-content finding-rows" : "finding-content"}>
+      {facts ? (
+        <div className="queue-facts">
+          <StatusBadge value={findingVerificationLabel(finding)} />
+          <StatusBadge value={finding.severity} />
+          {finding.resolution && finding.resolution !== "open" ? (
+            <StatusBadge
+              value={
+                finding.resolution === "fixed"
+                  ? "not_reproduced"
+                  : finding.resolution
+              }
+            />
+          ) : null}
+        </div>
+      ) : null}
       {finding.impact ? (
-        <p className="finding-impact">
-          <FindingText text={finding.impact} />
-        </p>
+        rows ? (
+          <section>
+            <h3>Impact</h3>
+            <p className="finding-impact">
+              <FindingText text={finding.impact} />
+            </p>
+          </section>
+        ) : (
+          <p className="finding-impact">
+            <FindingText text={finding.impact} />
+          </p>
+        )
       ) : null}
       {fixFirst && (suggested || fix) ? (
         <div className="finding-fix-first">
@@ -55,31 +81,23 @@ export function FindingContent({
           {fix}
         </div>
       ) : null}
-      {evidence ? (
-        <FindingEvidence
-          finding={finding}
-          evidence={evidence}
-          expired={evidenceExpired}
-        />
-      ) : (
-        children
-      )}
+      {rows ? null : saved}
       <div className="finding-comparison">
-        <section>
-          <h3>Expected behavior</h3>
+        <section className="finding-expected">
+          <h3>{rows ? "Expected" : "Expected behavior"}</h3>
           <p>
             <FindingText text={finding.expected || "Not recorded."} />
           </p>
         </section>
-        <section>
-          <h3>Observed behavior</h3>
+        <section className="finding-observed">
+          <h3>{rows ? "Happened" : "Observed behavior"}</h3>
           <p>
             <FindingText text={finding.actual || "Not recorded."} />
           </p>
         </section>
       </div>
       <section>
-        <h3>Steps to reproduce</h3>
+        <h3>{rows ? "Steps" : "Steps to reproduce"}</h3>
         <ReproductionSteps text={finding.steps} />
       </section>
       {fixFirst ? null : suggested}

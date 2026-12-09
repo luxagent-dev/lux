@@ -75,7 +75,7 @@ export function FindingReportActions({
       aria-label="Report actions"
     >
       {url ? (
-        <ControlTooltip label="Copy link" portal>
+        <ControlTooltip label="Copy link" portal placement="below">
           <Button
             variant="ghost"
             className="finding-report-action"
@@ -92,7 +92,7 @@ export function FindingReportActions({
           </Button>
         </ControlTooltip>
       ) : null}
-      <ControlTooltip label="Copy report" portal>
+      <ControlTooltip label="Copy report" portal placement="below">
         <Button
           variant="ghost"
           className="finding-report-action"
@@ -103,7 +103,7 @@ export function FindingReportActions({
           <span className="finding-report-action-label">Copy report</span>
         </Button>
       </ControlTooltip>
-      <ControlTooltip label="Download report" portal>
+      <ControlTooltip label="Download report" portal placement="below">
         <LinkButton
           variant="ghost"
           className="finding-report-action"

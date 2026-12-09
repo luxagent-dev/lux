@@ -17,7 +17,7 @@ if (
   (apply && apply !== "--apply")
 )
   throw new Error(
-    "Usage: account-allowance.ts user_ID monthlyMinutes concurrentRuns reason [--apply]. --apply also sets the user limits.",
+    "Usage: account-allowance.ts user_ID monthlyCents concurrentRuns reason [--apply]. --apply also sets the user limits.",
   );
 const pool = database();
 try {
@@ -28,7 +28,7 @@ try {
   } = await pool.query("SELECT session_user AS actor");
   const previous = await accountLimits(store);
   const next = await changeAllowance(store, `database:${identity!.actor}`, {
-    monthlyMinutes: Number(minutes),
+    monthlyCents: Number(minutes),
     concurrentRuns: Number(concurrent),
     reason,
     applyToUserLimits: apply === "--apply",

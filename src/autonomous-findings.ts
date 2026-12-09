@@ -3,7 +3,7 @@ import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
 import * as z from "zod";
 import { ensure, fingerprint, inScope, redact, UserError } from "./domain.ts";
-import type { Run, Finding } from "./domain.ts";
+import type { Evidence, Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
 import type { Storage } from "./storage.ts";
@@ -97,6 +97,27 @@ export async function saveAutonomousFindings(
     string,
     { runId: string; kind: string; url?: string; method: string }
   >();
+  // A finding shows the latest recording and screenshot from the browser
+  // identities its evidence came from, even when the agent didn't cite them.
+  let runEvidence: Evidence[] | undefined;
+  const withReproductionMedia = async (ids: string[], sources = ids) => {
+    runEvidence ??= await store.forRun("evidence", run.id, false);
+    const contexts = new Set(
+      runEvidence
+        .filter((e) => sources.includes(e.id) && e.kind === "browser")
+        .map((e) => e.contextId),
+    );
+    const media = runEvidence.filter(
+      (e) => e.kind === "browser" && contexts.has(e.contextId),
+    );
+    const latest = (has: (e: Evidence) => unknown) =>
+      media.filter(has).at(-1)?.id;
+    const attached = [
+      latest((e) => e.observation.hasRecording || e.observation.recording),
+      latest((e) => e.observation.hasScreenshot || e.observation.screenshot),
+    ].filter((id): id is string => Boolean(id));
+    return [...new Set([...ids, ...attached])];
+  };
   const observationFor = async (id: string) => {
     let observation = observations.get(id);
     if (!observation) {
@@ -282,7 +303,13 @@ export async function saveAutonomousFindings(
           basis: finding.impact,
           verification: "Reproduced by the testing agent.",
           observedAt,
-          evidenceIds: [...(input.evidenceIds || []), evidence.id],
+          evidenceIds: [
+            ...(await withReproductionMedia(
+              input.evidenceIds || [],
+              finding.evidenceIds,
+            )),
+            evidence.id,
+          ],
           fingerprint: fingerprintValue,
         };
       const occurrence = (await store.insert(

@@ -54,3 +54,8 @@ await writeFile(
   ) + "\n",
 );
 await copyFile("LICENSE", `${out}/LICENSE`);
+// lux connector installs this bundled Chromium seccomp profile for workers.
+await copyFile(
+  "infra/chromium-seccomp.LICENSE",
+  `${out}/chromium-seccomp.LICENSE`,
+);

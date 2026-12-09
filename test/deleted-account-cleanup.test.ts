@@ -35,7 +35,7 @@ test(
       APP_ORIGIN: "https://lux.test",
       LUX_TEST_TRANSPORT: "1",
       LUX_RUNTIME: "hosted",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
       LUX_CSRF_SECRET: "deleted-account",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     });

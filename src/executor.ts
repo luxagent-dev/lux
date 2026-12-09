@@ -1,5 +1,9 @@
+import {
+  MASKED_FIELDS,
+  RUN_SCREENSHOT_BUDGET_BYTES,
+  SCREENSHOT_BUDGET_MESSAGE,
+} from "./screenshot-budget.ts";
 import { executionSignal } from "./execution-scope.ts";
-import { runLimits } from "./run-limits.ts";
 import {
   screenshotSchema,
   redactEvidence,
@@ -13,6 +17,10 @@ import type {
   Route,
   Dialog,
 } from "playwright";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
 import { Cookie, CookieJar } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -120,6 +128,10 @@ interface Identity {
   dialogs: Map<Page, Dialog>;
   dialogReady?: () => void;
   signal?: AbortSignal;
+  // A reproduction recording in progress, and the browser state to carry into
+  // the next context so the page keeps its sign-in.
+  recordingDirectory?: string;
+  restore?: Awaited<ReturnType<BrowserContext["storageState"]>>;
 }
 export class Executor {
   store: Storage;
@@ -296,10 +308,6 @@ export class Executor {
     );
     if (!cleanup) {
       ensure(Date.now() < current.deadline, "Time limit reached.");
-      ensure(
-        current.actions <= runLimits(current).actionLimit,
-        "Action limit reached.",
-      );
     }
     const u = new URL(url, run.snapshot.project.origin);
     ensure(!startsLuxRun(u, method), "Lux agents cannot start Lux runs.");
@@ -658,8 +666,28 @@ export class Executor {
         acceptDownloads: false,
         viewport: { width: 1280, height: 720 },
         proxy: { server: identity.proxy.server, bypass: "<-loopback>" },
+        ...(identity.restore ? { storageState: identity.restore } : {}),
+        ...(identity.recordingDirectory
+          ? {
+              recordVideo: {
+                dir: identity.recordingDirectory,
+                size: { width: 960, height: 540 },
+              },
+            }
+          : {}),
       });
       identity.context = context;
+      // Video can't use screenshot masks, so hide secret fields while recording.
+      if (identity.recordingDirectory)
+        await context.addInitScript((selector) => {
+          const style = () => {
+            const element = document.createElement("style");
+            element.textContent = `${selector}{filter:blur(10px)!important}`;
+            document.documentElement.append(element);
+          };
+          if (document.documentElement) style();
+          else document.addEventListener("DOMContentLoaded", style);
+        }, MASKED_FIELDS);
       context.on("dialog", (dialog) => {
         const page = dialog.page();
         if (!page) {
@@ -1115,6 +1143,8 @@ export class Executor {
       args.controlOffset === undefined || args.action === "inspect",
       "controlOffset applies to inspect.",
     );
+    if (args.action === "start_recording" || args.action === "save_recording")
+      return this.recording(run, args.identity, args.action);
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
     ensure(
@@ -1338,8 +1368,9 @@ export class Executor {
     await this.settle(page, run);
     if (args.action === "screenshot")
       ensure(
-        (await this.store.countScreenshots(run.id)) < 10,
-        "This run already has 10 screenshots.",
+        (await this.store.screenshotBytes(run.id)) <
+          RUN_SCREENSHOT_BUDGET_BYTES,
+        SCREENSHOT_BUDGET_MESSAGE,
       );
     const screenshot =
       args.action === "screenshot"
@@ -1348,7 +1379,7 @@ export class Executor {
             data: (
               await page.screenshot({
                 type: "jpeg",
-                quality: 40,
+                quality: 80,
                 fullPage: false,
                 timeout: 5000,
                 animations: "disabled",
@@ -1356,7 +1387,7 @@ export class Executor {
                   ...secretVariants(this.traceSecrets(run)).map((value) =>
                     page.getByText(value, { exact: false }),
                   ),
-                  page.locator("input,textarea,select,[data-private]"),
+                  page.locator(MASKED_FIELDS),
                 ],
               })
             ).toString("base64"),
@@ -1521,8 +1552,7 @@ export class Executor {
     const current = await this.store.get("run", run.id);
     ensure(
       ["running", "verifying"].includes(current.state) &&
-        Date.now() < current.deadline &&
-        current.actions <= runLimits(current).actionLimit,
+        Date.now() < current.deadline,
       "Run limit reached or run is paused.",
     );
     await this.store.reserveAction(run.id, false);
@@ -1622,8 +1652,7 @@ export class Executor {
     const current = await this.currentRun(run.id, true);
     ensure(
       ["running", "verifying"].includes(current.state) &&
-        Date.now() < current.deadline &&
-        current.actions < runLimits(current).actionLimit,
+        Date.now() < current.deadline,
       "Run limit reached or run is paused.",
     );
     await this.store.reserveAction(run.id, false);
@@ -1643,12 +1672,102 @@ export class Executor {
       identity,
     );
   }
+  // Recording needs a new browser context. Carry cookies and storage into it
+  // and return to the same page, so the identity keeps its sign-in.
+  private async reopen(run: Run, name: string, recordingDirectory?: string) {
+    const { page, identity } = await this.page(run, name);
+    const url = page.url();
+    const video = page.video();
+    identity.restore = await identity.context!.storageState();
+    await identity.context!.close();
+    identity.context = undefined;
+    identity.page = undefined;
+    identity.dialogs.clear();
+    identity.recordingDirectory = recordingDirectory;
+    try {
+      await this.page(run, name);
+    } finally {
+      identity.restore = undefined;
+    }
+    if (/^https?:/.test(url))
+      await this.performBrowserAction(run, {
+        identity: name,
+        action: "navigate",
+        url,
+      });
+    return { identity, url, video };
+  }
+  private async recording(
+    run: Run,
+    name: string,
+    action: "start_recording" | "save_recording",
+  ): Promise<Evidence> {
+    const identity = this.identity(run, name);
+    if (action === "start_recording") {
+      ensure(
+        !identity.recordingDirectory,
+        "A recording is already in progress. Use save_recording first.",
+      );
+      const directory = await mkdtemp(join(tmpdir(), "lux-recording-"));
+      try {
+        const { url } = await this.reopen(run, name, directory);
+        return await this.evidence(
+          run,
+          "browser",
+          { action: "start_recording" },
+          { url },
+          identity,
+        );
+      } catch (error) {
+        identity.recordingDirectory = undefined;
+        await rm(directory, { recursive: true, force: true });
+        throw error;
+      }
+    }
+    const directory = identity.recordingDirectory;
+    ensure(directory, "Use start_recording before save_recording.");
+    try {
+      const screenshot = await this.performBrowserAction(run, {
+        identity: name,
+        action: "screenshot",
+      });
+      const { url, video } = await this.reopen(run, name);
+      ensure(video, "This browser could not record video.");
+      const bytes = await readFile(await video.path());
+      ensure(
+        bytes.length <= MAX_RECORDING_BYTES,
+        "The recording is larger than 3 MB. Record a shorter reproduction.",
+      );
+      return await this.evidence(
+        run,
+        "browser",
+        { action: "save_recording", screenshotEvidenceId: screenshot.id },
+        {
+          url,
+          recording: {
+            mediaType: "video/webm",
+            data: bytes.toString("base64"),
+          },
+          screenshotEvidenceId: screenshot.id,
+        },
+        identity,
+      );
+    } finally {
+      identity.recordingDirectory = undefined;
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
   async closeRun(runId: string) {
     await this.software.closeRun(runId);
     this.network.delete(runId);
     for (const [key, identity] of this.identities)
       if (key.startsWith(runId + ":")) {
         await identity.context?.close();
+        if (identity.recordingDirectory)
+          await rm(identity.recordingDirectory, {
+            recursive: true,
+            force: true,
+          });
         await identity.proxy?.close();
         await Promise.all(identity.pending);
         this.identities.delete(key);

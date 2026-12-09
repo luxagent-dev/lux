@@ -514,7 +514,6 @@ test("Fix review binds the saved procedure and limits without replaying it", asy
     const review = fixReview(prepared);
     assert.equal(f.requests.length, before);
     assert.equal(review.maxMinutes, 10);
-    assert.equal(review.maxActions, 40);
     assert.equal(review.sourceRunId, f.source.id);
     assert.equal(
       review.target,

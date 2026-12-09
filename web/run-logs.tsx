@@ -1,0 +1,606 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { Input } from "@cloudflare/kumo/components/input";
+import { Loader } from "@cloudflare/kumo/components/loader";
+import { Select } from "@cloudflare/kumo/components/select";
+import type {
+  RunLog,
+  RunLogCounts,
+  RunLogPage,
+  RunLogStatus,
+  RunLogType,
+} from "../src/run-logs.ts";
+import { runLogStatus } from "../src/run-log-status.ts";
+import { EvidenceRecord } from "./evidence-detail.tsx";
+import { RunLogTimeline, clock, count, records } from "./run-log-timeline.tsx";
+import {
+  AppIcon,
+  CheckIcon,
+  FilesIcon,
+  FilterIcon,
+  GlobeIcon,
+  LinkIcon,
+  ListIcon,
+  SparkleIcon,
+  WipeIcon,
+} from "./icons.tsx";
+import type { RequestFn } from "./model.ts";
+
+const TYPES: Record<RunLogType, { label: string; icon: typeof AppIcon }> = {
+  page: { label: "Page action", icon: AppIcon },
+  network: { label: "Network", icon: WipeIcon },
+  http: { label: "HTTP check", icon: GlobeIcon },
+  agent: { label: "Agent step", icon: SparkleIcon },
+  report: { label: "Report", icon: FilesIcon },
+  file: { label: "File", icon: FilesIcon },
+  other: { label: "Other", icon: ListIcon },
+};
+const STATUSES: RunLogStatus[] = ["2xx", "3xx", "4xx", "5xx"];
+const PAGE = 50;
+
+type Filters = {
+  search: string;
+  linked: boolean;
+  type: string[];
+  status: string[];
+  method: string[];
+  host: string[];
+};
+const NO_FILTERS: Filters = {
+  search: "",
+  linked: false,
+  type: [],
+  status: [],
+  method: [],
+  host: [],
+};
+
+/** The address a record's own link opens: the logs page with that record open. */
+export const runLogHref = (
+  runId: string,
+  findingId?: string,
+  record?: string,
+) => {
+  const query = new URLSearchParams();
+  if (findingId) query.set("finding", findingId);
+  if (record) query.set("record", record);
+  const text = query.toString();
+  return `#logs/${runId}${text ? `?${text}` : ""}`;
+};
+
+/**
+ * Every record saved from a run, with search and filters. The finding page
+ * shows it as a section that starts on the records the finding cites. The
+ * logs page shows the same list with every filter beside it.
+ */
+export function RunLogs({
+  runId,
+  findingId,
+  request,
+  page = false,
+  record,
+  notify,
+}: {
+  runId: string;
+  /** Marks this finding's records, and starts on them. */
+  findingId?: string;
+  request: RequestFn;
+  /** The full page: filters beside the list. */
+  page?: boolean;
+  /** A record to open first. */
+  record?: string;
+  notify?: (message: string) => void;
+}) {
+  const [filters, setFilters] = useState<Filters>({
+    ...NO_FILTERS,
+    linked: !!findingId && !record,
+  });
+  const [typed, setTyped] = useState("");
+  const [state, setState] = useState<
+    | { state: "loading" }
+    | { state: "failed"; message: string }
+    | { state: "ready" }
+  >({ state: "loading" });
+  const [data, setData] = useState<RunLogPage>();
+  const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
+  const [open, setOpen] = useState(record);
+  const [attempt, setAttempt] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  // A finding whose records were not saved starts on the whole run instead
+  // of an empty list. This happens once; the person's own choice then stands.
+  const widened = useRef(false);
+  const id = useId();
+
+  useEffect(() => {
+    const timer = setTimeout(
+      () =>
+        setFilters((current) =>
+          current.search === typed.trim()
+            ? current
+            : { ...current, search: typed.trim() },
+        ),
+      250,
+    );
+    return () => clearTimeout(timer);
+  }, [typed]);
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams();
+    if (filters.search) params.set("search", filters.search);
+    if (filters.linked)
+      if (findingId) params.set("findingId", findingId);
+      else params.set("linked", "true");
+    for (const key of ["type", "status", "method", "host"] as const)
+      if (filters[key].length) params.set(key, filters[key].join(","));
+    params.set("limit", String(PAGE));
+    return params.toString();
+  }, [filters, findingId]);
+
+  useEffect(() => {
+    let current = true;
+    setState({ state: "loading" });
+    setMore("idle");
+    request<RunLogPage>(`/api/runs/${runId}/logs?${query}`)
+      .then((result) => {
+        if (!current) return;
+        if (
+          !widened.current &&
+          filters.linked &&
+          !result.matched &&
+          result.total
+        ) {
+          widened.current = true;
+          setFilters((value) => ({ ...value, linked: false }));
+          return;
+        }
+        widened.current = true;
+        setData(result);
+        setState({ state: "ready" });
+      })
+      .catch((cause) => {
+        if (current)
+          setState({
+            state: "failed",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : "The records could not be loaded.",
+          });
+      });
+    return () => {
+      current = false;
+    };
+    // filters.linked is part of query.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId, query, request, attempt]);
+
+  const loadMore = () => {
+    if (!data?.nextCursor || more === "loading") return;
+    setMore("loading");
+    request<RunLogPage>(
+      `/api/runs/${runId}/logs?${query}&cursor=${data.nextCursor}`,
+    )
+      .then((next) => {
+        setData((current) =>
+          current
+            ? { ...next, logs: [...current.logs, ...next.logs] }
+            : current,
+        );
+        setMore("idle");
+      })
+      .catch(() => setMore("failed"));
+  };
+
+  const toggle = (key: "type" | "status" | "method" | "host", value: string) =>
+    setFilters((current) => ({
+      ...current,
+      [key]: current[key].includes(value)
+        ? current[key].filter((item) => item !== value)
+        : [...current[key], value],
+    }));
+  const filtered =
+    !!filters.search ||
+    filters.linked ||
+    filters.type.length +
+      filters.status.length +
+      filters.method.length +
+      filters.host.length >
+      0;
+  const clear = () => {
+    setTyped("");
+    setFilters(NO_FILTERS);
+  };
+  const counts = data?.counts;
+  const linkedLabel = findingId
+    ? "Linked to this finding"
+    : "Linked to a finding";
+
+  const search = (
+    <Input
+      className="run-logs-search"
+      type="search"
+      aria-label="Search records"
+      placeholder="Search by address, action or text"
+      value={typed}
+      onValueChange={setTyped}
+    />
+  );
+  const linkedToggle = (
+    <Button
+      className="run-logs-toggle"
+      variant="secondary"
+      aria-pressed={filters.linked}
+      icon={filters.linked ? <CheckIcon size={14} /> : <LinkIcon size={14} />}
+      onClick={() =>
+        setFilters((current) => ({ ...current, linked: !current.linked }))
+      }
+    >
+      Linked only
+    </Button>
+  );
+  const summary = data ? (
+    <span className="run-logs-count" role="status">
+      {/* Read from the loaded answer, so the count always matches the list. */}
+      {data.matched === data.total
+        ? records(data.total)
+        : `${count(data.matched)} of ${records(data.total)}`}
+    </span>
+  ) : null;
+
+  const list =
+    state.state === "failed" ? (
+      <div className="run-logs-message" role="alert">
+        <p>{state.message}</p>
+        <Button
+          variant="secondary"
+          onClick={() => setAttempt((value) => value + 1)}
+        >
+          Retry
+        </Button>
+      </div>
+    ) : !data ? (
+      <div className="run-logs-message">
+        <span className="loading-line">
+          <Loader /> Loading records…
+        </span>
+      </div>
+    ) : !data.total ? (
+      <div className="run-logs-message">
+        <p>No records were saved from this run.</p>
+      </div>
+    ) : !data.logs.length ? (
+      <div className="run-logs-message">
+        <p>No records match.</p>
+        <Button variant="secondary" onClick={clear}>
+          Clear filters
+        </Button>
+      </div>
+    ) : (
+      <>
+        {record &&
+        open === record &&
+        !data.logs.some((log) => log.id === record) ? (
+          // The linked record is further down than this page of the list.
+          <div className="run-logs-linked-record">
+            <div className="run-log-detail trace-detail">
+              <EvidenceRecord id={record} request={request} />
+              <Button variant="secondary" onClick={() => setOpen(undefined)}>
+                Close record
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <ol
+          className="run-logs-list"
+          aria-label="Records"
+          aria-busy={state.state === "loading"}
+        >
+          {data.logs.map((log) => (
+            <LogRow
+              key={log.id}
+              log={log}
+              marked={
+                findingId
+                  ? log.findingIds.includes(findingId)
+                  : log.findingIds.length > 0
+              }
+              open={open === log.id}
+              toggle={() =>
+                setOpen((current) => (current === log.id ? undefined : log.id))
+              }
+              request={request}
+              link={
+                notify
+                  ? () =>
+                      void navigator.clipboard
+                        .writeText(
+                          `${location.origin}${location.pathname}${runLogHref(runId, findingId, log.id)}`,
+                        )
+                        .then(
+                          () => notify("Link copied."),
+                          () => notify("Could not copy the link."),
+                        )
+                  : undefined
+              }
+            />
+          ))}
+        </ol>
+        {data.nextCursor ? (
+          <div className="run-logs-more">
+            <Button
+              variant="secondary"
+              loading={more === "loading"}
+              onClick={loadMore}
+            >
+              Show more
+            </Button>
+            <span className="sub" role="status">
+              {more === "failed"
+                ? "Could not load more. Try again."
+                : `Showing ${count(data.logs.length)} of ${count(data.matched)}`}
+            </span>
+          </div>
+        ) : null}
+      </>
+    );
+
+  const timeline = data?.timeline ? (
+    <RunLogTimeline timeline={data.timeline} />
+  ) : null;
+
+  if (!page)
+    return (
+      <div className="run-logs">
+        <div className="run-logs-toolbar">
+          {search}
+          {linkedToggle}
+          <Select
+            aria-label="Type"
+            value={filters.type[0] || ""}
+            items={{
+              "": "All types",
+              ...Object.fromEntries(
+                (Object.keys(TYPES) as RunLogType[])
+                  .filter((type) => counts?.type[type])
+                  .map((type) => [type, TYPES[type].label]),
+              ),
+            }}
+            onValueChange={(value) =>
+              setFilters((current) => ({
+                ...current,
+                type: value ? [String(value)] : [],
+              }))
+            }
+          />
+          <Select
+            aria-label="Status"
+            value={filters.status.join(",")}
+            items={{
+              "": "Any status",
+              "4xx,5xx": "Failed",
+              ...Object.fromEntries(
+                STATUSES.filter((status) => counts?.status[status]).map(
+                  (status) => [status, status],
+                ),
+              ),
+            }}
+            onValueChange={(value) =>
+              setFilters((current) => ({
+                ...current,
+                status: value ? String(value).split(",") : [],
+              }))
+            }
+          />
+          {summary}
+        </div>
+        {timeline}
+        {list}
+      </div>
+    );
+
+  const groups = counts ? (
+    <div className="run-logs-filters" id={`${id}-filters`}>
+      <FilterGroup label="Finding">
+        <Checkbox
+          label={`${linkedLabel} (${count(counts.linked)})`}
+          checked={filters.linked}
+          onCheckedChange={(checked) =>
+            setFilters((current) => ({ ...current, linked: !!checked }))
+          }
+        />
+      </FilterGroup>
+      <CountGroup
+        label="Type"
+        counts={counts.type}
+        names={Object.fromEntries(
+          Object.entries(TYPES).map(([key, value]) => [key, value.label]),
+        )}
+        order={Object.keys(TYPES)}
+        selected={filters.type}
+        toggle={(value) => toggle("type", value)}
+      />
+      <CountGroup
+        label="Status"
+        counts={counts.status}
+        order={STATUSES}
+        selected={filters.status}
+        toggle={(value) => toggle("status", value)}
+      />
+      <CountGroup
+        label="Method"
+        counts={counts.method}
+        selected={filters.method}
+        toggle={(value) => toggle("method", value)}
+      />
+      <CountGroup
+        label="Site"
+        counts={counts.host}
+        selected={filters.host}
+        toggle={(value) => toggle("host", value)}
+      />
+    </div>
+  ) : null;
+
+  return (
+    <div className="run-logs run-logs-page">
+      <div className="run-logs-toolbar">
+        {search}
+        <Button
+          className="run-logs-filter-toggle"
+          variant="secondary"
+          icon={<FilterIcon size={14} />}
+          aria-expanded={filtersOpen}
+          aria-controls={`${id}-filters`}
+          onClick={() => setFiltersOpen((value) => !value)}
+        >
+          Filters
+        </Button>
+        {filtered ? (
+          <Button variant="ghost" onClick={clear}>
+            Clear filters
+          </Button>
+        ) : null}
+        {summary}
+      </div>
+      {timeline}
+      <div
+        className="run-logs-columns"
+        data-filters={filtersOpen ? "open" : undefined}
+      >
+        {groups}
+        <div className="run-logs-results">{list}</div>
+      </div>
+    </div>
+  );
+}
+
+function FilterGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <fieldset className="run-logs-group">
+      <legend>{label}</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+function CountGroup({
+  label,
+  counts,
+  names = {},
+  order,
+  selected,
+  toggle,
+}: {
+  label: string;
+  counts: RunLogCounts["method"] | RunLogCounts["type"];
+  names?: Record<string, string>;
+  /** A fixed order. Without one, the most frequent come first. */
+  order?: readonly string[];
+  selected: string[];
+  toggle: (value: string) => void;
+}) {
+  const entries = Object.entries(counts as Record<string, number>);
+  if (!entries.length) return null;
+  entries.sort(
+    order
+      ? (a, b) => order.indexOf(a[0]) - order.indexOf(b[0])
+      : (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  return (
+    <FilterGroup label={label}>
+      {entries.slice(0, 12).map(([value, total]) => (
+        <Checkbox
+          key={value}
+          label={`${names[value] || value} (${count(total)})`}
+          checked={selected.includes(value)}
+          onCheckedChange={() => toggle(value)}
+        />
+      ))}
+    </FilterGroup>
+  );
+}
+
+function LogRow({
+  log,
+  marked,
+  open,
+  toggle,
+  request,
+  link,
+}: {
+  log: RunLog;
+  marked: boolean;
+  open: boolean;
+  toggle: () => void;
+  request: RequestFn;
+  link?: () => void;
+}) {
+  const id = useId();
+  const type = TYPES[log.type];
+  const Icon = type.icon;
+  const status = runLogStatus(log.status);
+  return (
+    <li className="run-log" data-linked={marked || undefined}>
+      {/* design-system: native button: one full-width row of columns that opens its record in place */}
+      <button
+        type="button"
+        className="run-log-row"
+        aria-expanded={open}
+        aria-controls={`${id}-detail`}
+        onClick={toggle}
+      >
+        <span className="run-log-time">{clock(log.at)}</span>
+        <span className="run-log-type">
+          <Icon size={14} />
+          {type.label}
+        </span>
+        <span className="run-log-what">
+          <span className="run-log-verb">{log.verb}</span>
+          {log.host ? (
+            <code className="run-log-address">
+              <span>{log.host}</span>
+              {log.path}
+            </code>
+          ) : null}
+          {log.target ? (
+            <span className="run-log-target">{log.target}</span>
+          ) : null}
+        </span>
+        <span className="run-log-marks">
+          {marked ? (
+            <span className="run-log-linked">
+              <LinkIcon size={12} />
+              Linked
+            </span>
+          ) : null}
+          {log.status !== undefined ? (
+            <span className="run-log-status" data-status={status}>
+              {log.status}
+            </span>
+          ) : null}
+        </span>
+      </button>
+      {open ? (
+        <div className="run-log-detail trace-detail" id={`${id}-detail`}>
+          <EvidenceRecord id={log.id} request={request} />
+          {link ? (
+            <Button
+              variant="secondary"
+              icon={<LinkIcon size={14} />}
+              onClick={link}
+            >
+              Copy link
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}

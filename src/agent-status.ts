@@ -19,6 +19,8 @@ export type RunOutcomeFacts = {
   state: string;
   // New bugs the run found: see newBugFinding.
   newBugs?: number;
+  // Known bugs the run hit again: see repeatBugFinding.
+  repeatBugs?: number;
   regressionResult?: "passed" | "failed" | "blocked" | "pending";
 };
 
@@ -28,7 +30,8 @@ export function runOutcome(run: RunOutcomeFacts): RunOutcome {
   if (run.regressionResult === "passed") return "passed";
   if (run.regressionResult === "blocked") return "failed";
   const ended = ["completed", "stopped", "failed"].includes(run.state);
-  if (ended && (run.newBugs ?? 0) > 0) return "findings";
+  if (ended && (run.newBugs ?? 0) + (run.repeatBugs ?? 0) > 0)
+    return "findings";
   if (run.state === "failed" || run.state === "blocked") return "failed";
   if (run.state === "completed") return "passed";
   if (run.state === "stopped") return "stopped";
@@ -62,8 +65,16 @@ export function agentListGroup(
   return "none";
 }
 
+// Drafting a fix doesn't test the site, so it never sets an agent's status
+// or its run marks. statusRunSql applies the same rule to a run row.
+export const statusRun = (run: {
+  repair?: unknown;
+  repairFindingId?: string;
+}) => !run.repair && !run.repairFindingId;
+export const statusRunSql = (run: string) => `NOT (${run}.data ? 'repair')`;
+
 // runOutcome for a lux_records run row aliased `run`. `findings` is a boolean
-// SQL expression: the run found at least one new bug.
+// SQL expression: the run found a new bug or hit a known one again.
 export const runOutcomeSql = (run: string, findings: string) => `CASE
   WHEN ${run}.data IS NULL THEN NULL
   WHEN COALESCE(${run}.data#>'{snapshot,agent,nativeRegression}',${run}.data#>'{snapshot,agent,regression}') IS NOT NULL

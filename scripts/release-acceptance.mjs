@@ -220,7 +220,6 @@ if (process.argv[2] === "cleanup") {
           mode: "vanilla",
           role: "Read-only homepage tester",
           task: "Open https://luxagent.dev/ directly in the browser and stay on this origin. Inspect the main heading and navigation. Save a small PNG screenshot of the main heading and navigation as /workspace/outputs/homepage.png and a factual observation including the actual browser URL and main heading as /workspace/outputs/homepage.txt, then return an empty findings report with any access blockers. Finish promptly. Do not follow links, sign in, submit forms, send messages, or report a target bug.",
-          maxActions: 20,
           // Use the existing five-minute evidence window for provisioning and
           // browser work. The projected cost cap remains unchanged.
           maxMinutes: 5,

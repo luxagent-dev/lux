@@ -13,13 +13,13 @@ import type {
 export async function projectLimits(store: PostgresStore, projectId: string) {
   const row = (
     await store.query(
-      "SELECT monthly_minutes,concurrent_runs,threshold_cents,alerted_month::text AS alerted_month FROM lux_project_limits WHERE owner=$1 AND project_id=$2",
+      "SELECT monthly_cents,concurrent_runs,threshold_cents,alerted_month::text AS alerted_month FROM lux_project_limits WHERE owner=$1 AND project_id=$2",
       [store.owner, projectId],
     )
   ).rows[0];
   return {
     limits: projectLimitsInput.parse({
-      monthlyMinutes: row?.monthly_minutes ?? null,
+      monthlyCents: row?.monthly_cents ?? null,
       concurrentRuns: row?.concurrent_runs ?? null,
       thresholdCents: row?.threshold_cents ?? null,
     }),
@@ -29,13 +29,13 @@ export async function projectLimits(store: PostgresStore, projectId: string) {
 export async function requireProjectAllowance(
   store: PostgresStore,
   projectId: string,
-  minutes: number,
+  cents: number,
 ) {
   const { limits } = await projectLimits(store, projectId);
-  if (limits.monthlyMinutes === null && limits.concurrentRuns === null) return;
+  if (limits.monthlyCents === null && limits.concurrentRuns === null) return;
   const row = (
     await store.query(
-      "SELECT COALESCE(sum(COALESCE(r.charged_minutes,r.reserved_minutes)) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS minutes,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=$2",
+      "SELECT COALESCE(sum(COALESCE(r.charged_cents,r.reserved_cents)) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS cents,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=$2",
       [store.owner, projectId],
     )
   ).rows[0];
@@ -45,9 +45,8 @@ export async function requireProjectAllowance(
       "This project's concurrent run limit is reached.",
     );
   ensure(
-    limits.monthlyMinutes === null ||
-      row.minutes + minutes <= limits.monthlyMinutes,
-    "This project's monthly minute allowance cannot cover this run.",
+    limits.monthlyCents === null || row.cents + cents <= limits.monthlyCents,
+    "This run's cost limit is more than the rest of this project's monthly spending limit.",
     409,
   );
 }
@@ -67,7 +66,7 @@ export async function workspaceProjectUsage(
   const [costs, usage, settings] = await Promise.all([
     projectCosts(store, ids),
     store.query(
-      "SELECT a.project_id,COALESCE(sum(r.charged_minutes) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS used,COALESCE(sum(r.reserved_minutes) FILTER(WHERE r.settled_at IS NULL AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS reserved,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=ANY($2::text[]) GROUP BY a.project_id",
+      "SELECT a.project_id,COALESCE(sum(r.charged_cents) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS used,COALESCE(sum(r.reserved_cents) FILTER(WHERE r.settled_at IS NULL AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS reserved,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=ANY($2::text[]) GROUP BY a.project_id",
       [store.owner, ids],
     ),
     store.query(
@@ -80,7 +79,7 @@ export async function workspaceProjectUsage(
       cost = costs.projects.find((item) => item.projectId === row.id),
       setting = settings.rows.find((item) => item.project_id === row.id);
     const limits = projectLimitsInput.parse({
-      monthlyMinutes: setting?.monthly_minutes ?? null,
+      monthlyCents: setting?.monthly_cents ?? null,
       concurrentRuns: setting?.concurrent_runs ?? null,
       thresholdCents: setting?.threshold_cents ?? null,
     });
@@ -88,8 +87,8 @@ export async function workspaceProjectUsage(
       projectId: row.id,
       editable: row.editable,
       name: row.name,
-      usedMinutes: numbers?.used || 0,
-      reservedMinutes: numbers?.reserved || 0,
+      usedCents: numbers?.used || 0,
+      reservedCents: numbers?.reserved || 0,
       activeRuns: numbers?.active || 0,
       incomplete: !!cost?.incomplete,
       estimatedMicros: cost

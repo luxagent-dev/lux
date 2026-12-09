@@ -14,6 +14,7 @@ import {
 } from "../src/models.ts";
 import { PagedHistory } from "./history.tsx";
 import { COST_LIMIT_NOTICE } from "../src/run-cost-copy.ts";
+import { centsText } from "../src/pricing.ts";
 import {
   MAX_RUN_MINUTES,
   runCostLimit,
@@ -673,6 +674,7 @@ export { TokenDialog } from "./token-dialog.tsx";
 export function WorkspaceDialog({
   state,
   openProjectFixSettings,
+  editProject,
   request,
   close,
   refresh,
@@ -681,6 +683,7 @@ export function WorkspaceDialog({
 }: {
   state: State;
   openProjectFixSettings: (projectId: string) => void;
+  editProject: (projectId: string) => void;
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
@@ -696,7 +699,7 @@ export function WorkspaceDialog({
   const [account, setAccount] = useState<Account>();
   const [tests, setTests] = useState<CustomerTest[]>([]);
   const [concurrent, setConcurrent] = useState("");
-  const [minutes, setMinutes] = useState("");
+  const [monthlyDollars, setMonthlyDollars] = useState("");
   const [retentionDays, setRetentionDays] = useState("30");
   const [limitsPhase, setLimitsPhase] = useState<"idle" | "saving">("idle");
   const [defaultModel, setDefaultModel] = useState<ModelId>(
@@ -711,7 +714,7 @@ export function WorkspaceDialog({
     ]);
     setAccount(nextAccount);
     setConcurrent(String(nextAccount.limits.concurrent_runs));
-    setMinutes(String(nextAccount.limits.monthly_minutes));
+    setMonthlyDollars(String(nextAccount.limits.monthly_cents / 100));
     setRetentionDays(String(nextAccount.evidenceRetention.days));
     setTests(nextTests);
   }, [request, state.hosted, canAdmin]);
@@ -732,7 +735,7 @@ export function WorkspaceDialog({
     try {
       await request("/api/account", "PUT", {
         concurrentRuns: Number(concurrent),
-        monthlyMinutes: Number(minutes),
+        monthlyCents: Math.round(Number(monthlyDollars) * 100),
       });
       await load();
       await refresh();
@@ -815,7 +818,7 @@ export function WorkspaceDialog({
           <h3>Usage limits</h3>
           <p>
             {account
-              ? `${account.usedMinutes} minutes used and ${account.reservedMinutes} reserved of your ${account.limits.monthly_minutes}-minute monthly limit.`
+              ? `${centsText(account.usedCents)} spent and ${centsText(account.reservedCents)} held for active runs of your ${centsText(account.limits.monthly_cents)} monthly limit.`
               : "Loading usage limits…"}
           </p>
           <div className="field-row">
@@ -831,20 +834,21 @@ export function WorkspaceDialog({
               onValueChange={setConcurrent}
             />
             <Input
-              id="account-minutes"
+              id="account-monthly-limit"
               disabled={limitsPhase === "saving"}
-              label="Monthly minutes"
+              label="Monthly spending limit ($)"
               type="number"
-              min={1}
-              max={account?.allowance.monthly_minutes || 300}
+              min={0.01}
+              step={0.01}
+              max={(account?.allowance.monthly_cents || 10000) / 100}
               required
-              value={minutes}
-              onValueChange={setMinutes}
+              value={monthlyDollars}
+              onValueChange={setMonthlyDollars}
             />
           </div>
           <p className="hint">
             Set limits within your account allowance:{" "}
-            {account?.allowance.monthly_minutes || 300} minutes per month and{" "}
+            {centsText(account?.allowance.monthly_cents || 10000)} a month and{" "}
             {account?.allowance.concurrent_runs || 2} concurrent runs. Ask the
             operator for a higher allowance.
           </p>
@@ -950,6 +954,12 @@ export function WorkspaceDialog({
                       <div className="actions">
                         <Button
                           variant="secondary"
+                          onClick={() => editProject(project.id)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          variant="secondary"
                           onClick={() => openProjectFixSettings(project.id)}
                         >
                           Fix settings
@@ -1016,19 +1026,18 @@ export function WorkspaceDialog({
 export function ContinueRunDialog({
   run,
   cost,
-  remainingMinutes,
+  remainingCents,
   request,
   close,
   done,
 }: {
   run: Run;
   cost?: CostReport;
-  remainingMinutes?: number;
+  remainingCents?: number;
   request: RequestFn;
   close: () => void;
   done: () => Promise<void>;
 }) {
-  const [actions, setActions] = useState("500");
   const [minutes, setMinutes] = useState("20");
   const [limit, setLimit] = useState(() =>
     (runCostLimit(run) / 100).toFixed(2),
@@ -1036,7 +1045,12 @@ export function ContinueRunDialog({
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const reserved = Number(minutes) + 10;
+  // Earlier attempts are settled, so only the raised limit is held.
+  const reservedCents =
+    Math.round(Number(limit) * 100) -
+    Math.ceil((cost?.totalEstimatedMicros || 0) / 10000);
+  const overLimit =
+    remainingCents !== undefined && reservedCents > remainingCents;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -1046,7 +1060,6 @@ export function ContinueRunDialog({
       await request(`/api/runs/${run.id}/continue`, "POST", {
         requestId,
         expectedContinuation: run.continuation?.number || 0,
-        additionalActions: Number(actions),
         additionalMinutes: Number(minutes),
         maxCostCents: Math.round(Number(limit) * 100),
       });
@@ -1082,11 +1095,7 @@ export function ContinueRunDialog({
             <Button
               type="submit"
               form="continue-run-form"
-              disabled={
-                busy ||
-                !hasCompleteRunCost(cost) ||
-                (remainingMinutes !== undefined && reserved > remainingMinutes)
-              }
+              disabled={busy || !hasCompleteRunCost(cost) || overLimit}
             >
               {busy ? "Starting…" : "Continue run"}
             </Button>
@@ -1094,21 +1103,6 @@ export function ContinueRunDialog({
         }
       >
         <form id="continue-run-form" onSubmit={(event) => void submit(event)}>
-          <Input
-            id="continue-actions"
-            label="Additional actions"
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            required
-            disabled={busy}
-            value={actions}
-            onValueChange={(value) => {
-              setActions(value);
-              setRequestId(crypto.randomUUID());
-            }}
-          />
           <Input
             id="continue-minutes"
             label="Additional minutes"
@@ -1124,13 +1118,6 @@ export function ContinueRunDialog({
               setRequestId(crypto.randomUUID());
             }}
           />
-          <p>
-            This reserves {Number.isFinite(reserved) ? reserved : "—"} minutes,
-            including 10 minutes for cleanup.{" "}
-            {remainingMinutes !== undefined
-              ? `${remainingMinutes} account minutes remain.`
-              : "Account and platform limits are checked before starting."}
-          </p>
           <Input
             id="continue-cost"
             label="Total projected cost limit ($)"
@@ -1152,11 +1139,12 @@ export function ContinueRunDialog({
             {((cost?.totalEstimatedMicros ?? 0) / 1000000).toFixed(4)}. The
             total limit includes this amount.
           </p>
-          <p>
-            Browser background requests also use actions. Model charges use your
-            OpenAI key. This action starts one continuation and does not enable
-            a schedule.
-          </p>
+          {overLimit ? (
+            <Banner
+              variant="error"
+              title={`Only ${centsText(remainingCents)} is left in your monthly spending limit.`}
+            />
+          ) : null}
           {error ? <Banner variant="error" title={error} /> : null}
         </form>
       </DialogFrame>

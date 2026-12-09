@@ -4,7 +4,14 @@ import {
   normalizeFindingTags,
   sameFindingTags,
 } from "../../src/finding-tags.ts";
-import type { Agent, Finding, Project, Run } from "../../src/domain.ts";
+import { centsText } from "../../src/pricing.ts";
+import type {
+  Agent,
+  Finding,
+  Project,
+  Run,
+  UsageLedger,
+} from "../../src/domain.ts";
 import { displayActivity } from "../../src/activity.ts";
 import { sortAgents } from "../../src/agent-order.ts";
 import { findingQueueQuerySchema } from "../../src/finding-query.ts";
@@ -21,7 +28,9 @@ import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
 import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
-import { newBugFinding } from "../../src/bug-suggestions.ts";
+import { runLogPage } from "../../src/run-logs.ts";
+import { newBugFinding, repeatBugFinding } from "../../src/bug-suggestions.ts";
+import { statusRun } from "../../src/agent-status.ts";
 import {
   agentRecord,
   ago,
@@ -147,6 +156,9 @@ export function createServer(db: Db, onChange: () => void) {
   const newBugCount = (runId: string) =>
     db.findings.filter((item) => item.runId === runId && newBugFinding(item))
       .length;
+  const repeatBugCount = (runId: string) =>
+    db.findings.filter((item) => item.runId === runId && repeatBugFinding(item))
+      .length;
   const runSummary = (item: Run) => ({
     id: item.id,
     agentId: item.agentId,
@@ -163,6 +175,7 @@ export function createServer(db: Db, onChange: () => void) {
     repairFindingId: item.repair?.findingId,
     repairResult: item.repairResult,
     newBugs: newBugCount(item.id),
+    repeatBugs: repeatBugCount(item.id),
   });
   const findingSummary = (item: Finding) => {
     const resolved = resolution(item);
@@ -188,7 +201,7 @@ export function createServer(db: Db, onChange: () => void) {
   const newest = <T extends { id: string }>(items: T[]) =>
     [...items].sort((a, b) => position(db, b.id) - position(db, a.id));
 
-  function usage() {
+  function usage(): UsageLedger {
     const month = new Date().toISOString().slice(0, 7);
     const used = db.runs
       .filter((item) => item.createdAt.startsWith(month) && runFinished(item))
@@ -196,17 +209,18 @@ export function createServer(db: Db, onChange: () => void) {
         (total, item) => total + Math.max(1, Math.round(item.actions / 4)),
         0,
       );
+    const held = db.runs
+      .filter((item) => ACTIVE.includes(item.state))
+      .reduce((total, item) => total + item.snapshot.agent.maxCostCents, 0);
     const active = db.runs.filter((item) => ACTIVE.includes(item.state)).length;
     return {
       month,
-      reservedMinutes: active * 25,
-      usedMinutes: used,
-      monthlyMinutes: db.limits.monthly_minutes,
-      remainingMinutes: Math.max(
-        0,
-        db.limits.monthly_minutes - used - active * 25,
-      ),
+      reservedCents: held,
+      usedCents: used,
+      monthlyCents: db.limits.monthly_cents,
+      remainingCents: Math.max(0, db.limits.monthly_cents - used - held),
       activeWorkers: active,
+      activeRuns: active,
       concurrentRuns: db.limits.concurrent_runs,
     };
   }
@@ -360,7 +374,7 @@ export function createServer(db: Db, onChange: () => void) {
         )
         .map((item) => {
           const latest = newest(db.runs).find(
-            (value) => value.agentId === item.id,
+            (value) => value.agentId === item.id && statusRun(value),
           );
           const owned = project(item.projectId);
           return {
@@ -922,10 +936,10 @@ export function createServer(db: Db, onChange: () => void) {
       {
         label: "Account allowance",
         status:
-          ledger.remainingMinutes >= item.maxMinutes
+          ledger.remainingCents >= item.maxCostCents
             ? ("pass" as const)
             : ("fail" as const),
-        detail: `${ledger.remainingMinutes} monthly minutes remain.`,
+        detail: `${centsText(ledger.remainingCents)} of your monthly spending limit remains.`,
       },
     ];
     const savedKey = selected
@@ -947,12 +961,11 @@ export function createServer(db: Db, onChange: () => void) {
       ready: checks.every((check) => check.status !== "fail"),
       checks,
       reservation: {
-        minutes: item.maxMinutes + 10,
-        actions: item.maxActions,
+        cents: item.maxCostCents,
         maxCostCents: item.maxCostCents,
         remainingAfterRun: Math.max(
           0,
-          ledger.remainingMinutes - item.maxMinutes - 10,
+          ledger.remainingCents - item.maxCostCents,
         ),
       },
     };
@@ -1731,7 +1744,7 @@ export function createServer(db: Db, onChange: () => void) {
     }
     if (
       (m = is(
-        /^\/api\/runs\/([a-f0-9-]{36})\/(control|continue|budget|cost|trace|diagnostics|export|files)$/,
+        /^\/api\/runs\/([a-f0-9-]{36})\/(control|continue|budget|cost|trace|logs|diagnostics|export|files)$/,
       ))
     ) {
       const item = run(m[1]!);
@@ -1756,8 +1769,6 @@ export function createServer(db: Db, onChange: () => void) {
         item.continuation = {
           number: (item.continuation?.number ?? 0) + 1,
           createdAt: new Date().toISOString(),
-          actionLimit: Number(input.additionalActions) || 50,
-          toolCallLimit: 200,
           minutes: Number(input.additionalMinutes) || 10,
         };
         item.completedAt = undefined;
@@ -1773,6 +1784,14 @@ export function createServer(db: Db, onChange: () => void) {
       }
       if (action === "cost") return json(cost(item));
       if (action === "diagnostics") return json(diagnostics(item));
+      if (action === "logs")
+        return json(
+          runLogPage(
+            evidenceFor(item.id),
+            db.findings.filter((value) => value.runId === item.id),
+            Object.fromEntries(url.searchParams),
+          ),
+        );
       if (action === "files") return json([]);
       if (action === "trace")
         return {
@@ -2104,7 +2123,6 @@ export function createServer(db: Db, onChange: () => void) {
           maxMinutes: override
             ? Number(override)
             : (owned.verificationMaxMinutes ?? owned.maxMinutes),
-          maxActions: owned.maxActions,
           maxCostCents: owned.maxCostCents,
           revision: `demo${item.id.slice(-8)}`,
           threadUrl: null,
@@ -2308,9 +2326,9 @@ export function createServer(db: Db, onChange: () => void) {
             1,
             Math.min(5, Number(input.concurrentRuns) || 1),
           ),
-          monthly_minutes: Math.max(
-            10,
-            Math.min(600, Number(input.monthlyMinutes) || 600),
+          monthly_cents: Math.max(
+            100,
+            Math.min(30000, Number(input.monthlyCents) || 30000),
           ),
         };
         bump();
@@ -2319,9 +2337,9 @@ export function createServer(db: Db, onChange: () => void) {
       return json({
         evidenceRetention: { days: db.retentionDays },
         limits: db.limits,
-        allowance: { concurrent_runs: 5, monthly_minutes: 600 },
-        reservedMinutes: ledger.reservedMinutes,
-        usedMinutes: ledger.usedMinutes,
+        allowance: { concurrent_runs: 5, monthly_cents: 30000 },
+        reservedCents: ledger.reservedCents,
+        usedCents: ledger.usedCents,
       });
     }
     if (path === "/api/account/evidence-retention") {

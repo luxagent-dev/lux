@@ -59,7 +59,7 @@ for (const scenario of ["empty", "finding", "stop"])
             LUX_FIXTURE_FINDING: finding ? "1" : "0",
             LUX_FIXTURE_WAIT: scenario === "stop" ? "1" : "0",
             OPENAI_API_KEY: "",
-            LUX_BILLING_MODE: "",
+            LUX_HOSTED_ANTHROPIC_API_KEY: "",
           },
           stdio: ["ignore", "pipe", "pipe"],
         },

@@ -20,12 +20,14 @@ import {
 import { database, PostgresStore } from "./postgres.ts";
 import { enforceRate } from "./request-rates.ts";
 import { digest as tokenDigest } from "./secrets.ts";
+import { SsoError, ssoSettings, type SsoIdentity } from "./local-sso.ts";
 
 // Accounts kept by a self-hosted server.
 //
 // The owner is defined by the server settings LUX_OWNER_EMAIL and
 // LUX_OWNER_PASSWORD. Everyone else joins through a workspace invitation and
-// has a row in lux_local_people. A browser session is a signed cookie naming
+// has a row in lux_local_people. People sign in with a password, with the
+// server's single sign-on (local-sso.ts), or both. A browser session is a signed cookie naming
 // the person and their sign-in revision. Changing the owner's password, or a
 // person's password, reset or removal, changes the revision: that ends every
 // session the person had and refuses runs those sessions asked to start.
@@ -148,6 +150,8 @@ interface LocalPerson {
   // Changes whenever this person's sign-in changes.
   revision: string;
   passwordHash: string | null;
+  // The single sign-on account linked to this person, if any.
+  sso?: { issuer: string; subject: string };
 }
 
 function ownerPerson(): LocalPerson {
@@ -165,6 +169,14 @@ const personRow = (row: Record<string, unknown>): LocalPerson => ({
   email: row.email as string,
   revision: row.sign_in_revision as string,
   passwordHash: row.password_hash as string | null,
+  ...(row.sso_subject
+    ? {
+        sso: {
+          issuer: row.sso_issuer as string,
+          subject: row.sso_subject as string,
+        },
+      }
+    : {}),
 });
 
 async function findPerson(id: string) {
@@ -191,7 +203,8 @@ async function findPersonByEmail(email: string) {
 }
 
 // The owner's address comes from the operator. Everyone else's came from an
-// invitation link given to that address, so both count as verified.
+// invitation link given to that address or from the identity provider, so
+// all count as verified.
 const account = (person: LocalPerson): Account => ({
   label: person.email,
   primaryEmail: person.email,
@@ -242,9 +255,28 @@ async function limitSignInAttempts() {
   });
 }
 
+// With LUX_REQUIRE_SSO, only the server owner may use a password: the
+// owner's is the way back in when the identity provider is down.
+function passwordsOff() {
+  const settings = ssoSettings();
+  return settings?.required ? settings : undefined;
+}
+
+function requirePasswords(refusal: string) {
+  const settings = passwordsOff();
+  ensure(
+    !settings,
+    `${refusal} This server signs people in with ${settings?.name}.`,
+    409,
+  );
+}
+
 export async function signIn(email: string, password: string) {
   await limitSignInAttempts();
   const address = emailInput.safeParse(email);
+  const sso = passwordsOff();
+  if (sso && address.data !== ownerSettings().email)
+    throw new UserError(`Continue with ${sso.name} to sign in.`, 401);
   const person = address.success
     ? await findPersonByEmail(address.data)
     : undefined;
@@ -301,6 +333,7 @@ export async function createAccountFromInvitation(
   password: string,
 ) {
   await limitSignInAttempts();
+  requirePasswords("Passwords are off.");
   const invitation = await pendingInvitation(link, token);
   ensure(
     invitation,
@@ -333,6 +366,77 @@ export async function createAccountFromInvitation(
   return startSession(person);
 }
 
+// --- Single sign-on ----------------------------------------------------------------
+
+const ssoLink = (identity: SsoIdentity) => [identity.issuer, identity.subject];
+
+// Who someone verified by the identity provider is on this server, checked
+// in order: the person already linked to that account; the server owner, by
+// address; a person with that address, who is then linked; or, from an
+// invitation link sent to that address, a new person. Anyone else needs an
+// invitation first.
+export async function signInWithSso(identity: SsoIdentity) {
+  await limitSignInAttempts();
+  const linked = (
+    await database().query(
+      "SELECT * FROM lux_local_people WHERE sso_issuer=$1 AND sso_subject=$2 AND removed_at IS NULL",
+      ssoLink(identity),
+    )
+  ).rows[0];
+  if (linked) return startSession(personRow(linked));
+  if (identity.email === ownerSettings().email)
+    return startSession(ownerPerson());
+
+  const existing = await findPersonByEmail(identity.email);
+  if (existing) {
+    if (existing.sso) throw new SsoError("other-account");
+    const updated = await database()
+      .query(
+        `UPDATE lux_local_people SET sso_issuer=$2,sso_subject=$3
+         WHERE id=$1 AND removed_at IS NULL AND sso_subject IS NULL`,
+        [existing.id, ...ssoLink(identity)],
+      )
+      .catch((error: { code?: string }) => {
+        if (error.code === "23505") return { rowCount: 0 };
+        throw error;
+      });
+    if (!updated.rowCount) throw new SsoError("other-account");
+    return startSession(existing);
+  }
+
+  const link = invitationInPath(identity.returnPath);
+  const invitation = link && (await pendingInvitation(link.link, link.token));
+  if (!invitation) throw new SsoError("no-account");
+  if (invitation.email.toLowerCase() !== identity.email)
+    throw new SsoError("other-address");
+  const person: LocalPerson = {
+    id: randomUUID(),
+    email: identity.email,
+    revision: randomUUID(),
+    passwordHash: null,
+    sso: { issuer: identity.issuer, subject: identity.subject },
+  };
+  try {
+    await database().query(
+      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject)
+       VALUES($1,$2,NULL,$3,$4,$5)`,
+      [person.id, person.email, person.revision, ...ssoLink(identity)],
+    );
+  } catch (error) {
+    // Two tabs creating the same account: the unique indexes decide.
+    if ((error as { code?: string }).code === "23505")
+      throw new UserError(alreadyJoined(identity.email), 409);
+    throw error;
+  }
+  return startSession(person);
+}
+
+// Whether this person can sign in with a Lux password now.
+export async function passwordSignIn(id: string) {
+  if (id === OWNER_ID) return true;
+  return Boolean((await findPerson(id))?.passwordHash) && !passwordsOff();
+}
+
 // --- Changing and resetting passwords ------------------------------------------
 
 const ownerPasswordNote =
@@ -355,6 +459,7 @@ export async function changePassword(
   next: string,
 ) {
   ensure(id !== OWNER_ID, ownerPasswordNote, 409);
+  requirePasswords("There's no Lux password to change.");
   await limitSignInAttempts();
   const person = await findPerson(id);
   ensure(person, "Account not found.", 404);
@@ -374,6 +479,7 @@ export async function changePassword(
 // session the person had.
 export async function createPasswordReset(id: string) {
   ensure(id !== OWNER_ID, ownerPasswordNote, 409);
+  requirePasswords("Reset links are off.");
   const token = randomBytes(32).toString("base64url");
   const store = new PostgresStore("__local_accounts__");
   await store.transaction(async () => {
@@ -411,6 +517,7 @@ export async function pendingReset(token: string) {
 
 export async function resetPassword(token: string, password: string) {
   await limitSignInAttempts();
+  requirePasswords("Reset links are off.");
   const chosen = chosenPassword(password);
   const hash = await hashPassword(chosen);
   const store = new PostgresStore("__local_accounts__");
@@ -449,18 +556,32 @@ export async function resetPassword(token: string, password: string) {
 
 export async function listPeople() {
   const owner = ownerPerson();
+  const sso = ssoSettings();
   const rows = (
     await database().query(
-      "SELECT id,email,created_at FROM lux_local_people WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000",
+      `SELECT id,email,created_at,password_hash IS NOT NULL AS password,sso_subject IS NOT NULL AS sso
+       FROM lux_local_people WHERE removed_at IS NULL ORDER BY created_at,id LIMIT 1000`,
     )
   ).rows;
+  // How each person can sign in now.
+  const signIn = (password: boolean, linked: boolean) => ({
+    password: password && !sso?.required,
+    sso: Boolean(sso) && linked,
+  });
   return [
-    { id: owner.id, email: owner.email, owner: true, joinedAt: null },
+    {
+      id: owner.id,
+      email: owner.email,
+      owner: true,
+      joinedAt: null,
+      signIn: { password: true, sso: Boolean(sso) },
+    },
     ...rows.map((row) => ({
       id: row.id as string,
       email: row.email as string,
       owner: false,
       joinedAt: (row.created_at as Date).toISOString(),
+      signIn: signIn(row.password as boolean, row.sso as boolean),
     })),
   ];
 }

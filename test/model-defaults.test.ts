@@ -207,15 +207,22 @@ test(
         (await store.get("agent", agent.id)).scheduleDisabledReason,
         "Budget exhausted",
       );
+      // Other settings also belong to future runs. The unfinished run keeps
+      // its snapshot, so editing the assignment must not change it.
       assert.equal(
         (
           await request("PATCH", `/agents/${agent.id}`, {
             model: "gpt-6-luna",
             maxActions: 30,
+            task: "Edited during an unfinished run",
           })
         ).status,
-        409,
+        200,
       );
+      const edited = await store.get("agent", agent.id);
+      assert.equal(edited.maxActions, 30);
+      assert.equal(edited.task, "Edited during an unfinished run");
+      assert.deepEqual(await store.get("run", run.id), beforeRun);
       assert.equal(
         (
           await request(

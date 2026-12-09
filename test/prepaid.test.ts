@@ -6,8 +6,8 @@ import type { PostgresStore } from "../src/postgres.ts";
 import { reservePrepaid, settlePrepaid } from "../src/prepaid.ts";
 
 test("prepaid admission reserves a funded run and settlement bills one session", async () => {
-  const previous = process.env.LUX_BILLING_MODE;
-  process.env.LUX_BILLING_MODE = "prepaid";
+  const previous = process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+  process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
   const writes: { sql: string; values: unknown[] }[] = [];
   const run = {
     id: "00000000-0000-4000-8000-000000000001",
@@ -80,7 +80,7 @@ test("prepaid admission reserves a funded run and settlement bills one session",
           sql.includes("RETURNING owner") && values[1] === 1300000,
       ),
     );
-    delete process.env.LUX_BILLING_MODE;
+    delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
     await settlePrepaid(store, saved);
     const event = writes.find(({ sql }) =>
       sql.includes("INSERT INTO lux_metronome_usage_events"),
@@ -106,14 +106,14 @@ test("prepaid admission reserves a funded run and settlement bills one session",
       ),
     );
   } finally {
-    if (previous === undefined) delete process.env.LUX_BILLING_MODE;
-    else process.env.LUX_BILLING_MODE = previous;
+    if (previous === undefined) delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+    else process.env.LUX_HOSTED_ANTHROPIC_API_KEY = previous;
   }
 });
 
 test("unknown model use keeps the reservation until usage can be checked", async () => {
-  const previous = process.env.LUX_BILLING_MODE;
-  process.env.LUX_BILLING_MODE = "prepaid";
+  const previous = process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+  process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-lux-test";
   const writes: string[] = [];
   const run = {
     id: "00000000-0000-4000-8000-000000000003",
@@ -156,7 +156,7 @@ test("unknown model use keeps the reservation until usage can be checked", async
       ),
     );
   } finally {
-    if (previous === undefined) delete process.env.LUX_BILLING_MODE;
-    else process.env.LUX_BILLING_MODE = previous;
+    if (previous === undefined) delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
+    else process.env.LUX_HOSTED_ANTHROPIC_API_KEY = previous;
   }
 });

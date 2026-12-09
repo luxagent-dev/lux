@@ -39,7 +39,7 @@ test(
       APP_ORIGIN: "https://lux.test",
       LUX_RUNTIME: "hosted",
       LUX_TEST_TRANSPORT: "1",
-      LUX_BILLING_MODE: "",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "",
       LUX_CSRF_SECRET: "surface-test",
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "test",
@@ -339,7 +339,7 @@ test(
           expectedContinuation: 0,
           additionalActions: 1,
           additionalMinutes: 1,
-          maxCostCents: 25,
+          maxCostCents: 200,
         });
         assert.equal((await store.get("run", run.id)).state, "queued");
         await invoke("stop continuation", "POST", `/runs/${run.id}/control`, {

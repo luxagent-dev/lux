@@ -10,6 +10,12 @@ import {
 } from "../../auth-redirect";
 import LocalAuthForm from "../../local-auth-form";
 import { signInWithEmail } from "../../local-session";
+import {
+  pageSso,
+  SsoChoice,
+  SsoFailureNotice,
+  SsoOnlyCard,
+} from "../../sso-sign-in";
 
 // An invitation link signs a new person up, so offer account creation.
 async function invitationInPath(path: string) {
@@ -25,6 +31,8 @@ export default async function Page({
   searchParams: Promise<{
     redirect_url?: string | string[];
     reason?: string | string[];
+    sso_error?: string | string[];
+    password?: string | string[];
   }>;
 }) {
   const params = await searchParams;
@@ -37,16 +45,45 @@ export default async function Page({
         <p>Sign in again to go back to where you were.</p>
       </div>
     ) : null;
-  if (identityKind() === "local")
+  if (identityKind() === "local") {
+    const sso = await pageSso();
+    const failure = <SsoFailureNotice reason={params.sso_error} />;
+    // With passwords off, only the server owner uses the password form.
+    if (sso?.required && params.password !== "owner")
+      return (
+        <AuthPage>
+          {ended}
+          {failure}
+          <SsoOnlyCard
+            title="Sign in to Lux"
+            name={sso.name}
+            redirectUrl={redirectUrl}
+            footer={
+              <>
+                Server owner?{" "}
+                <a href={`${authUrl("/sign-in", redirectUrl)}&password=owner`}>
+                  Sign in with a password
+                </a>
+              </>
+            }
+          />
+        </AuthPage>
+      );
     return (
       <AuthPage>
         {ended}
+        {failure}
         <LocalAuthForm
           title="Sign in to Lux"
           action={signInWithEmail}
           submit="Sign in"
           pending="Signing in…"
           hidden={{ redirect_url: redirectUrl }}
+          lead={
+            sso && !sso.required ? (
+              <SsoChoice name={sso.name} redirectUrl={redirectUrl} />
+            ) : undefined
+          }
           fields={[
             {
               label: "Email",
@@ -62,7 +99,14 @@ export default async function Page({
             },
           ]}
           footer={
-            (await invitationInPath(redirectUrl)) ? (
+            sso?.required ? (
+              <>
+                Not the server owner?{" "}
+                <a href={authUrl("/sign-in", redirectUrl)}>
+                  Continue with {sso.name}
+                </a>
+              </>
+            ) : (await invitationInPath(redirectUrl)) ? (
               <>
                 New to this server? <a href={switchUrl}>Create an account</a>
               </>
@@ -73,6 +117,7 @@ export default async function Page({
         />
       </AuthPage>
     );
+  }
   return (
     <AuthPage>
       {ended}

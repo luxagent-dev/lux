@@ -32,6 +32,15 @@ export async function podman(
     );
   }
 }
+// A connector on the same machine as its server reaches it at a loopback
+// address. Workers run in containers, where loopback is the container itself,
+// so they reach the machine through Podman's host name instead.
+export function connectorOriginForWorkers(origin: string) {
+  const url = new URL(origin);
+  if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    url.hostname = "host.containers.internal";
+  return url.origin;
+}
 export function localInstance() {
   ensure(localRuntime(), "Local runtime is required.", 503);
   const instance = process.env.LUX_LOCAL_INSTANCE;
@@ -119,9 +128,9 @@ export class Podman implements WorkerHost {
       "Local Chromium security profile is missing.",
       503,
     );
-    const origin =
-      this.connector?.origin ||
-      localControlOrigin(process.env.LUX_WORKER_ORIGIN || "", true);
+    const origin = this.connector
+      ? connectorOriginForWorkers(this.connector.origin)
+      : localControlOrigin(process.env.LUX_WORKER_ORIGIN || "", true);
     const instance = localInstance();
     const environment = {
       APP_ORIGIN: origin,

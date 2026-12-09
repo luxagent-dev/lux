@@ -1,4 +1,5 @@
 import { WorkspaceBilling } from "./workspace-billing.tsx";
+import { centsText } from "../src/pricing.ts";
 import {
   useCallback,
   useEffect,
@@ -7,10 +8,9 @@ import {
   type FormEvent,
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "./ui.tsx";
+import { Collapsible, SpendMeter } from "./ui.tsx";
 import { Grid } from "@cloudflare/kumo/components/grid";
 import { Input } from "@cloudflare/kumo/components/input";
-import { Meter } from "@cloudflare/kumo/components/meter";
 import { Table } from "@cloudflare/kumo/components/table";
 import {
   dollars,
@@ -130,7 +130,7 @@ export function UsagePage({
     }
   }
   const usage = state.usage;
-  const used = usage ? usage.usedMinutes + usage.reservedMinutes : 0;
+  const used = usage ? usage.usedCents + usage.reservedCents : 0;
   const monthlyTotal = costs
     ? costs.monthly.modelEstimatedMicros +
       costs.monthly.workerEstimatedMicros +
@@ -161,17 +161,16 @@ export function UsagePage({
       {usage ? (
         <Grid variant="2up" className="usage-overview">
           <section>
-            <Meter
+            <SpendMeter
               className="usage-meter"
-              label="Monthly minutes"
-              value={used}
-              max={usage.monthlyMinutes}
-              customValue={`${used.toLocaleString("en-US")} / ${usage.monthlyMinutes.toLocaleString("en-US")}`}
-              trackClassName="usage-track"
+              label="Monthly spending"
+              spent={used}
+              limit={usage.monthlyCents}
+              value={`${centsText(used)} / ${centsText(usage.monthlyCents)}`}
             />
-            {usage.reservedMinutes > 0 && (
+            {usage.reservedCents > 0 && (
               <p className="hint">
-                {usage.reservedMinutes.toLocaleString("en-US")} minutes reserved
+                {centsText(usage.reservedCents)} held for active runs
               </p>
             )}
           </section>

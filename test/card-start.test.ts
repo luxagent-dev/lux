@@ -29,7 +29,7 @@ test(
     const env = new Map<string, string | undefined>();
     for (const [name, value] of Object.entries({
       DATABASE_URL: url.toString(),
-      LUX_BILLING_MODE: "prepaid",
+      LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-lux-test",
       APP_ORIGIN: "https://lux.example",
       OPENAI_API_KEY: "sk-test-not-real",
       STRIPE_SECRET_KEY: "sk_test_not_real",
@@ -100,10 +100,10 @@ test(
         );
       const saved = await (await call()).json();
       assert.equal(saved.agent.task, "Find any bug.");
-      assert.equal(saved.agent.maxMinutes, 15);
+      assert.equal(saved.agent.maxMinutes, 1440);
       assert.equal((await (await call()).json()).agent.id, saved.agent.id);
-      assert.equal(saved.agent.mode, "first");
-      assert.equal(saved.agent.maxFindings, 1);
+      assert.equal(saved.agent.mode, "coverage");
+      assert.equal(saved.agent.maxFindings, 10);
       // The remaining checks exercise billing for an existing worker agent.
       await new PostgresStore(owner).update("agent", saved.agent.id, {
         mode: "first",
