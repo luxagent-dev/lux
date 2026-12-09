@@ -19,8 +19,11 @@
   padding: 0;
   overflow: hidden;
 }
+/* 32px keeps the logo centered on the nav icon column. */
 .app-brand img {
   flex-shrink: 0;
+  width: 32px;
+  height: auto;
   object-fit: contain;
 }
 /* The logo is dark line art; invert it on dark surfaces. */
@@ -31,9 +34,34 @@
   font-size: var(--text-lg);
   font-weight: var(--font-weight-medium);
 }
+/* Labels leave quickly when the sidebar collapses, before it is too narrow
+   to hold them, and return only once it has opened far enough. */
+.app-brand-label,
+.lux-sidebar .workspace-switcher-name,
+.lux-sidebar .workspace-switcher .lux-icon,
+.lux-sidebar [data-sidebar="menu-button"] > div > span,
+.lux-sidebar [data-sidebar="footer"] [data-sidebar="trigger"]::after {
+  transition: opacity 120ms var(--ease-out) 120ms;
+}
+.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"]) .app-brand-label,
 .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  .app-brand-label {
-  display: none;
+  .workspace-switcher-name,
+.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
+  .workspace-switcher
+  .lux-icon,
+.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
+  [data-sidebar="menu-button"]
+  > div
+  > span,
+.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
+  [data-sidebar="footer"]
+  [data-sidebar="trigger"]::after {
+  opacity: 0;
+  transition: opacity 80ms ease-out;
+}
+/* A label is cut by the sidebar edge, never shortened to an ellipsis. */
+.lux-sidebar [data-sidebar="menu-button"] span {
+  text-overflow: clip;
 }
 
 .lux-sidebar [data-sidebar="footer"] {
@@ -44,10 +72,11 @@
   padding: var(--space-3) var(--space-2) var(--space-6);
   border: 0;
 }
-.lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"] {
+.lux-sidebar [data-sidebar="footer"] [data-sidebar="trigger"] {
   justify-self: start;
   width: 100%;
   height: 36px;
+  color: var(--text-color-kumo-default);
   justify-content: flex-start;
   gap: var(--space-3);
   padding-inline: var(--space-2);
@@ -55,14 +84,8 @@
   font-size: var(--text-base);
   font-weight: var(--font-weight-medium);
 }
-.lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"]::after {
+.lux-sidebar [data-sidebar="footer"] [data-sidebar="trigger"]::after {
   content: "Collapse";
-  transition: opacity var(--sidebar-animation-duration) var(--sidebar-easing);
-}
-.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  [data-sidebar="footer"]
-  > [data-sidebar="trigger"]::after {
-  opacity: 0;
 }
 .lux-sidebar [data-sidebar="menu-button"] {
   min-height: 36px;
@@ -2782,25 +2805,19 @@ textarea,
 .lux-sidebar [data-sidebar="menu-button"] > div {
   translate: none;
 }
-.lux-sidebar [data-sidebar="menu-button"] > div > span {
-  transition: opacity var(--sidebar-animation-duration) var(--sidebar-easing);
-}
 .lux-sidebar [data-sidebar="footer"] {
   width: 100%;
-}
-.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  [data-sidebar="menu-button"]
-  > div
-  > span {
-  opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .mobile-menu-shell,
   .mobile-menu-panel {
     transition: none;
   }
+  .app-brand-label,
+  .lux-sidebar .workspace-switcher-name,
+  .lux-sidebar .workspace-switcher .lux-icon,
   .lux-sidebar [data-sidebar="menu-button"] > div > span,
-  .lux-sidebar [data-sidebar="footer"] > [data-sidebar="trigger"]::after {
+  .lux-sidebar [data-sidebar="footer"] [data-sidebar="trigger"]::after {
     transition: none;
   }
 }
@@ -10021,15 +10038,26 @@ body:has(.agent-list-resizer[data-dragging]) {
   flex: none;
   color: var(--color-kumo-subtle);
 }
-.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  .workspace-switcher {
-  justify-content: center;
-  padding: 0;
+/* In the sidebar the switcher is one nav-height row. Its tile stays on the
+   icon column, and the row clips the name rather than collapsing around it,
+   so nothing moves while the sidebar opens or closes. */
+.lux-sidebar .workspace-switcher {
+  height: 36px;
+  min-height: 0;
+  padding: 0 var(--space-2) 0 calc(var(--space-2) - var(--space-1) / 2);
+  overflow: hidden;
+  border-radius: var(--radius-lg);
 }
-.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
-  .workspace-switcher
-  > :not(.workspace-tile) {
-  display: none;
+.lux-sidebar .workspace-switcher-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Sized to the open sidebar, so the name keeps its layout as the width
+   changes. 80px is the tile, chevron, gaps and padding around the name. */
+.lux-sidebar:not([data-mobile="true"]) .workspace-switcher-name {
+  flex: none;
+  width: calc(var(--sidebar-width) - 80px);
 }
 .workspace-switcher-menu {
   min-width: 280px;

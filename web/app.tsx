@@ -1966,7 +1966,12 @@ function WorkspaceFrame({
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
-        style={{ "--sidebar-width": "204px" }}
+        animationDuration={220}
+        // Starts moving on the click and settles gently, without a stall.
+        style={{
+          "--sidebar-width": "204px",
+          "--sidebar-easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+        }}
       >
         <WorkspaceSidebar section={section} switcher={switcher?.("start")}>
           <WorkspaceSettings actions={actions} accountAction={accountAction} />
