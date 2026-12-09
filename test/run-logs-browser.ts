@@ -195,6 +195,18 @@ try {
       );
       await box(/^4xx/).click();
       await box(/^Network/).click();
+      // The count and the list update together; compare them once both have.
+      await page.waitForFunction(() => {
+        const shown = Number(
+          document
+            .querySelector(".run-logs-count")
+            ?.textContent?.split(" of ")[0],
+        );
+        return (
+          shown > 1 &&
+          document.querySelectorAll(".run-log-row").length === shown
+        );
+      });
       const failed = Number((await status.innerText()).split(" of ")[0]);
       assert.equal(await rows.count(), failed);
       assert(failed > 1 && failed < TOTAL, String(failed));
