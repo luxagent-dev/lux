@@ -34,3 +34,14 @@ export function providerKeyAlias(name: string) {
   const alias = (/^[a-z]/.test(slug) ? slug : "key-" + slug).slice(0, 40);
   return ["default", "reset"].includes(alias) ? alias + "-key" : alias;
 }
+
+// The alias for a new key named `name`: its suggested alias, numbered when
+// another key of the same provider already uses it.
+export function availableProviderKeyAlias(name: string, taken: string[]) {
+  const base = providerKeyAlias(name) || "key";
+  if (!taken.includes(base)) return base;
+  for (let n = 2; ; n++) {
+    const alias = `${base.slice(0, 39 - String(n).length)}-${n}`;
+    if (!taken.includes(alias)) return alias;
+  }
+}
