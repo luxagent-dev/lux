@@ -137,6 +137,8 @@ import {
   repeatBugCounts,
   describeEvidence,
   date,
+  dayLabel,
+  timeOfDay,
   relativeDate,
   dollars,
   exactDollars,
@@ -1593,6 +1595,7 @@ export function Dashboard({
                 </a>
               ) : null}
               {canCreate &&
+              route.name !== "runs" &&
               !(route.name === "agents" && !state.agents.length) ? (
                 <Button
                   id="new-agent"
@@ -4083,53 +4086,100 @@ function DeploymentRow({
   return <SettingsRow label="After deployment" value={value} onClick={open} />;
 }
 
+// Which results the Runs list keeps: see runOutcome.
+const runFilters = {
+  all: undefined,
+  findings: ["findings"],
+  unfinished: ["failed", "stopped"],
+} satisfies Record<string, RunOutcome[] | undefined>;
+type RunFilter = keyof typeof runFilters;
+
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
+  const [filter, setFilter] = useState<RunFilter>("all");
+  const outcomes: RunOutcome[] | undefined = runFilters[filter];
+  const counts = useMemo(
+    () => newBugCounts(props.state.findings),
+    [props.state.findings],
+  );
+  const repeats = useMemo(
+    () => repeatBugCounts(props.state.findings),
+    [props.state.findings],
+  );
+  const tabs = props.state.runs.length ? (
+    <FilterTabs
+      className="run-filter"
+      label="Filter runs by result"
+      value={filter}
+      options={[
+        ["all", "All"],
+        ["findings", "Found bugs"],
+        ["unfinished", "Didn't finish"],
+      ]}
+      onChange={(value) => {
+        setFilter(value);
+        props.setRunPage(1);
+      }}
+    />
+  ) : null;
+  const empty = outcomes ? (
+    <EmptyState title="No matching runs" />
+  ) : (
+    <RunsEmpty {...props} />
+  );
   if (props.state.bounded)
     return (
-      <PagedHistory<RunSummary>
-        kind="run"
-        compactControls
-        refreshTarget={props.refreshSlot}
-        revision={props.state.revision}
-        request={props.request}
-        query={{
-          search: props.search,
-          projectId: props.projectFilter || undefined,
-        }}
-        empty={<RunsEmpty {...props} />}
-      >
-        {(runs) => (
-          <LayerCard className="list-card">
-            <RunList runs={runs} state={props.state} />
-          </LayerCard>
-        )}
-      </PagedHistory>
+      <>
+        {tabs}
+        <PagedHistory<RunSummary>
+          kind="run"
+          compactControls
+          refreshTarget={props.refreshSlot}
+          revision={props.state.revision}
+          request={props.request}
+          query={{
+            search: props.search,
+            projectId: props.projectFilter || undefined,
+            runOutcomes: outcomes,
+          }}
+          empty={empty}
+        >
+          {(runs) => <RunList runs={runs} state={props.state} />}
+        </PagedHistory>
+      </>
     );
   const runs = props.state.runs.filter(
     (run) =>
       (!props.projectFilter || run.projectId === props.projectFilter) &&
+      (!outcomes ||
+        outcomes.includes(
+          listRunOutcome({
+            ...run,
+            newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
+            repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
+          }),
+        )) &&
       `${run.agentName} ${run.id} ${run.state} ${run.stopReason ?? ""}`
         .toLowerCase()
         .includes(props.search.toLowerCase()),
   );
-  if (!runs.length) return <RunsEmpty {...props} />;
   return (
-    <LayerCard className="list-card">
-      <div className="list-heading">
-        <span>
-          {runs.length} {runs.length === 1 ? "run" : "runs"}
-        </span>
-      </div>
-      <RunList
-        runs={runs}
-        state={props.state}
-        page={props.runPage}
-        setPage={props.setRunPage}
-      />
-    </LayerCard>
+    <>
+      {tabs}
+      {runs.length ? (
+        <RunList
+          runs={runs}
+          state={props.state}
+          page={props.runPage}
+          setPage={props.setRunPage}
+        />
+      ) : (
+        empty
+      )}
+    </>
   );
 }
 
+// One line per run, under the day it started.
 function RunList({
   runs,
   state,
@@ -4148,24 +4198,56 @@ function RunList({
   );
   const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
+  const days: { label: string; runs: RunSummary[] }[] = [];
+  for (const run of runs.slice((current - 1) * 50, current * 50)) {
+    const label = dayLabel(run.createdAt);
+    if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run);
+    else days.push({ label, runs: [run] });
+  }
   return (
     <>
-      <div className="run-list">
-        {runs.slice((current - 1) * 50, current * 50).map((run) => (
-          <Link className="run-row" href={`#run/${run.id}`} key={run.id}>
-            <div>
-              <span className="name">{run.agentName}</span>
-              <span className="sub">
-                {runFacts(
-                  run,
-                  run.newBugs ?? counts.get(run.id) ?? 0,
-                  run.repeatBugs ?? repeats.get(run.id) ?? 0,
-                ).join(" · ")}
-              </span>
-              <span className="sub">{runOutcome(run, titles)}</span>
+      <div className="run-days">
+        {days.map((day) => (
+          <section key={day.label} aria-label={day.label}>
+            <h3 className="run-day">{day.label}</h3>
+            <div className="run-list">
+              {day.runs.map((run) => {
+                const facts = {
+                  ...run,
+                  newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
+                  repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
+                };
+                const outcome = listRunOutcome(facts);
+                return (
+                  <Link
+                    className="run-row"
+                    href={`#run/${run.id}`}
+                    key={run.id}
+                    data-outcome={outcome}
+                  >
+                    <i
+                      className="run-mark"
+                      data-outcome={outcome}
+                      aria-hidden="true"
+                    />
+                    <span className="run-agent">{run.agentName}</span>
+                    <span className="run-result">
+                      {runOutcome(facts, titles, outcome)}
+                    </span>
+                    <span className="run-facts">
+                      <span>{runLength(run)}</span>
+                      <span>
+                        {run.actions ? plural(run.actions, "action") : ""}
+                      </span>
+                      <time dateTime={run.createdAt}>
+                        {timeOfDay(run.createdAt)}
+                      </time>
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
-            <StatusBadge value={run.regressionResult || run.state} />
-          </Link>
+          </section>
         ))}
       </div>
       {setPage && runs.length > 50 ? (
@@ -4320,9 +4402,14 @@ const repeatedBugs = (count: number) =>
 const titleList = (titles: string[]) =>
   `${titles[0]}${titles.length > 1 ? ` · ${titles.length - 1} more` : ""}`;
 
-// What a run did, under its facts. Fix checks and drafted fixes say which bug
-// they were for; test runs name the bugs they found.
-function runOutcome(run: RunSummary, titles: FindingTitles) {
+// What a run did, beside its agent. Fix checks and drafted fixes say which
+// bug they were for; test runs name the bugs they found. Other runs say how
+// they ended.
+function runOutcome(
+  run: RunSummary & { newBugs: number; repeatBugs: number },
+  titles: FindingTitles,
+  outcome: RunOutcome,
+) {
   const quoted = (id: string) => {
     const title = titles.byId.get(id);
     return title ? ` for “${title}”` : "";
@@ -4341,7 +4428,28 @@ function runOutcome(run: RunSummary, titles: FindingTitles) {
   if (found.length) return titleList(found);
   const repeated = titles.repeatsByRun.get(run.id) ?? [];
   if (repeated.length) return titleList(repeated);
-  return run.stopReason ?? "";
+  const regression = Boolean(run.regressionResult);
+  if (outcome === "active") return activeLabels[run.state] ?? "In progress";
+  if (outcome === "passed")
+    return regression
+      ? "Regression passed"
+      : testsSite(run)
+        ? "No findings"
+        : "Completed";
+  // The page holds only recent findings, so an older run can lack its titles.
+  if (outcome === "findings")
+    return regression
+      ? "Regression failed"
+      : run.newBugs
+        ? plural(run.newBugs, "finding")
+        : repeatedBugs(run.repeatBugs);
+  if (run.stopReason) return run.stopReason;
+  if (outcome === "stopped") return "Stopped";
+  return regression
+    ? "Check couldn't finish"
+    : run.state === "blocked"
+      ? "Blocked"
+      : "Run failed";
 }
 
 function runLength(run: RunSummary) {
@@ -4350,26 +4458,6 @@ function runLength(run: RunSummary) {
     (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
   );
   return minutes < 1 ? "Under 1 minute" : runDuration(minutes);
-}
-
-// The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, newBugs: number, repeatBugs: number) {
-  const length = runLength(run);
-  return [
-    date(run.createdAt),
-    ...(length === undefined ? [] : [length]),
-    ...(run.actions ? [plural(run.actions, "action")] : []),
-    // Fix checks and drafted fixes don't look for new bugs.
-    ...(testsSite(run)
-      ? [
-          newBugs
-            ? plural(newBugs, "finding")
-            : repeatBugs
-              ? repeatedBugs(repeatBugs)
-              : "No findings",
-        ]
-      : []),
-  ];
 }
 
 function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
