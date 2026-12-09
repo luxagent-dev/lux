@@ -2848,10 +2848,10 @@ textarea,
   gap: var(--space-6);
 }
 .lux-filter-tabs > button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 44px;
   min-height: 44px;
   padding: 0;
   border: 0;
@@ -2860,6 +2860,15 @@ textarea,
   background: none;
   font-size: var(--text-base);
   cursor: pointer;
+}
+/* A short label keeps a 44px tap without widening the space after it. */
+.lux-filter-tabs > button::before {
+  position: absolute;
+  inset: 0 auto;
+  left: 50%;
+  width: max(100%, 44px);
+  translate: -50% 0;
+  content: "";
 }
 .lux-filter-tabs > button[aria-pressed="true"] {
   color: var(--color-strong);
