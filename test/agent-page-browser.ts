@@ -82,7 +82,7 @@ try {
       projectId: project.id,
       name: "Sign in only",
       task: "Sign in and check the session.",
-      maxMinutes: 15,
+      maxMinutes: 1440,
       maxCostCents: 200,
       rules: [
         {
@@ -142,6 +142,16 @@ try {
       if (width === 1440 && colorScheme === "light") {
         const details = page.locator(".agent-scope-details");
         await openAgent(page, scoped.id);
+        // A day-long limit reads in hours, and an agent that never ran says
+        // what to do instead of repeating the empty run list.
+        await page
+          .getByRole("group", { name: "This agent" })
+          .getByText("24 hours", { exact: true })
+          .waitFor();
+        await page
+          .locator(".agent-open-bugs")
+          .getByText("Run this agent to check for bugs.", { exact: true })
+          .waitFor();
         await page.getByRole("button", { name: "Assignment details" }).click();
         await details
           .getByText("Purpose: Support · Write effect: Session", {
@@ -185,7 +195,7 @@ try {
           .getByRole("group", { name: "This agent" })
           .locator(".settings-row-label")
           .allTextContents(),
-        ["Role", "Stops at", "Limits", "Model", "Billing", "Runs in"],
+        ["Role", "Stops at", "Time limit", "Model", "Billing", "Runs in"],
       );
       await settings
         .getByRole("button", { name: /^Verification\s*On demand$/ })
@@ -351,6 +361,44 @@ try {
       assert.deepEqual(pageErrors, []);
       await page.close();
     }
+  // On hosted Lux, After deployment names the connected repository or Off.
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+    });
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), hosted: true },
+      });
+    });
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        json: {
+          configured: true,
+          installations: [{ installation_id: 1, account_login: "acme" }],
+          rules: [
+            {
+              agent_id: scoped.id,
+              enabled: true,
+              repository_name: "acme/shop",
+            },
+          ],
+        },
+      }),
+    );
+    await openAgent(page, scoped.id);
+    await page
+      .getByRole("button", { name: /^After deployment\s*acme\/shop$/ })
+      .waitFor();
+    await page.goto(`${app.origin}/#agent/${other.id}`);
+    await page
+      .getByRole("button", { name: /^After deployment\s*Off$/ })
+      .waitFor();
+    receipts.push({ check: "after-deployment-value", passed: true });
+    await page.close();
+  }
   console.log(
     `Agent page passed on phone/desktop in light/dark; evidence in ${output}.`,
   );

@@ -195,7 +195,7 @@ function useTestPlan({
               ) : null}
             </div>
             <div>
-              <dt>Stops at</dt>
+              <dt>Limits</dt>
               <dd>
                 ${(proposal.agent.maxCostCents / 100).toFixed(2)} or{" "}
                 {runDuration(proposal.agent.maxMinutes)}
