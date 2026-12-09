@@ -41,10 +41,6 @@ const EXAMPLES = [
   "Add an item to the cart and check out",
 ];
 
-// The site URL is shown on its own, so the task reads without a leading copy.
-const taskText = (task: string, origin: string) =>
-  task.startsWith(origin) ? task.slice(origin.length).trim() || task : task;
-
 const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
 const siteLabel = (origin: string) => {
   try {
@@ -183,7 +179,7 @@ function useTestPlan({
           />
           <div className="quickstart-task">
             <span>Task</span>
-            <p>{taskText(proposal.agent.task, proposal.project.origin)}</p>
+            <p>{proposal.agent.task}</p>
           </div>
           <dl className="quickstart-facts">
             <div>
@@ -199,7 +195,7 @@ function useTestPlan({
               ) : null}
             </div>
             <div>
-              <dt>Stops at</dt>
+              <dt>Limits</dt>
               <dd>
                 ${(proposal.agent.maxCostCents / 100).toFixed(2)} or{" "}
                 {runDuration(proposal.agent.maxMinutes)}
@@ -442,6 +438,7 @@ export function QuickStart({
             title="Create agent"
             onClose={closePrompt}
             closeDisabled={working}
+            wide
             footer={
               <>
                 {manualButton}
@@ -476,7 +473,7 @@ const appAddress = (value: string) => {
   }
 };
 
-// The Fixes page before a workspace has any agent: one address starts a
+// The Findings page before a workspace has any agent: one address starts a
 // planned first test, and an example shows what a finished fix looks like.
 export function FirstTest({
   request,
@@ -645,6 +642,7 @@ export function FirstTest({
             id="first-test-ask"
             title="What should Lux test?"
             onClose={() => setAsking(undefined)}
+            wide
             footer={
               <>
                 <Button variant="secondary" onClick={() => prepare("")}>

@@ -6,7 +6,7 @@ import {
   agentSchema,
   projectSchema,
   setupSchema,
-  loginCredentialsSchema,
+  loginUpdateSchema,
   MODEL,
   continuationSchema,
 } from "./domain.ts";
@@ -798,7 +798,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/login-credentials",
       "credentials",
-      "Save or replace encrypted {username,password}. Stop project runs and wait for worker cleanup first. Use {{login:username}} and {{login:password}} in browser fill or JSON/form POST fields on an approved target origin. Does not configure a bearer token.",
+      "Save or replace encrypted {username,password,totpSecret?}, or send only {totpSecret} to add an authenticator to the saved login. totpSecret is the authenticator setup key or otpauth:// link for a test account with two-factor sign-in. Stop project runs and wait for worker cleanup first. Use {{login:username}}, {{login:password}} and {{login:totp}}, the current authenticator code, in browser fill or JSON/form POST fields on an approved target origin. Does not configure a bearer token.",
     ],
     [
       "DELETE",
@@ -1037,10 +1037,16 @@ export const customerGuide = {
       "Bounded recent projects, agents, runs and finding summaries, plus account usage. Use POST /history/search for older records.",
     ],
     [
+      "GET",
+      "/summary",
+      "read",
+      "The last 30 days in numbers. Query: {timeZone?} (IANA, UTC by default). Returns openBugs and openHigh for now, and days: one entry per calendar day, oldest first, with bugs found, bugs fixed, bugs open at the end of the day, and test runs started. A bug is a confirmed finding or a report in the suggested fix feed. It stays open until a fix check passes or its finding is closed.",
+    ],
+    [
       "POST",
       "/history/search",
       "read",
-      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. New inserts appear after refreshing the first page.",
+      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. New inserts appear after refreshing the first page.",
     ],
     [
       "GET",
@@ -1350,7 +1356,7 @@ export const customerGuide = {
     ]),
   ),
   schemas: {
-    loginCredentials: z.toJSONSchema(loginCredentialsSchema, { io: "input" }),
+    loginCredentials: z.toJSONSchema(loginUpdateSchema, { io: "input" }),
     continuation: z.toJSONSchema(continuationSchema, { io: "input" }),
     attachmentSelection: z.toJSONSchema(attachmentSelectionSchema, {
       io: "input",

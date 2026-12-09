@@ -596,7 +596,7 @@ export function DialogFrame({
   headingIcon?: ReactNode;
   headingAction?: ReactNode;
   description?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
   wide?: boolean;
@@ -655,7 +655,7 @@ export function DialogFrame({
             </ControlTooltip>
           )}
         </div>
-        <div className="dialog-body">{children}</div>
+        {children ? <div className="dialog-body">{children}</div> : null}
         {footer ? <div className="dialog-footer">{footer}</div> : null}
       </div>
     </Dialog>

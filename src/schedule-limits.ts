@@ -14,3 +14,14 @@ export function scheduledRunLimit(agent: {
 }) {
   return agent.maxScheduledRuns ?? cronParts(agent)?.runs;
 }
+
+export function scheduleEnabled(agent: {
+  intervalMinutes: number;
+  cronExpression?: string;
+  archivedAt?: string;
+}) {
+  return (
+    !agent.archivedAt &&
+    (agent.intervalMinutes > 0 || Boolean(agent.cronExpression))
+  );
+}

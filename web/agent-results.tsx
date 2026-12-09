@@ -108,7 +108,9 @@ export function AgentLatestResult({
       {result.phase === "loading" ? (
         <p role="status">Loading latest result…</p>
       ) : null}
-      {result.phase === "empty" ? <p>No runs yet.</p> : null}
+      {result.phase === "empty" ? (
+        <p>Run this agent to check for bugs.</p>
+      ) : null}
       {result.phase === "error" ? (
         <div role="alert">
           <p>{result.message}</p>

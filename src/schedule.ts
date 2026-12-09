@@ -1,6 +1,10 @@
 import { Cron } from "croner";
-import { cronParts, scheduledRunLimit } from "./schedule-limits.ts";
-export { scheduledRunLimit } from "./schedule-limits.ts";
+import {
+  cronParts,
+  scheduleEnabled,
+  scheduledRunLimit,
+} from "./schedule-limits.ts";
+export { scheduleEnabled, scheduledRunLimit } from "./schedule-limits.ts";
 import type { Agent, AgentInput } from "./domain.ts";
 
 function ensure(condition: unknown, message: string): asserts condition {
@@ -27,17 +31,6 @@ type Schedule = Pick<
   | "maxCostCents"
   | "scheduleWindow"
 > & { mode?: AgentInput["mode"] };
-
-export function scheduleEnabled(
-  agent: Pick<Schedule, "intervalMinutes" | "cronExpression"> & {
-    archivedAt?: string;
-  },
-) {
-  return (
-    !agent.archivedAt &&
-    (agent.intervalMinutes > 0 || Boolean(agent.cronExpression))
-  );
-}
 
 export function validateSchedule(agent: Schedule) {
   const parts = cronParts(agent);

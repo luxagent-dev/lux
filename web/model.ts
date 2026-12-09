@@ -46,6 +46,8 @@ export type RunSummary = Pick<
   fixResult?: Run["fixResult"];
   repairFindingId?: string;
   repairResult?: Run["repairResult"];
+  // The total budget the run paused at, while it waits for a higher one.
+  budgetPauseCents?: number;
 };
 
 // Fix checks and drafted fixes run under an agent but don't test its site.
@@ -402,7 +404,7 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "feed" | "agents" | "runs" | "findings" | "usage" }
+  | { name: "home" | "agents" | "runs" | "findings" | "usage" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
@@ -432,7 +434,7 @@ export const routeFromHash = (hash: string): Route => {
         : "general",
     };
   if (
-    name === "feed" ||
+    name === "home" ||
     name === "agents" ||
     name === "runs" ||
     name === "findings" ||
@@ -440,7 +442,8 @@ export const routeFromHash = (hash: string): Route => {
     name === "usage"
   )
     return { name };
-  return { name: "feed" };
+  // Old #feed links open the findings list. Unknown anchors open Home.
+  return { name: name === "feed" ? "findings" : "home" };
 };
 
 export const routeFromLocation = (
@@ -475,6 +478,30 @@ export const date = (value: string) =>
     minute: "2-digit",
   });
 
+// "Today", "Yesterday", "Sunday, December 6", or with the year when it differs
+// from this one. Heads one day of a list whose rows show only the time.
+export const dayLabel = (value: string, now = new Date()) => {
+  const when = new Date(value);
+  const day = (offset: number) => {
+    const other = new Date(now);
+    other.setDate(other.getDate() - offset);
+    return other.toDateString() === when.toDateString();
+  };
+  if (day(0)) return "Today";
+  if (day(1)) return "Yesterday";
+  return when.toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+};
+export const timeOfDay = (value: string) =>
+  new Date(value).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 // "Today, 8:51 AM", "Yesterday, 6:02 PM", "Dec 3, 2:10 PM", or with the year
 // when it differs from this one.
 export const relativeDate = (value: string, now = new Date()) => {
@@ -501,8 +528,21 @@ export const relativeDate = (value: string, now = new Date()) => {
 
 export { terminalRun } from "../src/run-transitions.ts";
 
-export const suggestedAgentName = (task: string) =>
-  task.trim().replace(/\s+/g, " ").slice(0, 80).trim() || "New agent";
+// Labels for a scope rule's purpose and write effect, as the editor names them.
+export const scopePurposeLabels = { test: "Test", support: "Support" };
+export const scopeEffectLabels = { resource: "Resource", session: "Session" };
+
+// A name from the task's opening words, at most 80 characters. A longer task
+// ends at a whole word with an ellipsis.
+export function suggestedAgentName(task: string) {
+  const text = task.trim().replace(/\s+/g, " ");
+  if (text.length <= 80) return text || "New agent";
+  const cut = text.slice(0, 79);
+  const space = cut.lastIndexOf(" ");
+  return (
+    (space > 0 ? cut.slice(0, space) : cut).replace(/[\s,.;:-]+$/, "") + "…"
+  );
+}
 
 export { describeEvidence } from "../src/evidence-description.ts";
 

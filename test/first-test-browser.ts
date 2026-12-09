@@ -82,13 +82,10 @@ try {
       await route.continue();
     });
     try {
-      await page.goto(app.origin + "/#feed");
+      await page.goto(app.origin + "/#findings");
       await heading(page).waitFor();
-      assert.equal(
-        await page.getByRole("tab", { name: "Needs review" }).count(),
-        0,
-      );
-      assert.equal(await page.getByLabel("Search fixes").isVisible(), false);
+      assert.equal(await page.getByRole("tab", { name: "Open" }).count(), 0);
+      assert.equal(await page.getByLabel("Search findings").isVisible(), false);
       assert.equal(await page.locator("#first-test-task").count(), 0);
       await audit(page, "empty", width, colorScheme);
 
@@ -151,7 +148,7 @@ try {
     await route.continue();
   });
   try {
-    await page.goto(app.origin + "/#feed");
+    await page.goto(app.origin + "/#findings");
     await heading(page).waitFor();
     await page.getByLabel("App address").fill("staging.example.test");
     await page.getByLabel("App address").press("Enter");
@@ -165,9 +162,30 @@ try {
       .getByLabel("Instructions")
       .fill("Check that a returning customer can check out.");
     // Skipping must keep typed instructions out of the plan.
+    const frame = async (dialog: typeof ask) => {
+      const box = (await dialog.boundingBox())!;
+      return {
+        x: Math.round(box.x),
+        y: Math.round(box.y),
+        width: Math.round(box.width),
+      };
+    };
+    const asked = await frame(ask);
     await ask.getByRole("button", { name: "Skip" }).click();
     const review = page.getByRole("dialog", { name: "Review test plan" });
     await review.waitFor();
+    // Moving from the question to the plan keeps the dialog in place.
+    assert.deepEqual(await frame(review), asked);
+    // Name and Task read as the same kind of label.
+    const labelStyle = (label: ReturnType<typeof review.getByText>) =>
+      label.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.fontSize, style.fontWeight, style.color].join(" ");
+      });
+    assert.equal(
+      await labelStyle(review.getByText("Task", { exact: true })),
+      await labelStyle(review.getByText("Name", { exact: true })),
+    );
     assert.deepEqual(prompts, ["https://staging.example.test"]);
     assert(
       (await review.innerText()).includes("staging.example.test"),
@@ -190,17 +208,21 @@ try {
       ),
       "The review shows the instructions.",
     );
+    // The plan's cost and time limits read as limits, as on the agent page.
+    assert.match(await review.innerText(), /Limits\s*\$2\.00 or 24 hours/);
+    assert.doesNotMatch(await review.innerText(), /Stops at/);
     await review.screenshot({ path: `${output}/1440-dark-review.png` });
     await review.getByRole("button", { name: "Start run" }).click();
     await review.waitFor({ state: "detached" });
     const agents = app.store.list("agent");
     assert.equal(agents.length, 1);
+    // The site is saved on the project, so the task holds only the instructions.
     assert.equal(
       agents[0]!.task,
-      "https://staging.example.test Check that a returning customer can check out.",
+      "Check that a returning customer can check out.",
     );
-    await page.goto(app.origin + "/#feed");
-    await page.locator(".bug-feed").waitFor();
+    await page.goto(app.origin + "/#findings");
+    await page.locator(".finding-inbox").waitFor();
     await page.locator("[data-bug-feed-empty]").waitFor();
     assert.equal(await heading(page).count(), 0);
     assert.deepEqual(errors, []);

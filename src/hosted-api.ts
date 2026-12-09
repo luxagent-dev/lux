@@ -101,6 +101,7 @@ import {
   saveApiCredential,
 } from "./api-credentials.ts";
 import { workspaceHistory, workspaceByteLimit } from "./workspace-history.ts";
+import { workspaceSummary } from "./workspace-summary-store.ts";
 import { randomUUID } from "node:crypto";
 import {
   operatorLogsStatus,
@@ -1696,6 +1697,13 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api/summary" && method === "GET")
+    return send(
+      await workspaceSummary(
+        store,
+        Object.fromEntries(new URL(request.url).searchParams),
+      ),
+    );
   if (path === "/api/history/search" && method === "POST") {
     const input = await jsonBody(request);
     const selectedOwner =

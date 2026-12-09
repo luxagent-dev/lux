@@ -4,6 +4,7 @@ import {
   agentListGroupSql,
   agentListGroups,
   runOutcomeSql,
+  runOutcomes,
   statusRunSql,
 } from "./agent-status.ts";
 import { createHash } from "node:crypto";
@@ -40,6 +41,8 @@ export const historyQuerySchema = z
       ])
       .optional(),
     activeOnly: z.boolean().default(false),
+    // Keep only runs with one of these results: see runOutcome.
+    runOutcomes: z.array(z.enum(runOutcomes)).min(1).max(5).optional(),
   })
   .strict();
 const sequence = z
@@ -70,6 +73,10 @@ export function historySelection(owner: string, raw: unknown) {
   ensure(
     !input.activeOnly || input.kind === "run",
     "Active filtering applies to runs.",
+  );
+  ensure(
+    !input.runOutcomes || input.kind === "run",
+    "Result filtering applies to runs.",
   );
   ensure(
     !(input.rootId || input.rootsOnly || input.status) ||
@@ -109,6 +116,8 @@ export function historySelection(owner: string, raw: unknown) {
       agentStatus: input.agentStatus,
       agentGroup: input.agentGroup,
     });
+  if (input.runOutcomes)
+    parts.push({ runOutcomes: [...new Set(input.runOutcomes)].sort() });
   const query = createHash("sha256")
     .update(JSON.stringify(parts))
     .digest("hex");
@@ -187,6 +196,7 @@ export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
     fixResult: run.fixResult,
     repairFindingId: run.repair?.findingId,
     repairResult: run.repairResult,
+    budgetPauseCents: run.budgetPause?.maxCostCents,
     newBugs,
     repeatBugs,
     ...(run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
@@ -206,6 +216,7 @@ const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
   'repairFindingId',h.data#>'{repair,findingId}','repairResult',h.data->'repairResult',
+  'budgetPauseCents',h.data#>'{budgetPause,maxCostCents}',
   'newBugs',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND ${newBugFindingSql("f.data")}),
   'repeatBugs',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND ${repeatBugFindingSql("f.data")}),
   'regression',COALESCE(h.data#>'{snapshot,agent,nativeRegression,findingId}',h.data#>'{snapshot,agent,regression,findingId}')))`;
@@ -270,7 +281,8 @@ export async function workspaceHistory(
     AND ($11::text IS NULL OR h.data->>'status'=$11)
     AND (NOT $12::boolean OR (h.data->>'state'=ANY($13::text[]) AND NOT(h.data->>'state'='blocked' AND h.data->>'completedAt' IS NOT NULL)))
     AND ($14::text IS NULL OR lower(h.data->>'name')=lower($14))
-    AND ($16::text IS NULL OR $16='all' OR (h.data->>'archivedAt' IS NOT NULL)=($16='archived'))`;
+    AND ($16::text IS NULL OR $16='all' OR (h.data->>'archivedAt' IS NOT NULL)=($16='archived'))
+    AND ($17::text[] IS NULL OR (${runOutcomeSql("h", bugSeenSql("h"))})=ANY($17::text[]))`;
   const parameters = (before: string | null) => [
     store.owner,
     input.kind,
@@ -288,6 +300,7 @@ export async function workspaceHistory(
     input.name || null,
     position?.direction === "newer",
     input.agentStatus || null,
+    input.runOutcomes || null,
   ];
   const [page, groups] = await Promise.all([
     store.query(

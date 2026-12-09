@@ -10,6 +10,8 @@
   --chart-server: light-dark(#e5364f, #f6566f);
   --chart-runs: light-dark(#a1a1aa, #8b8b93);
   --chart-pass: light-dark(#12a36b, #22c58b);
+  --chart-found: light-dark(#c4532d, #d07a56);
+  --chart-fixed: light-dark(#12805a, #3bb588);
   --chart-latency: light-dark(#7c5cf0, #9d85ff);
   --mobile-menu-height: 64px;
   --font-sans:

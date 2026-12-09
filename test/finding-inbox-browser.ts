@@ -1,7 +1,9 @@
 import { copyMediaFixture } from "./media-fixture.ts";
 // Real browser -> hosted handlers -> isolated PostgreSQL. Failures: stale searches,
 // leaked reader state, lost filter drafts, unsafe closure, partial bulk success,
-// duplicate writes on retry, and dialog focus. Phone layout has a separate smoke.
+// duplicate writes on retry, dialog focus, and a suggested-fix filter that
+// shows findings without a fix or is lost on reload. Phone layout has a
+// separate smoke.
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
@@ -84,7 +86,11 @@ try {
         "Returning customers have to enter their delivery address again.",
         "The order summary shows the total before the discount was applied.",
       ][i],
-      suggestedFix: "Use the saved checkout values when validating the order.",
+      // The third finding has no suggested fix yet.
+      suggestedFix:
+        i === 2
+          ? ""
+          : "Use the saved checkout values when validating the order.",
       severity: i === 0 ? "high" : "medium",
       expected: "The saved checkout values are retained.",
       actual: "Checkout rejects the saved values.",
@@ -313,6 +319,43 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".finding-list-row").length === 3,
   );
+  // Findings with a suggested fix: the filter narrows the list, survives a
+  // reload through the address, and can be removed.
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Has a suggested fix", exact: true })
+    .check();
+  await page.screenshot({ path: `${output}/suggested-fix-filter.png` });
+  await page
+    .getByRole("button", { name: "Apply filters", exact: true })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 2,
+  );
+  assert.equal(
+    await page.locator(`[data-finding-id="${findings[2]!.id}"]`).count(),
+    0,
+  );
+  await page.waitForFunction(() =>
+    window.location.hash.includes("actionableOnly=true"),
+  );
+  await page.reload();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 2,
+  );
+  await page.screenshot({ path: `${output}/suggested-fix-list.png` });
+  await page
+    .getByRole("button", {
+      name: "Remove has a suggested fix filter",
+      exact: true,
+    })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 3,
+  );
+  receipts.push(
+    "Has a suggested fix: 3 findings narrowed to 2, kept after reload, restored to 3 when removed.",
+  );
   const forbidden = await page.request.put(
     `${app.origin}/api/findings/${findings[0]!.id}/queue`,
     { data: { state: "fixed" } },
@@ -464,8 +507,21 @@ try {
     colorScheme: "dark",
     reducedMotion: "reduce",
   });
-  await phone.goto(app.origin + "/#findings");
-  await phone.getByText(titles[0]!, { exact: true }).first().waitFor();
+  // Findings is the home page, and old Fixes links open it.
+  for (const path of ["/", "/#feed"]) {
+    await phone.goto(app.origin + path);
+    await phone.getByText(titles[0]!, { exact: true }).first().waitFor();
+  }
+  const mobileNav = phone.getByRole("navigation", {
+    name: "Mobile navigation",
+  });
+  await mobileNav
+    .getByRole("button", { name: "Findings", exact: true })
+    .waitFor();
+  assert.equal(
+    await mobileNav.getByRole("button", { name: "Fixes", exact: true }).count(),
+    0,
+  );
   for (const name of [
     "Personal workspace",
     "Select",
