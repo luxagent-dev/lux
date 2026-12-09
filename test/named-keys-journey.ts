@@ -120,8 +120,7 @@ export async function verifyNamedKeys({
   };
   await openKeys();
   await page.getByLabel("Saved key", { exact: true }).selectOption("__new");
-  await page.getByLabel("Key name", { exact: true }).fill("Acme production");
-  await page.getByLabel("Key alias", { exact: true }).fill("acme");
+  await page.getByLabel("Key name", { exact: true }).fill("Acme");
   await page
     .getByLabel(new RegExp(`${label} API key`))
     .fill("sk-test-named-acme");
@@ -143,7 +142,7 @@ export async function verifyNamedKeys({
     .click();
   await page
     .getByLabel("Saved key", { exact: true })
-    .getByRole("option", { name: "Acme production (default)", exact: true })
+    .getByRole("option", { name: "Acme (default)", exact: true })
     .waitFor({ state: "attached" });
   await page.getByLabel("Key name", { exact: true }).fill("Acme workspace");
   await page.getByRole("button", { name: "Save name", exact: true }).click();
