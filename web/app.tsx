@@ -991,6 +991,8 @@ export function Dashboard({
       );
       setRunPage(1);
       setRunTab(saved?.tab || "overview");
+      // Create agent belongs to the Agents page; leaving the page closes it.
+      if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/")
       window.location.hash = "feed";
