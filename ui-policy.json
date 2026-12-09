@@ -68,6 +68,11 @@
   ],
   "exceptions": [
     {
+      "selector": ".lux-sidebar .workspace-switcher-name",
+      "rules": ["content-clipping"],
+      "reason": "Long workspace names use an ellipsis so the switcher stays one nav-height row and keeps its layout while the sidebar opens and closes. The collapsed sidebar clips the faded name. The button's accessible name and the workspace menu keep the full name. The sidebar motion browser test checks both with a long name."
+    },
+    {
       "selector": ".fix-feed-filters [role=\"combobox\"] > span:first-child",
       "rules": ["content-clipping"],
       "reason": "Selected site names intentionally use ellipsis to keep the site picker beside search. The full name remains available in the site menu. Browser checks cover long names, preserved search text, and non-overlapping controls at 320px, 390px, and desktop widths."
