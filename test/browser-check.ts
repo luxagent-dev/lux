@@ -239,6 +239,22 @@ try {
   const navigation = page.getByRole("navigation", {
     name: "Mobile navigation",
   });
+  // Every phone tab marks the current page the same way, Fixes included.
+  const activeTab = async () => {
+    await page.waitForLoadState("networkidle");
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    return navigation.locator('button[aria-current="page"]').evaluate((tab) => {
+      const style = getComputedStyle(tab);
+      const marker = getComputedStyle(tab, "::before");
+      return `${style.backgroundColor} ${style.borderRadius} ${marker.content} ${marker.height}`;
+    });
+  };
+  const agentsTab = await activeTab();
+  await page.goto(`${app.origin}/#feed`);
+  await page.locator(".fix-feed-page").waitFor();
+  assert.equal(await activeTab(), agentsTab);
+  await page.goto(`${app.origin}/#agents`);
   await navigation.getByRole("button", { name: "Agents", exact: true }).click();
   await page
     .getByRole("link", { name: "Checkout journey", exact: true })

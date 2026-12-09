@@ -6968,20 +6968,6 @@ g[data-partial][data-dim] > .overview-bar {
     max-height: 40dvh;
   }
 }
-body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"] {
-  background: transparent;
-  border-radius: 0;
-  position: relative;
-}
-body:has(.fix-feed-page) .mobile-menu-bar button[aria-current="page"]::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: calc(50% - 12px);
-  width: 24px;
-  height: 2px;
-  background: var(--color-strong);
-}
 
 /* Findings share evidence and read state with the fix feed. */
 .findings-inbox-page .page-shell {
