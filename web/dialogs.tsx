@@ -1,5 +1,8 @@
 import { VerificationTimeDefault } from "./verification-time-default.tsx";
-import { providerKeyAlias } from "../src/provider-key-inputs.ts";
+import {
+  providerKeyAlias,
+  providerKeyAliasRule,
+} from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { ModelLabel } from "./model-label.tsx";
@@ -435,7 +438,7 @@ export function OpenAISettingsDialog({
     : ["default", "reset"].includes(alias)
       ? "Choose another alias. This alias is reserved."
       : alias && !/^[a-z][a-z0-9_-]{0,39}$/.test(alias)
-        ? "Start with a letter. Use letters, numbers, hyphens, or underscores."
+        ? providerKeyAliasRule
         : keys.some((item) => item.id === alias)
           ? "This alias is already in use. Choose another alias."
           : "";
