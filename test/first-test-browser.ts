@@ -190,6 +190,9 @@ try {
       ),
       "The review shows the instructions.",
     );
+    // The plan's cost and time limits read as limits, as on the agent page.
+    assert.match(await review.innerText(), /Limits\s*\$2\.00 or 24 hours/);
+    assert.doesNotMatch(await review.innerText(), /Stops at/);
     await review.screenshot({ path: `${output}/1440-dark-review.png` });
     await review.getByRole("button", { name: "Start run" }).click();
     await review.waitFor({ state: "detached" });

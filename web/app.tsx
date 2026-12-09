@@ -3817,8 +3817,8 @@ function AgentView({
               />
               {agent.mode !== "vanilla" ? (
                 <SettingsRow
-                  label="Limits"
-                  value={`${agent.maxMinutes} minutes`}
+                  label="Time limit"
+                  value={runDuration(agent.maxMinutes)}
                 />
               ) : null}
               <SettingsRow
@@ -3915,9 +3915,11 @@ function AgentView({
                 onClick={() => openEditor({ type: "agent", id })}
               />
               {state.hosted ? (
-                <SettingsRow
-                  label="After deployment"
-                  onClick={() => openDeploymentConnection(id)}
+                <DeploymentRow
+                  agentId={id}
+                  request={request}
+                  revision={state.revision}
+                  open={() => openDeploymentConnection(id)}
                 />
               ) : null}
             </SettingsList>
@@ -4101,6 +4103,40 @@ function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
       Run an agent to see its results here.
     </EmptyState>
   );
+}
+
+// Whether a GitHub deployment starts this agent: the repository, or Off.
+function DeploymentRow({
+  agentId,
+  request,
+  revision,
+  open,
+}: {
+  agentId: string;
+  request: RequestFn;
+  revision?: string;
+  open: () => void;
+}) {
+  const [value, setValue] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    request<{
+      rules: { agent_id: string; enabled: boolean; repository_name: string }[];
+    }>("/api/deployments/github")
+      .then(({ rules }) => {
+        const rule = rules.find(
+          (item) => item.agent_id === agentId && item.enabled,
+        );
+        if (current) setValue(rule ? rule.repository_name : "Off");
+      })
+      .catch(() => {
+        if (current) setValue(undefined);
+      });
+    return () => {
+      current = false;
+    };
+  }, [agentId, request, revision]);
+  return <SettingsRow label="After deployment" value={value} onClick={open} />;
 }
 
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
@@ -6099,7 +6135,7 @@ function RunDetails({ detail }: { detail: Detail }) {
                 ]
               : ([
                   ["Actions used", String(run.actions)],
-                  ["Time limit", `${runLimits(run).minutes} minutes`],
+                  ["Time limit", runDuration(runLimits(run).minutes)],
                 ] as [string, string][])),
             ...(detail.worker
               ? [
