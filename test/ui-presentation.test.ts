@@ -35,5 +35,13 @@ test("evidence summaries use recorded facts without exposing entered values", ()
     suggestedAgentName("  Check login\n and logout  "),
     "Check login and logout",
   );
-  assert.equal(suggestedAgentName("a".repeat(120)).length, 80);
+  // A long task ends the name at a whole word and marks the cut.
+  assert.equal(
+    suggestedAgentName(
+      "Sign up as a brand-new customer using a very long international name like Maximiliana Konstantinopoulou, then check out.",
+    ),
+    "Sign up as a brand-new customer using a very long international name like…",
+  );
+  // One long word has no word break, so it is cut at the limit.
+  assert.equal(suggestedAgentName("a".repeat(120)), "a".repeat(79) + "…");
 });
