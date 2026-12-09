@@ -106,6 +106,7 @@ import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
 import { agentDraftSchema } from "./domain.ts";
 import { reviewRepositorySchema } from "./review-inputs.ts";
+import { workspaceSummaryQuerySchema } from "./workspace-summary.ts";
 import {
   findingTeamInviteSchema,
   findingTeamInviteAcceptSchema,
@@ -190,6 +191,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "DELETE /findings/team/members/{userId}": workspaceQuery,
   "DELETE /account/webhook": webhookKindQuery,
   "POST /account/webhook/test": webhookKindQuery,
+  "GET /summary": workspaceSummaryQuerySchema,
   "GET /integrations/linear/issues": z
     .object({ query: z.string().max(200).optional() })
     .strict(),

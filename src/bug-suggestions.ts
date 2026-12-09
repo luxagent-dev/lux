@@ -3,11 +3,27 @@ import type { Finding } from "./domain.ts";
 export type BugSuggestion = Finding &
   Required<Pick<Finding, "impact" | "suggestedFix">>;
 
-export const ACTIONABLE_FINDING_SQL = `data->>'status' IN ('confirmed','suspected')
+// A report the Fixes feed can show: it says who is affected, what to change,
+// and has evidence.
+const REPORTED_FINDING_SQL = `data->>'status' IN ('confirmed','suspected')
   AND nullif(btrim(data->>'impact'),'') IS NOT NULL
   AND nullif(btrim(data->>'suggestedFix'),'') IS NOT NULL
-  AND coalesce(jsonb_array_length(data->'evidenceIds'),0)>0
+  AND coalesce(jsonb_array_length(data->'evidenceIds'),0)>0`;
+export const ACTIONABLE_FINDING_SQL = `${REPORTED_FINDING_SQL}
   AND data->>'resolution' IS DISTINCT FROM 'fixed'`;
+// A bug, open or fixed: newBugFinding without its stored resolution, which
+// can go stale. bugFindingSql applies the same rule in Postgres.
+export function bugFinding(finding: Finding) {
+  return (
+    finding.status === "confirmed" ||
+    (finding.status === "suspected" &&
+      !!finding.impact?.trim() &&
+      !!finding.suggestedFix?.trim() &&
+      !!finding.evidenceIds?.length)
+  );
+}
+export const bugFindingSql = (data = "data") =>
+  `(${data}->>'status'='confirmed' OR (${REPORTED_FINDING_SQL.replaceAll("data->", `${data}->`)}))`;
 
 // A new bug a run found: a confirmed finding, or a suspected report the Fixes
 // feed shows. Runs without a verifier only produce suspected reports.

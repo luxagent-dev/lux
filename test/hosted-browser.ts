@@ -433,7 +433,7 @@ async function verify() {
   await page.unroute(stateEndpoint);
   // The server-rendered controls can be visible before routing mounts.
   // Its default hash is an observable readiness boundary for this interaction.
-  await page.waitForURL(`${origin}/#findings`, {
+  await page.waitForURL(`${origin}/#home`, {
     waitUntil: "domcontentloaded",
   });
   await page.locator("#agents-nav").click();

@@ -281,6 +281,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /account/webhook/mention": { roles: ["admin"], policy: "credentials" },
   "PUT /account": { roles: ["admin", "billing"], policy: "spending" },
   "GET /state": { roles: ["admin", "operator", "viewer", "billing"] },
+  "GET /summary": { roles: ["admin", "operator", "viewer"] },
   "POST /history/search": { roles: ["admin", "operator", "viewer"] },
   "GET /projects": { roles: ["admin", "operator", "viewer"] },
   "GET /projects/{id}": { roles: ["admin", "operator", "viewer"] },

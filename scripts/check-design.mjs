@@ -17,6 +17,7 @@ const OWN_CONTROLS = /^app\/homepage[\w-]*\.tsx$/;
 const ILLUSTRATIONS = new Set([
   "app/homepage-eye.tsx",
   "web/admin-overview.tsx",
+  "web/home.tsx",
   "web/run-log-timeline.tsx",
 ]);
 const ICON_PACKAGES =

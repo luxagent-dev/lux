@@ -46,6 +46,8 @@ export type RunSummary = Pick<
   fixResult?: Run["fixResult"];
   repairFindingId?: string;
   repairResult?: Run["repairResult"];
+  // The total budget the run paused at, while it waits for a higher one.
+  budgetPauseCents?: number;
 };
 
 // Fix checks and drafted fixes run under an agent but don't test its site.
@@ -402,7 +404,7 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "agents" | "runs" | "findings" | "usage" }
+  | { name: "home" | "agents" | "runs" | "findings" | "usage" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
@@ -432,6 +434,7 @@ export const routeFromHash = (hash: string): Route => {
         : "general",
     };
   if (
+    name === "home" ||
     name === "agents" ||
     name === "runs" ||
     name === "findings" ||
@@ -439,8 +442,8 @@ export const routeFromHash = (hash: string): Route => {
     name === "usage"
   )
     return { name };
-  // Old #feed links and unknown anchors open the findings list.
-  return { name: "findings" };
+  // Old #feed links open the findings list. Unknown anchors open Home.
+  return { name: name === "feed" ? "findings" : "home" };
 };
 
 export const routeFromLocation = (

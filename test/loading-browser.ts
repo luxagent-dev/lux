@@ -73,7 +73,8 @@ const cases: Case[] = [
   {
     name: "workspace",
     hold: "**/api/state",
-    path: "/",
+    // Findings has a fixed title; Home's title waits for its counts.
+    path: "/#findings",
     check: async (page) => {
       await status(page, "Loading your workspace").waitFor();
       await heading(page, "Findings").waitFor();
