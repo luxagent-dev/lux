@@ -465,7 +465,7 @@ export function Dashboard({
   stateRef.current = state;
   const [detail, setDetail] = useState<Detail>();
   // Why the current run route has no detail, so the page can say so and retry.
-  const [detailError, setDetailError] = useState<RunLoadError>();
+  const [detailError, setDetailError] = useState<DetailLoadError>();
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
@@ -825,8 +825,22 @@ export function Dashboard({
           if (route.name === "finding") {
             setDetail(undefined);
             if (findingRead) {
-              const value = await findingRead;
+              let value: FindingQueueDetail;
+              try {
+                value = await findingRead;
+              } catch (cause) {
+                // Like a run: a loaded finding stays with a notice, and a
+                // first load that fails shows the reason on the page.
+                if (
+                  routeRef.current !== route ||
+                  queueFindingRef.current?.finding.id === route.id
+                )
+                  throw cause;
+                setDetailError(detailLoadError(route.id, cause));
+                return;
+              }
               if (routeRef.current !== route) return;
+              setDetailError(undefined);
               queueFindingRef.current = value;
               setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
@@ -855,14 +869,7 @@ export function Dashboard({
                   detailRef.current?.run.id === route.id
                 )
                   throw cause;
-                setDetailError({
-                  id: route.id,
-                  notFound: (cause as { status?: number }).status === 404,
-                  message:
-                    cause instanceof Error
-                      ? cause.message
-                      : "Cannot reach Lux.",
-                });
+                setDetailError(detailLoadError(route.id, cause));
               }
             } else {
               runRevision.current = undefined;
@@ -1324,10 +1331,14 @@ export function Dashboard({
     route.name === "finding" && queueFinding
       ? { title: queueFinding.finding.title }
       : pageCopy(route, state, detail);
-  // A run that failed to load keeps a plain heading above its error.
+  // A run or finding that failed to load keeps a plain heading above its error.
   const title =
     page.title ??
-    (route.name === "run" && detailError?.id === route.id ? "Run" : undefined);
+    (route.name === "run" && detailError?.id === route.id
+      ? "Run"
+      : route.name === "finding" && detailError?.id === route.id
+        ? "Finding"
+        : undefined);
   const canCreate =
     ["agents", "runs", "feed"].includes(route.name) &&
     (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
@@ -2445,7 +2456,7 @@ function WorkspaceSettings({
 
 function WorkspaceView(props: {
   route: Route;
-  detailError?: RunLoadError;
+  detailError?: DetailLoadError;
   accountEmail?: string;
   signOut?: () => void;
   returnFindingId?: string;
@@ -2518,7 +2529,8 @@ function WorkspaceView(props: {
         <RunView key={props.detail.run.id} {...props} detail={props.detail} />
       </DetailPage>
     ) : props.detailError?.id === props.route.id ? (
-      <RunUnavailable
+      <DetailUnavailable
+        kind="run"
         error={props.detailError}
         retry={() => props.refresh()}
         hosted={Boolean(props.state.hosted)}
@@ -2558,6 +2570,15 @@ function WorkspaceView(props: {
           id={props.route.id}
         />
       </DetailPage>
+    ) : props.detailError?.id === props.route.id ? (
+      <DetailUnavailable
+        kind="finding"
+        error={props.detailError}
+        retry={() => props.refresh(true)}
+        hosted={Boolean(props.state.hosted)}
+        accountEmail={props.accountEmail}
+        signOut={props.signOut}
+      />
     ) : (
       <Waiting retry={() => props.refresh(true)}>
         <FindingPlaceholder />
@@ -2568,16 +2589,24 @@ function WorkspaceView(props: {
   return <AgentsView {...props} />;
 }
 
-type RunLoadError = { id: string; notFound: boolean; message: string };
+type DetailLoadError = { id: string; notFound: boolean; message: string };
+const detailLoadError = (id: string, cause: unknown): DetailLoadError => ({
+  id,
+  notFound: (cause as { status?: number }).status === 404,
+  message: cause instanceof Error ? cause.message : "Cannot reach Lux.",
+});
 
-function RunUnavailable({
+// The page for a run or finding that could not be read.
+function DetailUnavailable({
+  kind,
   error,
   retry,
   hosted,
   accountEmail,
   signOut,
 }: {
-  error: RunLoadError;
+  kind: "run" | "finding";
+  error: DetailLoadError;
   retry: () => Promise<void>;
   hosted: boolean;
   accountEmail?: string;
@@ -2586,7 +2615,11 @@ function RunUnavailable({
   const [retrying, setRetrying] = useState(false);
   return (
     <EmptyState
-      title={error.notFound ? "Run not found" : "Can't load this run"}
+      title={
+        error.notFound
+          ? `${kind === "run" ? "Run" : "Finding"} not found`
+          : `Can't load this ${kind}`
+      }
       action={
         <div className="empty-actions">
           <Button
@@ -2610,10 +2643,10 @@ function RunUnavailable({
       {!error.notFound
         ? error.message
         : !hosted
-          ? "This Lux workspace has no run with this ID."
+          ? `This Lux workspace has no ${kind} with this ID.`
           : accountEmail
-            ? `You're signed in as ${accountEmail}, and this run isn't in that account.`
-            : "This run isn't in the account you're signed in to."}
+            ? `You're signed in as ${accountEmail}, and this ${kind} isn't in that account.`
+            : `This ${kind} isn't in the account you're signed in to.`}
     </EmptyState>
   );
 }
