@@ -103,6 +103,9 @@
   border-radius: var(--radius-md);
   color: var(--color-kumo-subtle);
   font-size: var(--text-base);
+  /* The current page's highlight moves at once. A fade would show Home
+     highlighted first whenever a link opens another page. */
+  transition-property: box-shadow, outline;
 }
 .lux-sidebar [data-sidebar="menu-button"]:hover,
 .lux-sidebar [data-sidebar="menu-button"][data-active],
@@ -2984,6 +2987,7 @@ textarea,
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: var(--space-4);
   min-height: 44px;
   padding: 0;
   border: 0;
@@ -9892,11 +9896,11 @@ body:has(.agent-list-resizer[data-dragging]) {
    icon column, and the row clips the name rather than collapsing around it,
    so nothing moves while the sidebar opens or closes. */
 .lux-sidebar .workspace-switcher {
-  height: 32px;
+  height: 28px;
   min-height: 0;
   padding: 0 var(--space-2) 0 calc(var(--space-2) - var(--space-1) / 2);
   overflow: hidden;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
 }
 .lux-sidebar .workspace-switcher-name {
   overflow: hidden;
