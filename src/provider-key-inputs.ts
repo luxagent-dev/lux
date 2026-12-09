@@ -1,7 +1,9 @@
 import * as z from "zod";
+export const providerKeyAliasRule =
+  "Start with a lowercase letter. Use lowercase letters, numbers, hyphens, or underscores.";
 export const providerKeyIdSchema = z
   .string()
-  .regex(/^[a-z][a-z0-9_-]{0,39}$/)
+  .regex(/^[a-z][a-z0-9_-]{0,39}$/, providerKeyAliasRule)
   .refine(
     (id) => id !== "reset",
     "The alias reset is reserved. Choose another alias.",
@@ -22,6 +24,9 @@ export const providerKeyChoiceSchema = savedProviderKeySchema.pick({
 
 export function providerKeyAlias(name: string) {
   const slug = name
+    // Fold accented letters to their base letter: "Ünïcode" becomes "unicode".
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");

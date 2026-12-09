@@ -3,7 +3,8 @@
 // prepaid, a short balance hides how to buy credits, the purchase sends the
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
-// credits, and the dialogs break at phone width or in either color scheme.
+// credits, a key alias drops accented letters or states a rule it does not
+// apply, and the dialogs break at phone width or in either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
@@ -124,6 +125,9 @@ try {
       }),
     );
     await page.route("**/api/tests", (route) => route.fulfill({ json: [] }));
+    await page.route("**/api/account/provider-keys", (route) =>
+      route.fulfill({ json: { keys: [] } }),
+    );
     await page.route("**/api/agents/*/preflight", async (route) => {
       const body = route.request().postDataJSON();
       record("preflight", body);
@@ -204,8 +208,23 @@ try {
     // An OpenAI agent without a key asks for a key, not credits.
     const before = requests.length;
     await runNow(openai.id);
-    await page.getByRole("dialog", { name: "AI provider keys" }).waitFor();
+    const keys = page.getByRole("dialog", { name: "AI provider keys" });
+    await keys.waitFor();
     assert.equal(requests.length, before, "No run check without a key.");
+    // The suggested alias keeps accented letters, and the alias rule names
+    // the case it requires.
+    await keys.getByLabel("Key name", { exact: true }).fill("Work Ünïcode key");
+    assert.equal(
+      await keys.getByLabel("Key alias", { exact: true }).inputValue(),
+      "work-unicode-key",
+    );
+    await keys.getByLabel("Key alias", { exact: true }).fill("WorkKey");
+    await keys
+      .getByText(
+        "Start with a lowercase letter. Use lowercase letters, numbers, hyphens, or underscores.",
+        { exact: true },
+      )
+      .waitFor();
     await page.keyboard.press("Escape");
 
     // A Claude agent without a key starts with Lux credits selected.
