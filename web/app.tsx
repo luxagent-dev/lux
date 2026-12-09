@@ -14,7 +14,7 @@ import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
-import { scheduleEnabled } from "../src/schedule.ts";
+import { scheduleEnabled } from "../src/schedule-limits.ts";
 import {
   agentListGroup,
   agentListGroups,
