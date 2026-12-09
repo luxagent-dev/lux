@@ -402,7 +402,7 @@ export const workspaceSections = [
 export type WorkspaceSection = (typeof workspaceSections)[number];
 
 export type Route =
-  | { name: "feed" | "agents" | "runs" | "findings" | "usage" }
+  | { name: "agents" | "runs" | "findings" | "usage" }
   | { name: "new-workspace"; step: "name" | "invite" }
   | { name: "workspace"; section: WorkspaceSection }
   | ({ name: "reviews" } & ReviewLocation)
@@ -432,7 +432,6 @@ export const routeFromHash = (hash: string): Route => {
         : "general",
     };
   if (
-    name === "feed" ||
     name === "agents" ||
     name === "runs" ||
     name === "findings" ||
@@ -440,7 +439,8 @@ export const routeFromHash = (hash: string): Route => {
     name === "usage"
   )
     return { name };
-  return { name: "feed" };
+  // Old #feed links and unknown anchors open the findings list.
+  return { name: "findings" };
 };
 
 export const routeFromLocation = (

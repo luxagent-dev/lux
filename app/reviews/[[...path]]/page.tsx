@@ -16,5 +16,5 @@ export default async function ReviewsPage({
     (path.length ? "/" + path.map(encodeURIComponent).join("/") : "");
   if (!reviewLocation(pathname)) notFound();
   await requireIdentity(pathname);
-  return <WorkspacePage feed={false} />;
+  return <WorkspacePage />;
 }

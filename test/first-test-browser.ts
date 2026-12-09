@@ -82,13 +82,10 @@ try {
       await route.continue();
     });
     try {
-      await page.goto(app.origin + "/#feed");
+      await page.goto(app.origin + "/#findings");
       await heading(page).waitFor();
-      assert.equal(
-        await page.getByRole("tab", { name: "Needs review" }).count(),
-        0,
-      );
-      assert.equal(await page.getByLabel("Search fixes").isVisible(), false);
+      assert.equal(await page.getByRole("tab", { name: "Open" }).count(), 0);
+      assert.equal(await page.getByLabel("Search findings").isVisible(), false);
       assert.equal(await page.locator("#first-test-task").count(), 0);
       await audit(page, "empty", width, colorScheme);
 
@@ -151,7 +148,7 @@ try {
     await route.continue();
   });
   try {
-    await page.goto(app.origin + "/#feed");
+    await page.goto(app.origin + "/#findings");
     await heading(page).waitFor();
     await page.getByLabel("App address").fill("staging.example.test");
     await page.getByLabel("App address").press("Enter");
@@ -224,8 +221,8 @@ try {
       agents[0]!.task,
       "Check that a returning customer can check out.",
     );
-    await page.goto(app.origin + "/#feed");
-    await page.locator(".bug-feed").waitFor();
+    await page.goto(app.origin + "/#findings");
+    await page.locator(".finding-inbox").waitFor();
     await page.locator("[data-bug-feed-empty]").waitFor();
     assert.equal(await heading(page).count(), 0);
     assert.deepEqual(errors, []);

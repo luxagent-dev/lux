@@ -46,7 +46,7 @@ const clerkUser = process.env.LUX_SYNTHETIC_CLERK_USER_ID || "";
 const syntheticOrigin = "https://lux-synthetic-check.example.com";
 const syntheticName = "Lux synthetic check";
 const publicPaths = ["/home", "/pricing", "/privacy", "/terms", "/support"];
-const appSections = ["feed", "agents", "runs", "findings"];
+const appSections = ["findings", "agents", "runs"];
 const limits = {
   quick: { passMs: 45_000 },
   full: { passMs: 240_000 },

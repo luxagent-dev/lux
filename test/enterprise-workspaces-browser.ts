@@ -178,7 +178,9 @@ try {
         .waitFor();
       await audit(page, `${state}-links`);
       await page.getByRole("button", { name: `Open ${name}` }).click();
-      await page.getByRole("heading", { name: "Fixes", exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: "Findings", exact: true })
+        .waitFor();
       assert.equal(await switcher(page).innerText(), name);
 
       // Pending invitations show the role and who sent them.
@@ -229,7 +231,7 @@ try {
       await joined.page.getByRole("button", { name: `Join ${name}` }).click();
       await entered;
       await joined.page
-        .getByRole("heading", { name: "Fixes", exact: true })
+        .getByRole("heading", { name: "Findings", exact: true })
         .waitFor();
       await joined.page.waitForFunction(
         (label) =>

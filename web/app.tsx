@@ -54,12 +54,6 @@ import {
 } from "./finding-links.tsx";
 import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
 import {
-  BugFeed,
-  initialFixFeedView,
-  type BugFeedResult,
-  type FixFeedView,
-} from "./bug-feed.tsx";
-import {
   Fragment,
   Suspense,
   lazy,
@@ -74,8 +68,6 @@ import {
   type ComponentType,
   type ReactNode,
   type ReactElement,
-  type Dispatch,
-  type SetStateAction,
   type ReactPromise,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -95,7 +87,6 @@ import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
   FullscreenIcon,
   AdminIcon,
-  BugIcon,
   PreviousIcon,
   NextIcon,
   PullRequestIcon,
@@ -419,11 +410,10 @@ const LinearFindingAction = lazy(() =>
 const RUN_PRELOAD_MS = 10000;
 
 const navigationItems = [
-  { path: "feed", label: "Fixes", icon: BugIcon },
+  { path: "findings", label: "Findings", icon: AllFindingsIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
   { path: "reviews", label: "Reviews", icon: PullRequestIcon },
   { path: "runs", label: "Runs", icon: HistoryIcon },
-  { path: "findings", label: "Findings", icon: AllFindingsIcon },
 ] as const;
 // The mobile bar holds the working destinations beside Settings. Runs is
 // linked from the Agents page on phones.
@@ -453,14 +443,12 @@ export function Dashboard({
   signOut,
   initialState,
   initialError,
-  initialFeed,
 }: {
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
   initialState?: State;
   initialError?: string;
-  initialFeed?: BugFeedResult;
 }) {
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
@@ -472,7 +460,7 @@ export function Dashboard({
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "feed" });
+  const [route, setRoute] = useState<Route>({ name: "findings" });
   const routeRef = useRef(route);
   routeRef.current = route;
   // Start the detail chunk with the page's data request, not after it.
@@ -501,25 +489,19 @@ export function Dashboard({
   const agentSplit = useMediaQuery("(min-width: 1100px)");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
-  const [feedView, setFeedView] = useState(initialFixFeedView);
-  const {
-    rememberRoute,
-    initialRender,
-    origin,
-    returnFindingId,
-    returnDisclosures,
-  } = useWorkspaceNavigation(
-    route,
-    Boolean(
-      state &&
-      (route.name === "run"
-        ? detail?.run.id === route.id
-        : route.name === "finding"
-          ? queueFinding?.finding.id === route.id
-          : true),
-    ),
-    runTab,
-  );
+  const { rememberRoute, origin, returnFindingId, returnDisclosures } =
+    useWorkspaceNavigation(
+      route,
+      Boolean(
+        state &&
+        (route.name === "run"
+          ? detail?.run.id === route.id
+          : route.name === "finding"
+            ? queueFinding?.finding.id === route.id
+            : true),
+      ),
+      runTab,
+    );
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [quickStartOpen, setQuickStartOpen] = useState(false);
@@ -998,7 +980,7 @@ export function Dashboard({
       if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "feed";
+      window.location.hash = "findings";
     // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
       if (!window.location.hash || window.location.pathname !== syncedPath)
@@ -1344,9 +1326,7 @@ export function Dashboard({
       : route.name === "finding" && detailError?.id === route.id
         ? "Finding"
         : undefined);
-  const canCreate =
-    ["agents", "runs", "feed"].includes(route.name) &&
-    (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
+  const canCreate = ["agents", "runs"].includes(route.name);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   settings.push(
     {
@@ -1359,18 +1339,9 @@ export function Dashboard({
   const split = agentSplit && route.name === "agent";
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
-    feedView,
-    setFeedView,
     returnFindingId,
     returnDisclosures,
     state,
-    initialFeed:
-      initialRender &&
-      !search &&
-      !projectFilter &&
-      state.revision === initialState?.revision
-        ? initialFeed
-        : undefined,
     detail,
     detailError,
     accountEmail,
@@ -1441,7 +1412,7 @@ export function Dashboard({
   const settingsSurface = (content: ReactNode) => (
     <DeferredContent>{content}</DeferredContent>
   );
-  const closeSettings = () => navigate("feed");
+  const closeSettings = () => navigate("findings");
   const noticeBanner =
     session === "expired" ? (
       <SessionNotice />
@@ -1956,7 +1927,7 @@ function sectionFor(route: Route) {
   return route.name === "run" || route.name === "logs"
     ? "runs"
     : route.name === "finding"
-      ? "feed"
+      ? "findings"
       : route.name === "agent"
         ? "agents"
         : route.name;
@@ -2022,7 +1993,7 @@ function WorkspaceFrame({
         </WorkspaceSidebar>
         {switcher ? (
           <header className="mobile-topbar">
-            <a className="app-brand" href="#feed" aria-label="Lux home">
+            <a className="app-brand" href="#findings" aria-label="Lux home">
               <img src="/logo.png" alt="" width={36} height={36} />
               <span className="app-brand-label">Lux</span>
             </a>
@@ -2041,7 +2012,7 @@ function WorkspaceFrame({
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
 }
 
 function BootPage({
@@ -2063,7 +2034,7 @@ function BootPage({
 
 /** The workspace frame while the server is still loading workspace data. */
 export function WorkspaceLoading() {
-  const [route, setRoute] = useState<Route>({ name: "feed" });
+  const [route, setRoute] = useState<Route>({ name: "findings" });
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
     read();
@@ -2089,7 +2060,6 @@ function pageCopy(
   state: State,
   detail?: Detail,
 ): { title?: string } {
-  if (route.name === "feed") return { title: "Fixes" };
   if (route.name === "finding")
     return {
       // Unknown until the finding loads when it is not on the first page.
@@ -2146,7 +2116,7 @@ function WorkspaceSidebar({
           variant="ghost"
           className="app-brand"
           aria-label="Lux home"
-          onClick={() => go("feed")}
+          onClick={() => go("findings")}
         >
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
@@ -2485,9 +2455,6 @@ function WorkspaceView(props: {
   returnFindingId?: string;
   returnDisclosures?: Record<string, boolean>;
   state: State;
-  feedView: FixFeedView;
-  setFeedView: Dispatch<SetStateAction<FixFeedView>>;
-  initialFeed?: BugFeedResult;
   detail?: Detail;
   queueFinding?: FindingQueueDetail;
   search: string;
@@ -2524,28 +2491,6 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
-  if (props.route.name === "feed")
-    return (
-      <BugFeed
-        request={props.request}
-        view={props.feedView}
-        setView={props.setFeedView}
-        revision={props.state.revision}
-        initialFeed={props.initialFeed}
-        empty={
-          props.state.agents.length ||
-          props.state.runs.some((run) => !terminalRun(run.state)) ? (
-            <BugFeedEmpty {...props} />
-          ) : (
-            <FirstTest
-              request={props.request}
-              refresh={() => props.refresh()}
-              start={(id) => props.start(id)}
-            />
-          )
-        }
-      />
-    );
   if (props.route.name === "run")
     return props.detail ? (
       <DetailPage placeholder={<RunPlaceholder />}>
@@ -2696,7 +2641,6 @@ function DetailPartsReady({ children }: { children: ReactNode }) {
 }
 
 const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
-  feed: "Fixes",
   agents: "Agents",
   runs: "Runs",
   findings: "Findings",
@@ -4440,7 +4384,18 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
       setSearch={props.setSearch}
       projectId={props.projectFilter}
       setProjectId={props.setProjectFilter}
-      empty={<BugFeedEmpty {...props} />}
+      empty={
+        props.state.agents.length ||
+        props.state.runs.some((run) => !terminalRun(run.state)) ? (
+          <BugFeedEmpty {...props} />
+        ) : (
+          <FirstTest
+            request={props.request}
+            refresh={() => props.refresh()}
+            start={(id) => props.start(id)}
+          />
+        )
+      }
       hasFindings={props.state.findings.length > 0}
     />
   );
@@ -7478,8 +7433,7 @@ function findingReturn(origin?: Route) {
   if (origin?.name === "findings")
     return { href: "#findings", label: "Back to findings" };
   if (origin?.name === "runs") return { href: "#runs", label: "All runs" };
-  if (origin?.name === "feed") return { href: "#feed", label: "Back to fixes" };
-  return { href: "#feed", label: "All fixes" };
+  return { href: "#findings", label: "All findings" };
 }
 
 function BackLink({

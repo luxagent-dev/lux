@@ -473,7 +473,7 @@ const appAddress = (value: string) => {
   }
 };
 
-// The Fixes page before a workspace has any agent: one address starts a
+// The Findings page before a workspace has any agent: one address starts a
 // planned first test, and an example shows what a finished fix looks like.
 export function FirstTest({
   request,

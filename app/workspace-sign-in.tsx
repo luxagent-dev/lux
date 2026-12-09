@@ -10,8 +10,13 @@ export default function WorkspaceSignIn() {
   useEffect(() => {
     const signIn = () => {
       const { hash, search } = window.location;
-      // The router falls back to the feed for unrecognized public anchors.
-      if (!hash || (routeFromHash(hash).name === "feed" && hash !== "#feed"))
+      // The router falls back to findings for unrecognized public anchors.
+      const name = hash.replace(/^#/, "").split(/[/?]/)[0];
+      if (
+        !hash ||
+        (routeFromHash(hash).name === "findings" &&
+          !["findings", "feed"].includes(name!))
+      )
         return;
       window.location.replace(authUrl("/sign-in", "/" + search + hash));
     };

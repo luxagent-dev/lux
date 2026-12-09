@@ -76,14 +76,14 @@ const cases: Case[] = [
     path: "/",
     check: async (page) => {
       await status(page, "Loading your workspace").waitFor();
-      await heading(page, "Fixes").waitFor();
+      await heading(page, "Findings").waitFor();
       assert(
-        await page.getByText("Fixes", { exact: true }).first().isVisible(),
+        await page.getByText("Findings", { exact: true }).first().isVisible(),
       );
       assert(await page.getByText(/Loading your Lux workspace/).isHidden());
       assert(await page.locator(".lux-workspace").isVisible());
     },
-    anchor: (page) => heading(page, "Fixes"),
+    anchor: (page) => heading(page, "Findings"),
     loaded: async (page) => {
       await status(page, "Loading your workspace").waitFor({
         state: "detached",
