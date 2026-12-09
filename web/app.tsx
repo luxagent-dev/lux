@@ -167,7 +167,7 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
-import { isDefaultScope } from "../src/scope.ts";
+import { isDefaultScope } from "../src/scope-rules.ts";
 import { EvidenceBody, Facts } from "./evidence-detail.tsx";
 import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
