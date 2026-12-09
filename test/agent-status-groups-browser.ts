@@ -769,6 +769,17 @@ try {
     .click();
   assert.notEqual(await prompt.inputValue(), "");
   await page.keyboard.press("Escape");
+  // Leaving Agents closes Create agent; coming back doesn't reopen it.
+  await page.locator("#new-agent").click();
+  await create.waitFor();
+  await page.evaluate(() => (window.location.hash = "runs"));
+  await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+  await page.evaluate(() => (window.location.hash = "agents"));
+  await page.locator(".page-top h1", { hasText: "Agents" }).waitFor({
+    state: "attached",
+  });
+  await page.locator("#new-agent").waitFor({ state: "attached" });
+  assert.equal(await create.count(), 0, "Create agent stays closed");
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify({ ...receipt, result: "passed" }, null, 2),
