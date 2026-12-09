@@ -6,7 +6,7 @@ import {
   agentSchema,
   projectSchema,
   setupSchema,
-  loginCredentialsSchema,
+  loginUpdateSchema,
   MODEL,
   continuationSchema,
 } from "./domain.ts";
@@ -798,7 +798,7 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/login-credentials",
       "credentials",
-      "Save or replace encrypted {username,password}. Stop project runs and wait for worker cleanup first. Use {{login:username}} and {{login:password}} in browser fill or JSON/form POST fields on an approved target origin. Does not configure a bearer token.",
+      "Save or replace encrypted {username,password,totpSecret?}, or send only {totpSecret} to add an authenticator to the saved login. totpSecret is the authenticator setup key or otpauth:// link for a test account with two-factor sign-in. Stop project runs and wait for worker cleanup first. Use {{login:username}}, {{login:password}} and {{login:totp}}, the current authenticator code, in browser fill or JSON/form POST fields on an approved target origin. Does not configure a bearer token.",
     ],
     [
       "DELETE",
@@ -1350,7 +1350,7 @@ export const customerGuide = {
     ]),
   ),
   schemas: {
-    loginCredentials: z.toJSONSchema(loginCredentialsSchema, { io: "input" }),
+    loginCredentials: z.toJSONSchema(loginUpdateSchema, { io: "input" }),
     continuation: z.toJSONSchema(continuationSchema, { io: "input" }),
     attachmentSelection: z.toJSONSchema(attachmentSelectionSchema, {
       io: "input",

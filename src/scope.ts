@@ -54,7 +54,7 @@ export function isDefaultScope(rules: z.infer<typeof ruleSchema>[]): boolean {
 }
 
 export function usesLogin(task: string): boolean {
-  return /\{\{login:(username|password)\}\}/.test(task);
+  return /\{\{login:(username|password|totp)\}\}/.test(task);
 }
 
 export function loginScopeError(agent: {
