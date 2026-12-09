@@ -1,6 +1,7 @@
 // E2E for the agent page with a real app and storage. Workers are disabled, so
 // nothing contacts a provider. The page must group its settings in decision
 // order, keep Run near the top on phones, and make every row do what it says.
+// Assignment details read as words, not raw scope values.
 // On wide screens the agents list stays beside the open agent; phones keep the
 // full-page agent with a back link.
 // Evidence: test-results/agent-page/*.png and ui.json, at phone and desktop
@@ -75,6 +76,30 @@ try {
       maxCostCents: 200,
     }),
   );
+  const scoped = app.store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Sign in only",
+      task: "Sign in and check the session.",
+      maxMinutes: 15,
+      maxCostCents: 200,
+      rules: [
+        {
+          path: "/account",
+          methods: ["GET"],
+          purpose: "test",
+          effect: "resource",
+        },
+        {
+          path: "/session",
+          methods: ["POST", "DELETE"],
+          purpose: "support",
+          effect: "session",
+        },
+      ],
+    }),
+  );
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
   app.store.insert("finding", {
@@ -113,6 +138,25 @@ try {
           },
         }),
       );
+      // Assignment details describe the request scope in words, not codes.
+      if (width === 1440 && colorScheme === "light") {
+        const details = page.locator(".agent-scope-details");
+        await openAgent(page, scoped.id);
+        await page.getByRole("button", { name: "Assignment details" }).click();
+        await details
+          .getByText("Purpose: Support · Write effect: Session", {
+            exact: true,
+          })
+          .waitFor();
+        await openAgent(page, agent.id);
+        await page.getByRole("button", { name: "Assignment details" }).click();
+        await details
+          .getByText("Any request on this site", { exact: true })
+          .waitFor();
+        assert.doesNotMatch(await details.innerText(), /\bresource\b|\/\*/);
+        await page.getByRole("button", { name: "Assignment details" }).click();
+        receipts.push({ check: "assignment-details-in-words", passed: true });
+      }
       await openAgent(page, agent.id);
 
       // Wide screens list every agent beside the open one; phones go back.

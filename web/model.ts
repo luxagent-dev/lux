@@ -501,6 +501,10 @@ export const relativeDate = (value: string, now = new Date()) => {
 
 export { terminalRun } from "../src/run-transitions.ts";
 
+// Labels for a scope rule's purpose and write effect, as the editor names them.
+export const scopePurposeLabels = { test: "Test", support: "Support" };
+export const scopeEffectLabels = { resource: "Resource", session: "Session" };
+
 // A name from the task's opening words, at most 80 characters. A longer task
 // ends at a whole word with an ellipsis.
 export function suggestedAgentName(task: string) {
