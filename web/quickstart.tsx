@@ -438,6 +438,7 @@ export function QuickStart({
             title="Create agent"
             onClose={closePrompt}
             closeDisabled={working}
+            wide
             footer={
               <>
                 {manualButton}
@@ -641,6 +642,7 @@ export function FirstTest({
             id="first-test-ask"
             title="What should Lux test?"
             onClose={() => setAsking(undefined)}
+            wide
             footer={
               <>
                 <Button variant="secondary" onClick={() => prepare("")}>
