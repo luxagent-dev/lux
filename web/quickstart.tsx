@@ -41,10 +41,6 @@ const EXAMPLES = [
   "Add an item to the cart and check out",
 ];
 
-// The site URL is shown on its own, so the task reads without a leading copy.
-const taskText = (task: string, origin: string) =>
-  task.startsWith(origin) ? task.slice(origin.length).trim() || task : task;
-
 const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
 const siteLabel = (origin: string) => {
   try {
@@ -183,7 +179,7 @@ function useTestPlan({
           />
           <div className="quickstart-task">
             <span>Task</span>
-            <p>{taskText(proposal.agent.task, proposal.project.origin)}</p>
+            <p>{proposal.agent.task}</p>
           </div>
           <dl className="quickstart-facts">
             <div>

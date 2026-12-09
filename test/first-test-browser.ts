@@ -195,9 +195,10 @@ try {
     await review.waitFor({ state: "detached" });
     const agents = app.store.list("agent");
     assert.equal(agents.length, 1);
+    // The site is saved on the project, so the task holds only the instructions.
     assert.equal(
       agents[0]!.task,
-      "https://staging.example.test Check that a returning customer can check out.",
+      "Check that a returning customer can check out.",
     );
     await page.goto(app.origin + "/#feed");
     await page.locator(".bug-feed").waitFor();
