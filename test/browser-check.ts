@@ -352,6 +352,44 @@ try {
     await scrollbars.close();
   }
   assert.deepEqual(errors, []);
+  // Filter tabs space their labels evenly, however short a label is, and
+  // each tab still takes a 44px tap.
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await page.goto(`${app.origin}/#findings`);
+    const tabs = page.locator(".finding-inbox-tabs > button");
+    await tabs.first().waitFor();
+    const spacing = await tabs.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        const text = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        const middle = box.top + box.height / 2;
+        const reach = [
+          box.left + box.width / 2 - 21,
+          box.left + box.width / 2 + 21,
+        ].map((x) => button.contains(document.elementFromPoint(x, middle)));
+        return {
+          left: text.left,
+          right: text.right,
+          reach: reach.every(Boolean),
+        };
+      }),
+    );
+    const gaps = spacing
+      .slice(1)
+      .map((tab, index) => Math.round(tab.left - spacing[index]!.right));
+    assert.equal(new Set(gaps).size, 1, `Uneven tab gaps: ${gaps.join(", ")}`);
+    assert(
+      spacing.every((tab) => tab.reach),
+      "Each tab spans a 44px tap.",
+    );
+    receipts.push({ check: "filter-tab-spacing", gaps });
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
