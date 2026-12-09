@@ -1964,6 +1964,13 @@ function sectionFor(route: Route) {
 
 function backLinkFor(route: Route, origin?: Route) {
   if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
+  // Phones open Runs from the Agents page; wide screens list Runs in the sidebar.
+  if (route.name === "runs")
+    return (
+      <BackLink href="#agents" phoneOnly>
+        Agents
+      </BackLink>
+    );
   if (route.name === "logs")
     return route.finding ? (
       <BackLink href={`#finding/${route.finding}`}>Back to finding</BackLink>
@@ -2338,7 +2345,13 @@ function MobileNavigation({
               <button
                 key={item.path}
                 type="button"
-                aria-current={section === item.path ? "page" : undefined}
+                aria-current={
+                  section === item.path
+                    ? "page"
+                    : section === "runs" && item.path === "agents"
+                      ? "true"
+                      : undefined
+                }
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
                 onClick={() => go(item.path)}
@@ -7414,9 +7427,17 @@ function findingReturn(origin?: Route) {
   return { href: "#feed", label: "All fixes" };
 }
 
-function BackLink({ href, children }: { href: string; children: ReactNode }) {
+function BackLink({
+  href,
+  phoneOnly,
+  children,
+}: {
+  href: string;
+  phoneOnly?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <Link className="back" href={href}>
+    <Link className={phoneOnly ? "back phone-only" : "back"} href={href}>
       <PreviousIcon /> {children}
     </Link>
   );

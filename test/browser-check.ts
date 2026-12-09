@@ -244,7 +244,7 @@ try {
     await page.waitForLoadState("networkidle");
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => document.getAnimations().length === 0);
-    return navigation.locator('button[aria-current="page"]').evaluate((tab) => {
+    return navigation.locator("button[aria-current]").evaluate((tab) => {
       const style = getComputedStyle(tab);
       const marker = getComputedStyle(tab, "::before");
       return `${style.backgroundColor} ${style.borderRadius} ${marker.content} ${marker.height}`;
@@ -254,7 +254,25 @@ try {
   await page.goto(`${app.origin}/#feed`);
   await page.locator(".fix-feed-page").waitFor();
   assert.equal(await activeTab(), agentsTab);
-  await page.goto(`${app.origin}/#agents`);
+  // Phones reach Runs from Agents, so Runs keeps Agents marked and links back.
+  await page.goto(`${app.origin}/#runs`);
+  const backToAgents = page
+    .locator(".app-header")
+    .getByRole("link", { name: "Agents", exact: true });
+  await backToAgents.waitFor();
+  assert.equal(await activeTab(), agentsTab);
+  assert.equal(
+    await navigation
+      .getByRole("button", { name: "Agents", exact: true })
+      .getAttribute("aria-current"),
+    "true",
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+  assert.equal(await backToAgents.isVisible(), false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await backToAgents.click();
+  await page.waitForURL(/#agents$/);
   await navigation.getByRole("button", { name: "Agents", exact: true }).click();
   await page
     .getByRole("link", { name: "Checkout journey", exact: true })
