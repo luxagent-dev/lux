@@ -23,7 +23,7 @@ import type {
   SessionTurnError,
   AgentSessionItem,
 } from "openai/resources/beta/agents/agents";
-import type { Project } from "./domain.ts";
+import type { LoginCredentials, Project } from "./domain.ts";
 import { MODEL, redact, ensure } from "./domain.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 
@@ -184,7 +184,7 @@ export class AgentsAPI {
     task: string,
     runId: string,
     attempt: string,
-    login?: { username: string; password: string },
+    login?: LoginCredentials,
     model: string = MODEL,
     userInstructions?: string,
     access?: {
@@ -281,6 +281,9 @@ export class AgentsAPI {
             ? {
                 LUX_TEST_USERNAME: login.username,
                 LUX_TEST_PASSWORD: login.password,
+                ...(login.totpSecret
+                  ? { LUX_TEST_TOTP_SECRET: login.totpSecret }
+                  : {}),
               }
             : {}),
         },
@@ -413,7 +416,7 @@ export class AgentsAPI {
   async browserAccess(
     session: ManagedSession,
     origins: string[],
-    login?: { username: string; password: string },
+    login?: LoginCredentials,
   ) {
     const events = browserApprovalResponses(session, origins, login);
     if (!events.length) return false;

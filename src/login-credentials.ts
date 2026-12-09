@@ -1,4 +1,5 @@
-import { ensure, loginCredentialsSchema } from "./domain.ts";
+import { ensure, loginCredentialsSchema, loginUpdateSchema } from "./domain.ts";
+import type { LoginCredentials } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { runsCleanup } from "./customer-lifecycle.ts";
@@ -25,9 +26,18 @@ export async function saveLogin(
   projectId: string,
   input?: unknown,
 ) {
-  const login =
-    input === undefined ? undefined : loginCredentialsSchema.parse(input);
+  // Only totpSecret adds an authenticator to the saved login, so an agent can
+  // enroll two-factor sign-in without handling the password.
+  const update =
+    input === undefined ? undefined : loginUpdateSchema.parse(input);
   return store.transaction(async () => {
+    let login: LoginCredentials | undefined;
+    if (update?.username !== undefined) login = update as LoginCredentials;
+    else if (update) {
+      const saved = await readLogin(store, projectId);
+      ensure(saved, "Save a username and password before adding totpSecret.");
+      login = { ...saved, totpSecret: update.totpSecret };
+    }
     await store.get("project", projectId);
     const jobs = await store.query(
       `SELECT 1 FROM lux_jobs j JOIN lux_records r ON r.id=j.run_id AND r.owner=j.owner AND r.kind='run'

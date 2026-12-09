@@ -91,7 +91,7 @@ import {
   projectPatchSchema,
   projectSchema,
   setupSchema,
-  loginCredentialsSchema,
+  loginUpdateSchema,
   continuationSchema,
   evidenceRetentionSchema,
 } from "./domain.ts";
@@ -276,7 +276,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "DELETE /projects/{id}/api-tokens": apiCredentialDeleteSchema,
   "PUT /projects/{id}/credentials": credentialSchema,
   "DELETE /projects/{id}/credentials": credentialNameSchema,
-  "PUT /projects/{id}/login-credentials": loginCredentialsSchema,
+  "PUT /projects/{id}/login-credentials": loginUpdateSchema,
   "POST /agents": agentSchema,
   "PUT /agents/{id}": agentSchema,
   "POST /agents/{id}/runs": runStartSchema,

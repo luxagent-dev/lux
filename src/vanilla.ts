@@ -312,7 +312,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     }),
     prior.length ? `Previously saved findings: ${JSON.stringify(prior)}` : "",
     login
-      ? "Saved test login is available through browser sign-in and LUX_TEST_USERNAME/LUX_TEST_PASSWORD in the environment."
+      ? `Saved test login is available through browser sign-in and LUX_TEST_USERNAME/LUX_TEST_PASSWORD in the environment.${login.totpSecret ? " LUX_TEST_TOTP_SECRET holds the base32 authenticator secret; compute the current six-digit RFC 6238 code when the site asks for one." : ""}`
       : "",
   ]
     .filter(Boolean)

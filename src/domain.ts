@@ -1,4 +1,5 @@
 import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
+import { normalizeTotpSecret } from "./totp.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 export { httpUrl } from "./http-url.ts";
@@ -59,9 +60,33 @@ export const loginCredentialsSchema = z
   .object({
     username: z.string().trim().min(1).max(320),
     password: z.string().min(1).max(1024),
+    // Authenticator app secret; runs type the current code with {{login:totp}}.
+    totpSecret: z
+      .string()
+      .max(1024)
+      .transform((value, ctx) => {
+        const secret = normalizeTotpSecret(value);
+        if (!secret)
+          ctx.addIssue({
+            code: "custom",
+            message:
+              "Use the authenticator setup key or otpauth:// link the site shows.",
+          });
+        return secret ?? z.NEVER;
+      })
+      .optional(),
   })
   .strict();
 export type LoginCredentials = z.infer<typeof loginCredentialsSchema>;
+// A full login, or only totpSecret to add an authenticator to the saved one.
+export const loginUpdateSchema = loginCredentialsSchema
+  .partial({ username: true, password: true })
+  .refine(
+    (value) =>
+      (value.username === undefined) === (value.password === undefined) &&
+      (value.username !== undefined || value.totpSecret !== undefined),
+    "Supply username and password, or only totpSecret to add it to the saved login.",
+  );
 // A saved API token as a run receives it. Hosted browser runtimes receive the
 // provider's placeholder as value; the provider substitutes the secret.
 export type RunApiToken = { name: string; hosts: string[]; value: string };

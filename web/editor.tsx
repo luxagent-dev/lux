@@ -144,6 +144,7 @@ type Draft = {
   credentialValue: string;
   credentialKind: string;
   loginUsername: string;
+  loginTotpSecret: string;
 };
 
 const methods = HTTP_METHODS;
@@ -257,6 +258,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     credentialValue: "",
     credentialKind: "login",
     loginUsername: "",
+    loginTotpSecret: "",
   };
 }
 
@@ -490,6 +492,9 @@ export function EditorDialog({
             ? {
                 username: draft.loginUsername,
                 password: draft.credentialValue,
+                ...(draft.loginTotpSecret.trim()
+                  ? { totpSecret: draft.loginTotpSecret }
+                  : {}),
               }
             : {
                 name: draft.tokenName,
@@ -1562,11 +1567,20 @@ function CredentialFields({
             autoComplete="new-password"
             onValueChange={(value) => update("credentialValue", value)}
           />
+          <Input
+            label={marker("Authenticator setup key", false)}
+            value={draft.loginTotpSecret}
+            type="password"
+            maxLength={1024}
+            autoComplete="off"
+            onValueChange={(value) => update("loginTotpSecret", value)}
+          />
           <p className="hint">
             Values are encrypted and are never shown after saving. In the
-            assignment, use {"{{login:username}}"} and {"{{login:password}}"}.
-            Login still needs a session scope rule. Stop project runs and wait
-            for cleanup before replacing or removing this login.
+            assignment, use {"{{login:username}}"}, {"{{login:password}}"} and,
+            for a two-factor code, {"{{login:totp}}"}. Login still needs a
+            session scope rule. Stop project runs and wait for cleanup before
+            replacing or removing this login.
           </p>
           {loginConfigured ? (
             <Button
