@@ -59,6 +59,10 @@ import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { findingResolutions } from "../src/fix-check.ts";
+import {
+  summarizeWorkspace,
+  workspaceSummaryQuerySchema,
+} from "../src/workspace-summary.ts";
 import { newBugFinding } from "../src/bug-suggestions.ts";
 import { defaultWorkflow } from "../src/finding-queue.ts";
 import {
@@ -396,6 +400,21 @@ export async function createLux(
           }
           return send(response, 200, value.detail);
         }
+        if (path === "/api/summary" && request.method === "GET")
+          return send(
+            response,
+            200,
+            summarizeWorkspace(
+              findingResolutions(store.list("finding"), store.list("run")),
+              store.list("run"),
+              defaultWorkflow
+                .filter((state) => state.category !== "open")
+                .map((state) => state.key),
+              workspaceSummaryQuerySchema.parse(
+                Object.fromEntries(url.searchParams),
+              ).timeZone,
+            ),
+          );
         if (path === "/api/findings/search" && request.method === "POST") {
           const query = z
             .object({

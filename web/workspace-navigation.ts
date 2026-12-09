@@ -7,7 +7,6 @@ type Position = {
   findingId?: string;
   focusId?: string;
   tab?: string;
-  feedDays?: Record<string, boolean>;
 };
 const key = (route: Route) => JSON.stringify(route);
 
@@ -67,16 +66,6 @@ export function useWorkspaceNavigation(
       findingId: selected?.dataset.findingId,
       focusId: active?.dataset.findingId,
       tab: previous.route.name === "run" ? previous.runTab : undefined,
-      feedDays:
-        previous.route.name === "feed"
-          ? Object.fromEntries(
-              [
-                ...document.querySelectorAll<HTMLDetailsElement>(
-                  "[data-feed-day]",
-                ),
-              ].map((day) => [day.dataset.feedDay!, day.open]),
-            )
-          : undefined,
     };
     positions.current.delete(key(previous.route));
     positions.current.set(key(previous.route), position);
@@ -91,18 +80,15 @@ export function useWorkspaceNavigation(
     const saved = pending.current.position;
     const restore = () => {
       if (pending.current?.key !== key(route)) return true;
-      if (route.name === "feed" && !document.querySelector("[data-feed-ready]"))
+      if (
+        route.name === "findings" &&
+        !document.querySelector("[data-inbox-ready]")
+      )
         return false;
-      for (const day of document.querySelectorAll<HTMLDetailsElement>(
-        "[data-feed-day]",
-      )) {
-        const open = saved.feedDays?.[day.dataset.feedDay!];
-        if (open !== undefined) day.open = open;
-      }
       if (saved.focusId) {
         const link = [
           ...document.querySelectorAll<HTMLAnchorElement>(
-            ".finding-review-link, .fix-review-link, .run-finding-option",
+            ".finding-review-link, .run-finding-option, .finding-inbox a[href^='#finding/']",
           ),
         ].find(
           (element) =>
@@ -111,7 +97,7 @@ export function useWorkspaceNavigation(
               .findingId === saved.focusId,
         );
         const fallback = document.querySelector<HTMLElement>(
-          '.bug-feed input[type="search"], .bug-feed .fix-feed-tabs button[aria-pressed="true"]',
+          '.finding-inbox input[type="search"]',
         );
         (link || fallback)?.focus({ preventScroll: true });
       }
@@ -127,13 +113,12 @@ export function useWorkspaceNavigation(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-feed-ready"],
+      attributeFilter: ["data-inbox-ready"],
     });
     return () => observer.disconnect();
   }, [ready, route]);
   return {
     rememberRoute,
-    initialRender: !started.current,
     origin: origins.current.get(key(route)),
     returnFindingId: positions.current.get(key(route))?.findingId || "",
     returnDisclosures: positions.current.get(key(route))?.disclosures,

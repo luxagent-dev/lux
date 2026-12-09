@@ -28,6 +28,10 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${app.origin}/#agents`);
   await openManualAgentEditor(page);
+  // The default assignment is a suggestion, not text to delete first.
+  const newTask = page.locator("#editor").getByLabel("What should Lux test?");
+  assert.equal(await newTask.inputValue(), "");
+  assert.equal(await newTask.getAttribute("placeholder"), "Find any bug.");
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Checkout journey");
@@ -239,6 +243,40 @@ try {
   const navigation = page.getByRole("navigation", {
     name: "Mobile navigation",
   });
+  // Every phone tab marks the current page the same way, Findings included.
+  const activeTab = async () => {
+    await page.waitForLoadState("networkidle");
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    return navigation.locator("button[aria-current]").evaluate((tab) => {
+      const style = getComputedStyle(tab);
+      const marker = getComputedStyle(tab, "::before");
+      return `${style.backgroundColor} ${style.borderRadius} ${marker.content} ${marker.height}`;
+    });
+  };
+  const agentsTab = await activeTab();
+  await page.goto(`${app.origin}/#findings`);
+  await page.locator(".findings-inbox-page").waitFor();
+  assert.equal(await activeTab(), agentsTab);
+  // Phones reach Runs from Agents, so Runs keeps Agents marked and links back.
+  await page.goto(`${app.origin}/#runs`);
+  const backToAgents = page
+    .locator(".app-header")
+    .getByRole("link", { name: "Agents", exact: true });
+  await backToAgents.waitFor();
+  assert.equal(await activeTab(), agentsTab);
+  assert.equal(
+    await navigation
+      .getByRole("button", { name: "Agents", exact: true })
+      .getAttribute("aria-current"),
+    "true",
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+  assert.equal(await backToAgents.isVisible(), false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await backToAgents.click();
+  await page.waitForURL(/#agents$/);
   await navigation.getByRole("button", { name: "Agents", exact: true }).click();
   await page
     .getByRole("link", { name: "Checkout journey", exact: true })
@@ -314,6 +352,44 @@ try {
     await scrollbars.close();
   }
   assert.deepEqual(errors, []);
+  // Filter tabs space their labels evenly, however short a label is, and
+  // each tab still takes a 44px tap.
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    await page.goto(`${app.origin}/#findings`);
+    const tabs = page.locator(".finding-inbox-tabs > button");
+    await tabs.first().waitFor();
+    const spacing = await tabs.evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        const text = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        const middle = box.top + box.height / 2;
+        const reach = [
+          box.left + box.width / 2 - 21,
+          box.left + box.width / 2 + 21,
+        ].map((x) => button.contains(document.elementFromPoint(x, middle)));
+        return {
+          left: text.left,
+          right: text.right,
+          reach: reach.every(Boolean),
+        };
+      }),
+    );
+    const gaps = spacing
+      .slice(1)
+      .map((tab, index) => Math.round(tab.left - spacing[index]!.right));
+    assert.equal(new Set(gaps).size, 1, `Uneven tab gaps: ${gaps.join(", ")}`);
+    assert(
+      spacing.every((tab) => tab.reach),
+      "Each tab spans a 44px tap.",
+    );
+    receipts.push({ check: "filter-tab-spacing", gaps });
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

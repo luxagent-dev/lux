@@ -302,10 +302,20 @@ async function ownedContainers() {
 }
 async function installSeccomp() {
   const profile = resolve(root, "infra/chromium-seccomp.json");
-  process.env.LUX_WORKER_SECCOMP =
-    process.platform === "darwin"
-      ? await installSeccompVolume(instance, profile, postgresImage)
-      : profile;
+  if (process.platform !== "darwin") {
+    process.env.LUX_WORKER_SECCOMP = profile;
+    return;
+  }
+  // The profile is copied in with the Postgres image, which a new Podman
+  // machine doesn't have yet.
+  await podman(["image", "exists", postgresImage]).catch(() =>
+    podman(["pull", "--quiet", postgresImage]),
+  );
+  process.env.LUX_WORKER_SECCOMP = await installSeccompVolume(
+    instance,
+    profile,
+    postgresImage,
+  );
 }
 // Both startup branches must settle before main() can stop local containers.
 export async function serviceReadiness(

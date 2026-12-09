@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-settings-hydration-"));
@@ -18,13 +19,26 @@ const browser = await chromium.launch(
 );
 const results: unknown[] = [];
 try {
+  // An existing workspace, so Settings opens over the Findings list rather
+  // than the first-test setup, whose example card the contrast check cannot
+  // measure through the dialog.
+  const project = app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: "Fieldwork",
+      origin: "https://fieldwork.example",
+    }),
+  );
+  app.store.insert(
+    "agent",
+    agentSchema.parse({ projectId: project.id, name: "Checkout" }),
+  );
   const initialState = {
     ...(await (await fetch(app.origin + "/api/state")).json()),
     hosted: true,
     operator: true,
   };
-  const initialFeed = { items: [], total: 0, pageSize: 20 };
-  const props = JSON.stringify({ initialState, initialFeed });
+  const props = JSON.stringify({ initialState });
   const common = {
     bundle: true,
     write: false as const,
@@ -34,7 +48,8 @@ try {
   const server = await build({
     ...common,
     stdin: {
-      contents: `import React from 'react';import{renderToString}from'react-dom/server';import{Dashboard}from ${component};export default renderToString(React.createElement(Dashboard,${props}));`,
+      // Like Next's streaming render, wait for lazy sections such as Findings.
+      contents: `import React from 'react';import{prerenderToNodeStream}from'react-dom/static';import{Dashboard}from ${component};export default async()=>{const{prelude}=await prerenderToNodeStream(React.createElement(Dashboard,${props}));let html='';for await(const chunk of prelude)html+=chunk;return html};`,
       resolveDir: process.cwd(),
       loader: "tsx",
     },
@@ -43,7 +58,7 @@ try {
   });
   const serverPath = join(directory, "server.cjs");
   await writeFile(serverPath, server.outputFiles[0]!.text);
-  const markup = (await import(serverPath)).default.default;
+  const markup = await (await import(serverPath)).default.default();
   assert.equal(typeof markup, "string");
   const client = await build({
     ...common,

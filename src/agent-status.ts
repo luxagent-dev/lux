@@ -9,12 +9,14 @@ export const plannedScheduleStopPattern =
 export const plannedScheduleStop = (reason: string) =>
   new RegExp(plannedScheduleStopPattern).test(reason);
 
-export type RunOutcome =
-  | "findings"
-  | "failed"
-  | "active"
-  | "passed"
-  | "stopped";
+export const runOutcomes = [
+  "findings",
+  "failed",
+  "active",
+  "passed",
+  "stopped",
+] as const;
+export type RunOutcome = (typeof runOutcomes)[number];
 export type RunOutcomeFacts = {
   state: string;
   // New bugs the run found: see newBugFinding.
