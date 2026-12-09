@@ -24,7 +24,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
-import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
+import { HTTP_METHODS, isDefaultScope } from "../src/scope-rules.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import type {
   Agent,
