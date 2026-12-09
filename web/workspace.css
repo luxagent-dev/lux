@@ -26,6 +26,15 @@
   height: auto;
   object-fit: contain;
 }
+/* A compact 32px brand row; the inset keeps the 20px logo on the icon column. */
+.lux-sidebar .app-brand {
+  height: 32px;
+  padding: 0 calc(var(--space-2) - var(--space-1) / 2);
+  border-radius: var(--radius-md);
+}
+.lux-sidebar .app-brand img {
+  width: 20px;
+}
 /* The logo is dark line art; invert it on dark surfaces. */
 [data-mode="dark"] .app-brand img {
   filter: invert(1);
@@ -68,18 +77,19 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   height: auto;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-2) var(--space-6);
+  gap: calc(var(--space-1) / 2);
+  padding: var(--space-2) var(--space-2) var(--space-3);
   border: 0;
 }
 .lux-sidebar [data-sidebar="footer"] [data-sidebar="trigger"] {
   justify-self: start;
   width: 100%;
-  height: 36px;
-  color: var(--text-color-kumo-default);
+  height: 28px;
+  color: var(--color-kumo-subtle);
   justify-content: flex-start;
-  gap: var(--space-3);
+  gap: var(--space-2);
   padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
   overflow: hidden;
   font-size: var(--text-base);
   font-weight: var(--font-weight-medium);
@@ -88,8 +98,16 @@
   content: "Collapse";
 }
 .lux-sidebar [data-sidebar="menu-button"] {
-  min-height: 36px;
+  min-height: 28px;
   padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-base);
+}
+.lux-sidebar [data-sidebar="menu-button"]:hover,
+.lux-sidebar [data-sidebar="menu-button"][data-active],
+.lux-sidebar [data-sidebar="footer"] [data-sidebar="trigger"]:hover {
+  color: var(--text-color-kumo-default);
 }
 .lux-sidebar [data-sidebar="trigger"] svg {
   width: 16px;
@@ -2815,9 +2833,10 @@ textarea,
   visibility: hidden;
 }
 .lux-sidebar [data-sidebar="menu"] {
-  gap: var(--space-1);
+  gap: calc(var(--space-1) / 2);
 }
 .lux-sidebar [data-sidebar="menu-button"] > div {
+  gap: var(--space-2);
   translate: none;
 }
 .lux-sidebar [data-sidebar="footer"] {
@@ -5538,7 +5557,7 @@ ol.reproduction-steps li {
 }
 .workspace-actions {
   display: grid;
-  gap: var(--space-2);
+  gap: calc(var(--space-1) / 2);
 }
 .command-error {
   margin-top: var(--space-2);
@@ -10073,7 +10092,7 @@ body:has(.agent-list-resizer[data-dragging]) {
    icon column, and the row clips the name rather than collapsing around it,
    so nothing moves while the sidebar opens or closes. */
 .lux-sidebar .workspace-switcher {
-  height: 36px;
+  height: 32px;
   min-height: 0;
   padding: 0 var(--space-2) 0 calc(var(--space-2) - var(--space-1) / 2);
   overflow: hidden;

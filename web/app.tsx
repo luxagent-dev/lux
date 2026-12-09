@@ -2013,7 +2013,7 @@ function WorkspaceFrame({
         animationDuration={220}
         // Starts moving on the click and settles gently, without a stall.
         style={{
-          "--sidebar-width": "204px",
+          "--sidebar-width": "220px",
           "--sidebar-easing": "cubic-bezier(0.4, 0, 0.2, 1)",
         }}
       >
