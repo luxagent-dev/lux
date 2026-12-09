@@ -87,6 +87,7 @@ import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
   FullscreenIcon,
   AdminIcon,
+  HomeIcon,
   PreviousIcon,
   NextIcon,
   PullRequestIcon,
@@ -185,6 +186,7 @@ import {
 } from "./ui.tsx";
 
 import { FirstTest, QuickStart } from "./quickstart.tsx";
+import { Home } from "./home.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
@@ -412,6 +414,7 @@ const LinearFindingAction = lazy(() =>
 const RUN_PRELOAD_MS = 10000;
 
 const navigationItems = [
+  { path: "home", label: "Home", icon: HomeIcon },
   { path: "findings", label: "Findings", icon: AllFindingsIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
   { path: "reviews", label: "Reviews", icon: PullRequestIcon },
@@ -462,7 +465,7 @@ export function Dashboard({
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "findings" });
+  const [route, setRoute] = useState<Route>({ name: "home" });
   const routeRef = useRef(route);
   routeRef.current = route;
   // Start the detail chunk with the page's data request, not after it.
@@ -982,7 +985,7 @@ export function Dashboard({
       if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "findings";
+      window.location.hash = "home";
     // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
       if (!window.location.hash || window.location.pathname !== syncedPath)
@@ -1414,7 +1417,7 @@ export function Dashboard({
   const settingsSurface = (content: ReactNode) => (
     <DeferredContent>{content}</DeferredContent>
   );
-  const closeSettings = () => navigate("findings");
+  const closeSettings = () => navigate("home");
   const noticeBanner =
     session === "expired" ? (
       <SessionNotice />
@@ -1579,41 +1582,43 @@ export function Dashboard({
         ) : null}
         <div className="page-shell">
           {noticeBanner}
-          {route.name !== "reviews" && route.name !== "findings" && (
-            <section className="page-top">
-              <div>
-                {title ? (
-                  <h1>{title}</h1>
-                ) : (
-                  <Placeholder width={280} size="title" />
-                )}
-              </div>
-              {route.name === "agents" ? (
-                <a className="mobile-page-link" href="#runs">
-                  Runs
-                  <NextIcon />
-                </a>
-              ) : null}
-              {canCreate &&
-              route.name !== "runs" &&
-              !(route.name === "agents" && !state.agents.length) ? (
-                <Button
-                  id="new-agent"
-                  className="primary-action"
-                  icon={<PlusIcon />}
-                  onClick={() =>
-                    route.name === "agents"
-                      ? setQuickStartOpen(true)
-                      : openEditor({
-                          type: state.projects.length ? "agent" : "setup",
-                        })
-                  }
-                >
-                  Create agent
-                </Button>
-              ) : null}
-            </section>
-          )}
+          {route.name !== "reviews" &&
+            route.name !== "findings" &&
+            route.name !== "home" && (
+              <section className="page-top">
+                <div>
+                  {title ? (
+                    <h1>{title}</h1>
+                  ) : (
+                    <Placeholder width={280} size="title" />
+                  )}
+                </div>
+                {route.name === "agents" ? (
+                  <a className="mobile-page-link" href="#runs">
+                    Runs
+                    <NextIcon />
+                  </a>
+                ) : null}
+                {canCreate &&
+                route.name !== "runs" &&
+                !(route.name === "agents" && !state.agents.length) ? (
+                  <Button
+                    id="new-agent"
+                    className="primary-action"
+                    icon={<PlusIcon />}
+                    onClick={() =>
+                      route.name === "agents"
+                        ? setQuickStartOpen(true)
+                        : openEditor({
+                            type: state.projects.length ? "agent" : "setup",
+                          })
+                    }
+                  >
+                    Create agent
+                  </Button>
+                ) : null}
+              </section>
+            )}
           {route.name === "agents" && session === "ready" ? (
             <QuickStart
               request={request}
@@ -1996,7 +2001,7 @@ function WorkspaceFrame({
         </WorkspaceSidebar>
         {switcher ? (
           <header className="mobile-topbar">
-            <a className="app-brand" href="#findings" aria-label="Lux home">
+            <a className="app-brand" href="#home" aria-label="Lux home">
               <img src="/logo.png" alt="" width={36} height={36} />
               <span className="app-brand-label">Lux</span>
             </a>
@@ -2037,7 +2042,7 @@ function BootPage({
 
 /** The workspace frame while the server is still loading workspace data. */
 export function WorkspaceLoading() {
-  const [route, setRoute] = useState<Route>({ name: "findings" });
+  const [route, setRoute] = useState<Route>({ name: "home" });
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
     read();
@@ -2119,7 +2124,7 @@ function WorkspaceSidebar({
           variant="ghost"
           className="app-brand"
           aria-label="Lux home"
-          onClick={() => go("findings")}
+          onClick={() => go("home")}
         >
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
@@ -2494,6 +2499,32 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
+  if (props.route.name === "home")
+    return (
+      <Home
+        state={props.state}
+        request={props.request}
+        create={() =>
+          props.openEditor({
+            type: props.state.projects.length ? "agent" : "setup",
+          })
+        }
+        firstTest={
+          <>
+            <section className="page-top">
+              <div>
+                <h1>Home</h1>
+              </div>
+            </section>
+            <FirstTest
+              request={props.request}
+              refresh={() => props.refresh()}
+              start={(id) => props.start(id)}
+            />
+          </>
+        }
+      />
+    );
   if (props.route.name === "run")
     return props.detail ? (
       <DetailPage placeholder={<RunPlaceholder />}>

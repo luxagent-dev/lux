@@ -196,6 +196,7 @@ export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
     fixResult: run.fixResult,
     repairFindingId: run.repair?.findingId,
     repairResult: run.repairResult,
+    budgetPauseCents: run.budgetPause?.maxCostCents,
     newBugs,
     repeatBugs,
     ...(run.snapshot.agent.nativeRegression || run.snapshot.agent.regression
@@ -215,6 +216,7 @@ const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
   'repairFindingId',h.data#>'{repair,findingId}','repairResult',h.data->'repairResult',
+  'budgetPauseCents',h.data#>'{budgetPause,maxCostCents}',
   'newBugs',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND ${newBugFindingSql("f.data")}),
   'repeatBugs',(SELECT count(*)::int FROM lux_records f WHERE f.owner=h.owner AND f.kind='finding' AND f.data->>'runId'=h.id::text AND ${repeatBugFindingSql("f.data")}),
   'regression',COALESCE(h.data#>'{snapshot,agent,nativeRegression,findingId}',h.data#>'{snapshot,agent,regression,findingId}')))`;

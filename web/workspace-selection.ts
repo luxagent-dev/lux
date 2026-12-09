@@ -9,7 +9,7 @@ function equivalentHash(hash: string, personal: boolean) {
   if (route.name === "finding") return "#findings";
   if (route.name === "workspace")
     return personal ? "#workspace/general" : `#workspace/${route.section}`;
-  if (route.name === "new-workspace") return "#findings";
+  if (route.name === "new-workspace") return "#home";
   return `#${route.name}`;
 }
 

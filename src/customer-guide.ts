@@ -1037,6 +1037,12 @@ export const customerGuide = {
       "Bounded recent projects, agents, runs and finding summaries, plus account usage. Use POST /history/search for older records.",
     ],
     [
+      "GET",
+      "/summary",
+      "read",
+      "The last 30 days in numbers. Query: {timeZone?} (IANA, UTC by default). Returns openBugs and openHigh for now, and days: one entry per calendar day, oldest first, with bugs found, bugs fixed, bugs open at the end of the day, and test runs started. A bug is a confirmed finding or a report in the suggested fix feed. It stays open until a fix check passes or its finding is closed.",
+    ],
+    [
       "POST",
       "/history/search",
       "read",

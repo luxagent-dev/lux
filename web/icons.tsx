@@ -1,5 +1,6 @@
 import type { Icon, IconProps } from "@phosphor-icons/react";
 import { BugIcon as Bug } from "@phosphor-icons/react/dist/csr/Bug";
+import { HouseIcon as House } from "@phosphor-icons/react/dist/csr/House";
 import { TargetIcon as Target } from "@phosphor-icons/react/dist/csr/Target";
 import { MagnifyingGlassIcon as MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { GearSixIcon as GearSix } from "@phosphor-icons/react/dist/csr/GearSix";
@@ -74,6 +75,7 @@ function icon(Component: Icon) {
   };
 }
 
+export const HomeIcon = icon(House);
 export const BugIcon = icon(Bug);
 export const AgentIcon = icon(Target);
 export const SearchIcon = icon(MagnifyingGlass);
