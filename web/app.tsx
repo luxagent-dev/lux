@@ -4079,6 +4079,30 @@ function scheduleText(agent: Agent) {
     .join(" · ");
 }
 
+// No runs: a search or project filter matched nothing, or nothing has run yet.
+function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
+  if (props.search || props.projectFilter)
+    return <EmptyState title="No matching runs" />;
+  if (!props.state.agents.length)
+    return (
+      <EmptyState title="No runs yet">
+        Create an agent, then run it to see results here.
+      </EmptyState>
+    );
+  return (
+    <EmptyState
+      title="No runs yet"
+      action={
+        <Button variant="secondary" onClick={() => navigate("agents")}>
+          Open agents
+        </Button>
+      }
+    >
+      Run an agent to see its results here.
+    </EmptyState>
+  );
+}
+
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
   if (props.state.bounded)
     return (
@@ -4092,7 +4116,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
           search: props.search,
           projectId: props.projectFilter || undefined,
         }}
-        empty={<EmptyState title="No matching runs" />}
+        empty={<RunsEmpty {...props} />}
       >
         {(runs) => (
           <LayerCard className="list-card">
@@ -4108,12 +4132,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         .toLowerCase()
         .includes(props.search.toLowerCase()),
   );
-  if (!runs.length)
-    return (
-      <EmptyState title="No matching runs">
-        Start an agent to record its tests and results.
-      </EmptyState>
-    );
+  if (!runs.length) return <RunsEmpty {...props} />;
   return (
     <LayerCard className="list-card">
       <div className="list-heading">
