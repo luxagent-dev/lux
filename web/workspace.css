@@ -727,6 +727,119 @@
   padding: var(--space-3);
   border-radius: var(--radius-md);
 }
+/* The Runs list: one line per run, under the day it started. */
+.run-filter {
+  margin-bottom: var(--space-2);
+}
+.run-days {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 1080px;
+}
+.run-day {
+  margin: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-kumo-line);
+  color: var(--color-subtle);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-normal);
+  line-height: 20px;
+}
+.run-days .run-row {
+  justify-content: flex-start;
+  gap: var(--space-3);
+  min-height: 40px;
+  margin: 0 calc(var(--space-2) * -1);
+  padding: var(--space-2);
+  border-bottom: 0;
+  border-radius: var(--radius-md);
+}
+.run-mark {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-run-stopped);
+}
+.run-mark[data-outcome="passed"] {
+  background: var(--color-run-passed);
+}
+.run-mark[data-outcome="findings"] {
+  background: var(--color-run-findings);
+}
+.run-mark[data-outcome="failed"] {
+  background: var(--color-run-failed);
+}
+.run-mark[data-outcome="active"] {
+  background: var(--color-run-active-fill);
+  box-shadow: inset 0 0 0 1px var(--color-run-active);
+}
+.run-agent,
+.run-result {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-agent {
+  flex: 0 1 224px;
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+}
+.run-result {
+  flex: 1 1 200px;
+  color: var(--color-subtle);
+}
+.run-row[data-outcome="findings"] .run-result {
+  color: var(--color-strong);
+}
+.run-row[data-outcome="failed"] .run-result {
+  color: var(--color-kumo-danger);
+}
+.run-row[data-outcome="active"] .run-result {
+  color: var(--color-run-active);
+}
+.run-facts {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  color: var(--color-subtle);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.run-facts > * {
+  width: 104px;
+}
+.run-facts > time {
+  width: 72px;
+}
+/* Narrow screens: the result and the facts move under the agent's name. */
+@media (max-width: 900px) {
+  .run-days .run-row {
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+  }
+  .run-agent {
+    flex: 1 1 0;
+  }
+  .run-result,
+  .run-facts {
+    flex: 0 0 calc(100% - var(--space-5));
+    margin-left: var(--space-5);
+  }
+  .run-facts {
+    gap: var(--space-2);
+    text-align: left;
+  }
+  .run-facts > *,
+  .run-facts > time {
+    width: auto;
+  }
+  .run-facts > :empty {
+    display: none;
+  }
+}
 .run-row:hover,
 .finding-list-row:hover {
   background: var(--color-kumo-tint);

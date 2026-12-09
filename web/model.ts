@@ -475,6 +475,30 @@ export const date = (value: string) =>
     minute: "2-digit",
   });
 
+// "Today", "Yesterday", "Sunday, December 6", or with the year when it differs
+// from this one. Heads one day of a list whose rows show only the time.
+export const dayLabel = (value: string, now = new Date()) => {
+  const when = new Date(value);
+  const day = (offset: number) => {
+    const other = new Date(now);
+    other.setDate(other.getDate() - offset);
+    return other.toDateString() === when.toDateString();
+  };
+  if (day(0)) return "Today";
+  if (day(1)) return "Yesterday";
+  return when.toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+};
+export const timeOfDay = (value: string) =>
+  new Date(value).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 // "Today, 8:51 AM", "Yesterday, 6:02 PM", "Dec 3, 2:10 PM", or with the year
 // when it differs from this one.
 export const relativeDate = (value: string, now = new Date()) => {
