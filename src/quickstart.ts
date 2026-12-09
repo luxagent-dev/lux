@@ -36,10 +36,16 @@ export function quickstartDraft(input: unknown) {
     "Include the URL of the app or software documentation to test.",
   );
   const project = projectSchema.parse({ origin: references[0], references });
+  // A prompt that starts with the bare site address, such as one the app adds
+  // for a chosen site, keeps only the instructions. The project holds the site.
+  const lead = references[0]!;
+  const bare = new URL(lead).href === new URL(project.origin).href;
+  const task =
+    bare && prompt.startsWith(lead) ? prompt.slice(lead.length).trim() : prompt;
   const agent = agentDraftSchema.parse({
     // Name a new agent after its site; the review step lets people rename it.
     name: new URL(project.origin).host,
-    ...(prompt === references[0] ? {} : { task: prompt }),
+    ...(task && task !== lead ? { task } : {}),
   });
   return { prompt, project, agent };
 }
