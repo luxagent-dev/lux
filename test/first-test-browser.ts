@@ -165,9 +165,30 @@ try {
       .getByLabel("Instructions")
       .fill("Check that a returning customer can check out.");
     // Skipping must keep typed instructions out of the plan.
+    const frame = async (dialog: typeof ask) => {
+      const box = (await dialog.boundingBox())!;
+      return {
+        x: Math.round(box.x),
+        y: Math.round(box.y),
+        width: Math.round(box.width),
+      };
+    };
+    const asked = await frame(ask);
     await ask.getByRole("button", { name: "Skip" }).click();
     const review = page.getByRole("dialog", { name: "Review test plan" });
     await review.waitFor();
+    // Moving from the question to the plan keeps the dialog in place.
+    assert.deepEqual(await frame(review), asked);
+    // Name and Task read as the same kind of label.
+    const labelStyle = (label: ReturnType<typeof review.getByText>) =>
+      label.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.fontSize, style.fontWeight, style.color].join(" ");
+      });
+    assert.equal(
+      await labelStyle(review.getByText("Task", { exact: true })),
+      await labelStyle(review.getByText("Name", { exact: true })),
+    );
     assert.deepEqual(prompts, ["https://staging.example.test"]);
     assert(
       (await review.innerText()).includes("staging.example.test"),

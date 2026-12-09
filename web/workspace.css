@@ -400,7 +400,11 @@
   display: grid;
   gap: var(--space-1);
 }
-.quickstart-task > span,
+/* Task is read-only but sits under Name, so it uses the same label style. */
+.quickstart-task > span {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
 .quickstart-facts dt {
   color: var(--color-kumo-subtle);
   font-size: var(--text-xs);
@@ -2048,9 +2052,10 @@
   position: relative;
   z-index: 50;
 }
-/* Create agent changes height as Examples come and go. Anchor its top so
-   the field being typed in stays still. */
-.lux-dialog:has(#quickstart-create) {
+/* Create agent changes height as Examples come and go, and the plan review
+   follows it. Anchor their tops so the field being typed in stays still and
+   the next step opens in the same place. */
+.lux-dialog:has(#quickstart-create, #first-test-ask, #quickstart-review) {
   top: max(24px, 12dvh);
   translate: -50% 0;
 }
