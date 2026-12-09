@@ -42,6 +42,8 @@ import {
   localDateTimeInput,
   terminalRun,
   suggestedAgentName,
+  scopePurposeLabels,
+  scopeEffectLabels,
   weekDays,
   type RequestFn,
   type State,
@@ -149,8 +151,6 @@ type Draft = {
 
 const methods = HTTP_METHODS;
 const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
-const purposeItems = { test: "Test", support: "Support" };
-const effectItems = { resource: "Resource", session: "Session" };
 const marker = (text: string, required: boolean): ReactNode => (
   <span className="label-copy">
     {text}
@@ -1754,7 +1754,7 @@ function ScopeEditor({
                       purpose: value as ScopeRow["purpose"],
                     })
                   }
-                  items={purposeItems}
+                  items={scopePurposeLabels}
                 />
                 <Select
                   label="Write effect"
@@ -1763,7 +1763,7 @@ function ScopeEditor({
                   onValueChange={(value) =>
                     updateRule(rule.id, { effect: value as ScopeRow["effect"] })
                   }
-                  items={effectItems}
+                  items={scopeEffectLabels}
                 />
 
                 <p className="hint">

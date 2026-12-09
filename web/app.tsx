@@ -154,6 +154,8 @@ import {
   terminalRun,
   weekDays,
   testsSite,
+  scopePurposeLabels,
+  scopeEffectLabels,
   type Detail,
   type CostReport,
   type FindingQueueDetail,
@@ -165,6 +167,7 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
+import { isDefaultScope } from "../src/scope.ts";
 import { EvidenceBody, Facts } from "./evidence-detail.tsx";
 import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
@@ -3844,17 +3847,21 @@ function AgentView({
                 className="agent-scope-details"
                 label="Assignment details"
               >
-                {agent.mode !== "vanilla"
-                  ? agent.rules.map((rule, index) => (
-                      <p key={`${rule.path}-${index}`}>
-                        <code className="scope">
-                          {rule.methods.join(", ")} {rule.path}
-                        </code>
-                        <br />
-                        {rule.purpose} · {rule.effect}
-                      </p>
-                    ))
-                  : null}
+                {agent.mode === "vanilla" ? null : isDefaultScope(
+                    agent.rules,
+                  ) ? (
+                  <p>Any request on this site</p>
+                ) : (
+                  agent.rules.map((rule, index) => (
+                    <p key={`${rule.path}-${index}`}>
+                      <code className="scope">
+                        {rule.methods.join(", ")} {rule.path}
+                      </code>
+                      <br />
+                      <span>{`Purpose: ${scopePurposeLabels[rule.purpose]} · Write effect: ${scopeEffectLabels[rule.effect]}`}</span>
+                    </p>
+                  ))
+                )}
                 {agent.nativeRegression ? (
                   <>
                     <h3>Saved expectation</h3>
