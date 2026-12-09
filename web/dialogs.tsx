@@ -98,14 +98,7 @@ export function ConfirmDialog({
             </Button>
           </>
         }
-      >
-        {confirmation.destructive ? (
-          <Banner
-            variant="alert"
-            title="Review this action before you continue."
-          />
-        ) : null}
-      </DialogFrame>
+      />
     </Dialog.Root>
   );
 }

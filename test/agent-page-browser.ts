@@ -348,6 +348,15 @@ try {
         const confirm = page.getByRole("alertdialog", {
           name: "Delete agent?",
         });
+        await confirm.waitFor();
+        // The dialog says what deleting removes and nothing else: no empty
+        // warning box.
+        assert.equal(
+          await confirm
+            .getByText("Review this action before you continue.")
+            .count(),
+          0,
+        );
         await confirm.getByRole("button", { name: "Cancel" }).click();
         await confirm.waitFor({ state: "hidden" });
         assert(app.store.get("agent", spare.id));
