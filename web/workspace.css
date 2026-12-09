@@ -6484,7 +6484,6 @@ g[data-partial][data-dim] > .overview-bar {
 }
 .fix-feed-filters [role="combobox"] {
   border: 0;
-  background: none;
   min-width: 0;
   max-width: 100%;
 }
