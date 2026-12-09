@@ -204,7 +204,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
-    task: source ? agentBrief(source) : DEFAULT_TEST.task,
+    task: source ? agentBrief(source) : "",
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -616,7 +616,9 @@ export function EditorDialog({
         maxRunsPerMonth: Number(draft.maxRunsPerMonth),
       };
       const agent = {
-        name: draft.agentName.trim() || suggestedAgentName(draft.task),
+        name:
+          draft.agentName.trim() ||
+          suggestedAgentName(draft.task.trim() || DEFAULT_TEST.task),
         task: draft.task.trim() || DEFAULT_TEST.task,
         systemPrompt: "",
         expectations: draft.expectations,
@@ -951,7 +953,7 @@ export function EditorDialog({
                   rows={5}
                   value={draft.task}
                   onValueChange={(value) => update("task", value)}
-                  placeholder="Check that a user cannot sign in with the wrong password."
+                  placeholder={DEFAULT_TEST.task}
                 />
               </section>
               {state.hosted && editor.type === "agent" && draft.projectId ? (
@@ -1155,7 +1157,9 @@ export function EditorDialog({
                       maxLength={200}
                       value={draft.agentName}
                       onValueChange={(value) => update("agentName", value)}
-                      placeholder={suggestedAgentName(draft.task)}
+                      placeholder={suggestedAgentName(
+                        draft.task.trim() || DEFAULT_TEST.task,
+                      )}
                     />
                     <>
                       <Collapsible.Root>
