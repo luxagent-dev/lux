@@ -325,7 +325,7 @@
   cursor: pointer;
   font-size: var(--text-xs);
 }
-.mobile-menu-bar button[aria-current="page"],
+.mobile-menu-bar button[aria-current],
 .mobile-menu-bar button[aria-expanded="true"] {
   color: var(--color-kumo-contrast);
   background: var(--color-kumo-fill);
@@ -2531,10 +2531,14 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   }
 }
 
-.mobile-page-link {
+.mobile-page-link,
+.app-header:has(> .back.phone-only) {
   display: none;
 }
 @media (max-width: 900px) {
+  .app-header:has(> .back.phone-only) {
+    display: flex;
+  }
   .mobile-page-link {
     display: inline-flex;
     align-items: center;
