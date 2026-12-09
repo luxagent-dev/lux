@@ -501,8 +501,17 @@ export const relativeDate = (value: string, now = new Date()) => {
 
 export { terminalRun } from "../src/run-transitions.ts";
 
-export const suggestedAgentName = (task: string) =>
-  task.trim().replace(/\s+/g, " ").slice(0, 80).trim() || "New agent";
+// A name from the task's opening words, at most 80 characters. A longer task
+// ends at a whole word with an ellipsis.
+export function suggestedAgentName(task: string) {
+  const text = task.trim().replace(/\s+/g, " ");
+  if (text.length <= 80) return text || "New agent";
+  const cut = text.slice(0, 79);
+  const space = cut.lastIndexOf(" ");
+  return (
+    (space > 0 ? cut.slice(0, space) : cut).replace(/[\s,.;:-]+$/, "") + "…"
+  );
+}
 
 export { describeEvidence } from "../src/evidence-description.ts";
 
