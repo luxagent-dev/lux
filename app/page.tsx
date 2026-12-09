@@ -23,5 +23,5 @@ export default async function Page({
     }
     return <SignedOutHomepage />;
   }
-  return <WorkspacePage feed />;
+  return <WorkspacePage />;
 }

@@ -7,7 +7,6 @@ export const findingViewQuerySchema = findingQueueQueryBaseSchema
     workspaceOwner: true,
     page: true,
     pageSize: true,
-    actionableOnly: true,
     includeClosed: true,
     site: true,
   })
@@ -53,7 +52,7 @@ export function findingViewLocation(
   const raw: Record<string, unknown> = {};
   for (const [key, value] of params) {
     if (key === "workspaceOwner") continue;
-    if (["includeClosed", "unreadOnly"].includes(key)) {
+    if (["includeClosed", "unreadOnly", "actionableOnly"].includes(key)) {
       if (!["true", "false"].includes(value))
         throw new Error("This finding view link has invalid filters.");
       raw[key] = value === "true";

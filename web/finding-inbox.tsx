@@ -57,6 +57,7 @@ type Filters = FindingDates & {
   severity: string;
   assignee: string;
   tag: string;
+  actionableOnly: boolean;
   unreadOnly: boolean;
 };
 const noFilters: Filters = {
@@ -67,6 +68,7 @@ const noFilters: Filters = {
   severity: "",
   assignee: "",
   tag: "",
+  actionableOnly: false,
   unreadOnly: false,
 };
 type Changes = {
@@ -130,6 +132,7 @@ function listQuery(
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
     tag: filters.tag || undefined,
+    actionableOnly: filters.actionableOnly,
     unreadOnly: filters.unreadOnly,
     feedStatus: feedStatus(status),
     assignedToMe: status === "mine",
@@ -228,6 +231,7 @@ export function FindingInbox({
       severity: query.severity || "",
       assignee: query.assigneeId === "" ? "unassigned" : query.assigneeId || "",
       tag: query.tag || "",
+      actionableOnly: query.actionableOnly,
       unreadOnly: query.unreadOnly,
     });
     setStatus(
@@ -278,6 +282,7 @@ export function FindingInbox({
     assigneeId:
       filters.assignee === "unassigned" ? "" : filters.assignee || undefined,
     tag: filters.tag || undefined,
+    actionableOnly: filters.actionableOnly,
     unreadOnly: filters.unreadOnly,
     feedStatus: feedStatus(status),
     assignedToMe: status === "mine",
@@ -481,9 +486,11 @@ export function FindingInbox({
         ? assignees[String(value)] || String(value)
         : key === "unreadOnly"
           ? "Unread"
-          : key === "tag"
-            ? String(value)
-            : String(value)[0]!.toUpperCase() + String(value).slice(1);
+          : key === "actionableOnly"
+            ? "Has a suggested fix"
+            : key === "tag"
+              ? String(value)
+              : String(value)[0]!.toUpperCase() + String(value).slice(1);
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -859,12 +866,16 @@ export function FindingInbox({
           {active.map(([key, value]) => (
             <Button
               key={key}
-              aria-label={`Remove ${key === "unreadOnly" ? "unread" : key} filter${key === "unreadOnly" ? "" : `: ${filterLabel(key, value)}`}`}
+              aria-label={
+                typeof value === "boolean"
+                  ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
+                  : `Remove ${key} filter: ${filterLabel(key, value)}`
+              }
               variant="secondary"
               onClick={() =>
                 changeFilters({
                   ...filters,
-                  [key]: key === "unreadOnly" ? false : "",
+                  [key]: typeof value === "boolean" ? false : "",
                 })
               }
             >
@@ -1192,6 +1203,16 @@ export function FindingInbox({
                     }
                   />
                 ) : null}
+                <Checkbox
+                  label="Has a suggested fix"
+                  checked={panel.draft.actionableOnly}
+                  onCheckedChange={(v) =>
+                    setPanel({
+                      ...panel,
+                      draft: { ...panel.draft, actionableOnly: v },
+                    })
+                  }
+                />
                 <Checkbox
                   label="Unread only"
                   checked={panel.draft.unreadOnly}

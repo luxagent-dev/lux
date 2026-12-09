@@ -243,7 +243,7 @@ try {
   const navigation = page.getByRole("navigation", {
     name: "Mobile navigation",
   });
-  // Every phone tab marks the current page the same way, Fixes included.
+  // Every phone tab marks the current page the same way, Findings included.
   const activeTab = async () => {
     await page.waitForLoadState("networkidle");
     await page.mouse.move(0, 0);
@@ -255,8 +255,8 @@ try {
     });
   };
   const agentsTab = await activeTab();
-  await page.goto(`${app.origin}/#feed`);
-  await page.locator(".fix-feed-page").waitFor();
+  await page.goto(`${app.origin}/#findings`);
+  await page.locator(".findings-inbox-page").waitFor();
   assert.equal(await activeTab(), agentsTab);
   // Phones reach Runs from Agents, so Runs keeps Agents marked and links back.
   await page.goto(`${app.origin}/#runs`);
