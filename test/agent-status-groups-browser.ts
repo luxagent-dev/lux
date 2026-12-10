@@ -672,6 +672,7 @@ try {
   const hostedPage = async (
     viewport: { width: number; height: number },
     colorScheme: "light" | "dark",
+    section = "agents",
   ) => {
     const context = await browser!.newContext({
       viewport,
@@ -697,7 +698,7 @@ try {
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`${hosted!.origin}/#agents`);
+    await page.goto(`${hosted!.origin}/#${section}`);
     return { page, errors, context };
   };
   const desktop = { width: 1280, height: 1200 };
@@ -867,8 +868,13 @@ try {
     ["phone", phone],
   ] as const)
     for (const scheme of ["light", "dark"] as const) {
-      const { page, errors, context } = await hostedPage(viewport, scheme);
-      await page.evaluate(() => (window.location.hash = "runs"));
+      // Open Runs by its own link. Next restores the URL it loaded with while
+      // the page starts, so a hash set before then is lost.
+      const { page, errors, context } = await hostedPage(
+        viewport,
+        scheme,
+        "runs",
+      );
       await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
       const shown = await assertRunFilters(
         page,

@@ -193,20 +193,12 @@ try {
         (await rows.first().innerText()).includes("/api/item-3"),
         true,
       );
+      // Eight network records failed, and so did the one the finding cites.
+      // Network then narrows the list, so wait for each answer in turn.
       await box(/^4xx/).click();
+      await settled(`9 of ${TOTAL} records`);
       await box(/^Network/).click();
-      // The count and the list update together; compare them once both have.
-      await page.waitForFunction(() => {
-        const shown = Number(
-          document
-            .querySelector(".run-logs-count")
-            ?.textContent?.split(" of ")[0],
-        );
-        return (
-          shown > 1 &&
-          document.querySelectorAll(".run-log-row").length === shown
-        );
-      });
+      await settled(`8 of ${TOTAL} records`);
       const failed = Number((await status.innerText()).split(" of ")[0]);
       assert.equal(await rows.count(), failed);
       assert(failed > 1 && failed < TOTAL, String(failed));
