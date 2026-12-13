@@ -269,6 +269,8 @@ try {
       body: { paymentMethod: "prepaid" },
     });
     assert.deepEqual(errors, []);
+    // A state refresh may still be in flight when the page closes.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
   await writeFile(`${output}/requests.json`, JSON.stringify(requests, null, 2));
