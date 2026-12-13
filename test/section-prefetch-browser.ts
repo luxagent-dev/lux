@@ -38,7 +38,7 @@ try {
         )?.[1];
         if (name) chunks.push(name);
       });
-      await page.goto(`${app.origin}/#feed`);
+      await page.goto(`${app.origin}/#agents`);
       await page.waitForLoadState("networkidle");
       for (const section of sections) {
         const beforeIntent = chunks.filter((c) => c === section.chunk).length;

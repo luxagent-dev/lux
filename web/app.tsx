@@ -14,7 +14,7 @@ import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
-import { scheduleEnabled } from "../src/schedule.ts";
+import { scheduleEnabled } from "../src/schedule-limits.ts";
 import {
   agentListGroup,
   agentListGroups,
@@ -54,12 +54,6 @@ import {
 } from "./finding-links.tsx";
 import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
 import {
-  BugFeed,
-  initialFixFeedView,
-  type BugFeedResult,
-  type FixFeedView,
-} from "./bug-feed.tsx";
-import {
   Fragment,
   Suspense,
   lazy,
@@ -74,8 +68,6 @@ import {
   type ComponentType,
   type ReactNode,
   type ReactElement,
-  type Dispatch,
-  type SetStateAction,
   type ReactPromise,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -95,7 +87,7 @@ import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
   FullscreenIcon,
   AdminIcon,
-  BugIcon,
+  HomeIcon,
   PreviousIcon,
   NextIcon,
   PullRequestIcon,
@@ -146,6 +138,8 @@ import {
   repeatBugCounts,
   describeEvidence,
   date,
+  dayLabel,
+  timeOfDay,
   relativeDate,
   dollars,
   exactDollars,
@@ -154,6 +148,8 @@ import {
   terminalRun,
   weekDays,
   testsSite,
+  scopePurposeLabels,
+  scopeEffectLabels,
   type Detail,
   type CostReport,
   type FindingQueueDetail,
@@ -165,6 +161,7 @@ import {
   type State,
   type WebhookStatus,
 } from "./model.ts";
+import { isDefaultScope } from "../src/scope-rules.ts";
 import { EvidenceBody, Facts } from "./evidence-detail.tsx";
 import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
@@ -189,6 +186,7 @@ import {
 } from "./ui.tsx";
 
 import { FirstTest, QuickStart } from "./quickstart.tsx";
+import { Home } from "./home.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
@@ -416,11 +414,11 @@ const LinearFindingAction = lazy(() =>
 const RUN_PRELOAD_MS = 10000;
 
 const navigationItems = [
-  { path: "feed", label: "Fixes", icon: BugIcon },
+  { path: "home", label: "Home", icon: HomeIcon },
+  { path: "findings", label: "Findings", icon: AllFindingsIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
   { path: "reviews", label: "Reviews", icon: PullRequestIcon },
   { path: "runs", label: "Runs", icon: HistoryIcon },
-  { path: "findings", label: "Findings", icon: AllFindingsIcon },
 ] as const;
 // The mobile bar holds the working destinations beside Settings. Runs is
 // linked from the Agents page on phones.
@@ -450,14 +448,12 @@ export function Dashboard({
   signOut,
   initialState,
   initialError,
-  initialFeed,
 }: {
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
   initialState?: State;
   initialError?: string;
-  initialFeed?: BugFeedResult;
 }) {
   const colorScheme = useColorScheme();
   const [state, setState] = useState<State | undefined>(initialState);
@@ -465,11 +461,11 @@ export function Dashboard({
   stateRef.current = state;
   const [detail, setDetail] = useState<Detail>();
   // Why the current run route has no detail, so the page can say so and retry.
-  const [detailError, setDetailError] = useState<RunLoadError>();
+  const [detailError, setDetailError] = useState<DetailLoadError>();
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "feed" });
+  const [route, setRoute] = useState<Route>({ name: "home" });
   const routeRef = useRef(route);
   routeRef.current = route;
   // Start the detail chunk with the page's data request, not after it.
@@ -498,25 +494,19 @@ export function Dashboard({
   const agentSplit = useMediaQuery("(min-width: 1100px)");
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
-  const [feedView, setFeedView] = useState(initialFixFeedView);
-  const {
-    rememberRoute,
-    initialRender,
-    origin,
-    returnFindingId,
-    returnDisclosures,
-  } = useWorkspaceNavigation(
-    route,
-    Boolean(
-      state &&
-      (route.name === "run"
-        ? detail?.run.id === route.id
-        : route.name === "finding"
-          ? queueFinding?.finding.id === route.id
-          : true),
-    ),
-    runTab,
-  );
+  const { rememberRoute, origin, returnFindingId, returnDisclosures } =
+    useWorkspaceNavigation(
+      route,
+      Boolean(
+        state &&
+        (route.name === "run"
+          ? detail?.run.id === route.id
+          : route.name === "finding"
+            ? queueFinding?.finding.id === route.id
+            : true),
+      ),
+      runTab,
+    );
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [quickStartOpen, setQuickStartOpen] = useState(false);
@@ -825,8 +815,22 @@ export function Dashboard({
           if (route.name === "finding") {
             setDetail(undefined);
             if (findingRead) {
-              const value = await findingRead;
+              let value: FindingQueueDetail;
+              try {
+                value = await findingRead;
+              } catch (cause) {
+                // Like a run: a loaded finding stays with a notice, and a
+                // first load that fails shows the reason on the page.
+                if (
+                  routeRef.current !== route ||
+                  queueFindingRef.current?.finding.id === route.id
+                )
+                  throw cause;
+                setDetailError(detailLoadError(route.id, cause));
+                return;
+              }
               if (routeRef.current !== route) return;
+              setDetailError(undefined);
               queueFindingRef.current = value;
               setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
@@ -855,14 +859,7 @@ export function Dashboard({
                   detailRef.current?.run.id === route.id
                 )
                   throw cause;
-                setDetailError({
-                  id: route.id,
-                  notFound: (cause as { status?: number }).status === 404,
-                  message:
-                    cause instanceof Error
-                      ? cause.message
-                      : "Cannot reach Lux.",
-                });
+                setDetailError(detailLoadError(route.id, cause));
               }
             } else {
               runRevision.current = undefined;
@@ -984,9 +981,11 @@ export function Dashboard({
       );
       setRunPage(1);
       setRunTab(saved?.tab || "overview");
+      // Create agent belongs to the Agents page; leaving the page closes it.
+      if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "feed";
+      window.location.hash = "home";
     // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
       if (!window.location.hash || window.location.pathname !== syncedPath)
@@ -1324,13 +1323,15 @@ export function Dashboard({
     route.name === "finding" && queueFinding
       ? { title: queueFinding.finding.title }
       : pageCopy(route, state, detail);
-  // A run that failed to load keeps a plain heading above its error.
+  // A run or finding that failed to load keeps a plain heading above its error.
   const title =
     page.title ??
-    (route.name === "run" && detailError?.id === route.id ? "Run" : undefined);
-  const canCreate =
-    ["agents", "runs", "feed"].includes(route.name) &&
-    (!["findings", "feed"].includes(route.name) || state.findings.length > 0);
+    (route.name === "run" && detailError?.id === route.id
+      ? "Run"
+      : route.name === "finding" && detailError?.id === route.id
+        ? "Finding"
+        : undefined);
+  const canCreate = ["agents", "runs"].includes(route.name);
   const settings = workspaceSettingsActions(state, setDialog, openEditor);
   settings.push(
     {
@@ -1343,18 +1344,9 @@ export function Dashboard({
   const split = agentSplit && route.name === "agent";
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
-    feedView,
-    setFeedView,
     returnFindingId,
     returnDisclosures,
     state,
-    initialFeed:
-      initialRender &&
-      !search &&
-      !projectFilter &&
-      state.revision === initialState?.revision
-        ? initialFeed
-        : undefined,
     detail,
     detailError,
     accountEmail,
@@ -1425,7 +1417,7 @@ export function Dashboard({
   const settingsSurface = (content: ReactNode) => (
     <DeferredContent>{content}</DeferredContent>
   );
-  const closeSettings = () => navigate("feed");
+  const closeSettings = () => navigate("home");
   const noticeBanner =
     session === "expired" ? (
       <SessionNotice />
@@ -1590,40 +1582,43 @@ export function Dashboard({
         ) : null}
         <div className="page-shell">
           {noticeBanner}
-          {route.name !== "reviews" && route.name !== "findings" && (
-            <section className="page-top">
-              <div>
-                {title ? (
-                  <h1>{title}</h1>
-                ) : (
-                  <Placeholder width={280} size="title" />
-                )}
-              </div>
-              {route.name === "agents" ? (
-                <a className="mobile-page-link" href="#runs">
-                  Runs
-                  <NextIcon />
-                </a>
-              ) : null}
-              {canCreate &&
-              !(route.name === "agents" && !state.agents.length) ? (
-                <Button
-                  id="new-agent"
-                  className="primary-action"
-                  icon={<PlusIcon />}
-                  onClick={() =>
-                    route.name === "agents"
-                      ? setQuickStartOpen(true)
-                      : openEditor({
-                          type: state.projects.length ? "agent" : "setup",
-                        })
-                  }
-                >
-                  Create agent
-                </Button>
-              ) : null}
-            </section>
-          )}
+          {route.name !== "reviews" &&
+            route.name !== "findings" &&
+            route.name !== "home" && (
+              <section className="page-top">
+                <div>
+                  {title ? (
+                    <h1>{title}</h1>
+                  ) : (
+                    <Placeholder width={280} size="title" />
+                  )}
+                </div>
+                {route.name === "agents" ? (
+                  <a className="mobile-page-link" href="#runs">
+                    Runs
+                    <NextIcon />
+                  </a>
+                ) : null}
+                {canCreate &&
+                route.name !== "runs" &&
+                !(route.name === "agents" && !state.agents.length) ? (
+                  <Button
+                    id="new-agent"
+                    className="primary-action"
+                    icon={<PlusIcon />}
+                    onClick={() =>
+                      route.name === "agents"
+                        ? setQuickStartOpen(true)
+                        : openEditor({
+                            type: state.projects.length ? "agent" : "setup",
+                          })
+                    }
+                  >
+                    Create agent
+                  </Button>
+                ) : null}
+              </section>
+            )}
           {route.name === "agents" && session === "ready" ? (
             <QuickStart
               request={request}
@@ -1940,7 +1935,7 @@ function sectionFor(route: Route) {
   return route.name === "run" || route.name === "logs"
     ? "runs"
     : route.name === "finding"
-      ? "feed"
+      ? "findings"
       : route.name === "agent"
         ? "agents"
         : route.name;
@@ -1948,6 +1943,13 @@ function sectionFor(route: Route) {
 
 function backLinkFor(route: Route, origin?: Route) {
   if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
+  // Phones open Runs from the Agents page; wide screens list Runs in the sidebar.
+  if (route.name === "runs")
+    return (
+      <BackLink href="#agents" phoneOnly>
+        Agents
+      </BackLink>
+    );
   if (route.name === "logs")
     return route.finding ? (
       <BackLink href={`#finding/${route.finding}`}>Back to finding</BackLink>
@@ -1987,14 +1989,19 @@ function WorkspaceFrame({
         className="lux-workspace"
         defaultOpen
         mobileBreakpoint={900}
-        style={{ "--sidebar-width": "204px" }}
+        animationDuration={220}
+        // Starts moving on the click and settles gently, without a stall.
+        style={{
+          "--sidebar-width": "220px",
+          "--sidebar-easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+        }}
       >
         <WorkspaceSidebar section={section} switcher={switcher?.("start")}>
           <WorkspaceSettings actions={actions} accountAction={accountAction} />
         </WorkspaceSidebar>
         {switcher ? (
           <header className="mobile-topbar">
-            <a className="app-brand" href="#feed" aria-label="Lux home">
+            <a className="app-brand" href="#home" aria-label="Lux home">
               <img src="/logo.png" alt="" width={36} height={36} />
               <span className="app-brand-label">Lux</span>
             </a>
@@ -2013,7 +2020,7 @@ function WorkspaceFrame({
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "feed" ? " fix-feed-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
 }
 
 function BootPage({
@@ -2035,7 +2042,7 @@ function BootPage({
 
 /** The workspace frame while the server is still loading workspace data. */
 export function WorkspaceLoading() {
-  const [route, setRoute] = useState<Route>({ name: "feed" });
+  const [route, setRoute] = useState<Route>({ name: "home" });
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
     read();
@@ -2061,7 +2068,6 @@ function pageCopy(
   state: State,
   detail?: Detail,
 ): { title?: string } {
-  if (route.name === "feed") return { title: "Fixes" };
   if (route.name === "finding")
     return {
       // Unknown until the finding loads when it is not on the first page.
@@ -2118,7 +2124,7 @@ function WorkspaceSidebar({
           variant="ghost"
           className="app-brand"
           aria-label="Lux home"
-          onClick={() => go("feed")}
+          onClick={() => go("home")}
         >
           <img src="/logo.png" alt="" width={36} height={36} />
           <span className="app-brand-label">Lux</span>
@@ -2317,7 +2323,13 @@ function MobileNavigation({
               <button
                 key={item.path}
                 type="button"
-                aria-current={section === item.path ? "page" : undefined}
+                aria-current={
+                  section === item.path
+                    ? "page"
+                    : section === "runs" && item.path === "agents"
+                      ? "true"
+                      : undefined
+                }
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
                 onClick={() => go(item.path)}
@@ -2445,15 +2457,12 @@ function WorkspaceSettings({
 
 function WorkspaceView(props: {
   route: Route;
-  detailError?: RunLoadError;
+  detailError?: DetailLoadError;
   accountEmail?: string;
   signOut?: () => void;
   returnFindingId?: string;
   returnDisclosures?: Record<string, boolean>;
   state: State;
-  feedView: FixFeedView;
-  setFeedView: Dispatch<SetStateAction<FixFeedView>>;
-  initialFeed?: BugFeedResult;
   detail?: Detail;
   queueFinding?: FindingQueueDetail;
   search: string;
@@ -2490,25 +2499,29 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
-  if (props.route.name === "feed")
+  if (props.route.name === "home")
     return (
-      <BugFeed
+      <Home
+        state={props.state}
         request={props.request}
-        view={props.feedView}
-        setView={props.setFeedView}
-        revision={props.state.revision}
-        initialFeed={props.initialFeed}
-        empty={
-          props.state.agents.length ||
-          props.state.runs.some((run) => !terminalRun(run.state)) ? (
-            <BugFeedEmpty {...props} />
-          ) : (
+        create={() =>
+          props.openEditor({
+            type: props.state.projects.length ? "agent" : "setup",
+          })
+        }
+        firstTest={
+          <>
+            <section className="page-top">
+              <div>
+                <h1>Home</h1>
+              </div>
+            </section>
             <FirstTest
               request={props.request}
               refresh={() => props.refresh()}
               start={(id) => props.start(id)}
             />
-          )
+          </>
         }
       />
     );
@@ -2518,7 +2531,8 @@ function WorkspaceView(props: {
         <RunView key={props.detail.run.id} {...props} detail={props.detail} />
       </DetailPage>
     ) : props.detailError?.id === props.route.id ? (
-      <RunUnavailable
+      <DetailUnavailable
+        kind="run"
         error={props.detailError}
         retry={() => props.refresh()}
         hosted={Boolean(props.state.hosted)}
@@ -2558,6 +2572,15 @@ function WorkspaceView(props: {
           id={props.route.id}
         />
       </DetailPage>
+    ) : props.detailError?.id === props.route.id ? (
+      <DetailUnavailable
+        kind="finding"
+        error={props.detailError}
+        retry={() => props.refresh(true)}
+        hosted={Boolean(props.state.hosted)}
+        accountEmail={props.accountEmail}
+        signOut={props.signOut}
+      />
     ) : (
       <Waiting retry={() => props.refresh(true)}>
         <FindingPlaceholder />
@@ -2568,16 +2591,24 @@ function WorkspaceView(props: {
   return <AgentsView {...props} />;
 }
 
-type RunLoadError = { id: string; notFound: boolean; message: string };
+type DetailLoadError = { id: string; notFound: boolean; message: string };
+const detailLoadError = (id: string, cause: unknown): DetailLoadError => ({
+  id,
+  notFound: (cause as { status?: number }).status === 404,
+  message: cause instanceof Error ? cause.message : "Cannot reach Lux.",
+});
 
-function RunUnavailable({
+// The page for a run or finding that could not be read.
+function DetailUnavailable({
+  kind,
   error,
   retry,
   hosted,
   accountEmail,
   signOut,
 }: {
-  error: RunLoadError;
+  kind: "run" | "finding";
+  error: DetailLoadError;
   retry: () => Promise<void>;
   hosted: boolean;
   accountEmail?: string;
@@ -2586,7 +2617,11 @@ function RunUnavailable({
   const [retrying, setRetrying] = useState(false);
   return (
     <EmptyState
-      title={error.notFound ? "Run not found" : "Can't load this run"}
+      title={
+        error.notFound
+          ? `${kind === "run" ? "Run" : "Finding"} not found`
+          : `Can't load this ${kind}`
+      }
       action={
         <div className="empty-actions">
           <Button
@@ -2610,10 +2645,10 @@ function RunUnavailable({
       {!error.notFound
         ? error.message
         : !hosted
-          ? "This Lux workspace has no run with this ID."
+          ? `This Lux workspace has no ${kind} with this ID.`
           : accountEmail
-            ? `You're signed in as ${accountEmail}, and this run isn't in that account.`
-            : "This run isn't in the account you're signed in to."}
+            ? `You're signed in as ${accountEmail}, and this ${kind} isn't in that account.`
+            : `This ${kind} isn't in the account you're signed in to.`}
     </EmptyState>
   );
 }
@@ -2640,7 +2675,6 @@ function DetailPartsReady({ children }: { children: ReactNode }) {
 }
 
 const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
-  feed: "Fixes",
   agents: "Agents",
   runs: "Runs",
   findings: "Findings",
@@ -3761,8 +3795,8 @@ function AgentView({
               />
               {agent.mode !== "vanilla" ? (
                 <SettingsRow
-                  label="Limits"
-                  value={`${agent.maxMinutes} minutes`}
+                  label="Time limit"
+                  value={runDuration(agent.maxMinutes)}
                 />
               ) : null}
               <SettingsRow
@@ -3804,17 +3838,21 @@ function AgentView({
                 className="agent-scope-details"
                 label="Assignment details"
               >
-                {agent.mode !== "vanilla"
-                  ? agent.rules.map((rule, index) => (
-                      <p key={`${rule.path}-${index}`}>
-                        <code className="scope">
-                          {rule.methods.join(", ")} {rule.path}
-                        </code>
-                        <br />
-                        {rule.purpose} · {rule.effect}
-                      </p>
-                    ))
-                  : null}
+                {agent.mode === "vanilla" ? null : isDefaultScope(
+                    agent.rules,
+                  ) ? (
+                  <p>Any request on this site</p>
+                ) : (
+                  agent.rules.map((rule, index) => (
+                    <p key={`${rule.path}-${index}`}>
+                      <code className="scope">
+                        {rule.methods.join(", ")} {rule.path}
+                      </code>
+                      <br />
+                      <span>{`Purpose: ${scopePurposeLabels[rule.purpose]} · Write effect: ${scopeEffectLabels[rule.effect]}`}</span>
+                    </p>
+                  ))
+                )}
                 {agent.nativeRegression ? (
                   <>
                     <h3>Saved expectation</h3>
@@ -3855,9 +3893,11 @@ function AgentView({
                 onClick={() => openEditor({ type: "agent", id })}
               />
               {state.hosted ? (
-                <SettingsRow
-                  label="After deployment"
-                  onClick={() => openDeploymentConnection(id)}
+                <DeploymentRow
+                  agentId={id}
+                  request={request}
+                  revision={state.revision}
+                  open={() => openDeploymentConnection(id)}
                 />
               ) : null}
             </SettingsList>
@@ -4019,58 +4059,158 @@ function scheduleText(agent: Agent) {
     .join(" · ");
 }
 
+// No runs: a search or project filter matched nothing, or nothing has run yet.
+function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
+  if (props.search || props.projectFilter)
+    return <EmptyState title="No matching runs" />;
+  if (!props.state.agents.length)
+    return (
+      <EmptyState title="No runs yet">
+        Create an agent, then run it to see results here.
+      </EmptyState>
+    );
+  return (
+    <EmptyState
+      title="No runs yet"
+      action={
+        <Button variant="secondary" onClick={() => navigate("agents")}>
+          Open agents
+        </Button>
+      }
+    >
+      Run an agent to see its results here.
+    </EmptyState>
+  );
+}
+
+// Whether a GitHub deployment starts this agent: the repository, or Off.
+function DeploymentRow({
+  agentId,
+  request,
+  revision,
+  open,
+}: {
+  agentId: string;
+  request: RequestFn;
+  revision?: string;
+  open: () => void;
+}) {
+  const [value, setValue] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    request<{
+      rules: { agent_id: string; enabled: boolean; repository_name: string }[];
+    }>("/api/deployments/github")
+      .then(({ rules }) => {
+        const rule = rules.find(
+          (item) => item.agent_id === agentId && item.enabled,
+        );
+        if (current) setValue(rule ? rule.repository_name : "Off");
+      })
+      .catch(() => {
+        if (current) setValue(undefined);
+      });
+    return () => {
+      current = false;
+    };
+  }, [agentId, request, revision]);
+  return <SettingsRow label="After deployment" value={value} onClick={open} />;
+}
+
+// Which results the Runs list keeps: see runOutcome.
+const runFilters = {
+  all: undefined,
+  findings: ["findings"],
+  unfinished: ["failed", "stopped"],
+} satisfies Record<string, RunOutcome[] | undefined>;
+type RunFilter = keyof typeof runFilters;
+
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
+  const [filter, setFilter] = useState<RunFilter>("all");
+  const outcomes: RunOutcome[] | undefined = runFilters[filter];
+  const counts = useMemo(
+    () => newBugCounts(props.state.findings),
+    [props.state.findings],
+  );
+  const repeats = useMemo(
+    () => repeatBugCounts(props.state.findings),
+    [props.state.findings],
+  );
+  const tabs = props.state.runs.length ? (
+    <FilterTabs
+      className="run-filter"
+      label="Filter runs by result"
+      value={filter}
+      options={[
+        ["all", "All"],
+        ["findings", "Found bugs"],
+        ["unfinished", "Didn't finish"],
+      ]}
+      onChange={(value) => {
+        setFilter(value);
+        props.setRunPage(1);
+      }}
+    />
+  ) : null;
+  const empty = outcomes ? (
+    <EmptyState title="No matching runs" />
+  ) : (
+    <RunsEmpty {...props} />
+  );
   if (props.state.bounded)
     return (
-      <PagedHistory<RunSummary>
-        kind="run"
-        compactControls
-        refreshTarget={props.refreshSlot}
-        revision={props.state.revision}
-        request={props.request}
-        query={{
-          search: props.search,
-          projectId: props.projectFilter || undefined,
-        }}
-        empty={<EmptyState title="No matching runs" />}
-      >
-        {(runs) => (
-          <LayerCard className="list-card">
-            <RunList runs={runs} state={props.state} />
-          </LayerCard>
-        )}
-      </PagedHistory>
+      <>
+        {tabs}
+        <PagedHistory<RunSummary>
+          kind="run"
+          compactControls
+          refreshTarget={props.refreshSlot}
+          revision={props.state.revision}
+          request={props.request}
+          query={{
+            search: props.search,
+            projectId: props.projectFilter || undefined,
+            runOutcomes: outcomes,
+          }}
+          empty={empty}
+        >
+          {(runs) => <RunList runs={runs} state={props.state} />}
+        </PagedHistory>
+      </>
     );
   const runs = props.state.runs.filter(
     (run) =>
       (!props.projectFilter || run.projectId === props.projectFilter) &&
+      (!outcomes ||
+        outcomes.includes(
+          listRunOutcome({
+            ...run,
+            newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
+            repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
+          }),
+        )) &&
       `${run.agentName} ${run.id} ${run.state} ${run.stopReason ?? ""}`
         .toLowerCase()
         .includes(props.search.toLowerCase()),
   );
-  if (!runs.length)
-    return (
-      <EmptyState title="No matching runs">
-        Start an agent to record its tests and results.
-      </EmptyState>
-    );
   return (
-    <LayerCard className="list-card">
-      <div className="list-heading">
-        <span>
-          {runs.length} {runs.length === 1 ? "run" : "runs"}
-        </span>
-      </div>
-      <RunList
-        runs={runs}
-        state={props.state}
-        page={props.runPage}
-        setPage={props.setRunPage}
-      />
-    </LayerCard>
+    <>
+      {tabs}
+      {runs.length ? (
+        <RunList
+          runs={runs}
+          state={props.state}
+          page={props.runPage}
+          setPage={props.setRunPage}
+        />
+      ) : (
+        empty
+      )}
+    </>
   );
 }
 
+// One line per run, under the day it started.
 function RunList({
   runs,
   state,
@@ -4089,24 +4229,56 @@ function RunList({
   );
   const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
+  const days: { label: string; runs: RunSummary[] }[] = [];
+  for (const run of runs.slice((current - 1) * 50, current * 50)) {
+    const label = dayLabel(run.createdAt);
+    if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run);
+    else days.push({ label, runs: [run] });
+  }
   return (
     <>
-      <div className="run-list">
-        {runs.slice((current - 1) * 50, current * 50).map((run) => (
-          <Link className="run-row" href={`#run/${run.id}`} key={run.id}>
-            <div>
-              <span className="name">{run.agentName}</span>
-              <span className="sub">
-                {runFacts(
-                  run,
-                  run.newBugs ?? counts.get(run.id) ?? 0,
-                  run.repeatBugs ?? repeats.get(run.id) ?? 0,
-                ).join(" · ")}
-              </span>
-              <span className="sub">{runOutcome(run, titles)}</span>
+      <div className="run-days">
+        {days.map((day) => (
+          <section key={day.label} aria-label={day.label}>
+            <h3 className="run-day">{day.label}</h3>
+            <div className="run-list">
+              {day.runs.map((run) => {
+                const facts = {
+                  ...run,
+                  newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
+                  repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
+                };
+                const outcome = listRunOutcome(facts);
+                return (
+                  <Link
+                    className="run-row"
+                    href={`#run/${run.id}`}
+                    key={run.id}
+                    data-outcome={outcome}
+                  >
+                    <i
+                      className="run-mark"
+                      data-outcome={outcome}
+                      aria-hidden="true"
+                    />
+                    <span className="run-agent">{run.agentName}</span>
+                    <span className="run-result">
+                      {runOutcome(facts, titles, outcome)}
+                    </span>
+                    <span className="run-facts">
+                      <span>{runLength(run)}</span>
+                      <span>
+                        {run.actions ? plural(run.actions, "action") : ""}
+                      </span>
+                      <time dateTime={run.createdAt}>
+                        {timeOfDay(run.createdAt)}
+                      </time>
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
-            <StatusBadge value={run.regressionResult || run.state} />
-          </Link>
+          </section>
         ))}
       </div>
       {setPage && runs.length > 50 ? (
@@ -4261,9 +4433,14 @@ const repeatedBugs = (count: number) =>
 const titleList = (titles: string[]) =>
   `${titles[0]}${titles.length > 1 ? ` · ${titles.length - 1} more` : ""}`;
 
-// What a run did, under its facts. Fix checks and drafted fixes say which bug
-// they were for; test runs name the bugs they found.
-function runOutcome(run: RunSummary, titles: FindingTitles) {
+// What a run did, beside its agent. Fix checks and drafted fixes say which
+// bug they were for; test runs name the bugs they found. Other runs say how
+// they ended.
+function runOutcome(
+  run: RunSummary & { newBugs: number; repeatBugs: number },
+  titles: FindingTitles,
+  outcome: RunOutcome,
+) {
   const quoted = (id: string) => {
     const title = titles.byId.get(id);
     return title ? ` for “${title}”` : "";
@@ -4282,7 +4459,28 @@ function runOutcome(run: RunSummary, titles: FindingTitles) {
   if (found.length) return titleList(found);
   const repeated = titles.repeatsByRun.get(run.id) ?? [];
   if (repeated.length) return titleList(repeated);
-  return run.stopReason ?? "";
+  const regression = Boolean(run.regressionResult);
+  if (outcome === "active") return activeLabels[run.state] ?? "In progress";
+  if (outcome === "passed")
+    return regression
+      ? "Regression passed"
+      : testsSite(run)
+        ? "No findings"
+        : "Completed";
+  // The page holds only recent findings, so an older run can lack its titles.
+  if (outcome === "findings")
+    return regression
+      ? "Regression failed"
+      : run.newBugs
+        ? plural(run.newBugs, "finding")
+        : repeatedBugs(run.repeatBugs);
+  if (run.stopReason) return run.stopReason;
+  if (outcome === "stopped") return "Stopped";
+  return regression
+    ? "Check couldn't finish"
+    : run.state === "blocked"
+      ? "Blocked"
+      : "Run failed";
 }
 
 function runLength(run: RunSummary) {
@@ -4291,26 +4489,6 @@ function runLength(run: RunSummary) {
     (Date.parse(run.completedAt) - Date.parse(run.createdAt)) / 60_000,
   );
   return minutes < 1 ? "Under 1 minute" : runDuration(minutes);
-}
-
-// The facts line under each row in the Runs list.
-function runFacts(run: RunSummary, newBugs: number, repeatBugs: number) {
-  const length = runLength(run);
-  return [
-    date(run.createdAt),
-    ...(length === undefined ? [] : [length]),
-    ...(run.actions ? [plural(run.actions, "action")] : []),
-    // Fix checks and drafted fixes don't look for new bugs.
-    ...(testsSite(run)
-      ? [
-          newBugs
-            ? plural(newBugs, "finding")
-            : repeatBugs
-              ? repeatedBugs(repeatBugs)
-              : "No findings",
-        ]
-      : []),
-  ];
 }
 
 function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
@@ -4325,7 +4503,18 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
       setSearch={props.setSearch}
       projectId={props.projectFilter}
       setProjectId={props.setProjectFilter}
-      empty={<BugFeedEmpty {...props} />}
+      empty={
+        props.state.agents.length ||
+        props.state.runs.some((run) => !terminalRun(run.state)) ? (
+          <BugFeedEmpty {...props} />
+        ) : (
+          <FirstTest
+            request={props.request}
+            refresh={() => props.refresh()}
+            start={(id) => props.start(id)}
+          />
+        )
+      }
       hasFindings={props.state.findings.length > 0}
     />
   );
@@ -6020,7 +6209,7 @@ function RunDetails({ detail }: { detail: Detail }) {
                 ]
               : ([
                   ["Actions used", String(run.actions)],
-                  ["Time limit", `${runLimits(run).minutes} minutes`],
+                  ["Time limit", runDuration(runLimits(run).minutes)],
                 ] as [string, string][])),
             ...(detail.worker
               ? [
@@ -7363,13 +7552,20 @@ function findingReturn(origin?: Route) {
   if (origin?.name === "findings")
     return { href: "#findings", label: "Back to findings" };
   if (origin?.name === "runs") return { href: "#runs", label: "All runs" };
-  if (origin?.name === "feed") return { href: "#feed", label: "Back to fixes" };
-  return { href: "#feed", label: "All fixes" };
+  return { href: "#findings", label: "All findings" };
 }
 
-function BackLink({ href, children }: { href: string; children: ReactNode }) {
+function BackLink({
+  href,
+  phoneOnly,
+  children,
+}: {
+  href: string;
+  phoneOnly?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <Link className="back" href={href}>
+    <Link className={phoneOnly ? "back phone-only" : "back"} href={href}>
       <PreviousIcon /> {children}
     </Link>
   );

@@ -24,7 +24,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
-import { HTTP_METHODS, isDefaultScope } from "../src/scope.ts";
+import { HTTP_METHODS, isDefaultScope } from "../src/scope-rules.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import type {
   Agent,
@@ -42,6 +42,8 @@ import {
   localDateTimeInput,
   terminalRun,
   suggestedAgentName,
+  scopePurposeLabels,
+  scopeEffectLabels,
   weekDays,
   type RequestFn,
   type State,
@@ -144,12 +146,11 @@ type Draft = {
   credentialValue: string;
   credentialKind: string;
   loginUsername: string;
+  loginTotpSecret: string;
 };
 
 const methods = HTTP_METHODS;
 const methodItems = Object.fromEntries(methods.map((value) => [value, value]));
-const purposeItems = { test: "Test", support: "Support" };
-const effectItems = { resource: "Resource", session: "Session" };
 const marker = (text: string, required: boolean): ReactNode => (
   <span className="label-copy">
     {text}
@@ -203,7 +204,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
       : (source?.name ?? ""),
-    task: source ? agentBrief(source) : DEFAULT_TEST.task,
+    task: source ? agentBrief(source) : "",
     expectations: source?.expectations ?? [],
     role: source?.role ?? "Customer",
     rules,
@@ -257,6 +258,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     credentialValue: "",
     credentialKind: "login",
     loginUsername: "",
+    loginTotpSecret: "",
   };
 }
 
@@ -490,6 +492,9 @@ export function EditorDialog({
             ? {
                 username: draft.loginUsername,
                 password: draft.credentialValue,
+                ...(draft.loginTotpSecret.trim()
+                  ? { totpSecret: draft.loginTotpSecret }
+                  : {}),
               }
             : {
                 name: draft.tokenName,
@@ -611,7 +616,9 @@ export function EditorDialog({
         maxRunsPerMonth: Number(draft.maxRunsPerMonth),
       };
       const agent = {
-        name: draft.agentName.trim() || suggestedAgentName(draft.task),
+        name:
+          draft.agentName.trim() ||
+          suggestedAgentName(draft.task.trim() || DEFAULT_TEST.task),
         task: draft.task.trim() || DEFAULT_TEST.task,
         systemPrompt: "",
         expectations: draft.expectations,
@@ -946,7 +953,7 @@ export function EditorDialog({
                   rows={5}
                   value={draft.task}
                   onValueChange={(value) => update("task", value)}
-                  placeholder="Check that a user cannot sign in with the wrong password."
+                  placeholder={DEFAULT_TEST.task}
                 />
               </section>
               {state.hosted && editor.type === "agent" && draft.projectId ? (
@@ -1150,7 +1157,9 @@ export function EditorDialog({
                       maxLength={200}
                       value={draft.agentName}
                       onValueChange={(value) => update("agentName", value)}
-                      placeholder={suggestedAgentName(draft.task)}
+                      placeholder={suggestedAgentName(
+                        draft.task.trim() || DEFAULT_TEST.task,
+                      )}
                     />
                     <>
                       <Collapsible.Root>
@@ -1562,11 +1571,20 @@ function CredentialFields({
             autoComplete="new-password"
             onValueChange={(value) => update("credentialValue", value)}
           />
+          <Input
+            label={marker("Authenticator setup key", false)}
+            value={draft.loginTotpSecret}
+            type="password"
+            maxLength={1024}
+            autoComplete="off"
+            onValueChange={(value) => update("loginTotpSecret", value)}
+          />
           <p className="hint">
             Values are encrypted and are never shown after saving. In the
-            assignment, use {"{{login:username}}"} and {"{{login:password}}"}.
-            Login still needs a session scope rule. Stop project runs and wait
-            for cleanup before replacing or removing this login.
+            assignment, use {"{{login:username}}"}, {"{{login:password}}"} and,
+            for a two-factor code, {"{{login:totp}}"}. Login still needs a
+            session scope rule. Stop project runs and wait for cleanup before
+            replacing or removing this login.
           </p>
           {loginConfigured ? (
             <Button
@@ -1740,7 +1758,7 @@ function ScopeEditor({
                       purpose: value as ScopeRow["purpose"],
                     })
                   }
-                  items={purposeItems}
+                  items={scopePurposeLabels}
                 />
                 <Select
                   label="Write effect"
@@ -1749,7 +1767,7 @@ function ScopeEditor({
                   onValueChange={(value) =>
                     updateRule(rule.id, { effect: value as ScopeRow["effect"] })
                   }
-                  items={effectItems}
+                  items={scopeEffectLabels}
                 />
 
                 <p className="hint">

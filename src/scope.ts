@@ -1,14 +1,8 @@
 import * as z from "zod";
+import { HTTP_METHODS } from "./scope-rules.ts";
 
-export const HTTP_METHODS = [
-  "GET",
-  "HEAD",
-  "POST",
-  "PUT",
-  "PATCH",
-  "DELETE",
-  "OPTIONS",
-] as const;
+export { HTTP_METHODS, defaultScope, isDefaultScope } from "./scope-rules.ts";
+
 export const ruleSchema = z.object({
   path: z
     .string()
@@ -32,29 +26,8 @@ export const ruleSchema = z.object({
   purpose: z.enum(["test", "support"]).default("test"),
   effect: z.enum(["session", "resource"]).default("resource"),
 });
-export function defaultScope(): z.infer<typeof ruleSchema>[] {
-  return [
-    {
-      path: "/*",
-      methods: [...HTTP_METHODS],
-      purpose: "test",
-      effect: "resource",
-    },
-  ];
-}
-export function isDefaultScope(rules: z.infer<typeof ruleSchema>[]): boolean {
-  const rule = rules[0];
-  return (
-    rules.length === 1 &&
-    rule?.path === "/*" &&
-    rule.purpose === "test" &&
-    rule.effect === "resource" &&
-    HTTP_METHODS.every((method) => rule.methods.includes(method))
-  );
-}
-
 export function usesLogin(task: string): boolean {
-  return /\{\{login:(username|password)\}\}/.test(task);
+  return /\{\{login:(username|password|totp)\}\}/.test(task);
 }
 
 export function loginScopeError(agent: {

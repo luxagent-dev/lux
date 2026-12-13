@@ -32,14 +32,6 @@ const settings = (id: string, title: string, ready: string): Screen => ({
 });
 export const screens: readonly Screen[] = [
   {
-    id: "fixes",
-    title: "Suggested fixes",
-    group: "Workspace",
-    route: "feed",
-    states: lists,
-    ready: "[data-feed-ready]",
-  },
-  {
     id: "agents",
     title: "Agents",
     group: "Workspace",

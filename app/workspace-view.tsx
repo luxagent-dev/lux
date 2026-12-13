@@ -5,22 +5,18 @@ import { useAccountSession } from "./account-session";
 import "@cloudflare/kumo/styles/standalone";
 import "../web/workspace.css";
 import type { State } from "../web/model";
-import type { BugFeedResult } from "../web/bug-feed.tsx";
 
 export default function WorkspaceView({
   initialState,
   initialError,
-  initialFeed,
 }: {
   initialState?: State;
   initialError?: string;
-  initialFeed?: BugFeedResult;
 }) {
   return (
     <SignedInDashboard
       initialState={initialState}
       initialError={initialError}
-      initialFeed={initialFeed}
     />
   );
 }

@@ -69,8 +69,8 @@ if (watching) {
 } else {
   const result = await build(options);
   await writeFile("dist/web/meta.json", JSON.stringify(result.metafile));
-  // Zod loads with the screens that validate input, not with the first
-  // workspace load, where it adds about 30 KB gzipped.
+  // Zod and the cron parser load with the screens that use them, not with
+  // the first workspace load.
   const outputs = result.metafile.outputs;
   const initial = new Set();
   const visit = (file) => {
@@ -80,14 +80,15 @@ if (watching) {
       if (item.kind === "import-statement") visit(item.path);
   };
   visit("dist/web/app.js");
-  if (
-    [...initial].some((file) =>
-      Object.keys(outputs[file].inputs).some((input) =>
-        input.includes("node_modules/zod/"),
-      ),
+  for (const name of ["zod", "croner"])
+    if (
+      [...initial].some((file) =>
+        Object.keys(outputs[file].inputs).some((input) =>
+          input.includes(`node_modules/${name}/`),
+        ),
+      )
     )
-  )
-    throw new Error(
-      "The first workspace load imports zod. Move browser helpers out of schema modules.",
-    );
+      throw new Error(
+        `The first workspace load imports ${name}. Move browser helpers out of the modules that use it.`,
+      );
 }

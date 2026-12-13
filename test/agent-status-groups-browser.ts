@@ -16,7 +16,9 @@ import { digest } from "../src/secrets.ts";
 import {
   agentListGroup,
   agentListGroups,
+  runOutcome,
   type AgentListGroup,
+  type RunOutcome,
 } from "../src/agent-status.ts";
 
 // The Agents list groups agents by status. Failures this journey catches:
@@ -35,6 +37,18 @@ import {
 //   hides controls, breaks layout or loses the reorder menu;
 // - the local and hosted lists disagree for the same data;
 // - the run lookup index is unusable.
+//
+// The Runs list shows the same results, one line per run. Failures caught:
+// - filtering by result returns a run with another result, or misses one,
+//   because Postgres and the TypeScript rules disagree;
+// - a result filter is accepted for agents, projects or findings;
+// - a cursor from one result filter pages another;
+// - a row's mark and its text disagree, or a day has no heading;
+// - a filter that matches nothing reads as a workspace with no runs;
+// - Runs offers Create agent, which belongs to Agents;
+// - the row breaks the layout or the UI policy at a phone or desktop width,
+//   in light or dark;
+// - the local list filters differently from the hosted one.
 
 type RunSpec =
   | "completed"
@@ -427,6 +441,65 @@ function marksLabel(marks?: string) {
   return `Last ${outcomes.length === 1 ? "run" : `${outcomes.length} runs`}, oldest first: ${outcomes.map((outcome) => spokenOutcomes[outcome]).join(", ")}`;
 }
 
+const runFilters: [string, RunOutcome[] | undefined][] = [
+  ["Found bugs", ["findings"]],
+  ["Didn't finish", ["failed", "stopped"]],
+  // Last, so the screenshots show the whole list.
+  ["All", undefined],
+];
+async function renderedRuns(page: Page) {
+  await page.locator(".run-days .run-row").first().waitFor();
+  return page.locator(".run-days .run-row").evaluateAll((items) =>
+    items.map((item) => ({
+      agent: item.querySelector(".run-agent")!.textContent,
+      result: item.querySelector(".run-result")!.textContent,
+      outcome: item.getAttribute("data-outcome")!,
+      mark: item.querySelector(".run-mark")!.getAttribute("data-outcome")!,
+      day: item.closest("section")!.querySelector("h3")!.textContent,
+    })),
+  );
+}
+// Each filter shows only its results, and as many as the API reports.
+async function assertRunFilters(
+  page: Page,
+  expected: Map<string, number>,
+  pageSize: number,
+  tap = false,
+) {
+  const shown: Record<string, Awaited<ReturnType<typeof renderedRuns>>> = {};
+  for (const [name, outcomes] of runFilters) {
+    const tab = page
+      .getByRole("group", { name: "Filter runs by result" })
+      .getByRole("button", { name, exact: true });
+    await (tap ? tab.tap() : tab.click());
+    assert.equal(await tab.getAttribute("aria-pressed"), "true");
+    await page.waitForFunction(
+      ([count, allowed]) => {
+        const rows = [...document.querySelectorAll(".run-days .run-row")];
+        return (
+          rows.length === count &&
+          rows.every(
+            (row) =>
+              !allowed || allowed.includes(row.getAttribute("data-outcome")!),
+          )
+        );
+      },
+      [
+        Math.min(expected.get(name)!, pageSize),
+        (outcomes as string[] | undefined) ?? null,
+      ] as const,
+    );
+    const rows = await renderedRuns(page);
+    for (const row of rows) {
+      assert.equal(row.mark, row.outcome, row.agent);
+      assert.equal(row.day, "Today", row.agent);
+      assert.notEqual(row.result, "", row.agent);
+    }
+    shown[name] = rows;
+  }
+  return shown;
+}
+
 const output = "test-results/agent-status-groups";
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
@@ -522,6 +595,68 @@ try {
   } finally {
     client.release();
   }
+  // Runs filtered by result: Postgres keeps exactly the runs the TypeScript
+  // rules give that result.
+  const runSearch = async (body: Record<string, unknown>, status = 200) => {
+    const response = await fetch(hosted!.origin + "/api/v1/history/search", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${value}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, status, await response.clone().text());
+    return response.json();
+  };
+  const everyRun = async (runOutcomes?: RunOutcome[]) => {
+    const found: any[] = [];
+    let next: string | undefined;
+    do {
+      const result = await runSearch({
+        kind: "run",
+        pageSize: 7,
+        cursor: next,
+        runOutcomes,
+      });
+      found.push(...result.items);
+      next = result.nextCursor ?? undefined;
+    } while (next);
+    return found;
+  };
+  const allRuns = await everyRun();
+  const runCounts = new Map<string, number>();
+  for (const [name, outcomes] of runFilters) {
+    const want = allRuns
+      .filter((run) => !outcomes || outcomes.includes(runOutcome(run)))
+      .map((run) => run.id);
+    assert.ok(want.length > 0, `${name} needs a seeded run`);
+    assert.deepEqual(
+      (await everyRun(outcomes)).map((run) => run.id),
+      want,
+      `Postgres and TypeScript disagree for ${name}`,
+    );
+    runCounts.set(name, want.length);
+  }
+  await runSearch({ kind: "agent", runOutcomes: ["findings"] }, 400);
+  const firstFindings = await runSearch({
+    kind: "run",
+    pageSize: 1,
+    runOutcomes: ["findings"],
+  });
+  await runSearch(
+    {
+      kind: "run",
+      pageSize: 1,
+      runOutcomes: ["failed"],
+      cursor: firstFindings.nextCursor,
+    },
+    400,
+  );
+  (receipt.checks as unknown[]).push({
+    check: "hosted API run results",
+    counts: Object.fromEntries(runCounts),
+  });
   (receipt.checks as unknown[]).push({
     check: "hosted API",
     pages,
@@ -537,6 +672,7 @@ try {
   const hostedPage = async (
     viewport: { width: number; height: number },
     colorScheme: "light" | "dark",
+    section = "agents",
   ) => {
     const context = await browser!.newContext({
       viewport,
@@ -562,7 +698,7 @@ try {
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`${hosted!.origin}/#agents`);
+    await page.goto(`${hosted!.origin}/#${section}`);
     return { page, errors, context };
   };
   const desktop = { width: 1280, height: 1200 };
@@ -725,6 +861,74 @@ try {
     await context.close();
   }
 
+  // Hosted Runs list: one line per run under its day, filtered by result.
+  let hostedRuns: Awaited<ReturnType<typeof assertRunFilters>> | undefined;
+  for (const [label, viewport] of [
+    ["desktop", desktop],
+    ["phone", phone],
+  ] as const)
+    for (const scheme of ["light", "dark"] as const) {
+      // Open Runs by its own link. Next restores the URL it loaded with while
+      // the page starts, so a hash set before then is lost.
+      const { page, errors, context } = await hostedPage(
+        viewport,
+        scheme,
+        "runs",
+      );
+      await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+      const shown = await assertRunFilters(
+        page,
+        runCounts,
+        25,
+        label === "phone",
+      );
+      if (label === "desktop" && scheme === "light") hostedRuns = shown;
+      assert.equal(await page.locator("#new-agent").count(), 0);
+      assert.equal(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth,
+        ),
+        true,
+        `${label} ${scheme} fits its width`,
+      );
+      const report = await checkPage(page, policy);
+      const contrastProof = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+      );
+      const measured = new Set(contrastProof.map((proof) => proof.selector));
+      assert.deepEqual(
+        report.findings.filter((finding) => !measured.has(finding.selector)),
+        [],
+        `runs ${label} ${scheme}`,
+      );
+      await page.screenshot({
+        path: `${output}/hosted-runs-${label}-${scheme}.png`,
+        fullPage: true,
+      });
+      // A filter with no match says so, and keeps the filter in reach.
+      if (label === "desktop" && scheme === "light") {
+        await page.getByLabel("Search", { exact: true }).fill("no such run");
+        await page.getByText("No matching runs", { exact: true }).waitFor();
+        await page
+          .getByRole("group", { name: "Filter runs by result" })
+          .getByRole("button", { name: "All", exact: true })
+          .waitFor();
+      }
+      assert.deepEqual(errors, []);
+      (receipt.checks as unknown[]).push({
+        check: "hosted runs list",
+        viewport: label,
+        scheme,
+        findings: report.findings,
+        contrastProof,
+        screenshot: `${output}/hosted-runs-${label}-${scheme}.png`,
+      });
+      await context.close();
+    }
+
   // Local workspace: the same records render the same list.
   process.env.OPENAI_API_KEY = "offline-test-not-real";
   local = await createLux({ directory, port: 0, worker: false });
@@ -749,6 +953,31 @@ try {
     check: "local browser matches hosted",
     screenshot: `${output}/local-desktop.png`,
   });
+  // The local Runs list keeps the same runs under each filter.
+  await page.evaluate(() => (window.location.hash = "runs"));
+  await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+  const localRuns = await assertRunFilters(page, runCounts, 50);
+  const summary = (
+    rows: { agent: string; result: string; outcome: string }[],
+  ) =>
+    rows.map((row) => `${row.agent} | ${row.result} | ${row.outcome}`).sort();
+  for (const [name] of runFilters)
+    if (runCounts.get(name)! <= 25)
+      assert.deepEqual(
+        summary(localRuns[name]!),
+        summary(hostedRuns![name]!),
+        `local and hosted disagree for ${name}`,
+      );
+  await page.screenshot({
+    path: `${output}/local-runs-desktop.png`,
+    fullPage: true,
+  });
+  (receipt.checks as unknown[]).push({
+    check: "local runs list matches hosted",
+    screenshot: `${output}/local-runs-desktop.png`,
+  });
+  await page.evaluate(() => (window.location.hash = "agents"));
+  await page.locator(".agent-groups").waitFor();
   // Typing in Create agent must not move the dialog under the pointer.
   await page.locator("#new-agent").click();
   const create = page.getByRole("dialog", { name: "Create agent" });
@@ -769,6 +998,17 @@ try {
     .click();
   assert.notEqual(await prompt.inputValue(), "");
   await page.keyboard.press("Escape");
+  // Leaving Agents closes Create agent; coming back doesn't reopen it.
+  await page.locator("#new-agent").click();
+  await create.waitFor();
+  await page.evaluate(() => (window.location.hash = "runs"));
+  await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+  await page.evaluate(() => (window.location.hash = "agents"));
+  await page.locator(".page-top h1", { hasText: "Agents" }).waitFor({
+    state: "attached",
+  });
+  await page.locator("#new-agent").waitFor({ state: "attached" });
+  assert.equal(await create.count(), 0, "Create agent stays closed");
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify({ ...receipt, result: "passed" }, null, 2),

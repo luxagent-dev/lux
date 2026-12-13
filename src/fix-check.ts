@@ -63,24 +63,36 @@ type ResolutionRun = Pick<
 // the two in step: the latest valid check of the finding or its duplicates
 // decides, unless the bug was seen again after it. Text compares use "C" to
 // match JavaScript string order. Other statuses keep their stored value.
-export const findingResolutionSql = (f: string) => {
-  const group = `SELECT o.id::text FROM lux_records o WHERE o.owner=${f}.owner AND o.kind='finding' AND (o.id=${f}.id OR o.data->>'duplicateOf'=${f}.id::text)`;
-  return `(CASE WHEN ${f}.data->>'status' NOT IN ('confirmed','suspected') THEN ${f}.data->>'resolution' ELSE (
-    SELECT CASE WHEN c.status IS NULL THEN 'open'
-      WHEN (SELECT max(COALESCE(o.data->>'observedAt',o.data->>'verifiedAt',o.data->>'createdAt') COLLATE "C")
+// The time the bug was last seen and its latest valid fix check, for `f`.
+const lastSeenSql = (f: string) =>
+  `(SELECT max(COALESCE(o.data->>'observedAt',o.data->>'verifiedAt',o.data->>'createdAt') COLLATE "C")
         FROM lux_records o WHERE o.owner=${f}.owner AND o.kind='finding'
           AND (o.id=${f}.id OR o.data->>'duplicateOf'=${f}.id::text)
-          AND o.data->>'status' IN ('confirmed','suspected','duplicate')) > c.checked_at THEN 'still_failing'
-      ELSE c.status END
-    FROM (SELECT 1) one LEFT JOIN LATERAL (
+          AND o.data->>'status' IN ('confirmed','suspected','duplicate'))`;
+const latestCheckSql = (f: string) => {
+  const group = `SELECT o.id::text FROM lux_records o WHERE o.owner=${f}.owner AND o.kind='finding' AND (o.id=${f}.id OR o.data->>'duplicateOf'=${f}.id::text)`;
+  return `(SELECT 1) one LEFT JOIN LATERAL (
       SELECT r.data#>>'{fixResult,status}' AS status,
         COALESCE(r.data#>>'{fixResult,observedAt}',r.data->>'updatedAt',r.data->>'createdAt') COLLATE "C" AS checked_at
       FROM lux_records r WHERE r.owner=${f}.owner AND r.kind='run'
         AND COALESCE(r.data->'nativeCheck'->>'findingId',r.data->'fixCheck'->>'findingId') IN (${group})
         AND r.data->>'state'='completed' AND r.data->>'uncertainWrite' IS DISTINCT FROM 'true'
         AND jsonb_typeof(r.data->'fixResult')='object'
-      ORDER BY checked_at DESC LIMIT 1) c ON true) END)`;
+      ORDER BY checked_at DESC LIMIT 1) c ON true`;
 };
+export const findingResolutionSql = (f: string) =>
+  `(CASE WHEN ${f}.data->>'status' NOT IN ('confirmed','suspected') THEN ${f}.data->>'resolution' ELSE (
+    SELECT CASE WHEN c.status IS NULL THEN 'open'
+      WHEN ${lastSeenSql(f)} > c.checked_at THEN 'still_failing'
+      ELSE c.status END
+    FROM ${latestCheckSql(f)}) END)`;
+// When the check behind a 'fixed' findingResolutionSql ran, as ISO text. NULL
+// while the bug is open, and for statuses other than confirmed or suspected.
+export const findingFixedAtSql = (f: string) =>
+  `(CASE WHEN ${f}.data->>'status' IN ('confirmed','suspected') THEN (
+    SELECT CASE WHEN c.status='fixed' AND NOT COALESCE(${lastSeenSql(f)} > c.checked_at,false)
+      THEN c.checked_at END
+    FROM ${latestCheckSql(f)}) END)`;
 
 export function findingResolutions<T extends ResolutionFinding>(
   findings: T[],

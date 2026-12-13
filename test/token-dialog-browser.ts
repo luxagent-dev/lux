@@ -271,6 +271,11 @@ try {
         );
         await page.mouse.move(0, 0);
         await revoke.focus();
+        // Reduced motion keeps a 0.01ms transition, which needs a frame.
+        await page.waitForFunction(() => {
+          const actions = document.activeElement?.closest(".actions");
+          return actions && getComputedStyle(actions).opacity === "1";
+        });
         assert.equal(
           await revoke.evaluate(
             (el) => getComputedStyle(el.closest(".actions")!).opacity,

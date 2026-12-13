@@ -55,7 +55,6 @@ try {
     fingerprint: "design-system",
   });
   const routes = [
-    ["fixes", "#feed"],
     ["agents", "#agents"],
     ["agent", `#agent/${agent.id}`],
     ["runs", "#runs"],

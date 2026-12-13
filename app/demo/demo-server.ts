@@ -20,6 +20,10 @@ import { isFindingSnoozed } from "../../src/finding-snooze-status.ts";
 import { findingVerificationLabel } from "../../src/finding-reading.ts";
 import { workflowSchema } from "../../src/finding-workflow.ts";
 import {
+  summarizeWorkspace,
+  workspaceSummaryQuerySchema,
+} from "../../src/workspace-summary.ts";
+import {
   findingFixRequestStatus,
   fixRequestStatus,
 } from "../../src/fix-request-status.ts";
@@ -1420,6 +1424,19 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/diagnostics/browser") return json({ recorded: true });
     if (path === "/api/history/search" && method === "POST")
       return json(history(input));
+    if (path === "/api/summary" && method === "GET")
+      return json(
+        summarizeWorkspace(
+          db.findings.map(resolution),
+          db.runs,
+          db.workflow
+            .filter((item) => item.category !== "open")
+            .map((item) => item.key),
+          workspaceSummaryQuerySchema.parse(
+            Object.fromEntries(url.searchParams),
+          ).timeZone,
+        ),
+      );
     if (path === "/api/models")
       return json({
         defaultModel: db.launchDefaults.model,

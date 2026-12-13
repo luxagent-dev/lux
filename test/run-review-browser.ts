@@ -587,6 +587,21 @@ try {
     queueState: "invalid",
     fingerprint: "report-without-web-url",
   });
+  // A missing finding says so on its own page, and the message doesn't
+  // follow you to the next page.
+  {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(
+      `${app.origin}/#finding/00000000-0000-4000-8000-000000000000`,
+    );
+    await page.getByText("Finding not found", { exact: true }).waitFor();
+    assert.equal(await page.locator("#notice").count(), 0);
+    await page.evaluate(() => (window.location.hash = "agents"));
+    await page.getByRole("heading", { level: 1, name: "Agents" }).waitFor();
+    assert.equal(await page.locator("#notice").count(), 0);
+    assert.equal(await page.getByText(/not found/i).count(), 0);
+    await page.close();
+  }
   // A long assignee email stays inside the triage controls on a phone.
   app.store.update("finding", finding.id, { assigneeId: "user_long_email" });
   for (const width of [320, 390]) {

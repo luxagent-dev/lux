@@ -48,6 +48,7 @@ import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
 import type { Storage } from "./storage.ts";
+import { totp } from "./totp.ts";
 import type { LoginCredentials, RunApiToken } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
@@ -140,6 +141,8 @@ export class Executor {
   network = new Map<string, { requests: number; bytes: number }>();
   private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
   login?: LoginCredentials & { projectId: string };
+  // Authenticator codes sent this session, redacted like the password.
+  loginCodes = new Set<string>();
   apiTokens?: { projectId: string; tokens: RunApiToken[] };
   software = new SoftwareComputer();
   // Workers receive a run's saved access once, for its project only.
@@ -184,7 +187,14 @@ export class Executor {
   }
   private loginSecrets() {
     return secretVariants([
-      ...(this.login ? [this.login.username, this.login.password] : []),
+      ...(this.login
+        ? [
+            this.login.username,
+            this.login.password,
+            ...(this.login.totpSecret ? [this.login.totpSecret] : []),
+          ]
+        : []),
+      ...this.loginCodes,
       ...(this.apiTokens?.tokens.map((token) => token.value) ?? []),
     ]);
   }
@@ -200,8 +210,13 @@ export class Executor {
     return [
       ...new Set([
         ...(this.login?.projectId === run.snapshot.project.id
-          ? [this.login.username, this.login.password]
+          ? [
+              this.login.username,
+              this.login.password,
+              ...(this.login.totpSecret ? [this.login.totpSecret] : []),
+            ]
           : []),
+        ...this.loginCodes,
         ...this.projectTokens(run).map((token) => token.value),
         ...[...this.identities.entries()]
           .filter(([key]) => key.startsWith(`${run.id}:`))
@@ -268,13 +283,23 @@ export class Executor {
   ): string {
     if (value.includes("{{login:")) {
       ensure(
-        allowLogin && /^\{\{login:(username|password)\}\}$/.test(value),
+        allowLogin && /^\{\{login:(username|password|totp)\}\}$/.test(value),
         "Use a login reference only as a complete login field value.",
       );
       ensure(
         this.login?.projectId === run.snapshot.project.id,
         "No login credentials are available for this project.",
       );
+      if (value === "{{login:totp}}") {
+        ensure(
+          this.login.totpSecret,
+          "No authenticator secret is saved with this project's login. Save totpSecret with the login credentials to use {{login:totp}}.",
+        );
+        // Made when the field is sent, so the code is current.
+        const code = totp(this.login.totpSecret);
+        this.loginCodes.add(code);
+        return code;
+      }
       return value === "{{login:username}}"
         ? this.login.username
         : this.login.password;

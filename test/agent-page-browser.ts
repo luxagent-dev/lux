@@ -1,6 +1,7 @@
 // E2E for the agent page with a real app and storage. Workers are disabled, so
 // nothing contacts a provider. The page must group its settings in decision
 // order, keep Run near the top on phones, and make every row do what it says.
+// Assignment details read as words, not raw scope values.
 // On wide screens the agents list stays beside the open agent; phones keep the
 // full-page agent with a back link.
 // Evidence: test-results/agent-page/*.png and ui.json, at phone and desktop
@@ -75,6 +76,30 @@ try {
       maxCostCents: 200,
     }),
   );
+  const scoped = app.store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Sign in only",
+      task: "Sign in and check the session.",
+      maxMinutes: 1440,
+      maxCostCents: 200,
+      rules: [
+        {
+          path: "/account",
+          methods: ["GET"],
+          purpose: "test",
+          effect: "resource",
+        },
+        {
+          path: "/session",
+          methods: ["POST", "DELETE"],
+          purpose: "support",
+          effect: "session",
+        },
+      ],
+    }),
+  );
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
   app.store.insert("finding", {
@@ -113,6 +138,35 @@ try {
           },
         }),
       );
+      // Assignment details describe the request scope in words, not codes.
+      if (width === 1440 && colorScheme === "light") {
+        const details = page.locator(".agent-scope-details");
+        await openAgent(page, scoped.id);
+        // A day-long limit reads in hours, and an agent that never ran says
+        // what to do instead of repeating the empty run list.
+        await page
+          .getByRole("group", { name: "This agent" })
+          .getByText("24 hours", { exact: true })
+          .waitFor();
+        await page
+          .locator(".agent-open-bugs")
+          .getByText("Run this agent to check for bugs.", { exact: true })
+          .waitFor();
+        await page.getByRole("button", { name: "Assignment details" }).click();
+        await details
+          .getByText("Purpose: Support · Write effect: Session", {
+            exact: true,
+          })
+          .waitFor();
+        await openAgent(page, agent.id);
+        await page.getByRole("button", { name: "Assignment details" }).click();
+        await details
+          .getByText("Any request on this site", { exact: true })
+          .waitFor();
+        assert.doesNotMatch(await details.innerText(), /\bresource\b|\/\*/);
+        await page.getByRole("button", { name: "Assignment details" }).click();
+        receipts.push({ check: "assignment-details-in-words", passed: true });
+      }
       await openAgent(page, agent.id);
 
       // Wide screens list every agent beside the open one; phones go back.
@@ -141,7 +195,7 @@ try {
           .getByRole("group", { name: "This agent" })
           .locator(".settings-row-label")
           .allTextContents(),
-        ["Role", "Stops at", "Limits", "Model", "Billing", "Runs in"],
+        ["Role", "Stops at", "Time limit", "Model", "Billing", "Runs in"],
       );
       await settings
         .getByRole("button", { name: /^Verification\s*On demand$/ })
@@ -294,6 +348,15 @@ try {
         const confirm = page.getByRole("alertdialog", {
           name: "Delete agent?",
         });
+        await confirm.waitFor();
+        // The dialog says what deleting removes and nothing else: no empty
+        // warning box.
+        assert.equal(
+          await confirm
+            .getByText("Review this action before you continue.")
+            .count(),
+          0,
+        );
         await confirm.getByRole("button", { name: "Cancel" }).click();
         await confirm.waitFor({ state: "hidden" });
         assert(app.store.get("agent", spare.id));
@@ -307,6 +370,44 @@ try {
       assert.deepEqual(pageErrors, []);
       await page.close();
     }
+  // On hosted Lux, After deployment names the connected repository or Off.
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+    });
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), hosted: true },
+      });
+    });
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        json: {
+          configured: true,
+          installations: [{ installation_id: 1, account_login: "acme" }],
+          rules: [
+            {
+              agent_id: scoped.id,
+              enabled: true,
+              repository_name: "acme/shop",
+            },
+          ],
+        },
+      }),
+    );
+    await openAgent(page, scoped.id);
+    await page
+      .getByRole("button", { name: /^After deployment\s*acme\/shop$/ })
+      .waitFor();
+    await page.goto(`${app.origin}/#agent/${other.id}`);
+    await page
+      .getByRole("button", { name: /^After deployment\s*Off$/ })
+      .waitFor();
+    receipts.push({ check: "after-deployment-value", passed: true });
+    await page.close();
+  }
   console.log(
     `Agent page passed on phone/desktop in light/dark; evidence in ${output}.`,
   );
