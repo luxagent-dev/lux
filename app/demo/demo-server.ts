@@ -21,6 +21,7 @@ import { findingVerificationLabel } from "../../src/finding-reading.ts";
 import { workflowSchema } from "../../src/finding-workflow.ts";
 import {
   summarizeWorkspace,
+  summaryBugs,
   workspaceSummaryQuerySchema,
 } from "../../src/workspace-summary.ts";
 import {
@@ -60,6 +61,16 @@ import {
   type RunHooks,
 } from "./demo-runs.ts";
 import { screenshotSvg, type DemoPage } from "./demo-pages.ts";
+import { ACTIVE, demoUsage, type UsageRun } from "./demo-usage.ts";
+import type { SummaryBug } from "../../src/summary-days.ts";
+
+export type DemoClock = {
+  now: number;
+  bugs: SummaryBug[];
+  runStarts: string[];
+  runs: UsageRun[];
+  limits: { monthly_cents: number; concurrent_runs: number };
+};
 import type { RepairSettings } from "../../src/repair-plan.ts";
 
 // The homepage demo's stand-in for the hosted API. It answers the same routes
@@ -96,16 +107,6 @@ const json = (body: unknown, status = 200): Reply => ({
   body,
 });
 
-const ACTIVE = [
-  "queued",
-  "running",
-  "verifying",
-  "pausing",
-  "paused",
-  "stopping",
-  "cleaning",
-  "blocked",
-];
 const userId = owner;
 
 export function createServer(db: Db, onChange: () => void) {
@@ -132,6 +133,10 @@ export function createServer(db: Db, onChange: () => void) {
   const finding = (id: string) => find(db.findings, id, "Finding");
 
   // Fix-check outcomes become finding resolutions, as on the server.
+  const closedStates = () =>
+    db.workflow
+      .filter((item) => item.category !== "open")
+      .map((item) => item.key);
   const resolution = (item: Finding): Finding => {
     const root = item.duplicateOf || item.id;
     const check = db.runs
@@ -206,28 +211,9 @@ export function createServer(db: Db, onChange: () => void) {
     [...items].sort((a, b) => position(db, b.id) - position(db, a.id));
 
   function usage(): UsageLedger {
-    const month = new Date().toISOString().slice(0, 7);
-    const used = db.runs
-      .filter((item) => item.createdAt.startsWith(month) && runFinished(item))
-      .reduce(
-        (total, item) => total + Math.max(1, Math.round(item.actions / 4)),
-        0,
-      );
-    const held = db.runs
-      .filter((item) => ACTIVE.includes(item.state))
-      .reduce((total, item) => total + item.snapshot.agent.maxCostCents, 0);
-    const active = db.runs.filter((item) => ACTIVE.includes(item.state)).length;
-    return {
-      month,
-      reservedCents: held,
-      usedCents: used,
-      monthlyCents: db.limits.monthly_cents,
-      remainingCents: Math.max(0, db.limits.monthly_cents - used - held),
-      activeWorkers: active,
-      activeRuns: active,
-      concurrentRuns: db.limits.concurrent_runs,
-    };
+    return demoUsage(db.runs, db.limits);
   }
+
   function keyStatus(provider: "openai" | "anthropic" | "google") {
     const key = db.providerKeys.find((item) => item.provider === provider);
     return {
@@ -1429,9 +1415,7 @@ export function createServer(db: Db, onChange: () => void) {
         summarizeWorkspace(
           db.findings.map(resolution),
           db.runs,
-          db.workflow
-            .filter((item) => item.category !== "open")
-            .map((item) => item.key),
+          closedStates(),
           workspaceSummaryQuerySchema.parse(
             Object.fromEntries(url.searchParams),
           ).timeZone,
@@ -2740,7 +2724,27 @@ export function createServer(db: Db, onChange: () => void) {
     return undefined;
   }
 
-  return { handle, connect, db };
+  // What the home page's 30-day charts and spend are drawn from. The
+  // homepage's static copy of the demo redraws them for the visitor's clock.
+  function clock(): DemoClock {
+    return {
+      now: Date.now(),
+      bugs: summaryBugs(db.findings.map(resolution), closedStates()),
+      runStarts: db.runs
+        .filter((run) => !run.repair)
+        .map((run) => run.createdAt),
+      runs: db.runs.map((run) => ({
+        createdAt: run.createdAt,
+        state: run.state,
+        completedAt: run.completedAt,
+        actions: run.actions,
+        snapshot: { agent: { maxCostCents: run.snapshot.agent.maxCostCents } },
+      })),
+      limits: db.limits,
+    };
+  }
+
+  return { handle, connect, db, clock };
 }
 
 export type DemoServer = ReturnType<typeof createServer>;

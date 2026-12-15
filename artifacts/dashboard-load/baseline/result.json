@@ -1,0 +1,20 @@
+{
+  "origin": "http://localhost:63371",
+  "runs": 7,
+  "browserVersion": "158.0.8127.108",
+  "measuredAt": "2026-12-14T16:17:49.725Z",
+  "phone": {
+    "medianMs": 3609,
+    "samplesMs": [3614, 3598, 3609, 3606, 3610, 3605, 3609],
+    "medianKiB": 545,
+    "requests": 42,
+    "lookDifference": 0
+  },
+  "desktop": {
+    "medianMs": 748,
+    "samplesMs": [754, 723, 767, 754, 742, 739, 748],
+    "medianKiB": 545,
+    "requests": 42,
+    "lookDifference": 0
+  }
+}
