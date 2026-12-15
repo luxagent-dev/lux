@@ -15,6 +15,11 @@ const server = createServer(db, () =>
 );
 seed(db);
 
+// Demo requests still being answered. The dashboard has settled once none
+// are left and the page has stopped changing.
+let pending = 0;
+let answered = 0;
+
 const apiPath = (value: string) => {
   try {
     const url = new URL(value, window.location.href);
@@ -28,6 +33,20 @@ const apiPath = (value: string) => {
 };
 
 async function answer(
+  method: string,
+  url: URL,
+  body: unknown,
+): Promise<Response> {
+  pending++;
+  answered++;
+  try {
+    return await respond(method, url, body);
+  } finally {
+    pending--;
+  }
+}
+
+async function respond(
   method: string,
   url: URL,
   body: unknown,
@@ -181,6 +200,35 @@ async function open(url: URL, download: boolean) {
     anchor.click();
   } else window.open(href, "_blank", "noopener");
   window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+
+export const demoClock = () => server.clock();
+
+// Calls settled once, after the first answered request, when no request is
+// pending, every image is decoded, and the page has not changed for three
+// frames. Chrome draws a decoded image a frame later, so the copy waits too.
+export function whenSettled(settled: () => void) {
+  let quiet = 0;
+  const observer = new MutationObserver(() => (quiet = 0));
+  observer.observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    characterData: true,
+  });
+  const check = () => {
+    quiet = answered && !pending ? quiet + 1 : 0;
+    if (quiet < 3) return requestAnimationFrame(check);
+    const images = Array.from(document.images, (image) =>
+      image.decode().catch(() => undefined),
+    );
+    void Promise.all(images).then(() => {
+      if (quiet < 3) return requestAnimationFrame(check);
+      observer.disconnect();
+      requestAnimationFrame(() => requestAnimationFrame(settled));
+    });
+  };
+  requestAnimationFrame(check);
 }
 
 function subscribe(listener: () => void) {

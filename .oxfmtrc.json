@@ -1,1 +1,4 @@
-{ "printWidth": 80 }
+{
+  "printWidth": 80,
+  "ignorePatterns": ["app/demo/demo-snapshot.html"]
+}
