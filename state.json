@@ -15535,7 +15535,7 @@
       "number": 1111,
       "head": "61febfe56e0241134c6dc776fab467b9d970cd77",
       "devSha": "61febfe56e0241134c6dc776fab467b9d970cd77",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-16T00:32:21.829Z",
       "requestedAt": "2026-12-16T00:32:06.000Z",
       "separateRelease": false,
@@ -15547,7 +15547,52 @@
         "base": "43e23ff60302b779d60984c17943c903c9b45170",
         "head": "61febfe56e0241134c6dc776fab467b9d970cd77",
         "branch": "lux-queue/candidate/1111-61febfe56e02-43e23ff60302"
-      }
+      },
+      "integrationRunId": 49684364104,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "f8f28beb16a065a8ac87620a27d74b4d01f284dd",
+        "runId": "49684364104",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 2439723848,
+              "files": [
+                "test/agent-page-browser.ts",
+                "test/browser-check.ts",
+                "test/credit-start-browser.ts",
+                "test/demo-cover-browser.ts",
+                "test/design-system-browser.ts",
+                "test/finding-verification-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/loading-browser.ts",
+                "test/portrait-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-review-browser.ts",
+                "test/runs-empty-browser.ts",
+                "test/section-prefetch-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/sidebar-motion-browser.ts",
+                "test/ui-audit-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/demo-cover-browser.ts",
+                  "name": "test/demo-cover-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/49684364104 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
