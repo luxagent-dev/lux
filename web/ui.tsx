@@ -35,6 +35,7 @@ import {
   PlayIcon,
   PlusIcon,
 } from "./icons.tsx";
+import { spendMeterFill } from "./spend-meter.ts";
 
 const DisclosureTrigger = forwardRef<
   HTMLButtonElement,
@@ -915,9 +916,7 @@ export function SpendMeter({
   className?: string;
 }) {
   const id = useId();
-  const percent =
-    limit > 0 ? Math.min(100, (Math.max(0, spent) / limit) * 100) : 0;
-  const level = percent >= 90 ? "high" : percent >= 50 ? "mid" : "low";
+  const { percent, level } = spendMeterFill(spent, limit);
   return (
     <div
       className={className ? `spend-meter ${className}` : "spend-meter"}

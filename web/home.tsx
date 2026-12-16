@@ -16,15 +16,11 @@ import { failureSurface } from "../src/finding-reading.ts";
 import { runFinished } from "../src/run-transitions.ts";
 import { centsText } from "../src/pricing.ts";
 import { siteHost } from "../src/site.ts";
+import { ledgerChart, monthSpend, shortDay } from "./home-ledger.ts";
 
 const REVIEW_ROWS = 5;
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
-const shortDay = (day: string) =>
-  new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
 
 // A finding as the Findings page lists it.
 type ReviewItem = Pick<Finding, "id" | "title" | "surface"> & {
@@ -265,12 +261,10 @@ export function Home({
             </p>
           )}
           {state.usage ? (
-            <section className="home-stat">
+            <section className="home-stat" data-ledger="spend">
               <SpendMeter
                 label="Spent this month"
-                spent={state.usage.usedCents + state.usage.reservedCents}
-                limit={state.usage.monthlyCents}
-                value={`${centsText(state.usage.usedCents + state.usage.reservedCents)} / ${centsText(state.usage.monthlyCents)}`}
+                {...monthSpend(state.usage)}
               />
             </section>
           ) : null}
@@ -372,7 +366,7 @@ function ReviewRow({ item }: { item: ReviewItem }) {
         <span className="sub">
           {item.severity ? <StatusBadge value={item.severity} /> : null}
           <span>{failureSurface(item.surface).label}</span>
-          {seen > 1 ? <span>Seen {seen} times</span> : null}
+          {seen > 1 ? <span>{`Seen ${seen} times`}</span> : null}
         </span>
       </span>
       <LinkButton variant="secondary" href={`#finding/${item.id}`}>
@@ -390,19 +384,8 @@ function Ledger({
   running: number;
 }) {
   const { days } = summary;
-  const total = (key: "found" | "fixed" | "runs") =>
-    days.reduce((sum, day) => sum + day[key], 0);
+  const chart = ledgerChart(days);
   const [hover, setHover] = useState<number>();
-  const peak = Math.max(1, ...days.flatMap((day) => [day.found, day.fixed]));
-  const runPeak = Math.max(1, ...days.map((day) => day.runs));
-  const openPeak = Math.max(1, ...days.map((day) => day.open));
-  // A step line: the count holds for the whole day, then changes.
-  const line = days
-    .map((day, index) => {
-      const y = 1 - day.open / openPeak;
-      return `${index ? "L" : "M"}${index} ${y} L${index + 1} ${y}`;
-    })
-    .join(" ");
   const shown = hover === undefined ? undefined : days[hover];
   return (
     <>
@@ -410,7 +393,7 @@ function Ledger({
         <h4 className="metric-label">Open bugs</h4>
         <div className="home-figure">
           <strong>{summary.openBugs}</strong>
-          {summary.openHigh ? <span>{summary.openHigh} high</span> : null}
+          {summary.openHigh ? <span>{`${summary.openHigh} high`}</span> : null}
         </div>
         <svg
           className="home-trend"
@@ -419,7 +402,7 @@ function Ledger({
           role="img"
           aria-label={`Open bugs went from ${days[0]?.open ?? 0} to ${summary.openBugs} in 30 days`}
         >
-          <path d={line} />
+          <path d={chart.line} data-ledger="line" />
         </svg>
       </section>
       <section className="home-stat">
@@ -429,23 +412,23 @@ function Ledger({
               <i className="home-swatch" data-series="found" />
               Found
             </h4>
-            <strong>{total("found")}</strong>
+            <strong data-ledger="found-total">{chart.found}</strong>
           </div>
           <div>
             <h4 className="metric-label">
               <i className="home-swatch" data-series="fixed" />
               Fixed
             </h4>
-            <strong>{total("fixed")}</strong>
+            <strong data-ledger="fixed-total">{chart.fixed}</strong>
           </div>
         </div>
         <div
           className="home-mirror"
           role="img"
-          aria-label={`${plural(total("found"), "bug")} found and ${total("fixed")} fixed in 30 days, by day`}
+          aria-label={`${plural(chart.found, "bug")} found and ${chart.fixed} fixed in 30 days, by day`}
           onPointerLeave={() => setHover(undefined)}
         >
-          {days.map((day, index) => (
+          {chart.bars.map(({ day, found, fixed }, index) => (
             <div
               className="home-mirror-day"
               key={day.date}
@@ -453,10 +436,10 @@ function Ledger({
               onPointerEnter={() => setHover(index)}
             >
               <span data-series="found">
-                <i style={{ height: `${(day.found / peak) * 100}%` }} />
+                <i style={{ height: found }} data-ledger="found" />
               </span>
               <span data-series="fixed">
-                <i style={{ height: `${(day.fixed / peak) * 100}%` }} />
+                <i style={{ height: fixed }} data-ledger="fixed" />
               </span>
             </div>
           ))}
@@ -468,7 +451,7 @@ function Ledger({
             </span>
           ) : (
             <>
-              <span>{days[0] ? shortDay(days[0].date) : ""}</span>
+              <span data-ledger="first-day">{chart.firstDay}</span>
               <span>Today</span>
             </>
           )}
@@ -477,19 +460,20 @@ function Ledger({
       <section className="home-stat">
         <h4 className="metric-label">Runs</h4>
         <div className="home-figure">
-          <strong>{total("runs")}</strong>
-          {running ? <span>{running} running now</span> : null}
+          <strong data-ledger="runs-total">{chart.runs}</strong>
+          {running ? <span>{`${running} running now`}</span> : null}
         </div>
         <div
           className="home-bars"
           role="img"
-          aria-label={`${plural(total("runs"), "run")} in 30 days, by day`}
+          aria-label={`${plural(chart.runs, "run")} in 30 days, by day`}
         >
-          {days.map((day) => (
+          {chart.bars.map(({ day, runs }) => (
             <i
               key={day.date}
               title={`${shortDay(day.date)} · ${plural(day.runs, "run")}`}
-              style={{ height: `${(day.runs / runPeak) * 100}%` }}
+              style={{ height: runs }}
+              data-ledger="runs"
             />
           ))}
         </div>

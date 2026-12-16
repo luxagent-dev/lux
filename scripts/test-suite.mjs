@@ -125,6 +125,7 @@ const checkedBrowserBuild =
     [
       "test/design-explorer-browser.ts",
       "test/theme-switch-browser.ts",
+      "test/demo-cover-browser.ts",
     ].includes(file),
   );
 if (checkedBrowserBuild) {
