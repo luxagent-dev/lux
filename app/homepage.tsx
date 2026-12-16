@@ -41,9 +41,6 @@ export default function Homepage() {
         <nav className={styles.topNav} aria-label="Main navigation">
           <a href="/pricing">Pricing</a>
           <a href="/sign-in">Sign in</a>
-          <a className={styles.topCta} href="/sign-up">
-            Create an agent
-          </a>
         </nav>
       </header>
 
@@ -57,8 +54,8 @@ export default function Homepage() {
           <a className={styles.heroPrimary} href="/sign-up">
             Create an agent
           </a>
-          <a className={styles.heroSecondary} href="/pricing">
-            See pricing
+          <a className={styles.heroSecondary} href="#demo">
+            Try the demo
           </a>
         </div>
       </section>
@@ -68,8 +65,11 @@ export default function Homepage() {
       </section>
 
       <footer className={styles.footer}>
+        <span className={styles.copyright}>
+          <img src="/logo.png" alt="" width={16} height={16} />©{" "}
+          {new Date().getFullYear()} Lux
+        </span>
         <PublicLinks />
-        <span>© Lux</span>
       </footer>
     </main>
   );

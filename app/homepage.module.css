@@ -19,6 +19,7 @@
   --window-line: #ffffff1f;
   --window-shadow: 0 30px 80px #00000099, 0 0 0 1px #00000066;
   --window-dot: #3a3a40;
+  --hairline: #ffffff14;
   color-scheme: dark;
   position: relative;
   isolation: isolate;
@@ -77,17 +78,18 @@
   gap: var(--space-6);
   color: var(--text-default);
 }
-.topNav > a:not(.topCta):hover {
+.topNav > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+.topNav > a:hover {
   color: var(--text);
 }
-.home .topCta,
 .home .heroPrimary {
-  border-radius: var(--radius-lg);
-  padding: var(--space-2) var(--space-4);
   background: var(--text);
   color: var(--on-text);
 }
-.topCta:hover,
 .heroPrimary:hover {
   background: var(--text-hover);
 }
@@ -122,15 +124,19 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+/* Same height as the buttons inside the workspace below. */
 .home .heroPrimary,
 .home .heroSecondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
   border: 1px solid transparent;
-  padding: var(--space-3) var(--space-5);
-  font-size: var(--text-md);
+  border-radius: var(--radius-lg);
+  padding: 0 var(--space-4);
+  font-weight: var(--font-weight-medium);
 }
 .home .heroSecondary {
   border-color: var(--ghost-line);
-  border-radius: var(--radius-lg);
   background: var(--ghost-fill);
 }
 .heroSecondary:hover {
@@ -151,15 +157,29 @@
   height: auto;
   margin-left: 50%;
   transform: translateX(-50%);
+  /* The drawing is darker than the page. Fade its lower part and its far
+     sides so no edge shows below the workspace or on very wide screens. Any
+     opaque colour masks the same. */
+  mask-image:
+    linear-gradient(var(--app-canvas) 37.5%, transparent 86.5%),
+    linear-gradient(
+      90deg,
+      transparent,
+      var(--app-canvas) 15%,
+      var(--app-canvas) 85%,
+      transparent
+    );
+  mask-composite: intersect;
 }
 .showcase {
   position: relative;
   isolation: isolate;
-  padding: calc(var(--space-1) * 30) var(--space-6);
+  padding: calc(var(--space-1) * 30) var(--space-6) calc(var(--space-1) * 18);
 }
 
 /* Workspace window */
 .window {
+  position: relative;
   max-width: 1180px;
   margin: 0 auto;
   overflow: hidden;
@@ -201,9 +221,23 @@
   gap: var(--space-4);
   max-width: 1200px;
   margin: 0 auto;
-  padding: var(--space-6);
+  border-top: 1px solid var(--hairline);
+  padding: var(--space-5) var(--space-6);
   color: var(--text-subtle);
   font-size: var(--text-xs);
+}
+.footer nav {
+  font-size: var(--text-xs);
+}
+.copyright {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.copyright img {
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+  opacity: 0.6;
 }
 
 @media (max-width: 700px) {
@@ -214,11 +248,13 @@
   .topNav {
     gap: var(--space-4);
   }
-  .topNav > a[href="/pricing"] {
-    display: none;
-  }
   .hero {
     padding: var(--space-14) var(--space-5) var(--space-12);
+  }
+  /* Finger-sized on phones. */
+  .home .heroPrimary,
+  .home .heroSecondary {
+    min-height: 44px;
   }
   .showcase {
     padding: var(--space-8) var(--space-3) var(--space-16);
@@ -244,8 +280,29 @@
   border: 0;
   background: var(--app-canvas);
 }
+.demoOpen {
+  display: none;
+}
 @media (max-width: 700px) {
   .demoFrame {
-    height: 680px;
+    height: 500px;
+    pointer-events: none;
+  }
+  /* Covers the frame's own tab bar and leads to the full-screen demo. */
+  .demoOpen {
+    position: absolute;
+    z-index: 2;
+    inset: auto 0 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    height: 200px;
+    padding-bottom: var(--space-5);
+    background: linear-gradient(transparent, var(--app-canvas) 55%);
+  }
+  .home .demoOpen > a {
+    min-height: 44px;
+    padding: 0 var(--space-5);
+    font-size: var(--text-md);
   }
 }

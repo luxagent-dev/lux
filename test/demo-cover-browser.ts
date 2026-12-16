@@ -111,19 +111,36 @@ async function homepage(width: number) {
     timeout: 60_000,
   });
   await cover.waitFor({ state: "hidden" });
-  // Clicks land in the real dashboard.
   const box = await demo.boundingBox();
   assert.ok(box);
   const target = await page.evaluate(
     ({ x, y }) => document.elementFromPoint(x, y)?.getAttribute("src"),
     { x: box.x + box.width / 2, y: box.y + 40 },
   );
-  assert.equal(target, "/demo?mode=dark");
   const after = await audit(page, `revealed-${width}`);
-  receipts.push({
-    case: `homepage at ${width} px after the demo has drawn`,
-    result: `hides the copy, and clicks reach the real dashboard; ${known(after)}`,
-  });
+  if (width <= 700) {
+    // A phone shows a still preview, so the page scrolls past it. A button
+    // opens the dashboard on its own page.
+    assert.equal(target, null);
+    assert.equal(
+      await page
+        .locator("#demo")
+        .getByRole("link", { name: "Open the demo" })
+        .getAttribute("href"),
+      "/demo",
+    );
+    receipts.push({
+      case: `homepage at ${width} px after the demo has drawn`,
+      result: `hides the copy, and a button opens the dashboard; ${known(after)}`,
+    });
+  } else {
+    // Clicks land in the real dashboard.
+    assert.equal(target, "/demo?mode=dark");
+    receipts.push({
+      case: `homepage at ${width} px after the demo has drawn`,
+      result: `hides the copy, and clicks reach the real dashboard; ${known(after)}`,
+    });
+  }
   await page.close();
 }
 
