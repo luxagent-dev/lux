@@ -1,0 +1,23 @@
+{
+  "command": "node test/dashboard-load-benchmark.ts --runs 7",
+  "origin": "http://localhost:64043",
+  "runs": 7,
+  "browserVersion": "158.0.8127.108",
+  "measuredAt": "2026-12-14T16:21:25.727Z",
+  "phone": {
+    "medianMs": 338,
+    "samplesMs": [350, 336, 342, 337, 338, 347, 337],
+    "interactiveMs": 3592,
+    "medianKiB": 565,
+    "requests": 39,
+    "lookDifference": 0
+  },
+  "desktop": {
+    "medianMs": 115,
+    "samplesMs": [134, 108, 115, 110, 116, 142, 108],
+    "interactiveMs": 751,
+    "medianKiB": 565,
+    "requests": 39,
+    "lookDifference": 0
+  }
+}
