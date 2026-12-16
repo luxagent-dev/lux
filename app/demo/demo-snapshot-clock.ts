@@ -1,5 +1,6 @@
 import { summaryDays } from "../../src/summary-days.ts";
 import { ledgerChart, monthSpend } from "../../web/home-ledger.ts";
+import { date } from "../../web/model.ts";
 import { spendMeterFill } from "../../web/spend-meter.ts";
 import { demoUsage } from "./demo-usage.ts";
 import type { DemoClock } from "./demo-server.ts";
@@ -31,7 +32,16 @@ export function redraw(clock: DemoClock) {
   for (const series of ["found", "fixed", "runs"] as const)
     marked(series).forEach((bar, index) => {
       bar.style.height = chart.bars[index]?.[series] ?? "0%";
+      // An empty day draws a tick instead of a bar.
+      const day = days[index];
+      const [mark, empty] =
+        series === "runs"
+          ? [bar, !day?.runs]
+          : [bar.closest(".home-mirror-day"), !(day?.found || day?.fixed)];
+      mark?.toggleAttribute("data-empty", empty);
     });
+  for (const label of marked("run-date"))
+    label.textContent = date(at(label.dataset.at!));
   for (const label of marked("first-day")) label.textContent = chart.firstDay;
   for (const total of ["found", "fixed", "runs"] as const)
     for (const figure of marked(`${total}-total`))

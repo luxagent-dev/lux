@@ -431,15 +431,16 @@ const badgeVariant = (value: string) => {
 
 export function StatusBadge({
   value,
+  label: text,
   className = "",
 }: {
   value: string;
+  // Replaces the text made from value.
+  label?: string;
   className?: string;
 }) {
-  const label = (value === "suspected" ? "reported" : value).replaceAll(
-    "_",
-    " ",
-  );
+  const label =
+    text ?? (value === "suspected" ? "reported" : value).replaceAll("_", " ");
   return (
     <Badge
       className={`badge ${className}`}
@@ -933,7 +934,11 @@ export function SpendMeter({
         <span>{value}</span>
       </div>
       <div className="spend-meter-track">
-        <div className="spend-meter-fill" style={{ width: `${percent}%` }} />
+        <div
+          className="spend-meter-fill"
+          style={{ width: `${percent}%` }}
+          data-spent={spent > 0 || undefined}
+        />
       </div>
     </div>
   );
