@@ -15789,7 +15789,7 @@
       "number": 1118,
       "head": "87cbf172cff6029324e74101b9db912cf565a81d",
       "devSha": "87cbf172cff6029324e74101b9db912cf565a81d",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-16T21:49:53.044Z",
       "requestedAt": "2026-12-16T21:49:37.000Z",
       "separateRelease": false,
@@ -15801,7 +15801,64 @@
         "base": "159d6c3e85792fa63f8998b80b6273ad0da8bc1f",
         "head": "87cbf172cff6029324e74101b9db912cf565a81d",
         "branch": "lux-queue/candidate/1118-87cbf172cff6-159d6c3e8579"
-      }
+      },
+      "integrationRunId": 49913554689,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "119ab9bfddc4f3b2f720be328083b8717389cfe6",
+        "runId": "49913554689",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 2668914433,
+              "files": [
+                "test/fix-feed-api.ts",
+                "test/run-logs-api.ts",
+                "test/deletion-webhook-http.ts",
+                "test/operational-health-http.ts",
+                "test/request-alerts-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-github-issue-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/home-browser.ts",
+                "test/finding-tags-browser.ts",
+                "test/enterprise-audit-browser.ts",
+                "test/enterprise-billing-controls-browser.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-directory-browser.ts",
+                "test/enterprise-operations.ts",
+                "test/enterprise-private-connectors.ts",
+                "test/enterprise-rollback.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-service-accounts.ts",
+                "test/enterprise-sso.ts",
+                "test/enterprise-workspaces-http.ts",
+                "test/synthetics-report-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/home-browser.ts",
+                  "name": "test/home-browser.ts"
+                }
+              ],
+              "concurrency": 2,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/49913554689 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
