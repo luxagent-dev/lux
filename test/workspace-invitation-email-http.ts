@@ -1,0 +1,263 @@
+// Failure cases, written before the code:
+// - Lux creates an invitation but emails nobody, or emails the wrong address.
+// - The email link differs from the returned link, or does not let them join.
+// - The provider fails, refuses or hangs, and the invitation is lost with it.
+// - Lux has no email provider, and says it sent an email.
+// - A refused or rolled-back invitation still sends an email.
+// - A workspace name adds lines to the subject or the message.
+// - One person uses Lux to send unlimited email, from one or many workspaces,
+//   or floods one address by replacing its invitation.
+// - All accounts together send unlimited email.
+// - The provider key reaches a customer response.
+// Uses real HTTP handlers and PostgreSQL. Only the email provider is a fixture.
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { sessionRequest } from "../src/customer-requests.ts";
+
+assert(
+  process.env.DATABASE_URL?.includes("/lux_test_"),
+  "Use a disposable database.",
+);
+type Message = { from: string; to: string[]; subject: string; text: string };
+const sent: { authorization?: string; message: Message }[] = [];
+let mode: "accept" | "refuse" | "hang" = "accept";
+const provider = createServer((request, response) => {
+  let body = "";
+  request.on("data", (chunk) => (body += chunk));
+  request.on("end", () => {
+    sent.push({
+      authorization: request.headers.authorization,
+      message: JSON.parse(body) as Message,
+    });
+    if (mode === "hang") return;
+    response.writeHead(mode === "accept" ? 200 : 422, {
+      "content-type": "application/json",
+    });
+    response.end("{}");
+  });
+});
+await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+const key = `email-key-${randomUUID()}`;
+Object.assign(process.env, {
+  LUX_RUNTIME: "local",
+  APP_ORIGIN: "http://localhost:3100",
+  LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
+  LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+  EMAIL_API_URL: `http://127.0.0.1:${(provider.address() as { port: number }).port}`,
+  RESEND_API_KEY: key,
+  LUX_EMAIL_FROM: "Lux <invites@lux.test>",
+});
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const run = randomUUID().replaceAll("-", "").slice(0, 8);
+const person = (name: string) => `user_${name}_${run}`;
+const address = (name: string) => `${name}-${run}@example.test`;
+const checks: string[] = [];
+async function call(
+  user: string,
+  path: string,
+  method = "GET",
+  body?: unknown,
+  workspace?: string,
+) {
+  const owner = `clerk:${user}`;
+  const request = new Request(`${process.env.APP_ORIGIN}/api${path}`, {
+    method,
+    headers: {
+      origin: process.env.APP_ORIGIN!,
+      "content-type": "application/json",
+      "x-lux-csrf": csrf(workspace || owner),
+      ...(workspace ? { "x-lux-workspace": workspace } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let response: Response;
+  try {
+    response = await sessionRequest(request, owner, (buffered, store) =>
+      hostedAPI(buffered, owner, undefined, store, {
+        userId: user,
+        email: `${user}@example.test`,
+      }),
+    );
+  } catch (error) {
+    response = failure(error);
+  }
+  const text = await response.text();
+  assert(!text.includes(key), "The provider key must stay on the server.");
+  return { status: response.status, data: JSON.parse(text) };
+}
+const workspaceFor = async (user: string, name: string) =>
+  (await call(user, "/workspaces", "POST", { name })).data.owner as string;
+const invite = (user: string, workspace: string, email: string) =>
+  call(
+    user,
+    "/workspace/invitations",
+    "POST",
+    { email, role: "viewer" },
+    workspace,
+  );
+
+try {
+  await migrate(pool);
+  const alice = person("alice"),
+    bob = person("bob");
+  const acme = await workspaceFor(alice, "Acme\r\nBcc: all@example.test");
+
+  const first = await invite(alice, acme, `${bob}@example.test`.toUpperCase());
+  assert.equal(first.status, 201);
+  assert.equal(first.data.emailed, true);
+  assert.equal(sent.length, 1);
+  const { message, authorization } = sent[0]!;
+  assert.equal(authorization, `Bearer ${key}`);
+  assert.equal(message.from, "Lux <invites@lux.test>");
+  assert.deepEqual(message.to, [`${bob}@example.test`]);
+  assert(!/[\r\n]/.test(message.subject), message.subject);
+  assert(!/^Bcc:/m.test(message.text), message.text);
+  assert.match(message.text, new RegExp(`${alice}@example\\.test`));
+  assert.match(message.text, /viewer/);
+  assert.match(message.text, /7 days/);
+  assert(message.text.includes(first.data.inviteUrl));
+  checks.push("One email to the invited address with the returned link");
+
+  const link = message.text.match(/https?:\/\/\S+/)![0];
+  const token = new URL(link).searchParams.get("workspaceInvite");
+  assert.equal(
+    (await call(bob, "/workspace/invitations/accept", "POST", { token }))
+      .status,
+    200,
+  );
+  checks.push("The emailed link joins the workspace");
+
+  const before = sent.length;
+  assert.equal((await invite(alice, acme, `${bob}@example.test`)).status, 409);
+  assert.equal((await invite(alice, acme, "not-an-email")).status, 400);
+  assert.equal(
+    (await invite(bob, acme, address("denied"))).status,
+    403,
+    "A viewer cannot invite.",
+  );
+  assert.equal(sent.length, before);
+  checks.push("Refused invitations send nothing");
+
+  mode = "refuse";
+  const refused = await invite(alice, acme, address("refused"));
+  assert.equal(refused.status, 201);
+  assert.equal(refused.data.emailed, false);
+  assert.match(refused.data.inviteUrl, /workspaceInvite=/);
+  mode = "hang";
+  const started = Date.now();
+  const hung = await invite(alice, acme, address("hung"));
+  assert.equal(hung.status, 201);
+  assert.equal(hung.data.emailed, false);
+  assert(Date.now() - started < 15000);
+  mode = "accept";
+  checks.push("A failed or slow provider keeps the invitation and its link");
+
+  const details = await call(alice, "/workspace", "GET", undefined, acme);
+  assert.equal(details.data.emailsInvitations, true);
+  assert.equal(details.data.invitations.length, 2);
+
+  delete process.env.RESEND_API_KEY;
+  const count = sent.length;
+  const offline = await invite(alice, acme, address("offline"));
+  assert.equal(offline.status, 201);
+  assert.equal(offline.data.emailed, false);
+  assert.equal(sent.length, count);
+  assert.equal(
+    (await call(alice, "/workspace", "GET", undefined, acme)).data
+      .emailsInvitations,
+    false,
+  );
+  process.env.RESEND_API_KEY = key;
+  checks.push("Without a provider, Lux returns a link and says so");
+
+  // One address, replaced from two workspaces by two people.
+  const carol = person("carol"),
+    dave = person("dave"),
+    target = address("target");
+  const one = await workspaceFor(carol, "One"),
+    two = await workspaceFor(dave, "Two");
+  const results = [];
+  for (const [user, workspace] of [
+    [carol, one],
+    [carol, one],
+    [dave, two],
+    [dave, two],
+  ] as const)
+    results.push((await invite(user, workspace, target)).data.emailed);
+  assert.deepEqual(results, [true, true, true, false]);
+  checks.push("One address gets at most 3 invitation emails a day");
+
+  // One person, across workspaces, canceling as they go.
+  const erin = person("erin");
+  const owned = [
+    await workspaceFor(erin, "First"),
+    await workspaceFor(erin, "Second"),
+  ];
+  let emailed = 0;
+  for (let index = 0; index < 22; index++) {
+    const workspace = owned[index % 2]!;
+    const result = await invite(erin, workspace, address(`person${index}`));
+    assert.equal(result.status, 201, result.data.error);
+    if (result.data.emailed) emailed++;
+    await call(
+      erin,
+      `/workspace/invitations/${result.data.id}`,
+      "DELETE",
+      undefined,
+      workspace,
+    );
+  }
+  assert.equal(emailed, 20);
+  checks.push("One person sends at most 20 invitation emails a day");
+
+  // Everyone together.
+  await pool.query(
+    `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role)
+     SELECT gen_random_uuid(),$1,'bulk'||n||'@example.test','bulk-'||$2||n,'clerk:bulk'||n,now(),'viewer' FROM generate_series(1,100) n`,
+    [acme, run],
+  );
+  const total = sent.length;
+  const frank = person("frank");
+  const capped = await invite(
+    frank,
+    await workspaceFor(frank, "Third"),
+    address("capped"),
+  );
+  assert.equal(capped.status, 201);
+  assert.equal(capped.data.emailed, false);
+  assert.equal(sent.length, total);
+  checks.push("Lux stops emailing at its total daily limit");
+
+  await mkdir("test-results/enterprise", { recursive: true });
+  await writeFile(
+    "test-results/enterprise/workspace-invitation-email.json",
+    JSON.stringify(
+      {
+        command:
+          "DATABASE_URL=<disposable PostgreSQL> node test/workspace-invitation-email-http.ts",
+        checks,
+        sampleEmail: {
+          ...message,
+          text: message.text.replace(
+            /workspaceInvite=\S+/,
+            "workspaceInvite=…",
+          ),
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(checks.join("\n"));
+} finally {
+  provider.closeAllConnections();
+  provider.close();
+  await pool.end();
+  const { database } = await import("../src/postgres.ts");
+  await database().end();
+}

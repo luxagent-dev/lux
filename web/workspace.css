@@ -10175,9 +10175,19 @@ body:has(.agent-list-resizer[data-dragging]) {
 .invitation-links li + li {
   border-top: 1px solid var(--color-kumo-line);
 }
+.invitation-result {
+  margin: 0 0 var(--space-4);
+  color: var(--color-kumo-subtle);
+  line-height: 1.5;
+}
 .invitation-email {
+  display: grid;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.invitation-email small {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
 }
 
 /* Workspace settings. */

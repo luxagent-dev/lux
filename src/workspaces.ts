@@ -10,6 +10,8 @@ import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import { digest } from "./secrets.ts";
+import { emailAvailable } from "./email.ts";
+import { emailWorkspaceInvitation } from "./workspace-invitation-email.ts";
 import { jsonBody } from "./hosted-api.ts";
 import {
   currentWorkspaceRequest,
@@ -257,6 +259,7 @@ export async function workspaceAPI(
       permissions: context.scopes,
       ownerActive: await workspaceOwnerActive(store, workspace.ownerActor),
       directoryEnabled: await directoryEnabled(store),
+      emailsInvitations: emailAvailable(),
       members: members.rows,
       invitations: invitations.rows,
     });
@@ -272,7 +275,7 @@ export async function workspaceAPI(
   if (path === "/api/workspace/invitations" && method === "POST") {
     await requireManualMembership(store);
     const input = workspaceInvitationInput.parse(await jsonBody(request));
-    return store.transaction(async () => {
+    const created = await store.transaction(async () => {
       const count = await store.query(
         "SELECT count(*)::int AS n FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>now()",
         [store.owner],
@@ -303,15 +306,21 @@ export async function workspaceAPI(
         [id, store.owner, input.email, digest(token), actor, input.role],
       );
       store.noteAuditResource("workspace-invitation", id, "create");
-      return respond(
-        {
-          id,
-          token,
-          inviteUrl: `${process.env.APP_ORIGIN}/?workspaceInvite=${token}`,
-        },
-        201,
-      );
+      return {
+        id,
+        token,
+        inviteUrl: `${process.env.APP_ORIGIN}/?workspaceInvite=${token}`,
+      };
     });
+    // Send only after the invitation is saved, so the link always works.
+    const emailed = await emailWorkspaceInvitation(store, {
+      email: input.email,
+      role: input.role,
+      inviteUrl: created.inviteUrl,
+      createdBy: actor,
+      inviter: context.serviceAccountId ? undefined : email,
+    });
+    return respond({ ...created, emailed }, 201);
   }
   const revoke = path.match(
     /^\/api\/workspace\/invitations\/([a-f0-9-]{36})$/,
