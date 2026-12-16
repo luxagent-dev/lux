@@ -111,6 +111,7 @@ export function Home({
         "POST",
         {
           feedStatus: "needs_review",
+          sort: "severity",
           page: 1,
           pageSize: REVIEW_ROWS,
         },
@@ -142,6 +143,9 @@ export function Home({
   const needs = waiting.length + reviewTotal;
   const ready = !!review.value || !!review.error;
   const quiet = ready && needs === 0;
+  // With only findings waiting, the page title names them and the list needs
+  // no heading of its own.
+  const onlyFindings = !waiting.length && reviewTotal > 0;
   return (
     <div className="home" data-home-ready={ready || undefined}>
       <header className="page-top home-top">
@@ -150,9 +154,11 @@ export function Home({
             <h1>
               {needs === 0
                 ? "Nothing needs you"
-                : needs === 1
-                  ? "1 thing needs you"
-                  : `${needs} things need you`}
+                : onlyFindings
+                  ? `${plural(reviewTotal, "finding")} to review`
+                  : needs === 1
+                    ? "1 thing needs you"
+                    : `${needs} things need you`}
             </h1>
           ) : (
             <Placeholder width={240} size="title" />
@@ -168,7 +174,10 @@ export function Home({
         </div>
         <Button
           id="new-agent"
-          className="primary-action"
+          // The filled button belongs to the first thing that needs the user.
+          {...(needs
+            ? { variant: "secondary" }
+            : { className: "primary-action" })}
           icon={<PlusIcon />}
           onClick={create}
         >
@@ -179,8 +188,13 @@ export function Home({
         <div className="home-queue">
           {waiting.length ? (
             <HomeSection title="Runs waiting on you" count={waiting.length}>
-              {waiting.map((run) => (
-                <WaitingRun key={run.id} run={run} site={site(run)} />
+              {waiting.map((run, index) => (
+                <WaitingRun
+                  key={run.id}
+                  run={run}
+                  site={site(run)}
+                  first={index === 0}
+                />
               ))}
             </HomeSection>
           ) : null}
@@ -192,14 +206,19 @@ export function Home({
             <HomeSection
               title="Findings to review"
               count={reviewTotal}
+              hideTitle={onlyFindings}
               link={
                 reviewTotal > REVIEW_ROWS
                   ? { href: "#findings", label: `All ${reviewTotal} findings` }
                   : undefined
               }
             >
-              {review.value!.items.map((item) => (
-                <ReviewRow key={item.id} item={item} />
+              {review.value!.items.map((item, index) => (
+                <ReviewRow
+                  key={item.id}
+                  item={item}
+                  first={index === 0 && !waiting.length}
+                />
               ))}
             </HomeSection>
           ) : null}
@@ -228,7 +247,7 @@ export function Home({
               ))}
             </HomeSection>
           ) : null}
-          {quiet && latest.length ? (
+          {latest.length ? (
             <HomeSection
               title="Latest runs"
               link={{ href: "#runs", label: "All runs" }}
@@ -238,9 +257,10 @@ export function Home({
                   <span className="home-row-text">
                     <span className="name">{run.agentName}</span>
                     <span className="sub">
-                      {[site(run), date(run.createdAt)]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {site(run) ? <span>{site(run)}</span> : null}
+                      <span data-ledger="run-date" data-at={run.createdAt}>
+                        {date(run.createdAt)}
+                      </span>
                     </span>
                   </span>
                   <StatusBadge value={run.regressionResult || run.state} />
@@ -279,18 +299,21 @@ function HomeSection({
   count,
   note,
   link,
+  hideTitle,
   children,
 }: {
   title: string;
   count?: number;
+  // Keeps the title for screen readers only.
+  hideTitle?: boolean;
   note?: string;
   link?: { href: string; label: string };
   children: ReactNode;
 }) {
   return (
     <section className="home-section">
-      <header>
-        <h3>
+      <header data-bare={(hideTitle && !note && !link) || undefined}>
+        <h3 className={hideTitle ? "sr-only" : undefined}>
           {title}
           {count === undefined ? null : (
             <span className="home-count">{count}</span>
@@ -317,7 +340,15 @@ function HomeError({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
-function WaitingRun({ run, site }: { run: RunSummary; site?: string }) {
+function WaitingRun({
+  run,
+  site,
+  first,
+}: {
+  run: RunSummary;
+  site?: string;
+  first: boolean;
+}) {
   const paused = run.budgetPauseCents;
   return (
     <div className="home-row">
@@ -345,14 +376,20 @@ function WaitingRun({ run, site }: { run: RunSummary; site?: string }) {
           />
         ) : null}
       </span>
-      <LinkButton variant="secondary" href={`#run/${run.id}`}>
+      <LinkButton {...rowAction(first)} href={`#run/${run.id}`}>
         {paused ? "Raise budget" : "Open run"}
       </LinkButton>
     </div>
   );
 }
 
-function ReviewRow({ item }: { item: ReviewItem }) {
+// The first row's action is the page's one filled button.
+const rowAction = (first: boolean) =>
+  first
+    ? ({ className: "primary-action" } as const)
+    : ({ variant: "secondary" } as const);
+
+function ReviewRow({ item, first }: { item: ReviewItem; first: boolean }) {
   const seen = item.occurrenceCount ?? 1;
   return (
     <div className="home-row" data-finding-id={item.id}>
@@ -364,12 +401,17 @@ function ReviewRow({ item }: { item: ReviewItem }) {
           {item.title}
         </a>
         <span className="sub">
-          {item.severity ? <StatusBadge value={item.severity} /> : null}
+          {item.severity ? (
+            <StatusBadge
+              value={item.severity}
+              label={`${item.severity.charAt(0).toUpperCase()}${item.severity.slice(1)} severity`}
+            />
+          ) : null}
           <span>{failureSurface(item.surface).label}</span>
           {seen > 1 ? <span>{`Seen ${seen} times`}</span> : null}
         </span>
       </span>
-      <LinkButton variant="secondary" href={`#finding/${item.id}`}>
+      <LinkButton {...rowAction(first)} href={`#finding/${item.id}`}>
         Review
       </LinkButton>
     </div>
@@ -393,7 +435,9 @@ function Ledger({
         <h4 className="metric-label">Open bugs</h4>
         <div className="home-figure">
           <strong>{summary.openBugs}</strong>
-          {summary.openHigh ? <span>{`${summary.openHigh} high`}</span> : null}
+          {summary.openHigh ? (
+            <span>{`${summary.openHigh} high severity`}</span>
+          ) : null}
         </div>
         <svg
           className="home-trend"
@@ -433,6 +477,7 @@ function Ledger({
               className="home-mirror-day"
               key={day.date}
               data-active={hover === index || undefined}
+              data-empty={!(day.found || day.fixed) || undefined}
               onPointerEnter={() => setHover(index)}
             >
               <span data-series="found">
@@ -443,18 +488,6 @@ function Ledger({
               </span>
             </div>
           ))}
-        </div>
-        <div className="home-axis" aria-hidden="true">
-          {shown ? (
-            <span>
-              {shortDay(shown.date)} · {shown.found} found · {shown.fixed} fixed
-            </span>
-          ) : (
-            <>
-              <span data-ledger="first-day">{chart.firstDay}</span>
-              <span>Today</span>
-            </>
-          )}
         </div>
       </section>
       <section className="home-stat">
@@ -474,8 +507,22 @@ function Ledger({
               title={`${shortDay(day.date)} · ${plural(day.runs, "run")}`}
               style={{ height: runs }}
               data-ledger="runs"
+              data-empty={!day.runs || undefined}
             />
           ))}
+        </div>
+        <div className="home-axis" aria-hidden="true">
+          {shown ? (
+            <span>
+              {shortDay(shown.date)} · {shown.found} found · {shown.fixed} fixed
+              · {plural(shown.runs, "run")}
+            </span>
+          ) : (
+            <>
+              <span data-ledger="first-day">{chart.firstDay}</span>
+              <span>Today</span>
+            </>
+          )}
         </div>
       </section>
     </>

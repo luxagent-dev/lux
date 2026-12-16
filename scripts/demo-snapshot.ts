@@ -248,8 +248,10 @@ function snapshot() {
     "colspan",
     "rowspan",
     "dir",
-    // Marks the parts the copy redraws for the visitor's clock.
+    // Marks the parts the copy redraws for the visitor's clock, and the
+    // instant a redrawn date shows.
     "data-ledger",
+    "data-at",
   ]);
   for (const element of Array.from(root.querySelectorAll("*"))) {
     for (const { name } of Array.from(element.attributes)) {
