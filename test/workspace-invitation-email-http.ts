@@ -4,9 +4,12 @@
 // - The provider fails, refuses or hangs, and the invitation is lost with it.
 // - Lux has no email provider, and says it sent an email.
 // - A refused or rolled-back invitation still sends an email.
-// - A workspace name adds lines to the subject or the message.
+// - A workspace name adds lines to the subject or the message, or puts a link
+//   of the sender's choice in an email from Lux.
 // - One person uses Lux to send unlimited email, from one or many workspaces,
-//   or floods one address by replacing its invitation.
+//   through another administrator or a service account, or floods one address
+//   by replacing its invitation. Simultaneous requests pass a limit together.
+// - One person's skipped invitations use up the email everyone shares.
 // - All accounts together send unlimited email.
 // - The provider key reaches a customer response.
 // Uses real HTTP handlers and PostgreSQL. Only the email provider is a fixture.
@@ -16,8 +19,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
+import { authenticateCustomer } from "../src/customer-access.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
-import { sessionRequest } from "../src/customer-requests.ts";
+import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
 
 assert(
   process.env.DATABASE_URL?.includes("/lux_test_"),
@@ -63,6 +67,7 @@ async function call(
   method = "GET",
   body?: unknown,
   workspace?: string,
+  headers: Record<string, string> = {},
 ) {
   const owner = `clerk:${user}`;
   const request = new Request(`${process.env.APP_ORIGIN}/api${path}`, {
@@ -72,6 +77,7 @@ async function call(
       "content-type": "application/json",
       "x-lux-csrf": csrf(workspace || owner),
       ...(workspace ? { "x-lux-workspace": workspace } : {}),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -105,7 +111,7 @@ try {
   await migrate(pool);
   const alice = person("alice"),
     bob = person("bob");
-  const acme = await workspaceFor(alice, "Acme\r\nBcc: all@example.test");
+  const acme = await workspaceFor(alice, "Acme\r\nTeam");
 
   const first = await invite(alice, acme, `${bob}@example.test`.toUpperCase());
   assert.equal(first.status, 201);
@@ -116,7 +122,8 @@ try {
   assert.equal(message.from, "Lux <invites@lux.test>");
   assert.deepEqual(message.to, [`${bob}@example.test`]);
   assert(!/[\r\n]/.test(message.subject), message.subject);
-  assert(!/^Bcc:/m.test(message.text), message.text);
+  assert.match(message.subject, /Acme Team/);
+  assert(!/^Team/m.test(message.text), message.text);
   assert.match(message.text, new RegExp(`${alice}@example\\.test`));
   assert.match(message.text, /viewer/);
   assert.match(message.text, /7 days/);
@@ -175,6 +182,27 @@ try {
   process.env.RESEND_API_KEY = key;
   checks.push("Without a provider, Lux returns a link and says so");
 
+  // A name that mail apps could turn into a link never reaches the email.
+  for (const name of [
+    "Reset at evil.example",
+    "https://evil.example/login",
+    "evil\u3002example",
+    "help@evil.example",
+  ]) {
+    const mallory = person(`mallory${randomUUID().slice(0, 4)}`);
+    const result = await invite(
+      mallory,
+      await workspaceFor(mallory, name),
+      address(`victim${randomUUID().slice(0, 4)}`),
+    );
+    assert.equal(result.data.emailed, true);
+    const email = sent.at(-1)!.message;
+    assert(!/evil/.test(email.subject + email.text), email.text);
+    assert.match(email.text, /a workspace/);
+    assert.equal(email.text.match(/https?:/g)!.length, 1);
+  }
+  checks.push("A workspace name cannot add a link to the email");
+
   // One address, replaced from two workspaces by two people.
   const carol = person("carol"),
     dave = person("dave"),
@@ -191,6 +219,20 @@ try {
     results.push((await invite(user, workspace, target)).data.emailed);
   assert.deepEqual(results, [true, true, true, false]);
   checks.push("One address gets at most 3 invitation emails a day");
+
+  // Everyone at once.
+  const crowd = address("crowd");
+  const racers = await Promise.all(
+    Array.from({ length: 8 }, async (_, index) => {
+      const user = person(`racer${index}`);
+      return [user, await workspaceFor(user, "Race")] as const;
+    }),
+  );
+  const race = await Promise.all(
+    racers.map(([user, workspace]) => invite(user, workspace, crowd)),
+  );
+  assert.equal(race.filter((result) => result.data.emailed).length, 3);
+  checks.push("Simultaneous invitations cannot pass a limit");
 
   // One person, across workspaces, canceling as they go.
   const erin = person("erin");
@@ -215,10 +257,86 @@ try {
   assert.equal(emailed, 20);
   checks.push("One person sends at most 20 invitation emails a day");
 
-  // Everyone together.
+  // The workspace owner's limit covers everyone who invites for them.
+  const helper = person("helper");
+  const helperInvite = await call(
+    erin,
+    "/workspace/invitations",
+    "POST",
+    { email: `${helper}@example.test`, role: "admin" },
+    owned[0],
+  );
+  assert.equal(
+    (
+      await call(helper, "/workspace/invitations/accept", "POST", {
+        token: helperInvite.data.token,
+      })
+    ).status,
+    200,
+  );
+  const byHelper = await invite(helper, owned[0]!, address("by-helper"));
+  assert.equal(byHelper.status, 201);
+  assert.equal(byHelper.data.emailed, false);
+  const service = await call(
+    erin,
+    "/workspace/service-accounts",
+    "POST",
+    { name: "Inviter", role: "admin" },
+    owned[0],
+  );
+  const issued = await call(
+    erin,
+    `/workspace/service-accounts/${service.data.id}/tokens`,
+    "POST",
+    { name: "Inviter", scopes: ["read", "admin"], expiresInDays: 1 },
+    owned[0],
+    { "idempotency-key": randomUUID() },
+  );
+  assert.equal(issued.status, 201, issued.data.error);
+  const serviceRequest = new Request(
+    `${process.env.APP_ORIGIN}/api/v1/workspace/invitations`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${issued.data.token}`,
+      },
+      body: JSON.stringify({ email: address("by-service") }),
+    },
+  );
+  const access = await authenticateCustomer(serviceRequest);
+  const byService = await customerRequest(
+    serviceRequest,
+    access,
+    (buffered, store) => hostedAPI(buffered, access.owner, access, store),
+  );
+  assert.equal(byService.status, 201);
+  assert.equal((await byService.json()).emailed, false);
+  checks.push("Other administrators and service accounts share that limit");
+
+  // Invitations that were never emailed leave the shared limit alone.
   await pool.query(
     `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role)
-     SELECT gen_random_uuid(),$1,'bulk'||n||'@example.test','bulk-'||$2||n,'clerk:bulk'||n,now(),'viewer' FROM generate_series(1,100) n`,
+     SELECT gen_random_uuid(),$1,'skipped'||n||'@example.test','skipped-'||$2||n,$3,now(),'viewer' FROM generate_series(1,200) n`,
+    [owned[0], run, `clerk:${erin}`],
+  );
+  const grace = person("grace");
+  assert.equal(
+    (
+      await invite(
+        grace,
+        await workspaceFor(grace, "Grace"),
+        address("by-grace"),
+      )
+    ).data.emailed,
+    true,
+  );
+  checks.push("Skipped invitations do not use up the shared limit");
+
+  // Everyone together.
+  await pool.query(
+    `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role,emailed_at)
+     SELECT gen_random_uuid(),$1,'bulk'||n||'@example.test','bulk-'||$2||n,'clerk:bulk'||n,now(),'viewer',now() FROM generate_series(1,100) n`,
     [acme, run],
   );
   const total = sent.length;
