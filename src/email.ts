@@ -23,6 +23,10 @@ export function emailAvailable() {
 
 export function emailRequest({ to, subject, text }: EmailMessage) {
   ensure(emailAvailable(), "Email is not set up on this Lux instance.", 503);
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+  };
   return {
     target: emailEndpoint(),
     body: JSON.stringify({
@@ -31,10 +35,7 @@ export function emailRequest({ to, subject, text }: EmailMessage) {
       subject,
       text,
     }),
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-    } as Record<string, string>,
+    headers,
   };
 }
 
