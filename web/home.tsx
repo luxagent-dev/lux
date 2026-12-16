@@ -366,7 +366,7 @@ function ReviewRow({ item }: { item: ReviewItem }) {
         <span className="sub">
           {item.severity ? <StatusBadge value={item.severity} /> : null}
           <span>{failureSurface(item.surface).label}</span>
-          {seen > 1 ? <span>Seen {seen} times</span> : null}
+          {seen > 1 ? <span>{`Seen ${seen} times`}</span> : null}
         </span>
       </span>
       <LinkButton variant="secondary" href={`#finding/${item.id}`}>
@@ -393,7 +393,7 @@ function Ledger({
         <h4 className="metric-label">Open bugs</h4>
         <div className="home-figure">
           <strong>{summary.openBugs}</strong>
-          {summary.openHigh ? <span>{summary.openHigh} high</span> : null}
+          {summary.openHigh ? <span>{`${summary.openHigh} high`}</span> : null}
         </div>
         <svg
           className="home-trend"
@@ -461,7 +461,7 @@ function Ledger({
         <h4 className="metric-label">Runs</h4>
         <div className="home-figure">
           <strong data-ledger="runs-total">{chart.runs}</strong>
-          {running ? <span>{running} running now</span> : null}
+          {running ? <span>{`${running} running now`}</span> : null}
         </div>
         <div
           className="home-bars"
