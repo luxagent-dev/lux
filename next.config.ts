@@ -1,12 +1,14 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
   agentRules: false,
-  experimental: { agentUpgrade: false },
+  experimental: { agentUpgrade: false, inlineCss: true },
   deploymentId: process.env.LUX_DEPLOYMENT_ID,
   typescript: { tsconfigPath: "tsconfig.production.json" },
   outputFileTracingIncludes: {
     "/*": ["./dist/native-browser.cjs"],
     "/api/release/migrate": ["./migrations/*.sql"],
+    // The homepage demo's static copy, read when the homepage renders.
+    "/": ["./app/demo/demo-snapshot.html"],
   },
   outputFileTracingExcludes: { "/*": ["./.env*", "./test-results/**"] },
   // Missing keys must not provision an unclaimed Clerk application.

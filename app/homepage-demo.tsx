@@ -1,8 +1,10 @@
+import DemoFrames from "./demo-frames";
 import styles from "./homepage.module.css";
 
 // The real Lux dashboard, running on sample data in its own frame. Every
 // action works; runs play back recorded steps and never call a model. The
 // frame stays dark to match the page around it.
+// A static copy of its first screen covers the frame while it loads.
 export default function HomepageDemo() {
   return (
     <div className={styles.window} id="demo">
@@ -14,12 +16,9 @@ export default function HomepageDemo() {
         </span>
         <span>Lux demo workspace</span>
       </div>
-      <iframe
-        className={styles.demoFrame}
-        src="/demo?mode=dark"
-        title="Lux demo workspace"
-        loading="lazy"
-      />
+      <div className={styles.frames}>
+        <DemoFrames src="/demo?mode=dark" />
+      </div>
     </div>
   );
 }

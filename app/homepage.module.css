@@ -224,6 +224,19 @@
     padding: var(--space-8) var(--space-3) var(--space-16);
   }
 }
+.frames {
+  position: relative;
+}
+/* The static first screen sits over the frame and lets touches through. */
+.demoCover {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+}
 .demoFrame {
   display: block;
   width: 100%;

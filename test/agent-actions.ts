@@ -1,19 +1,26 @@
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 
 // Follow the same create path in both empty and populated workspaces.
 export async function openManualAgentEditor(page: Page, touch = false) {
   const create = page.locator("#new-agent");
-  if (touch) await create.tap();
-  else await create.click();
   const manual = page.getByRole("button", {
     name: "Set up manually",
     exact: true,
   });
-  if (await manual.isVisible()) {
-    if (touch) await manual.tap();
-    else await manual.click();
+  const editor = page.locator("#editor");
+  const opened = editor.or(manual);
+  const press = (target: Locator) => (touch ? target.tap() : target.click());
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await press(create);
+    try {
+      await opened.waitFor({ state: "visible", timeout: 5_000 });
+      break;
+    } catch {
+      if (attempt === 4) await opened.waitFor({ state: "visible" });
+    }
   }
-  await page.locator("#editor").waitFor();
+  if (await manual.isVisible()) await press(manual);
+  await editor.waitFor();
 }
 
 export async function openAgentActions(page: Page, name: string) {
