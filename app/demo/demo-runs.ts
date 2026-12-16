@@ -12,7 +12,7 @@ import type { DemoPage } from "./demo-pages.ts";
 // Scripted runs for the homepage demo. A run plays recorded-looking steps on a
 // timer; nothing calls a model or opens the target site.
 
-type Bug = Pick<
+export type Bug = Pick<
   Finding,
   | "title"
   | "severity"
@@ -411,6 +411,8 @@ type Live = {
   timer?: number;
   index: number;
   candidates: Map<number, Finding>;
+  // A bug a past run reports after its script's own bugs.
+  solved?: Bug;
 };
 const live = new Map<string, Live>();
 
@@ -577,7 +579,7 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
     // Browser and HTTP evidence appear in the timeline through displayActivity.
     return;
   }
-  const bug = script.bugs[step.bug]!;
+  const bug = script.bugs[step.bug] ?? state.solved!;
   const project = run.snapshot.project;
   const surface = new URL(bug.path, origin).href;
   const runEvidence = db.evidence.filter((item) => item.runId === run.id);
@@ -744,12 +746,24 @@ export function startScript(db: Db, run: Run, hooks: RunHooks) {
   schedule(db, run, hooks, 900);
 }
 
-// Plays a whole script at once, for the workspace's past runs.
-export function replayScript(db: Db, run: Run, hooks: RunHooks) {
-  live.set(run.id, { index: 0, candidates: new Map() });
+// Plays a whole script at once, for the workspace's past runs. A past run can
+// also report one bug its script no longer finds, because it was fixed since.
+export function replayScript(db: Db, run: Run, hooks: RunHooks, solved?: Bug) {
+  const script = scriptFor(run.snapshot.project.origin);
+  const state: Live = { index: 0, candidates: new Map(), solved };
+  live.set(run.id, state);
   event(db, run, "Run queued.");
   while (live.has(run.id)) {
-    window.clearTimeout(live.get(run.id)!.timer);
+    window.clearTimeout(state.timer);
+    const extra = script.bugs.length;
+    if (
+      solved &&
+      state.index === script.steps.length &&
+      !state.candidates.has(extra)
+    ) {
+      playStep(db, run, state, { tool: "candidate", bug: extra });
+      playStep(db, run, state, { tool: "verdict", bug: extra });
+    }
     advance(db, run, hooks);
   }
 }
