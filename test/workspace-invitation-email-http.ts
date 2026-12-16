@@ -4,11 +4,12 @@
 // - The provider fails, refuses or hangs, and the invitation is lost with it.
 // - Lux has no email provider, and says it sent an email.
 // - A refused or rolled-back invitation still sends an email.
-// - A workspace name adds lines to the subject or the message, or puts a link
-//   of the sender's choice in an email from Lux.
+// - A workspace name puts text, a link or a phone number of the sender's
+//   choice in an email from Lux.
 // - One person uses Lux to send unlimited email, from one or many workspaces,
 //   through another administrator or a service account, or floods one address
-//   by replacing its invitation. Simultaneous requests pass a limit together.
+//   by replacing its invitation or using its aliases. Transferring a workspace
+//   resets its owner's limit. Simultaneous requests pass a limit together.
 // - One person's skipped invitations use up the email everyone shares.
 // - All accounts together send unlimited email.
 // - The provider key reaches a customer response.
@@ -122,8 +123,7 @@ try {
   assert.equal(message.from, "Lux <invites@lux.test>");
   assert.deepEqual(message.to, [`${bob}@example.test`]);
   assert(!/[\r\n]/.test(message.subject), message.subject);
-  assert.match(message.subject, /Acme Team/);
-  assert(!/^Team/m.test(message.text), message.text);
+  assert(!/Acme|Team/.test(message.subject + message.text), message.text);
   assert.match(message.text, new RegExp(`${alice}@example\\.test`));
   assert.match(message.text, /viewer/);
   assert.match(message.text, /7 days/);
@@ -182,43 +182,26 @@ try {
   process.env.RESEND_API_KEY = key;
   checks.push("Without a provider, Lux returns a link and says so");
 
-  // A name that mail apps could turn into a link never reaches the email.
-  for (const name of [
-    "Reset at evil.example",
-    "https://evil.example/login",
-    "evil\u3002example",
-    "help@evil.example",
-  ]) {
-    const mallory = person(`mallory${randomUUID().slice(0, 4)}`);
-    const result = await invite(
-      mallory,
-      await workspaceFor(mallory, name),
-      address(`victim${randomUUID().slice(0, 4)}`),
-    );
-    assert.equal(result.data.emailed, true);
-    const email = sent.at(-1)!.message;
-    assert(!/evil/.test(email.subject + email.text), email.text);
-    assert.match(email.text, /a workspace/);
-    assert.equal(email.text.match(/https?:/g)!.length, 1);
-  }
-  checks.push("A workspace name cannot add a link to the email");
-
   // One address, replaced from two workspaces by two people.
   const carol = person("carol"),
     dave = person("dave"),
     target = address("target");
   const one = await workspaceFor(carol, "One"),
     two = await workspaceFor(dave, "Two");
+  const alias = (tag: string) => target.replace("@", `${tag}@`);
   const results = [];
-  for (const [user, workspace] of [
-    [carol, one],
-    [carol, one],
-    [dave, two],
-    [dave, two],
+  for (const [user, workspace, email] of [
+    [carol, one, target],
+    [carol, one, target],
+    [dave, two, alias("+one")],
+    [dave, two, alias("+two")],
+    [dave, two, target.replace("target", "tar.get")],
   ] as const)
-    results.push((await invite(user, workspace, target)).data.emailed);
-  assert.deepEqual(results, [true, true, true, false]);
-  checks.push("One address gets at most 3 invitation emails a day");
+    results.push((await invite(user, workspace, email)).data.emailed);
+  assert.deepEqual(results, [true, true, true, false, false]);
+  checks.push(
+    "One address and its aliases get at most 3 invitation emails a day",
+  );
 
   // Everyone at once.
   const crowd = address("crowd");
@@ -313,6 +296,29 @@ try {
   assert.equal(byService.status, 201);
   assert.equal((await byService.json()).emailed, false);
   checks.push("Other administrators and service accounts share that limit");
+
+  // Giving the workspaces away does not reset what their owner sent.
+  const details2 = await call(erin, "/workspace", "GET", undefined, owned[0]);
+  const { id: memberId } = details2.data.members.find(
+    (member: { actor: string }) => member.actor === `clerk:${helper}`,
+  );
+  assert.equal(
+    (await call(erin, "/workspace/transfer", "POST", { memberId }, owned[0]))
+      .status,
+    200,
+  );
+  await pool.query("UPDATE lux_workspaces SET owner_actor=$2 WHERE owner=$1", [
+    owned[1],
+    `clerk:${helper}`,
+  ]);
+  const afterTransfer = await invite(
+    erin,
+    await workspaceFor(erin, "Fresh"),
+    address("after-transfer"),
+  );
+  assert.equal(afterTransfer.status, 201);
+  assert.equal(afterTransfer.data.emailed, false);
+  checks.push("Transferring a workspace does not reset its owner's limit");
 
   // Invitations that were never emailed leave the shared limit alone.
   await pool.query(

@@ -278,7 +278,7 @@ export async function workspaceAPI(
   if (path === "/api/workspace/invitations" && method === "POST") {
     await requireManualMembership(store);
     const input = workspaceInvitationInput.parse(await jsonBody(request));
-    const { workspace, ...created } = await store.transaction(async () => {
+    const { reserved, ...created } = await store.transaction(async () => {
       const count = await store.query(
         "SELECT count(*)::int AS n FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>now()",
         [store.owner],
@@ -312,15 +312,14 @@ export async function workspaceAPI(
       return {
         id,
         token,
-        workspace: await reserveInvitationEmail(store, id),
+        reserved: await reserveInvitationEmail(store, id),
         inviteUrl: `${process.env.APP_ORIGIN}/?workspaceInvite=${token}`,
       };
     });
     // Send only after the invitation is saved, so the link always works.
     const emailed =
-      workspace !== undefined &&
+      reserved &&
       (await emailWorkspaceInvitation({
-        workspace,
         email: input.email,
         role: input.role,
         inviteUrl: created.inviteUrl,
