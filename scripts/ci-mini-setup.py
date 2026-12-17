@@ -18,10 +18,11 @@ RUNNERS = {
     "lux-mini-app-build": ["lux-mini-build-arm64"],
 }
 # Release builds read deployment credentials before a candidate reaches main.
-# Their account is separate from pull request code and from the queue's key.
+# Their account is separate from pull request code and from the queue's key. It
+# cannot use apt-get, because apt-get through sudo is equivalent to root.
 ACCOUNTS = {
     "lux-mini-control": "lux-actions",
-    "lux-mini-app-build": "lux-build",
+    "lux-mini-app-build": "lux-app-build",
 }
 
 
@@ -37,6 +38,11 @@ def guest(script):
     if result.returncode:
         raise RuntimeError(result.stderr[-2000:] or result.stdout[-2000:])
     return result.stdout
+
+
+def sudo_commands(account):
+    userns = "/usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
+    return userns if account == "lux-app-build" else f"/usr/bin/apt-get, {userns}"
 
 
 def main():
@@ -66,7 +72,7 @@ apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libn
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
-{account} ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+{account} ALL=(root) NOPASSWD: {sudo_commands(account)}
 SUDOERS
 chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
