@@ -274,7 +274,7 @@ jobs:
       LUX_TEST_SHARD: 1
       LUX_TEST_SHARDS: "1"
       LUX_TEST_CONCURRENCY: "4"
-      LUX_CI_SLOTS: "8"
+      LUX_CI_SLOTS: "6"
     steps:
       - *a1
       - *a2
@@ -331,7 +331,7 @@ jobs:
       LUX_TEST_SHARD: 1
       LUX_TEST_SHARDS: "1"
       LUX_TEST_CONCURRENCY: "4"
-      LUX_CI_SLOTS: "8"
+      LUX_CI_SLOTS: "6"
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
       LUX_CI_WAIT_FOR_WORKER: "true"
