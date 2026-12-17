@@ -288,7 +288,9 @@ jobs:
       - run: bun run --parallel --no-exit-on-error lint format:check check
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
-      - run: bun run --parallel --no-exit-on-error ci:security ci:browser ci:traces ci:review
+      # Unit tests and the app build share this machine and gate the run, so
+      # they get the processor first. These long suites use what is left.
+      - run: nice -n 10 bun run --parallel --no-exit-on-error ci:security ci:browser ci:traces ci:review
       - run: node scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
         if: always()
         env:
@@ -346,7 +348,9 @@ jobs:
           mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
-      - run: node scripts/local.ts test-integration
+      # Unit tests and the app build share this machine and gate the run, so
+      # they get the processor first. These long suites use what is left.
+      - run: nice -n 10 node scripts/local.ts test-integration
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
