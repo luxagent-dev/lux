@@ -253,6 +253,8 @@ try {
           : []),
         "--import",
         join(import.meta.dirname, "../test/offline-openai.ts"),
+        "--import",
+        join(import.meta.dirname, "test-playwright-polling.mjs"),
         ...(isolated
           ? ["--import", join(import.meta.dirname, "test-database.mjs")]
           : []),
