@@ -90,6 +90,9 @@ jobs:
           filter: blob:none
       - &a3
         uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
       - run: node scripts/ci-partitions.mjs plan
       - name: Install the pinned Vercel CLI when needed
         run: |
@@ -267,10 +270,10 @@ jobs:
         with:
           mode: browser
       - run: node scripts/ci-partitions.mjs plan
-      - run: bun run --parallel --no-exit-on-error lint format:check check ci:security
+      - run: bun run --parallel --no-exit-on-error lint format:check check
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
-      - run: bun run --parallel --no-exit-on-error ci:browser ci:traces ci:review
+      - run: bun run --parallel --no-exit-on-error ci:security ci:browser ci:traces ci:review
       - run: node scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
         if: always()
         env:
