@@ -37,6 +37,7 @@ test("release checks access, prepares the tested image, then promotes the saved 
     GITHUB_REF: "refs/heads/main",
     GITHUB_SHA: sha,
     GITHUB_RUN_ID: "123",
+    GITHUB_RUN_ATTEMPT: "1",
     RELEASE_SHA: sha,
     LUX_WORKER_IMAGE_TAG: "tested-worker",
     VERCEL_TOKEN: "local-test",
