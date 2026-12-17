@@ -18,8 +18,8 @@ RUNNERS = {
     "lux-mini-app-build": ["lux-mini-build-arm64"],
 }
 # Release builds read deployment credentials before a candidate reaches main.
-# Their account is separate from pull request code and from the queue's key. It
-# cannot use apt-get, because apt-get through sudo is equivalent to root.
+# Their account is separate from pull request code and from the queue's key.
+# Setup installs every package, because apt-get through sudo is equivalent to root.
 ACCOUNTS = {
     "lux-mini-control": "lux-actions",
     "lux-mini-app-build": "lux-app-build",
@@ -40,11 +40,6 @@ def guest(script):
     return result.stdout
 
 
-def sudo_commands(account):
-    userns = "/usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
-    return userns if account == "lux-app-build" else f"/usr/bin/apt-get, {userns}"
-
-
 def main():
     # Never create a VM, enlarge a disk, or start an unrelated stopped VM.
     instances = subprocess.check_output(["limactl", "list", "--json"], text=True)
@@ -63,7 +58,7 @@ cd /var/cache/lux-actions
 curl -fsSL {shlex.quote(archive['download_url'])} -o runner.tar.gz
 printf '%s\\n' {shlex.quote(archive['sha256_checksum'] + '  runner.tar.gz')} | sha256sum -c -
 apt-get update -qq
-apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
+apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
 """)
     for name, labels in RUNNERS.items():
         account = ACCOUNTS.get(name, "lux-validation")
@@ -72,7 +67,7 @@ apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libn
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
-{account} ALL=(root) NOPASSWD: {sudo_commands(account)}
+{account} ALL=(root) NOPASSWD: /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
 chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
