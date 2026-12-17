@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { externalCheckResults } from "./ci-required-checks.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
@@ -21,6 +22,21 @@ export function mergedSecurityHead(pulls, mergeSha) {
   );
   assert.match(merged[0].head.sha, /^[a-f0-9]{40}$/);
   return merged[0].head.sha;
+}
+
+// A release can start seconds after its merge, before the scan of that commit
+// ends. Wait up to two minutes. An unfinished scan is returned as it is, and
+// reviewedSecurity refuses it.
+export async function finishedChecks(read, wait = () => sleep(10000)) {
+  for (let waits = 0; ; waits++) {
+    const checks = read();
+    assert(checks.total_count <= 100, "Source security results are truncated.");
+    const running = checks.check_runs.some(
+      (check) => check.app?.id === 46505 && check.status !== "completed",
+    );
+    if (!running || waits === 12) return checks;
+    await wait();
+  }
 }
 
 /** @param {{sha: string, statuses: Array<{context: string, state: string}>}} status */
@@ -93,8 +109,9 @@ if (
     identity.tree,
     "The checked integration differs from the security-reviewed source.",
   );
-  let checks = api(`commits/${reviewedSha}/check-runs?per_page=100`);
-  assert(checks.total_count <= 100, "Source security results are truncated.");
+  const sourceChecks = () =>
+    finishedChecks(() => api(`commits/${reviewedSha}/check-runs?per_page=100`));
+  let checks = await sourceChecks();
   if (
     entry?.devSha &&
     !checks.check_runs.some((check) => check.app?.id === 46505)
@@ -107,8 +124,7 @@ if (
       identity.tree,
       "The merged security review differs from the candidate tree.",
     );
-    checks = api(`commits/${reviewedSha}/check-runs?per_page=100`);
-    assert(checks.total_count <= 100, "Source security results are truncated.");
+    checks = await sourceChecks();
   }
   const results = reviewedSecurity(
     api("rules/branches/dev"),
