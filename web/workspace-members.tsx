@@ -64,7 +64,17 @@ export function RoleSelect({
   );
 }
 
-export type CreatedInvitation = { email: string; inviteUrl: string };
+export type CreatedInvitation = {
+  email: string;
+  inviteUrl: string;
+  emailed: boolean;
+};
+
+export function invitationsTitle(invitations: CreatedInvitation[]) {
+  if (!invitations.every((invitation) => invitation.emailed))
+    return "Share invitation links";
+  return invitations.length > 1 ? "Invitations sent" : "Invitation sent";
+}
 
 function CopyLink({ url, email }: { url: string; email: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -93,21 +103,34 @@ function CopyLink({ url, email }: { url: string; email: string }) {
   );
 }
 
-/** Links to share after creating invitations. Lux does not send email. */
+/** What happened to new invitations, with each link to copy if needed. */
 export function InvitationLinks({
   invitations,
 }: {
   invitations: CreatedInvitation[];
 }) {
+  const sent = invitations.filter((invitation) => invitation.emailed).length;
   return (
-    <ul className="invitation-links" aria-label="Invitation links">
-      {invitations.map((invitation) => (
-        <li key={invitation.email}>
-          <span className="invitation-email">{invitation.email}</span>
-          <CopyLink url={invitation.inviteUrl} email={invitation.email} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <p className="invitation-result">
+        {sent === invitations.length
+          ? `Lux emailed ${sent > 1 ? "each person" : "them"} a link to join. You can also copy it.`
+          : sent
+            ? "Lux couldn’t email everyone. Send those people their link."
+            : "Send each person their link. They sign in with that email address to join."}
+      </p>
+      <ul className="invitation-links" aria-label="Invitation links">
+        {invitations.map((invitation) => (
+          <li key={invitation.email}>
+            <span className="invitation-email">
+              <span>{invitation.email}</span>
+              {sent && !invitation.emailed ? <small>Not emailed</small> : null}
+            </span>
+            <CopyLink url={invitation.inviteUrl} email={invitation.email} />
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -118,15 +141,18 @@ const blankRow = (): InviteRow => ({
   role: "operator",
 });
 
-/** Email and role rows that create one invitation link each. */
+/** Email and role rows that create one invitation each. */
 export function InviteForm({
   request,
   workspaceName,
+  emails,
   onCreated,
   secondary,
 }: {
   request: RequestFn;
   workspaceName: string;
+  /** Whether Lux can email invitations. */
+  emails: boolean;
   onCreated: (invitations: CreatedInvitation[]) => void;
   secondary?: ReactNode;
 }) {
@@ -151,14 +177,17 @@ export function InviteForm({
         void (async () => {
           try {
             for (const row of filled) {
-              const result = await request<{ inviteUrl: string }>(
-                "/api/workspace/invitations",
-                "POST",
-                { email: row.email.trim(), role: row.role },
-              );
+              const result = await request<{
+                inviteUrl: string;
+                emailed: boolean;
+              }>("/api/workspace/invitations", "POST", {
+                email: row.email.trim(),
+                role: row.role,
+              });
               created.push({
                 email: row.email.trim().toLowerCase(),
                 inviteUrl: result.inviteUrl,
+                emailed: result.emailed,
               });
               setRows((current) => current.filter((r) => r.id !== row.id));
             }
@@ -227,8 +256,10 @@ export function InviteForm({
         </Button>
       ) : null}
       <p className="invite-note">
-        Lux gives you a link for each person to join {workspaceName}. Links work
-        for 7 days.
+        {emails
+          ? `Lux emails each person a link to join ${workspaceName}.`
+          : `Lux gives you a link for each person to join ${workspaceName}.`}{" "}
+        Links work for 7 days.
       </p>
       <div className="invite-actions">
         {secondary}
@@ -237,9 +268,13 @@ export function InviteForm({
           className="primary-action"
           disabled={busy || !filled.length}
         >
-          {filled.length > 1
-            ? `Create ${filled.length} invitation links`
-            : "Create invitation link"}
+          {emails
+            ? filled.length > 1
+              ? `Send ${filled.length} invitations`
+              : "Send invitation"
+            : filled.length > 1
+              ? `Create ${filled.length} invitation links`
+              : "Create invitation link"}
         </Button>
       </div>
     </form>
@@ -249,11 +284,13 @@ export function InviteForm({
 function InviteDialog({
   request,
   workspaceName,
+  emails,
   close,
   changed,
 }: {
   request: RequestFn;
   workspaceName: string;
+  emails: boolean;
   close: () => void;
   changed: () => void;
 }) {
@@ -267,7 +304,7 @@ function InviteDialog({
     >
       <DialogFrame
         id="invite-dialog"
-        title={created.length ? "Share invitation links" : "Invite people"}
+        title={created.length ? invitationsTitle(created) : "Invite people"}
         onClose={close}
         footer={
           created.length ? (
@@ -278,17 +315,12 @@ function InviteDialog({
         }
       >
         {created.length ? (
-          <>
-            <p>
-              Send each person their link. They sign in with that email address
-              to join.
-            </p>
-            <InvitationLinks invitations={created} />
-          </>
+          <InvitationLinks invitations={created} />
         ) : (
           <InviteForm
             request={request}
             workspaceName={workspaceName}
+            emails={emails}
             onCreated={(next) => {
               setCreated(next);
               changed();
@@ -520,7 +552,10 @@ export function WorkspaceMembers({
           </h2>
           {renewed ? (
             <div className="invitation-renewed">
-              <p>New link for {renewed.email}. The old link no longer works.</p>
+              <p>
+                New invitation for {renewed.email}. The old link no longer
+                works.
+              </p>
               <InvitationLinks invitations={[renewed]} />
             </div>
           ) : null}
@@ -562,6 +597,7 @@ export function WorkspaceMembers({
                             void act(async () => {
                               const result = await request<{
                                 inviteUrl: string;
+                                emailed: boolean;
                               }>("/api/workspace/invitations", "POST", {
                                 email: invite.email,
                                 role: invite.role,
@@ -569,11 +605,14 @@ export function WorkspaceMembers({
                               setRenewed({
                                 email: invite.email,
                                 inviteUrl: result.inviteUrl,
+                                emailed: result.emailed,
                               });
                             })
                           }
                         >
-                          Get a new link
+                          {details.emailsInvitations
+                            ? "Resend invitation"
+                            : "Get a new link"}
                         </DropdownMenu.Item>
                       ) : null}
                       <DropdownMenu.Item
@@ -601,6 +640,7 @@ export function WorkspaceMembers({
         <InviteDialog
           request={request}
           workspaceName={details.name}
+          emails={details.emailsInvitations}
           close={() => setInviting(false)}
           changed={() => void load()}
         />

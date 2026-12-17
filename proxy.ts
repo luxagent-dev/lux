@@ -1,5 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
+import { authUrl } from "./app/auth-redirect.ts";
 import { identityKind } from "./src/identity.ts";
 
 // Accept only session tokens issued to this site. Clerk skips the check when
@@ -23,8 +24,17 @@ const clerkProxy = clerkMiddleware(
     if (pathname === SIGNED_OUT_HOMEPAGE)
       return NextResponse.redirect(new URL("/", request.url));
     // Signed-out visitors get the prerendered homepage, not a server render.
-    if (pathname === "/" && !(await auth()).userId)
+    // An invitation link goes to sign-in first, then back to the invitation.
+    if (pathname === "/" && !(await auth()).userId) {
+      if (request.nextUrl.searchParams.has("workspaceInvite"))
+        return NextResponse.redirect(
+          new URL(
+            authUrl("/sign-in", `/${request.nextUrl.search}`),
+            request.url,
+          ),
+        );
       return NextResponse.rewrite(new URL(SIGNED_OUT_HOMEPAGE, request.url));
+    }
   },
   {
     signInUrl: "/sign-in",

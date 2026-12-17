@@ -6,6 +6,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
+import { emailAvailable, emailRequest } from "./email.ts";
 import { safeRequest } from "./network.ts";
 import { PostgresStore, database } from "./postgres.ts";
 import { deliverDiscordFinding } from "./discord-finding-threads.ts";
@@ -132,25 +133,8 @@ function validTarget(kind: WebhookKind, value: string) {
 
 const DAILY_EMAIL_LIMIT = 50;
 
-function emailEndpoint() {
-  const url = new URL(process.env.EMAIL_API_URL || "https://api.resend.com");
-  ensure(
-    url.protocol === "https:" ||
-      (localRuntime() &&
-        url.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)),
-    "EMAIL_API_URL must use HTTPS.",
-    503,
-  );
-  return `${url.origin}/emails`;
-}
-
-export function emailAlertsAvailable() {
-  return !!process.env.RESEND_API_KEY && !!process.env.LUX_EMAIL_FROM;
-}
-
 export function emailAlertStatus(address?: string) {
-  return emailAlertsAvailable()
+  return emailAvailable()
     ? { available: true, ...(address ? { address } : {}) }
     : { available: false };
 }
@@ -159,7 +143,7 @@ function webhookValues(input: unknown, recipient?: string) {
   const value = webhookInputSchema.parse(input);
   if (value.kind === "email") {
     ensure(
-      emailAlertsAvailable(),
+      emailAvailable(),
       "Email alerts are not set up on this Lux instance.",
       503,
     );
@@ -709,8 +693,7 @@ function emailAlert(event: AlertEvent, summary: string, to: string) {
     finding?.title ||
     ("agent" in event && event.agent ? event.agent.name : undefined);
   return {
-    from: process.env.LUX_EMAIL_FROM,
-    to: [to],
+    to,
     subject: clip(name ? `${title}: ${name}` : title, 200),
     text: [
       clip(detail, 4000),
@@ -884,15 +867,14 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     "user-agent": "Lux-Webhooks/1",
   };
   if (row.kind === "email") {
-    ensure(
-      emailAlertsAvailable(),
-      "Email alerts are not set up on this Lux instance.",
-      503,
+    const request = emailRequest(
+      emailAlert(event, summary, new URL(target).pathname),
     );
-    headers.authorization = `Bearer ${process.env.RESEND_API_KEY}`;
-    body = JSON.stringify(emailAlert(event, summary, new URL(target).pathname));
-    ensure(Buffer.byteLength(body) <= 64000, "Webhook payload is too large.");
-    return { target: emailEndpoint(), body, headers };
+    ensure(
+      Buffer.byteLength(request.body) <= 64000,
+      "Webhook payload is too large.",
+    );
+    return { ...request, headers: { ...headers, ...request.headers } };
   }
   if (row.kind === "github") {
     ensure(secret, "GitHub token is unavailable.");
