@@ -202,9 +202,11 @@ jobs:
           retention-days: 3
           compression-level: 0
         if: always()
+  # The three test jobs share one machine, so each takes about as long as
+  # the whole run. Seven minutes stops a runaway job without cutting a run short.
   unit:
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
+    timeout-minutes: 7
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -259,7 +261,7 @@ jobs:
   # Source checks use the time before the application is ready.
   checks:
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
+    timeout-minutes: 7
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -316,7 +318,7 @@ jobs:
       actions: read
       packages: read
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
+    timeout-minutes: 7
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
