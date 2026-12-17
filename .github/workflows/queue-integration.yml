@@ -37,8 +37,8 @@ jobs:
   prepare:
     environment: Production
     # Built without emulation; the build pins and checks x86_64 functions. This
-    # runner's account holds release credentials and never runs unmerged code.
-    runs-on: ${{ vars.LUX_PRODUCTION_RUNNER || 'lux-mini-control' }}
+    # runner has its own account, apart from pull request code and the queue key.
+    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'lux-mini-build-arm64' }}
     timeout-minutes: 5
     env: &a4
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk

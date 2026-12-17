@@ -76,10 +76,11 @@ test("validation waits for its artifacts without starving builds or omitting rec
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
   // Waiting jobs fill the three validation runners. Artifact producers must use
-  // others, and release credentials must stay off runners that test pull requests.
+  // others. The build reads release credentials, so it cannot share a runner with
+  // pull request code or with the queue controller.
   for (const name of ["prepare", "images", "unit", "checks", "services"])
     assert.equal(jobs[name].needs, undefined);
-  assert.match(jobs.prepare["runs-on"], /LUX_PRODUCTION_RUNNER/);
+  assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
   assert.match(jobs.images["runs-on"], /LUX_BUILD_RUNNER/);
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_BUILD, "true");
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_WORKER, "true");
