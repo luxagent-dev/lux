@@ -21,6 +21,7 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import {
   productionBuildIdentity,
+  reuseProductionBuild,
   saveProductionBuild,
   validateProductionBuild,
 } from "./ci-production-build.mjs";
@@ -342,11 +343,25 @@ export async function restoreDeployableBuild(expected) {
     await rm(directory, { recursive: true, force: true });
   }
 }
-async function create() {
+async function readPublicConfiguration() {
+  const environment = parseEnv(
+    await readFile(".vercel/.env.production.local", "utf8"),
+  );
+  const clerkPublishableKey = environment.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  assert.match(
+    clerkPublishableKey || "",
+    /^pk_(live|test)_/,
+    "Production Clerk public configuration must be readable.",
+  );
+  return { environment, clerkPublishableKey };
+}
+// Browser tests need only the application. Save it first, so they can start
+// while the deployable output of the same build is assembled.
+async function createApplication() {
   const identity = productionBuildIdentity();
-  const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: orgId } = process.env;
+  const { VERCEL_PROJECT_ID, VERCEL_ORG_ID, VERCEL_TOKEN } = process.env;
   assert(
-    projectId && orgId && process.env.VERCEL_TOKEN,
+    VERCEL_PROJECT_ID && VERCEL_ORG_ID && VERCEL_TOKEN,
     "Production build credentials are required.",
   );
   assert.equal(process.env.GITHUB_ACTIONS, "true");
@@ -366,7 +381,6 @@ async function create() {
     );
   }
   await rm(".vercel/output", { recursive: true, force: true });
-  const started = Date.now();
   run("vercel", ["build", "--prod"], {
     stdio: "inherit",
     env: {
@@ -380,55 +394,45 @@ async function create() {
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
-  const publicConfiguration = parseEnv(
-    await readFile(".vercel/.env.production.local", "utf8"),
-  );
-  const clerkPublishableKey =
-    publicConfiguration.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  assert.match(
-    clerkPublishableKey || "",
-    /^pk_(live|test)_/,
-    "Production Clerk public configuration must be readable.",
-  );
+  const { clerkPublishableKey } = await readPublicConfiguration();
   const browserAssets = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   if (browserAssets)
     run(process.execPath, ["scripts/build-web.mjs"], {
       env: { ...process.env, LUX_BUILD_SOURCE_SHA: identity.sha },
     });
-  const artifacts = await Promise.allSettled([
-    saveProductionBuild({ clerkPublishableKey, browserAssets }),
-    (async () => {
-      await materializeDeployableOutput();
-      assert.equal((await json(".vercel/output/config.json")).version, 3);
-      const receipt = {
-        ...identity,
-        passed: true,
-        buildId: (await readFile(".next/BUILD_ID", "utf8")).trim(),
-        publicConfiguration: { clerkPublishableKey },
-        projectId,
-        orgId,
-        environment: "production",
-        outputSha256: await outputHash(),
-        publicEnvironmentSha256: publicEnvironmentHash(publicConfiguration),
-        buildSeconds: (Date.now() - started) / 1000,
-      };
-      await verifyProductionEnvironment(receipt);
-      // Restoration verifies this hash again. Nothing can modify the assembled
-      // output here; a second identical hashing pass before archiving adds no gate.
-      await createArchive("vercel-build.tgz", [
-        ".vercel/output",
-        ".vercel/project.json",
-      ]);
-      receipt.archiveSha256 = await digestFile("vercel-build.tgz");
-      return receipt;
-    })(),
+  await saveProductionBuild({ clerkPublishableKey, browserAssets });
+}
+async function createDeployable() {
+  const identity = productionBuildIdentity();
+  const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: orgId } = process.env;
+  assert(projectId && orgId, "Production build settings are required.");
+  assert.equal(identity.sha, process.env.CANDIDATE);
+  run("git", ["diff", "--exit-code", "HEAD"]);
+  const { environment, clerkPublishableKey } = await readPublicConfiguration();
+  // The deployable must come from the build that the browser tests receive.
+  const application = await reuseProductionBuild();
+  await materializeDeployableOutput();
+  assert.equal((await json(".vercel/output/config.json")).version, 3);
+  const receipt = {
+    ...identity,
+    passed: true,
+    buildId: application.buildId,
+    publicConfiguration: { clerkPublishableKey },
+    projectId,
+    orgId,
+    environment: "production",
+    outputSha256: await outputHash(),
+    publicEnvironmentSha256: publicEnvironmentHash(environment),
+  };
+  await verifyProductionEnvironment(receipt);
+  // Restoration verifies this hash again. Nothing can modify the assembled
+  // output here; a second identical hashing pass before archiving adds no gate.
+  await createArchive("vercel-build.tgz", [
+    ".vercel/output",
+    ".vercel/project.json",
   ]);
-  const failure = artifacts.find((result) => result.status === "rejected");
-  if (failure) throw failure.reason;
-  await writeFile(
-    "vercel-build.json",
-    JSON.stringify(artifacts[1].value, null, 2) + "\n",
-  );
+  receipt.archiveSha256 = await digestFile("vercel-build.tgz");
+  await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
   console.log(`Deployable production build saved for ${identity.sha}.`);
 }
 async function configure() {
@@ -448,7 +452,15 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  if (process.argv[2] === "create") await create();
+  if (process.argv[2] === "create") {
+    await createApplication();
+    await createDeployable();
+  } else if (process.argv[2] === "create-application")
+    await createApplication();
+  else if (process.argv[2] === "create-deployable") await createDeployable();
   else if (process.argv[2] === "configure") await configure();
-  else throw Error("Choose configure or create.");
+  else
+    throw Error(
+      "Choose configure, create, create-application, or create-deployable.",
+    );
 }

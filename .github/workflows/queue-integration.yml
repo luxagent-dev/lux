@@ -118,6 +118,10 @@ jobs:
             rm -rf .next/cache
             cp -a "$cache/data" .next/cache
           fi
+          # The build reuses thumbnails only while their source hash matches.
+          if [ -d "$cache/design-thumbnails" ]; then
+            cp -a "$cache/design-thumbnails" public/design-thumbnails
+          fi
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
@@ -126,13 +130,27 @@ jobs:
         id: next-cache
         if: runner.environment != 'self-hosted' && inputs.cold_cache != true
       - name: Build the exact production application before test fanout
-        run: node scripts/ci-vercel-build.mjs create
+        run: node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ inputs.candidate }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: queue-app-${{ inputs.candidate }}
+          path: |
+            next-build.tgz
+            next-build.json
+          retention-days: 1
+          compression-level: 0
+      - name: Assemble the deployable output of the same build
+        run: node scripts/ci-vercel-build.mjs create-deployable
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - name: Retain at most 3 GiB of local compiler cache
         if: runner.environment == 'self-hosted'
         env:
@@ -141,7 +159,8 @@ jobs:
           cache="$HOME/.cache/lux-next"
           mkdir -p "$cache"
           rm -f "$cache/key"
-          rm -rf "$cache/data"
+          rm -rf "$cache/data" "$cache/design-thumbnails"
+          cp -a public/design-thumbnails "$cache/design-thumbnails"
           if [ -d .next/cache ] && [ "$(du -sk .next/cache | cut -f1)" -le 3145728 ]; then
             cp -a .next/cache "$cache/data"
             printf '%s\n' "$CACHE_KEY" > "$cache/key"
@@ -152,14 +171,6 @@ jobs:
           key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
         if: runner.environment != 'self-hosted' && (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
       - run: node scripts/ci-release-contract.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-app-${{ inputs.candidate }}
-          path: |
-            next-build.tgz
-            next-build.json
-          retention-days: 1
-          compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-deployable-${{ inputs.candidate }}
@@ -207,7 +218,7 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: 1
       LUX_TEST_SHARDS: "1"
-      LUX_TEST_CONCURRENCY: "6"
+      LUX_TEST_CONCURRENCY: "4"
     steps:
       - *a1
       - *a2
