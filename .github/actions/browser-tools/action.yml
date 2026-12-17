@@ -12,10 +12,16 @@ runs:
       run: |
         echo "version=${ImageVersion:-ubuntu-24.04}" >> "$GITHUB_OUTPUT"
         browser_cache="$GITHUB_WORKSPACE/.cache/ms-playwright"
+        # A self-hosted runner keeps its browser. Playwright installs the locked
+        # revision when it changes and removes revisions no checkout uses.
+        if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+          browser_cache="$HOME/.cache/ms-playwright"
+        fi
         echo "browser-cache=$browser_cache" >> "$GITHUB_OUTPUT"
         echo "PLAYWRIGHT_BROWSERS_PATH=$browser_cache" >> "$GITHUB_ENV"
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: apt
+      if: runner.environment != 'self-hosted'
       with:
         path: ${{ runner.temp }}/lux-apt-cache/*.deb
         key: apt-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}-${{ steps.image.outputs.version }}
@@ -25,7 +31,7 @@ runs:
           apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('scripts/ci-browser-tools.sh') }}
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
       id: browser
-      if: inputs.mode != 'container'
+      if: inputs.mode != 'container' && runner.environment != 'self-hosted'
       with:
         path: ${{ steps.image.outputs.browser-cache }}
         key: ${{ runner.os }}-${{ runner.arch }}-chromium-${{ hashFiles('node_modules/playwright-core/browsers.json') }}
@@ -43,12 +49,12 @@ runs:
       env:
         LUX_APT_CACHE: ${{ runner.temp }}/lux-apt-cache
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true' && steps.packages.outputs.present == 'true'
+      if: runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true' && steps.packages.outputs.present == 'true'
       with:
         path: ${{ runner.temp }}/lux-apt-cache/*.deb
         key: ${{ steps.apt.outputs.cache-primary-key }}
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: inputs.mode != 'container' && github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
+      if: inputs.mode != 'container' && runner.environment != 'self-hosted' && github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.image.outputs.browser-cache }}
         key: ${{ steps.browser.outputs.cache-primary-key }}
