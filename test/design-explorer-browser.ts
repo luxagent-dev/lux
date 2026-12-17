@@ -9,6 +9,7 @@ import { startDesignServer } from "./design-server.ts";
 import { chromium } from "playwright";
 import { screens, previewUrl } from "../app/design/screens.ts";
 import { checkPage } from "./ui-audit.ts";
+import { caseValues } from "../scripts/test-cases.mjs";
 
 const directory = "test-results/design-explorer";
 await mkdir(directory, { recursive: true });
@@ -17,14 +18,16 @@ const app = await startDesignServer(directory);
 const origin = app.origin;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const receipts: unknown[] = [];
+const widths = caseValues("width", [390, 1440]);
+const themes = caseValues("theme", ["light", "dark"] as const);
 try {
   browser = await chromium.launch();
   const manifest = await fetch(`${origin}/design/screens.json`).then((r) =>
     r.json(),
   );
   assert.equal(manifest.screens.length, screens.length);
-  for (const width of [390, 1440])
-    for (const mode of ["light", "dark"] as const) {
+  for (const width of widths)
+    for (const mode of themes) {
       const page = await browser.newPage({
         viewport: { width, height: 960 },
         colorScheme: mode,
@@ -215,8 +218,8 @@ try {
       await page.close();
     }
   // Every screen and declared state must open at both sizes and themes.
-  for (const width of [390, 1440])
-    for (const mode of ["light", "dark"] as const) {
+  for (const width of widths)
+    for (const mode of themes) {
       const preview = await browser.newPage({
         viewport: { width, height: 960 },
         colorScheme: mode,
@@ -264,6 +267,8 @@ try {
     [390, 390],
     [1440, 1440],
   ] as const) {
+    // These flows do not vary by theme. One theme case owns them.
+    if (!widths.includes(width) || !themes.includes("light")) continue;
     const sized = await browser.newPage({
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
@@ -306,81 +311,91 @@ try {
     });
     await sized.close();
   }
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 960 },
-    reducedMotion: "reduce",
-  });
-  // Mutations belong to this frame. Reset must discard saved sample edits.
-  await page.goto(`${origin}/design?screen=edit-agent`);
-  await page
-    .frameLocator("iframe")
-    .locator('[data-design-ready="true"]')
-    .waitFor();
-  const originalName = await page
-    .frameLocator("iframe")
-    .locator("#f-name")
-    .inputValue();
-  await page
-    .frameLocator("iframe")
-    .locator("#f-name")
-    .fill("Renamed sample agent");
-  await page.frameLocator("iframe").locator("#save-editor").click();
-  await page
-    .frameLocator("iframe")
-    .getByRole("heading", { name: "Renamed sample agent", exact: true })
-    .waitFor();
-  await page.getByRole("button", { name: "Reset preview" }).click();
-  await page
-    .frameLocator("iframe")
-    .locator('[data-design-ready="true"]')
-    .waitFor();
-  assert.equal(
-    await page.frameLocator("iframe").locator("#f-name").inputValue(),
-    originalName,
-  );
-  receipts.push({ flow: "save a sample edit, reset, restore original data" });
-  // A failed frame must be recoverable, and settled attempts ignore late data.
-  await page.route("**/design/preview?**", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: '<!doctype html><script>parent.postMessage({type:"lux-design-failed",screen:"agents",error:"Preview could not load."},location.origin)</script>',
-    }),
-  );
-  await page.goto(`${origin}/design?screen=agents`);
-  await page.getByRole("alert").getByText("Preview could not load.").waitFor();
-  const failureReport = await checkPage(page, policy);
-  await writeFile(
-    `${directory}/preview-failure.json`,
-    JSON.stringify(failureReport, null, 2),
-  );
-  assert.deepEqual(failureReport.findings, []);
-  await page.unroute("**/design/preview?**");
-  await page.getByRole("button", { name: "Retry preview" }).click();
-  await page.locator('[data-preview-state="ready"]').waitFor();
-  await page
-    .frameLocator("iframe")
-    .locator('[data-design-ready="true"]')
-    .waitFor();
-  await page
-    .frameLocator("iframe")
-    .locator("html")
-    .evaluate(() =>
-      parent.postMessage(
-        { type: "lux-design-failed", screen: "agents", error: "Late message" },
-        location.origin,
-      ),
+  // The remaining flows use one desktop page.
+  if (widths.includes(1440) && themes.includes("light")) {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 960 },
+      reducedMotion: "reduce",
+    });
+    // Mutations belong to this frame. Reset must discard saved sample edits.
+    await page.goto(`${origin}/design?screen=edit-agent`);
+    await page
+      .frameLocator("iframe")
+      .locator('[data-design-ready="true"]')
+      .waitFor();
+    const originalName = await page
+      .frameLocator("iframe")
+      .locator("#f-name")
+      .inputValue();
+    await page
+      .frameLocator("iframe")
+      .locator("#f-name")
+      .fill("Renamed sample agent");
+    await page.frameLocator("iframe").locator("#save-editor").click();
+    await page
+      .frameLocator("iframe")
+      .getByRole("heading", { name: "Renamed sample agent", exact: true })
+      .waitFor();
+    await page.getByRole("button", { name: "Reset preview" }).click();
+    await page
+      .frameLocator("iframe")
+      .locator('[data-design-ready="true"]')
+      .waitFor();
+    assert.equal(
+      await page.frameLocator("iframe").locator("#f-name").inputValue(),
+      originalName,
     );
-  await page.evaluate(
-    () =>
-      new Promise<void>((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => done())),
-      ),
-  );
-  assert.equal(await page.locator(".design-error").count(), 0);
-  receipts.push({ flow: "failed frame, retry, ignore a late message" });
-  await page.goto(`${origin}/design?screen=missing`);
-  await page.getByRole("heading", { name: "Screen not found" }).waitFor();
-  await page.close();
+    receipts.push({ flow: "save a sample edit, reset, restore original data" });
+    // A failed frame must be recoverable, and settled attempts ignore late data.
+    await page.route("**/design/preview?**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><script>parent.postMessage({type:"lux-design-failed",screen:"agents",error:"Preview could not load."},location.origin)</script>',
+      }),
+    );
+    await page.goto(`${origin}/design?screen=agents`);
+    await page
+      .getByRole("alert")
+      .getByText("Preview could not load.")
+      .waitFor();
+    const failureReport = await checkPage(page, policy);
+    await writeFile(
+      `${directory}/preview-failure.json`,
+      JSON.stringify(failureReport, null, 2),
+    );
+    assert.deepEqual(failureReport.findings, []);
+    await page.unroute("**/design/preview?**");
+    await page.getByRole("button", { name: "Retry preview" }).click();
+    await page.locator('[data-preview-state="ready"]').waitFor();
+    await page
+      .frameLocator("iframe")
+      .locator('[data-design-ready="true"]')
+      .waitFor();
+    await page
+      .frameLocator("iframe")
+      .locator("html")
+      .evaluate(() =>
+        parent.postMessage(
+          {
+            type: "lux-design-failed",
+            screen: "agents",
+            error: "Late message",
+          },
+          location.origin,
+        ),
+      );
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    );
+    assert.equal(await page.locator(".design-error").count(), 0);
+    receipts.push({ flow: "failed frame, retry, ignore a late message" });
+    await page.goto(`${origin}/design?screen=missing`);
+    await page.getByRole("heading", { name: "Screen not found" }).waitFor();
+    await page.close();
+  }
 } finally {
   await writeFile(
     `${directory}/receipt.json`,

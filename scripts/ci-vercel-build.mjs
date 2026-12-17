@@ -32,6 +32,16 @@ const run = (command, args, options = {}) =>
     timeout: 5 * 60 * 1000,
     ...options,
   });
+export const functionArchitecture = "x86_64";
+// The first bytes of ELF and Mach-O files.
+const nativeBinaries = new Set([
+  "7f454c46",
+  "cffaedfe",
+  "cefaedfe",
+  "feedfacf",
+  "feedface",
+  "cafebabe",
+]);
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 const digestFile = async (file) => {
   const hash = createHash("sha256");
@@ -127,8 +137,10 @@ export async function materializeDeployableOutput(
   await collect(output);
   for (const file of configs) {
     const config = await json(file);
-    if (!config.filePathMap) continue;
-    for (const [target, source] of Object.entries(config.filePathMap)) {
+    // The CLI records the build machine's architecture. Production runs x86_64,
+    // so state it here; outputHash refuses native binaries from any machine.
+    if (config.architecture) config.architecture = functionArchitecture;
+    for (const [target, source] of Object.entries(config.filePathMap || {})) {
       // Vercel's extra tracing retains this documentation template even when
       // Next excludes environment files. The application never reads it.
       if (target === ".env.example" && source === ".env.example") {
@@ -216,6 +228,11 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
               "Runtime references must map individual files.",
             );
           }
+          assert.equal(
+            config.architecture ?? functionArchitecture,
+            functionArchitecture,
+            "A function targets another architecture.",
+          );
           if (nodeMajor && config.runtime?.startsWith("nodejs"))
             assert.equal(
               config.runtime,
@@ -224,7 +241,15 @@ export async function outputHash(directory = ".vercel/output", nodeMajor) {
             );
         }
         hash.update(`${path}\0${info.mode & 0o777}\0${info.size}\0`);
-        for await (const chunk of createReadStream(file)) hash.update(chunk);
+        let start = true;
+        for await (const chunk of createReadStream(file)) {
+          assert(
+            !start || !nativeBinaries.has(chunk.subarray(0, 4).toString("hex")),
+            `A native binary entered the build output: ${path}`,
+          );
+          start = false;
+          hash.update(chunk);
+        }
         hash.update("\0");
       }
     }

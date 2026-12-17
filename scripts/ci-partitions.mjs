@@ -210,7 +210,7 @@ export function partitionFailures(plan, receipts, identity) {
     ];
   });
 }
-export async function savePartition(suite, shard, passed) {
+async function partitionReceipt(suite, shard, passed) {
   // Non-browser partition ownership is independent of optional UI selection.
   // In particular, the security job keeps its dependency-free receipt writer.
   const plan = partitionPlan(
@@ -244,7 +244,13 @@ export async function savePartition(suite, shard, passed) {
     }
     const read = async (path) => JSON.parse(await readFile(path, "utf8"));
     if (passed && suite === "worker") {
-      const worker = await read("test-results/worker-cases.json");
+      // Parallel scenarios leave one receipt each; a single scenario leaves one.
+      const worker = await read(
+        `test-results/worker-cases-${tasks[0]}.json`,
+      ).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+        return read("test-results/worker-cases.json");
+      });
       assert.equal(worker.sourceSha, partitionIdentity().sourceSha);
       assert.equal(worker.passed, true);
       assert.equal(worker.workersRemoved, true);
@@ -322,25 +328,37 @@ export async function savePartition(suite, shard, passed) {
       }
     }
   }
+  return {
+    receiptError,
+    receipt: {
+      ...partitionIdentity(),
+      suite,
+      shard,
+      tasks,
+      passed,
+      proofs,
+      diagnostic,
+    },
+  };
+}
+// One job can own several partitions. Each keeps its own receipt and proofs, and
+// the job's result applies to all of them.
+export async function savePartitions(partitions, passed) {
+  const results = [];
+  for (const { suite, shard } of partitions)
+    results.push(await partitionReceipt(suite, shard, passed));
+  const receipts = results.map(({ receipt }) => receipt);
   await mkdir("test-results", { recursive: true });
   await writeFile(
     "test-results/ci-partition.json",
-    JSON.stringify(
-      {
-        ...partitionIdentity(),
-        suite,
-        shard,
-        tasks,
-        passed,
-        proofs,
-        diagnostic,
-      },
-      null,
-      2,
-    ) + "\n",
+    JSON.stringify(receipts.length === 1 ? receipts[0] : receipts, null, 2) +
+      "\n",
   );
-  if (receiptError) throw receiptError;
+  const failure = results.find(({ receiptError }) => receiptError);
+  if (failure) throw failure.receiptError;
 }
+export const savePartition = (suite, shard, passed) =>
+  savePartitions([{ suite, shard }], passed);
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
@@ -368,9 +386,12 @@ if (
     }
     console.log(JSON.stringify(plan));
   } else if (mode === "receipt") {
-    await savePartition(
-      suite,
-      Number(shard),
+    const names = process.argv.slice(3);
+    assert(names.length > 0 && names.length % 2 === 0, "Name each partition.");
+    await savePartitions(
+      names.flatMap((name, index) =>
+        index % 2 ? [] : [{ suite: name, shard: Number(names[index + 1]) }],
+      ),
       process.env.CI_PARTITION_RESULT === "success",
     );
   } else if (mode === "verify") {
@@ -381,9 +402,11 @@ if (
       return [];
     }))
       receipts.push(
-        JSON.parse(
-          await readFile(join(directory, name, "ci-partition.json"), "utf8"),
-        ),
+        ...[
+          JSON.parse(
+            await readFile(join(directory, name, "ci-partition.json"), "utf8"),
+          ),
+        ].flat(),
       );
     const plan = partitionPlan(await fullInventory());
     const identity = productionBuildIdentity();

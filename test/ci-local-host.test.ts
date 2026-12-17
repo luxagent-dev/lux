@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { workerCases } from "../scripts/ci-partitions.mjs";
+import { workerCaseInstance } from "../scripts/ci-worker-cases.mjs";
 
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "lux-ci-host-")));
@@ -41,8 +43,10 @@ if(args[0]==='machine'){
  else process.exit(9);
  fs.writeFileSync(process.env.CI_TEST_STATE,JSON.stringify(state));
 }else if(args[0]==='ps'&&args.includes('--filter')){
- if(!args.includes('label=lux_instance='+process.env.CI_TEST_INSTANCE))process.exit(9);
- console.log('owned-container');
+ const scenario=JSON.parse(process.env.CI_TEST_SCENARIOS).findIndex(id=>args.includes('label=lux_instance='+id));
+ if(scenario>=0)console.log('owned-worker-'+scenario);
+ else if(args.includes('label=lux_instance='+process.env.CI_TEST_INSTANCE))console.log('owned-container');
+ else process.exit(9);
 }else if(args[0]==='ps'){
  if(state.busy)console.log('foreign-container');
 }else if(args[0]==='volume'&&args[1]==='ls'){
@@ -70,6 +74,9 @@ if(args[0]==='machine'){
     CI_TEST_LOG: log,
     CI_TEST_STATE: state,
     CI_TEST_INSTANCE: instance,
+    CI_TEST_SCENARIOS: JSON.stringify(
+      workerCases.map((scenario) => workerCaseInstance(instance, scenario)),
+    ),
   };
   const run = async (name: string, args: string[] = [], overrides = {}) => {
     await copyFile(`scripts/${name}`, join(root, "scripts", name));
@@ -109,7 +116,12 @@ test("CI cleanup removes only this job's resources on Linux and macOS", async ()
       const calls = await f.calls();
       assert(
         calls.some(
-          (args) => args.includes("owned-container") && args.includes("rm"),
+          (args) =>
+            args.includes("rm") &&
+            args.includes("owned-container") &&
+            workerCases.every((_, index) =>
+              args.includes(`owned-worker-${index}`),
+            ),
         ),
       );
       assert(

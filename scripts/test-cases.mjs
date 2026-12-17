@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 const dimensions = {
+  "test/design-explorer-browser.ts": [390, 1440],
   "test/review-description-browser.ts": [390, 1440],
   "test/portrait-browser.ts": [390, 1440],
 };

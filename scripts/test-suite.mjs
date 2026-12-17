@@ -1,6 +1,7 @@
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards } from "./test-shards.mjs";
 import { caseTasks, caseWrappers, caseDurations } from "./test-cases.mjs";
+import { reuseProductionBuild } from "./ci-production-build.mjs";
 import { unitBrowserFiles, runtimeBrowserFiles } from "./ci-browser-lanes.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -128,7 +129,13 @@ const checkedBrowserBuild =
       "test/demo-cover-browser.ts",
     ].includes(file),
   );
-if (checkedBrowserBuild) {
+if (
+  checkedBrowserBuild &&
+  !(await reuseProductionBuild().then(
+    () => true,
+    () => false,
+  ))
+) {
   const shared = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   for (const args of [
     ...(!shared ? [["scripts/ci-artifact.mjs", "app"]] : []),
@@ -167,6 +174,8 @@ for (const key of [
 ])
   delete environment[key];
 if (kind === "unit") delete environment.LUX_CI_PRODUCTION_BUILD;
+// Test processes load the same modules. Compile each one once for the suite.
+environment.NODE_COMPILE_CACHE ??= resolve(".cache/node-compile");
 
 // An explicit suite command takes precedence over environment defaults.
 const requestedConcurrency = Number(

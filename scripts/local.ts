@@ -28,6 +28,7 @@ const validationSuites: Record<string, { suite: string; worker: boolean }> = {
   "test-hosted": { suite: "hosted", worker: false },
   "test-worker": { suite: "worker", worker: true },
   "test-services": { suite: "services", worker: true },
+  "test-integration": { suite: "integration", worker: true },
   "test-unit": { suite: "unit", worker: false },
   "test-browser": { suite: "browser", worker: false },
 };
