@@ -4,7 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
-import { configuredPartitionCounts } from "../scripts/ci-partitions.mjs";
+import {
+  configuredPartitionCounts,
+  partitionPlan,
+} from "../scripts/ci-partitions.mjs";
 
 test("the workflow matrix and receipt contract require the same complete partition count", async () => {
   const workflow = parse(
@@ -13,20 +16,38 @@ test("the workflow matrix and receipt contract require the same complete partiti
   const counts = configuredPartitionCounts(
     workflow.env?.LUX_CI_PARTITION_COUNTS,
   );
-  assert.equal(counts.unit, 6);
   assert.equal(workflow.env.LUX_CI_UI_SCOPE, "candidate");
   assert(
     workflow.jobs.gate.steps.some(
       (step: any) => step.uses === "./.github/actions/dependencies",
     ),
   );
-  for (const name of ["unit", "browser", "hosted"]) {
-    assert.equal(
-      workflow.jobs[name].strategy.matrix.shard.length,
-      counts[name],
-    );
-    assert.equal(Number(workflow.jobs[name].env.LUX_TEST_SHARDS), counts[name]);
-  }
+  for (const [suite, job] of [
+    ["unit", "unit"],
+    ["browser", "checks"],
+    ["hosted", "services"],
+  ] as const)
+    assert.equal(Number(workflow.jobs[job].env.LUX_TEST_SHARDS), counts[suite]);
+  // Exactly one job must write the receipt for every planned partition.
+  const receipts = Object.values<any>(workflow.jobs).flatMap(({ steps }) =>
+    steps.flatMap(({ run = "" }: any) => {
+      const [, names] = /ci-partitions\.mjs receipt (.+)/.exec(run) ?? [];
+      return names
+        ? names
+            .replace("${{ matrix.shard }}", "1")
+            .match(/\w+ \d+/g)!
+            .map((name: string) => name.replace(" ", "/"))
+        : [];
+    }),
+  );
+  const plan = partitionPlan(
+    { unit: ["test/a.test.ts"], browser: ["test/b.ts"], hosted: ["test/c.ts"] },
+    counts,
+  );
+  assert.deepEqual(
+    receipts.sort(),
+    plan.map(({ suite, shard }) => `${suite}/${shard}`).sort(),
+  );
 });
 
 test("release selection proceeds immediately and completion wakes the controller", async () => {
@@ -49,54 +70,35 @@ test("release selection proceeds immediately and completion wakes the controller
   });
 });
 
-// Independent checks may overlap the build, but only one unit shard may use
-// the shared VM during it. Artifact consumers still wait for their producers.
+// Independent checks may overlap the build. Artifact consumers still wait for their producers.
 test("validation waits for its artifacts without starving builds or omitting receipts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  for (const name of ["browser", "contracts"])
-    assert.deepEqual(jobs[name].needs, ["prepare"]);
-  for (const name of ["unit", "security"])
+  // Waiting jobs fill the three validation runners. Artifact producers must use
+  // others. The build reads release credentials, so it cannot share a runner with
+  // pull request code or with the queue controller.
+  for (const name of ["prepare", "images", "unit", "checks", "services"])
     assert.equal(jobs[name].needs, undefined);
-  assert.equal(jobs.unit.strategy["max-parallel"], 1);
-  for (const name of ["prepare", "unit", "security"])
-    assert(jobs.gate.needs.includes(name));
-  assert.deepEqual(jobs.images.needs, ["prepare"]);
-  assert.deepEqual(jobs.test.needs, ["prepare", "images"]);
-  assert.deepEqual(jobs.hosted.needs, ["prepare"]);
-  assert.equal(jobs.hosted.env.LUX_CI_WAIT_FOR_BUILD, "true");
-  assert.deepEqual(jobs.local.needs, ["prepare", "images"]);
-  assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_BUILD, "true");
-  assert.equal(jobs.local.env.LUX_CI_WAIT_FOR_WORKER, "true");
-  assert.equal(jobs.local.env.LUX_CI_PRODUCTION_BUILD, "true");
+  assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
+  assert.match(jobs.images["runs-on"], /LUX_BUILD_RUNNER/);
+  assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_BUILD, "true");
+  assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_WORKER, "true");
+  assert.equal(jobs.services.env.LUX_CI_PRODUCTION_BUILD, "true");
   assert.equal(
     parse(await readFile(".github/workflows/queue-integration.yml", "utf8")).env
       .LUX_CI_SHARED_BROWSER_BUILD,
     "true",
   );
-  for (const name of ["browser", "contracts"]) {
-    assert(
-      jobs[name].steps.some((step: any) =>
-        step.run?.includes("restore-browser"),
-      ),
-    );
-    assert(
-      !jobs[name].steps.some((step: any) =>
-        step.run?.includes("bun run build:local"),
-      ),
-    );
-  }
-  for (const name of [
-    "unit",
-    "browser",
-    "contracts",
-    "images",
-    "security",
-    "hosted",
-    "test",
-    "local",
-  ]) {
+  const commands = jobs.checks.steps.map((step: any) => step.run || "");
+  const ready = commands.indexOf(
+    "node scripts/ci-production-build.mjs restore",
+  );
+  assert(
+    commands.indexOf("node scripts/ci-artifact.mjs app") < ready &&
+      ready < commands.findIndex((run: string) => run.includes("ci:browser")),
+  );
+  for (const name of ["prepare", "unit", "checks", "images", "services"]) {
     const steps = jobs[name].steps;
     assert.equal(steps[0].name, "Validate the candidate identity");
     assert(
@@ -114,10 +116,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
       ),
     );
   }
-  assert(jobs.browser.steps.some((step: any) => step.with?.mode === "browser"));
-  assert(
-    !jobs.browser.steps.some((step: any) =>
-      step.run?.includes("scripts/local.ts"),
-    ),
-  );
+  for (const check of ["lint", "format:check", "check", "ci:security"])
+    assert(commands.some((run: string) => run.split(" ").includes(check)));
+  assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
 });

@@ -2404,13 +2404,14 @@ function WorkspaceSettings({
   const { isMobile, setOpenMobile } = useSidebar();
   const ready = useClientReady();
   const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
   useInertBackground(menu);
   const select = (action: SettingsAction) => {
     if (isMobile) setOpenMobile(false);
     action.select();
   };
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger
         render={
           <Sidebar.MenuButton
@@ -2423,34 +2424,42 @@ function WorkspaceSettings({
           </Sidebar.MenuButton>
         }
       />
-      <DropdownMenu.Content side="top" align="start" className="settings-menu">
-        <DropdownMenu.Group ref={setMenu}>
-          {actions.map((action) => (
-            <Fragment key={action.label}>
-              {action.separator ? <DropdownMenu.Separator /> : null}
-              <DropdownMenu.Item
-                icon={action.icon}
-                onClick={() => select(action)}
-              >
-                <span>
-                  {action.label}
-                  {action.detail ? (
-                    <small className="settings-key-status">
-                      {action.detail}
-                    </small>
-                  ) : null}
-                </span>
-              </DropdownMenu.Item>
-            </Fragment>
-          ))}
-          {accountAction ? (
-            <>
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item render={accountAction} />
-            </>
-          ) : null}
-        </DropdownMenu.Group>
-      </DropdownMenu.Content>
+      {/* The library can miss the end of its closing transition and leave a
+          closed menu on screen, which would keep the app behind it inert. */}
+      {open ? (
+        <DropdownMenu.Content
+          side="top"
+          align="start"
+          className="settings-menu"
+        >
+          <DropdownMenu.Group ref={setMenu}>
+            {actions.map((action) => (
+              <Fragment key={action.label}>
+                {action.separator ? <DropdownMenu.Separator /> : null}
+                <DropdownMenu.Item
+                  icon={action.icon}
+                  onClick={() => select(action)}
+                >
+                  <span>
+                    {action.label}
+                    {action.detail ? (
+                      <small className="settings-key-status">
+                        {action.detail}
+                      </small>
+                    ) : null}
+                  </span>
+                </DropdownMenu.Item>
+              </Fragment>
+            ))}
+            {accountAction ? (
+              <>
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item render={accountAction} />
+              </>
+            ) : null}
+          </DropdownMenu.Group>
+        </DropdownMenu.Content>
+      ) : null}
     </DropdownMenu>
   );
 }

@@ -24,6 +24,14 @@ if [[ -n "${LUX_PODMAN_CONNECTION:-}" ]]; then
   engine+=(--connection "$LUX_PODMAN_CONNECTION")
 fi
 container_ids="$("${engine[@]}" ps -aq --filter "label=lux_instance=$instance")"
+# Parallel worker scenarios own these instances. See workerCaseInstance().
+for scenario in pause continuation lifecycle report; do
+  owned="$(node -e 'const {createHash}=require("node:crypto"); process.stdout.write("lux-local-"+createHash("sha256").update(process.argv[1]).digest("hex").slice(0,16))' "$instance-$scenario")"
+  ids="$("${engine[@]}" ps -aq --filter "label=lux_instance=$owned")"
+  if [[ -n "$ids" ]]; then
+    container_ids="${container_ids:+$container_ids$'\n'}$ids"
+  fi
+done
 if [[ -n "$container_ids" ]]; then
   containers=()
   while IFS= read -r id; do containers+=("$id"); done <<< "$container_ids"

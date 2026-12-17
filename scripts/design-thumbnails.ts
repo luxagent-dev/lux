@@ -13,9 +13,10 @@ import {
   readdir,
 } from "node:fs/promises";
 import { watch } from "node:fs";
+import { availableParallelism } from "node:os";
 import { resolve, join, extname, relative } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   screens,
   devices,
@@ -24,6 +25,9 @@ import {
 } from "../app/design/screens.ts";
 import { themeScript } from "../web/theme-script.ts";
 
+// CI cases run from directories that link to this source. Hash the same names
+// there, so they reuse the checked collection.
+const root = fileURLToPath(new URL("..", import.meta.url));
 const output = resolve("public/design-thumbnails");
 async function assetFiles(folder: string): Promise<string[]> {
   const files = await readdir(folder, { withFileTypes: true });
@@ -38,8 +42,8 @@ async function assetFiles(folder: string): Promise<string[]> {
 }
 // A changed source invalidates the whole collection; unchanged builds reuse it.
 // Collections publish atomically: readers keep the last complete set until
-// the new manifest is published. Two isolated captures may run at once; watch
-// mode still coalesces edits into one collection at a time.
+// the new manifest is published. Isolated captures share the available cores, up
+// to eight; watch mode still coalesces edits into one collection at a time.
 export async function generateThumbnails() {
   await mkdir(".cache", { recursive: true });
   const temporary = await mkdtemp(resolve(".cache/design-capture-"));
@@ -53,9 +57,9 @@ export async function generateThumbnails() {
         );
         return;
       }
-      for (const root of [temporary, resolve("public")]) {
-        const file = resolve(root, `.${decodeURIComponent(path)}`);
-        if (relative(root, file).startsWith("..")) continue;
+      for (const folder of [temporary, resolve("public")]) {
+        const file = resolve(folder, `.${decodeURIComponent(path)}`);
+        if (relative(folder, file).startsWith("..")) continue;
         try {
           const body = await readFile(file);
           const type =
@@ -79,6 +83,7 @@ export async function generateThumbnails() {
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
     const bundle = await build({
+      absWorkingDir: root,
       entryPoints: ["app/design/capture-entry.tsx"],
       entryNames: "entry",
       outdir: temporary,
@@ -100,7 +105,7 @@ export async function generateThumbnails() {
       await readFile(new URL(import.meta.url)),
     );
     for (const file of Object.keys(bundle.metafile.inputs).sort())
-      hash.update(file).update(await readFile(file));
+      hash.update(file).update(await readFile(resolve(root, file)));
     // Public logos appear in the actual screens too.
     for (const folder of ["public/model-providers", "public/integrations"])
       for (const file of await assetFiles(folder))
@@ -247,7 +252,9 @@ export async function generateThumbnails() {
         }
       }
     };
-    const results = await Promise.allSettled([worker(), worker()]);
+    const results = await Promise.allSettled(
+      Array.from({ length: Math.min(8, availableParallelism()) }, worker),
+    );
     const failure = results.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
     await mkdir(output, { recursive: true });

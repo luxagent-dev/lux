@@ -32,11 +32,13 @@ permissions:
 env:
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":6,"browser":2,"hosted":2}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":1,"browser":1,"hosted":1}'
 jobs:
   prepare:
     environment: Production
-    runs-on: ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
+    # Built without emulation; the build pins and checks x86_64 functions. This
+    # runner has its own account, apart from pull request code and the queue key.
+    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'lux-mini-build-arm64' }}
     timeout-minutes: 5
     env: &a4
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -89,8 +91,10 @@ jobs:
           filter: blob:none
       - &a3
         uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
       - run: node scripts/ci-partitions.mjs plan
-      - run: bun run --parallel --no-exit-on-error lint format:check check
       - name: Install the pinned Vercel CLI when needed
         run: |
           if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
@@ -114,6 +118,10 @@ jobs:
             rm -rf .next/cache
             cp -a "$cache/data" .next/cache
           fi
+          # The build reuses thumbnails only while their source hash matches.
+          if [ -d "$cache/design-thumbnails" ]; then
+            cp -a "$cache/design-thumbnails" public/design-thumbnails
+          fi
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
@@ -122,13 +130,27 @@ jobs:
         id: next-cache
         if: runner.environment != 'self-hosted' && inputs.cold_cache != true
       - name: Build the exact production application before test fanout
-        run: node scripts/ci-vercel-build.mjs create
+        run: node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ inputs.candidate }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: queue-app-${{ inputs.candidate }}
+          path: |
+            next-build.tgz
+            next-build.json
+          retention-days: 1
+          compression-level: 0
+      - name: Assemble the deployable output of the same build
+        run: node scripts/ci-vercel-build.mjs create-deployable
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - name: Retain at most 3 GiB of local compiler cache
         if: runner.environment == 'self-hosted'
         env:
@@ -137,7 +159,8 @@ jobs:
           cache="$HOME/.cache/lux-next"
           mkdir -p "$cache"
           rm -f "$cache/key"
-          rm -rf "$cache/data"
+          rm -rf "$cache/data" "$cache/design-thumbnails"
+          cp -a public/design-thumbnails "$cache/design-thumbnails"
           if [ -d .next/cache ] && [ "$(du -sk .next/cache | cut -f1)" -le 3145728 ]; then
             cp -a .next/cache "$cache/data"
             printf '%s\n' "$CACHE_KEY" > "$cache/key"
@@ -148,14 +171,6 @@ jobs:
           key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
         if: runner.environment != 'self-hosted' && (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
       - run: node scripts/ci-release-contract.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-app-${{ inputs.candidate }}
-          path: |
-            next-build.tgz
-            next-build.json
-          retention-days: 1
-          compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: queue-deployable-${{ inputs.candidate }}
@@ -187,20 +202,11 @@ jobs:
           retention-days: 3
           compression-level: 0
         if: always()
+  # The three test jobs share one machine, so each takes about as long as the
+  # whole run. Ten minutes stops a runaway job without cutting a slow run short.
   unit:
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        shard:
-          - 1
-          - 2
-          - 3
-          - 4
-          - 5
-          - 6
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -212,38 +218,37 @@ jobs:
       CANDIDATE: ${{ inputs.candidate }}
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "6"
-      LUX_TEST_CONCURRENCY: "2"
+      LUX_TEST_SHARD: 1
+      LUX_TEST_SHARDS: "1"
+      LUX_TEST_CONCURRENCY: "3"
     steps:
       - *a1
       - *a2
       - *a3
-      - run: node scripts/ci-partitions.mjs plan unit "${{ matrix.shard }}"
-        id: partition
       - uses: ./.github/actions/browser-tools
         with:
-          mode: ${{ steps.partition.outputs.needs-ffmpeg == 'true' && 'full' || 'services' }}
+          mode: full
+      - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-unit
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+      - run: node scripts/ci-partitions.mjs receipt unit 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: queue-validation-unit-${{ matrix.shard }}-${{ inputs.candidate }}
+          name: queue-validation-unit-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: queue-acceptance-unit-${{ matrix.shard }}-${{ inputs.candidate }}
+          name: queue-acceptance-unit-1-${{ inputs.candidate }}
           path: |-
             test-results/
             artifacts/
@@ -253,16 +258,10 @@ jobs:
           retention-days: 3
           compression-level: 0
         if: always()
-  browser:
-    needs: [prepare]
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - 1
-          - 2
+  # Source checks use the time before the application is ready.
+  checks:
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -274,10 +273,10 @@ jobs:
       CANDIDATE: ${{ inputs.candidate }}
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: "2"
-      LUX_CI_REVIEW_CLI_LANE: unit
+      LUX_TEST_SHARD: 1
+      LUX_TEST_SHARDS: "1"
+      LUX_TEST_CONCURRENCY: "4"
+      LUX_CI_SLOTS: "5"
     steps:
       - *a1
       - *a2
@@ -286,23 +285,24 @@ jobs:
         with:
           mode: browser
       - run: node scripts/ci-partitions.mjs plan
+      - run: bun run --parallel --no-exit-on-error lint format:check check
       - run: node scripts/ci-artifact.mjs app
-      - run: node scripts/ci-production-build.mjs restore-browser
-      - run: node scripts/test-suite.mjs browser --concurrency=2
-      - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }}
+      - run: node scripts/ci-production-build.mjs restore
+      - run: bun run --parallel --no-exit-on-error ci:security ci:browser ci:traces ci:review
+      - run: node scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: queue-validation-browser-${{ matrix.shard }}-${{ inputs.candidate }}
+          name: queue-validation-checks-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: queue-acceptance-browser-${{ matrix.shard }}-${{ inputs.candidate }}
+          name: queue-acceptance-checks-1-${{ inputs.candidate }}
           path: |-
             test-results/
             artifacts/
@@ -312,16 +312,13 @@ jobs:
           retention-days: 3
           compression-level: 0
         if: always()
-  hosted:
-    needs: [prepare]
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - 1
-          - 2
+  services:
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
       LUX_WORKER_PLATFORM: linux/amd64
@@ -333,11 +330,13 @@ jobs:
       CANDIDATE: ${{ inputs.candidate }}
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_SHARD: ${{ matrix.shard }}
-      LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: "2"
+      LUX_TEST_SHARD: 1
+      LUX_TEST_SHARDS: "1"
+      LUX_TEST_CONCURRENCY: "4"
+      LUX_CI_SLOTS: "5"
       LUX_CI_PRODUCTION_BUILD: "true"
       LUX_CI_WAIT_FOR_BUILD: "true"
+      LUX_CI_WAIT_FOR_WORKER: "true"
     steps:
       - *a1
       - *a2
@@ -347,25 +346,25 @@ jobs:
           mode: services
       - run: node scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
-      - run: node scripts/local.ts test-hosted
+      - run: node scripts/local.ts test-integration
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }}
+      - run: node scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3 worker 4 local 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: queue-validation-hosted-${{ matrix.shard }}-${{ inputs.candidate }}
+          name: queue-validation-services-1-${{ inputs.candidate }}
           path: test-results/ci-partition.json
           if-no-files-found: error
           retention-days: 3
         if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: queue-acceptance-hosted-${{ matrix.shard }}-${{ inputs.candidate }}
+          name: queue-acceptance-services-1-${{ inputs.candidate }}
           path: |-
             test-results/
             artifacts/
@@ -376,7 +375,6 @@ jobs:
           compression-level: 0
         if: always()
   images:
-    needs: [prepare]
     permissions:
       contents: read
       actions: read
@@ -431,229 +429,8 @@ jobs:
           retention-days: 3
           compression-level: 0
         if: always()
-  test:
-    needs: [prepare, images]
-    permissions:
-      contents: read
-      actions: read
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          - 1
-          - 2
-          - 3
-          - 4
-        include:
-          - shard: 1
-            scenario: pause
-            case: '{"scenario":"pause"}'
-          - shard: 2
-            scenario: continuation
-            case: '{"scenario":"continuation"}'
-          - shard: 3
-            scenario: lifecycle
-            case: '{"scenario":"lifecycle"}'
-          - shard: 4
-            scenario: report
-            case: '{"scenario":"report"}'
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
-    env:
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_WORKER_PLATFORM: linux/amd64
-      LUX_CI_IMAGE_REGISTRY: "true"
-      LUX_CI_CASES: "true"
-      LUX_CI_COLD_CACHE: ${{ inputs.cold_cache }}
-      LUX_CI_DIAGNOSTIC: ${{ inputs.diagnostic }}
-      GH_TOKEN: ${{ github.token }}
-      CANDIDATE: ${{ inputs.candidate }}
-      VALIDATE_MAIN: ${{ inputs.validate_main }}
-      QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_CASE: ${{ matrix.case }}
-      LUX_CI_WAIT_FOR_WORKER: "true"
-    steps:
-      - *a1
-      - *a2
-      - *a3
-      - uses: ./.github/actions/browser-tools
-        with:
-          mode: services
-      - run: node scripts/ci-partitions.mjs plan
-      - run: scripts/ci-clean-local.sh
-      - run: node scripts/local.ts test-worker
-      - run: bun run local:stop
-        if: always()
-      - run: scripts/ci-clean-local.sh
-        if: always()
-      - run: node scripts/ci-partitions.mjs receipt worker ${{ matrix.shard }}
-        if: always()
-        env:
-          CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-validation-worker-${{ matrix.shard }}-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-acceptance-worker-${{ matrix.shard }}-${{ inputs.candidate }}
-          path: |-
-            test-results/
-            artifacts/
-            .cache/ci-cases/*/test-results/
-            .cache/ci-cases/*/artifacts/
-          include-hidden-files: true
-          retention-days: 3
-          compression-level: 0
-        if: always()
-  local:
-    needs: [prepare, images]
-    permissions:
-      contents: read
-      actions: read
-      packages: read
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
-    env:
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-      LUX_WORKER_PLATFORM: linux/amd64
-      LUX_CI_IMAGE_REGISTRY: "true"
-      LUX_CI_CASES: "true"
-      LUX_CI_COLD_CACHE: ${{ inputs.cold_cache }}
-      LUX_CI_DIAGNOSTIC: ${{ inputs.diagnostic }}
-      GH_TOKEN: ${{ github.token }}
-      CANDIDATE: ${{ inputs.candidate }}
-      VALIDATE_MAIN: ${{ inputs.validate_main }}
-      QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_CI_PRODUCTION_BUILD: "true"
-      LUX_CI_WAIT_FOR_BUILD: "true"
-      LUX_CI_WAIT_FOR_WORKER: "true"
-    steps:
-      - *a1
-      - *a2
-      - *a3
-      - uses: ./.github/actions/browser-tools
-        with:
-          mode: services
-      - run: node scripts/ci-partitions.mjs plan
-      - run: scripts/ci-clean-local.sh
-      - run: node scripts/local.ts test-services
-      - run: bun run local:stop
-        if: always()
-      - run: scripts/ci-clean-local.sh
-        if: always()
-      - run: node scripts/ci-partitions.mjs receipt local 1
-        if: always()
-        env:
-          CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-validation-local-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-acceptance-local-1-${{ inputs.candidate }}
-          path: |-
-            test-results/
-            artifacts/
-            .cache/ci-cases/*/test-results/
-            .cache/ci-cases/*/artifacts/
-          include-hidden-files: true
-          retention-days: 3
-          compression-level: 0
-        if: always()
-  contracts:
-    needs: [prepare]
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 5
-    env: *a4
-    steps:
-      - *a1
-      - *a2
-      - *a3
-      - uses: ./.github/actions/browser-tools
-        with:
-          mode: browser
-      - run: node scripts/ci-partitions.mjs plan
-      - run: node scripts/ci-artifact.mjs app
-      - run: node scripts/ci-production-build.mjs restore-browser
-      - run: node test/traces-browser.ts
-      - run: node test/review-browser.ts --cli-only
-      - run: node scripts/ci-partitions.mjs receipt contracts 1
-        if: always()
-        env:
-          CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-validation-contracts-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-acceptance-contracts-1-${{ inputs.candidate }}
-          path: |-
-            test-results/
-            artifacts/
-            .cache/ci-cases/*/test-results/
-            .cache/ci-cases/*/artifacts/
-          include-hidden-files: true
-          retention-days: 3
-          compression-level: 0
-        if: always()
-  security:
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
-    timeout-minutes: 3
-    env: *a4
-    steps:
-      - *a1
-      - *a2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.19.0
-      - run: node scripts/ci-security.mjs
-      - run: node scripts/ci-partitions.mjs receipt security 1
-        if: always()
-        env:
-          CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-validation-security-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: queue-acceptance-security-1-${{ inputs.candidate }}
-          path: |-
-            test-results/
-            artifacts/
-            .cache/ci-cases/*/test-results/
-            .cache/ci-cases/*/artifacts/
-          include-hidden-files: true
-          retention-days: 3
-          compression-level: 0
-        if: always()
   gate:
-    needs:
-      - prepare
-      - unit
-      - browser
-      - hosted
-      - test
-      - local
-      - contracts
-      - images
-      - security
+    needs: [prepare, unit, checks, images, services]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
