@@ -12,10 +12,10 @@ runs:
       run: |
         echo "version=${ImageVersion:-ubuntu-24.04}" >> "$GITHUB_OUTPUT"
         browser_cache="$GITHUB_WORKSPACE/.cache/ms-playwright"
-        # A self-hosted runner keeps its browser. Playwright installs the locked
-        # revision when it changes and removes revisions no checkout uses.
-        if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-          browser_cache="$HOME/.cache/ms-playwright"
+        # A self-hosted runner keeps its own browser. It runs one job at a time,
+        # so no other job can replace these files.
+        if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+          browser_cache="$RUNNER_TOOL_CACHE/ms-playwright"
         fi
         echo "browser-cache=$browser_cache" >> "$GITHUB_OUTPUT"
         echo "PLAYWRIGHT_BROWSERS_PATH=$browser_cache" >> "$GITHUB_ENV"
