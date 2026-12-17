@@ -11,12 +11,13 @@ import {
   rm,
   readdir,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 test("thumbnail generation bounds parallel captures and publishes only a complete collection", async () => {
+  const limit = Math.min(8, availableParallelism());
   const root = await mkdtemp(join(tmpdir(), "lux-thumbnail-command-"));
   try {
     for (const directory of ["app", "src", "web", "node_modules"])
@@ -52,7 +53,7 @@ test("thumbnail generation bounds parallel captures and publishes only a complet
     const browser = JSON.parse(
       await readFile(join(root, "browser-receipt.json"), "utf8"),
     );
-    assert.equal(browser.peak, 2);
+    assert.equal(browser.peak, limit);
     assert.equal(browser.active, 0);
     assert.equal(browser.closed, browser.started);
     const manifestPath = join(root, "public/design-thumbnails/manifest.json");
@@ -93,7 +94,7 @@ test("thumbnail generation bounds parallel captures and publishes only a complet
     );
     assert.equal(failed.active, 0);
     assert.equal(failed.closed, failed.started);
-    assert(failed.started <= 2);
+    assert(failed.started <= limit);
     assert.equal(
       (await readdir(join(root, "public/design-thumbnails", manifest.revision)))
         .length,

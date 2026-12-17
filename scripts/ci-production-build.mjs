@@ -109,13 +109,11 @@ export async function restoreBrowserBuild() {
     true,
     "The checked build has no browser assets.",
   );
-  await rm("dist", { recursive: true, force: true });
-  await rm("public/design-thumbnails", { recursive: true, force: true });
-  execFileSync(
-    "tar",
-    ["-xzf", "next-build.tgz", "dist", "public/design-thumbnails"],
-    { stdio: "inherit" },
-  );
+  // Browser cases start their own servers. With the checked build they serve it
+  // at once instead of compiling the app in development mode.
+  for (const path of [".next", "dist", "public/design-thumbnails"])
+    await rm(path, { recursive: true, force: true, maxRetries: 5 });
+  execFileSync("tar", ["-xzf", "next-build.tgz"], { stdio: "inherit" });
   assert(
     (await readFile("dist/web/app.js")).length,
     "Restored browser bundle is missing.",

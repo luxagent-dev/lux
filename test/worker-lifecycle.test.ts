@@ -499,3 +499,63 @@ test("failed resource release still attempts every remaining release", async () 
   assert.equal(code, 1);
   assert.deepEqual(released.sort(), ["executor", "repair"]);
 });
+
+// Failure cases: a server that closed an idle kept-alive connection fails the
+// next call; a resend gets a new request ID, so the server's journal cannot
+// recognize a repeated write; an HTTP error, cancellation, or a second reset is
+// resent and hidden; resends never stop.
+test("worker calls resend a request lost on a closed connection", async () => {
+  process.env.LUX_TEST_TRANSPORT = "1";
+  const received: { requestId: string; reset: boolean }[] = [];
+  let mode = "reset-once";
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const reset =
+      mode === "reset-always" || (mode === "reset-once" && !received.length);
+    received.push({ requestId: JSON.parse(body).requestId, reset });
+    if (reset) return request.socket.destroy();
+    response.writeHead(mode === "http-error" ? 500 : 200, {
+      "content-type": "application/json",
+    });
+    response.end(
+      JSON.stringify(
+        mode === "http-error" ? { error: "Failed." } : { value: "saved" },
+      ),
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const rpc = remoteConnection(
+    `http://127.0.0.1:${address.port}`,
+    "run",
+    "fixture",
+  );
+  try {
+    assert.equal(await rpc("store", "put", ["value"]), "saved");
+    assert.equal(received.length, 2);
+    assert.equal(received[0]!.requestId, received[1]!.requestId);
+
+    for (const [next, attempts] of [
+      ["reset-always", 2],
+      ["http-error", 1],
+    ] as const) {
+      mode = next;
+      received.length = 0;
+      await assert.rejects(rpc("store", "put", ["value"]));
+      assert.equal(received.length, attempts, next);
+    }
+
+    mode = "reset-always";
+    received.length = 0;
+    const cancelled = new AbortController();
+    const call = rpc("store", "put", ["value"], cancelled.signal);
+    cancelled.abort();
+    await assert.rejects(call);
+    assert(received.length <= 1);
+  } finally {
+    server.close();
+  }
+});

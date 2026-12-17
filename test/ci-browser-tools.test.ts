@@ -27,10 +27,14 @@ test("browser setup gives concurrent jobs independent caches and exports their l
   assert.ok(setup);
   const root = await mkdtemp(join(tmpdir(), "lux-browser-owners-"));
   try {
-    for (const os of ["Linux", "macOS"]) {
+    for (const [os, runner] of [
+      ["Linux", "github-hosted"],
+      ["Linux", "self-hosted"],
+      ["macOS", "github-hosted"],
+    ] as const) {
       const caches: string[] = [];
       for (const job of ["runtime", "browser"]) {
-        const workspace = join(root, os, job);
+        const workspace = join(root, os, runner, job);
         await mkdir(workspace, { recursive: true });
         const output = join(workspace, "output"),
           environment = join(workspace, "env");
@@ -42,6 +46,9 @@ test("browser setup gives concurrent jobs independent caches and exports their l
               ...process.env,
               HOME: root,
               RUNNER_OS: os,
+              RUNNER_ENVIRONMENT: runner,
+              // Each self-hosted runner has its own tool directory.
+              RUNNER_TOOL_CACHE: join(workspace, "tools"),
               GITHUB_WORKSPACE: workspace,
               GITHUB_OUTPUT: output,
               GITHUB_ENV: environment,

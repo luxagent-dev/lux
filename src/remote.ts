@@ -20,20 +20,35 @@ export function remoteConnection(origin: string, runId: string, token: string) {
     args: unknown[] = [],
     signal?: AbortSignal,
   ): Promise<T> {
-    const response = await fetch(`${origin}/api/worker/${operation}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(
-        { runId, requestId: randomUUID(), method, args },
-        (_key, value) => (value === undefined ? null : value),
-      ),
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(45000)])
-        : AbortSignal.timeout(45000),
-      redirect: "error",
+    const body = JSON.stringify(
+      { runId, requestId: randomUUID(), method, args },
+      (_key, value) => (value === undefined ? null : value),
+    );
+    const timeout = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(45000)])
+      : AbortSignal.timeout(45000);
+    const send = () =>
+      fetch(`${origin}/api/worker/${operation}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body,
+        signal: timeout,
+        redirect: "error",
+      });
+    // A server can close an idle kept-alive connection as this request reuses
+    // it. Send once more with the same request ID: the control plane journals
+    // writes by that ID, so a write that did arrive is never applied twice.
+    const response = await send().catch((error: unknown) => {
+      const code = (error as { cause?: { code?: string } }).cause?.code;
+      if (
+        timeout.aborted ||
+        !["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(code ?? "")
+      )
+        throw error;
+      return send();
     });
     const data = (await response.json()) as { value: T; error?: string };
     if (!response.ok)

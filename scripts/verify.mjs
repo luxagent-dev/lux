@@ -18,6 +18,7 @@ if (
     "hosted",
     "worker",
     "services",
+    "integration",
   ].includes(suite)
 )
   throw new Error("Unknown validation suite.");
@@ -221,7 +222,11 @@ async function workerLane(prerequisite) {
           ).trim();
           await run([
             "node",
-            ["test/local-infrastructure.ts"],
+            [
+              suite === "integration"
+                ? "scripts/ci-worker-cases.mjs"
+                : "test/local-infrastructure.ts",
+            ],
             { LUX_RUNTIME: "local", LUX_WORKER_IMAGE: image },
           ]);
         }
@@ -328,14 +333,14 @@ try {
   // only package files and src; tests and web builds do not change those inputs.
   await sequence(preflight);
   if (!failureCode) {
-    if (suite === "hosted") {
+    if (["hosted", "integration"].includes(suite)) {
       const prepared =
         process.env.LUX_CI_PRODUCTION_BUILD === "true"
           ? checkedApplication()
           : run(hosted[0]);
       lanes.push(prepared.then(() => sequence(hosted.slice(1))));
     }
-    if (["worker", "services"].includes(suite))
+    if (["worker", "services", "integration"].includes(suite))
       lanes.push(workerLane(Promise.resolve()));
     if (["all", "core", "runtime"].includes(suite)) {
       const productionBuild =

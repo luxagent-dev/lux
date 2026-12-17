@@ -107,7 +107,7 @@ export async function waitForArtifact(kind) {
       );
       return;
     }
-    await setTimeout(5000);
+    await setTimeout(2000);
   }
   throw Error(
     `The checked ${kind} artifact was not produced before its deadline.`,

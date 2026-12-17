@@ -34,6 +34,12 @@ try {
       await page
         .getByText("logs.example.test · Ready", { exact: true })
         .waitFor();
+      // The saved status appears before the save finishes. Audit after it ends,
+      // when the panel's controls are enabled again.
+      await page
+        .getByRole("button", { name: "Refresh audit log", exact: true })
+        .and(page.locator(":enabled"))
+        .waitFor();
       await page.getByText("Audit delivery", { exact: true }).click();
       assert.deepEqual(
         (await app.audit(page, `${width}-${theme}`)).findings,

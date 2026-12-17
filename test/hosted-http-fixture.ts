@@ -107,6 +107,10 @@ export async function createHostedHTTPFixture(
         String(port),
         "-H",
         "localhost",
+        // Browsers resend a request lost on a closed idle connection; test
+        // clients do not. Keep idle connections open across slow test steps.
+        "--keepAliveTimeout",
+        "65000",
       ],
       {
         env: {
