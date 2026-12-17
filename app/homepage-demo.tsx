@@ -18,6 +18,12 @@ export default function HomepageDemo() {
       </div>
       <div className={styles.frames}>
         <DemoFrames src="/demo?mode=dark" />
+        {/* Phones get a still preview: a scrolling frame this tall traps the page. */}
+        <div className={styles.demoOpen}>
+          <a className={styles.heroPrimary} href="/demo">
+            Open the demo
+          </a>
+        </div>
       </div>
     </div>
   );

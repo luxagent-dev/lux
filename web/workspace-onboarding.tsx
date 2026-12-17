@@ -16,6 +16,7 @@ import { selectWorkspace } from "./workspace-selection.ts";
 import { WorkspaceTile } from "./workspace-switcher.tsx";
 import {
   InvitationLinks,
+  invitationsTitle,
   InviteForm,
   workspaceRoleDescriptions,
   type CreatedInvitation,
@@ -107,17 +108,13 @@ export function CreateWorkspace({
     return (
       <OnboardingFrame label="Invite people" step={2}>
         {created.length ? (
-          <h1>Share invitation links</h1>
+          <h1>{invitationsTitle(created)}</h1>
         ) : workspace ? (
           <h1>Invite people to {workspace.name}</h1>
         ) : null}
         {error ? <Banner variant="error">{error}</Banner> : null}
         {created.length ? (
           <>
-            <p className="onboarding-text">
-              Send each person their link. They sign in with that email address
-              to join.
-            </p>
             <InvitationLinks invitations={created} />
             <div className="onboarding-actions stack">
               <Button className="primary-action" onClick={open}>
@@ -141,6 +138,7 @@ export function CreateWorkspace({
             <InviteForm
               request={request}
               workspaceName={workspace.name}
+              emails={workspace.emailsInvitations}
               onCreated={setCreated}
               secondary={
                 <Button variant="ghost" onClick={open}>

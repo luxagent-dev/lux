@@ -1,13 +1,20 @@
 import type { Run } from "../../src/domain.ts";
 import { ago, owner, repairDefaults, uid, type Db } from "./demo-store.ts";
-import { newRun, replayScript, type RunHooks } from "./demo-runs.ts";
+import { newRun, replayScript, type Bug, type RunHooks } from "./demo-runs.ts";
+import type { DemoPage } from "./demo-pages.ts";
 
 // Past runs for the demo workspace. Each one replays its script at once, then
 // moves its records back in time so the workspace has a believable history.
 
 const STEP_SECONDS = 25;
 
-function past(db: Db, agentName: string, minutesAgo: number, hooks: RunHooks) {
+function past(
+  db: Db,
+  agentName: string,
+  minutesAgo: number,
+  hooks: RunHooks,
+  solved?: Bug,
+) {
   const agent = db.agents.find((item) => item.name === agentName)!;
   const counts = {
     events: db.events.length,
@@ -16,7 +23,7 @@ function past(db: Db, agentName: string, minutesAgo: number, hooks: RunHooks) {
     findings: db.findings.length,
   };
   const run = newRun(db, agent, {});
-  replayScript(db, run, hooks);
+  replayScript(db, run, hooks, solved);
   const start = Date.now() - minutesAgo * 60_000;
   let step = 0;
   const at = () => new Date(start + step++ * STEP_SECONDS * 1000).toISOString();
@@ -52,6 +59,8 @@ function fixedCheck(
   source: Run,
   findingTitle: string,
   minutesAgo: number,
+  // The page the fixed site shows.
+  page: DemoPage,
 ) {
   const finding = db.findings.find(
     (item) => item.fingerprint === findingTitle && !item.duplicateOf,
@@ -93,7 +102,7 @@ function fixedCheck(
     action: { action: "navigate", url: finding.surface },
     observation: { url: finding.surface, hasScreenshot: true },
     contextId: "verifier",
-    page: "docs-guide" as const,
+    page,
   };
   db.evidence.push(evidence);
   db.order.set(evidence.id, db.sequence++);
@@ -124,13 +133,127 @@ function fixedCheck(
   });
 }
 
+// Bugs the Account settings agent found earlier, all fixed since.
+const settingsBug = (
+  key: string,
+  title: string,
+  severity: Bug["severity"],
+  page: Bug["page"],
+  rest: Pick<Bug, "expected" | "actual" | "steps" | "impact" | "suggestedFix">,
+): Bug => ({
+  key,
+  title,
+  severity,
+  page,
+  path: "/settings/profile",
+  coverage: title,
+  basis: "The project notes say profile changes survive a reload.",
+  ...rest,
+});
+const solvedBugs = [
+  settingsBug(
+    "profile-name-reload",
+    "Display name reverts after a reload",
+    "high",
+    "app-stale",
+    {
+      expected: "A saved display name is still there after a reload.",
+      actual: "The page shows the old name after a reload.",
+      steps:
+        "1. Open /settings/profile.\n2. Change the display name and save.\n3. Reload the page.",
+      impact: "People think their name change was lost.",
+      suggestedFix: "Read the profile from the server after a save.",
+    },
+  ),
+  settingsBug(
+    "profile-time-zone",
+    "Time zone change is lost after a reload",
+    "medium",
+    "app-stale",
+    {
+      expected: "A saved time zone is still selected after a reload.",
+      actual: "The time zone goes back to UTC after a reload.",
+      steps:
+        "1. Open /settings/profile.\n2. Choose another time zone and save.\n3. Reload the page.",
+      impact: "Emails and reports show times in the wrong time zone.",
+      suggestedFix: "Send the time zone with the profile save request.",
+    },
+  ),
+  settingsBug(
+    "profile-save-disabled",
+    "Save stays disabled after an invalid email is corrected",
+    "low",
+    "app-settings",
+    {
+      expected: "Save turns on again once the email is valid.",
+      actual: "Save stays disabled until the page is reloaded.",
+      steps:
+        "1. Open /settings/profile.\n2. Type an invalid email.\n3. Correct it.",
+      impact: "People must reload and retype their changes.",
+      suggestedFix: "Check the form again whenever the email changes.",
+    },
+  ),
+  settingsBug(
+    "profile-email-updates",
+    "Email updates turn back on when the name changes",
+    "medium",
+    "app-stale",
+    {
+      expected: "Changing the name leaves the email updates choice alone.",
+      actual: "Email updates is set to “Weekly” again after the name is saved.",
+      steps:
+        "1. Turn email updates off and save.\n2. Change the display name and save.\n3. Reload the page.",
+      impact: "People who opted out get email again.",
+      suggestedFix: "Save only the fields that changed.",
+    },
+  ),
+];
+
+const DAY = 60 * 24;
+
 export function seed(db: Db) {
   const quiet: RunHooks = { changed: () => {}, completed: () => {} };
+  // Four weeks of Account settings runs, oldest first. Each entry is days ago,
+  // then the bug that run found and how many days ago its fix was checked.
+  const history: [daysAgo: number, bug?: number, fixedDaysAgo?: number][] = [
+    [28],
+    [27, 0, 24],
+    [25],
+    [24],
+    [22, 1, 20],
+    [21],
+    [20],
+    [18],
+    [17, 2, 11],
+    [15],
+    [14],
+    [13, 3, 9],
+    [11],
+    [10],
+    [9],
+    [7],
+    [6],
+    [5],
+    [4],
+  ];
+  history.forEach(([daysAgo, bug, fixedDaysAgo], index) => {
+    const solved = bug === undefined ? undefined : solvedBugs[bug]!;
+    // Runs start at different times of day.
+    const run = past(
+      db,
+      "Account settings",
+      daysAgo * DAY + ((index * 137) % 360),
+      quiet,
+      solved,
+    );
+    if (solved)
+      fixedCheck(db, run, solved.key, fixedDaysAgo! * DAY + 95, "app-saved");
+  });
   past(db, "Checkout", 60 * 24 * 3, quiet);
   past(db, "Account settings", 60 * 24 * 2 + 200, quiet);
   const docs = past(db, "Docs site", 60 * 24 * 2, quiet);
   past(db, "Checkout", 60 * 5, quiet);
-  fixedCheck(db, docs, "docs-signature-link", 60 * 20);
+  fixedCheck(db, docs, "docs-signature-link", 60 * 20, "docs-guide");
 
   const search = db.findings.find(
     (item) => item.fingerprint === "docs-search-index",

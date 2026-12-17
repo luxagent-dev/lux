@@ -345,7 +345,7 @@ export const customerGuide = {
       "POST",
       "/workspace/invitations",
       "admin",
-      "Invite a member by verified email with a role (default operator). Lux does not send email: share the returned invitation link. Invitations expire after 7 days. Inviting a current member returns 409; change roles with PATCH /workspace/members/{id}.",
+      "Invite a member by verified email with a role (default operator). Lux emails the invitation when it can. If emailed is false, share the returned inviteUrl yourself. Invitations expire after 7 days. Inviting a current member returns 409; change roles with PATCH /workspace/members/{id}.",
     ],
     [
       "POST",

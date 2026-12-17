@@ -1,5 +1,6 @@
 // Failure cases: the switcher hides a workspace, creating one strands the user
-// outside it, invitations are created without a shareable link, the join page
+// outside it, invitations are created without a shareable link, a screen says
+// Lux emailed someone when it did not, the join page
 // lets the wrong account in or hides who invited them, switching workspaces
 // loses the page, or a screen fails the UI policy at phone or desktop width.
 // Browser uses the built app and real PostgreSQL handlers. Only Clerk identity
@@ -7,6 +8,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { Pool } from "pg";
 import { chromium, type Page } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
@@ -18,6 +20,20 @@ import { checkPage } from "./ui-audit.ts";
 assert(process.env.DATABASE_URL?.includes("/lux_test_"));
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 await migrate(pool);
+// Dark states have an email provider. Light states use links only.
+const emails: { to: string[]; text: string }[] = [];
+let refuse = "";
+const provider = createServer((request, response) => {
+  let body = "";
+  request.on("data", (chunk) => (body += chunk));
+  request.on("end", () => {
+    const message = JSON.parse(body) as (typeof emails)[0];
+    const refused = message.to[0] === refuse;
+    if (!refused) emails.push(message);
+    response.writeHead(refused ? 422 : 200).end("{}");
+  });
+});
+await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
 const output = "test-results/enterprise/workspace-browser";
 await mkdir(output, { recursive: true });
 const app = await createLux({
@@ -27,6 +43,9 @@ const app = await createLux({
 });
 Object.assign(process.env, {
   APP_ORIGIN: app.origin,
+  LUX_RUNTIME: "local",
+  LUX_EMAIL_FROM: "Lux <invites@lux.test>",
+  EMAIL_API_URL: `http://127.0.0.1:${(provider.address() as { port: number }).port}`,
   LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
   LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
   S3_BUCKET: "lux-test",
@@ -39,7 +58,6 @@ const person = (name: string) => ({
   email: `${name}-${run}@example.test`,
 });
 const owner = person("owner");
-const teammate = person("teammate");
 const outsider = person("outsider");
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const browser = await chromium.launch();
@@ -127,6 +145,11 @@ try {
     for (const colorScheme of ["light", "dark"] as const) {
       const state = `${width}-${colorScheme}`;
       const name = `Northwind ${width} ${colorScheme}`;
+      // A new person each time: one address gets at most 3 emails a day.
+      const teammate = person(`teammate_${width}_${colorScheme}`);
+      const emailed = colorScheme === "dark";
+      if (emailed) process.env.RESEND_API_KEY = "email-test-key";
+      else delete process.env.RESEND_API_KEY;
 
       // The owner creates a company workspace from the switcher.
       const owned = await open(owner, width, colorScheme);
@@ -165,14 +188,26 @@ try {
           response.request().method() === "POST",
       );
       await page
-        .getByRole("button", { name: "Create invitation link", exact: true })
+        .getByRole("button", {
+          name: emailed ? "Send invitation" : "Create invitation link",
+          exact: true,
+        })
         .click();
-      const { inviteUrl } = (await (await invitation).json()) as {
+      let { inviteUrl } = (await (await invitation).json()) as {
         inviteUrl: string;
       };
       await page
-        .getByRole("heading", { name: "Share invitation links" })
+        .getByRole("heading", {
+          name: emailed ? "Invitation sent" : "Share invitation links",
+        })
         .waitFor();
+      if (emailed) {
+        // Join from the email itself, not from the response.
+        const email = emails.at(-1)!;
+        assert.deepEqual(email.to, [teammate.email]);
+        assert(email.text.includes(inviteUrl));
+        inviteUrl = email.text.match(/https?:\/\/\S+/)![0];
+      }
       await page
         .getByRole("button", { name: `Copy link for ${teammate.email}` })
         .waitFor();
@@ -196,6 +231,40 @@ try {
       );
       assert.match(await pending.innerText(), /Operator/);
       await audit(page, `${state}-members`);
+
+      // If only some emails go out, name the people who still need a link.
+      if (emailed) {
+        refuse = `refused-${width}-${run}@example.test`;
+        await page.getByRole("button", { name: "Invite people" }).click();
+        await page
+          .getByLabel("Email 1", { exact: true })
+          .fill(`sent-${width}-${run}@example.test`);
+        await page.getByRole("button", { name: "Add another" }).click();
+        await page.getByLabel("Email 2", { exact: true }).fill(refuse);
+        await page.getByRole("button", { name: "Send 2 invitations" }).click();
+        await page
+          .getByRole("heading", { name: "Share invitation links" })
+          .waitFor();
+        const unsent = page
+          .getByRole("list", { name: "Invitation links" })
+          .getByRole("listitem")
+          .filter({ hasText: "Not emailed" });
+        assert.equal(await unsent.count(), 1);
+        assert.match(await unsent.innerText(), new RegExp(refuse));
+        await page.screenshot({ path: `${output}/${state}-partial.png` });
+        await page.getByRole("button", { name: "Done", exact: true }).click();
+        for (const email of [refuse, `sent-${width}-${run}@example.test`]) {
+          await page
+            .getByRole("button", { name: `Actions for ${email}` })
+            .click();
+          await page
+            .getByRole("menuitem", { name: "Cancel invitation" })
+            .click();
+          await pending
+            .filter({ hasText: email })
+            .waitFor({ state: "detached" });
+        }
+      }
 
       // Someone signed in with another email sees why they can't join.
       if (state === "1440-light") {
@@ -285,6 +354,7 @@ try {
 } finally {
   await browser.close();
   await app.close();
+  provider.close();
   await pool.end();
   const { database } = await import("../src/postgres.ts");
   await database().end();

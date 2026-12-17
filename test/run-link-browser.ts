@@ -55,6 +55,12 @@ try {
     // the redirect contract, then use the real server session verifier.
     await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
     const page = await context.newPage();
+    // A signed-out person who opens an emailed invitation must keep it.
+    const invitation = `/?workspaceInvite=${"a".repeat(43)}`;
+    await page.goto(app.origin + invitation);
+    const signIn = new URL(page.url());
+    assert.equal(signIn.pathname, "/sign-in");
+    assert.equal(signIn.searchParams.get("redirect_url"), invitation);
     for (const hash of ["", "#home", "#unknown"]) {
       await page.goto(app.origin + "/" + hash);
       await page.getByRole("link", { name: "Sign in", exact: true }).waitFor();

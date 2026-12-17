@@ -4775,6 +4775,10 @@ ol.reproduction-steps li {
   border-radius: var(--radius-full);
   background: var(--color-spend-low);
 }
+/* Any spend shows, however small against the limit. */
+.spend-meter-fill[data-spent] {
+  min-width: 4px;
+}
 .spend-meter[data-spend="mid"] .spend-meter-fill {
   background: var(--color-spend-mid);
 }
@@ -10171,9 +10175,19 @@ body:has(.agent-list-resizer[data-dragging]) {
 .invitation-links li + li {
   border-top: 1px solid var(--color-kumo-line);
 }
+.invitation-result {
+  margin: 0 0 var(--space-4);
+  color: var(--color-kumo-subtle);
+  line-height: 1.5;
+}
 .invitation-email {
+  display: grid;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.invitation-email small {
+  color: var(--color-kumo-subtle);
+  font-size: var(--text-xs);
 }
 
 /* Workspace settings. */
@@ -11076,6 +11090,10 @@ code.run-log-address {
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--color-kumo-line);
 }
+.home-section > header[data-bare] {
+  padding: 0;
+  border: 0;
+}
 .home-section h3,
 .home-ledger > h3 {
   margin: 0;
@@ -11232,7 +11250,7 @@ a.home-row:hover .name,
 .home-mirror {
   display: grid;
   grid-template-columns: repeat(30, minmax(0, 1fr));
-  height: 80px;
+  height: 56px;
   background: linear-gradient(var(--color-kumo-line), var(--color-kumo-line))
     center / 100% 1px no-repeat;
 }
@@ -11276,6 +11294,16 @@ a.home-row:hover .name,
   min-height: 0;
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   background: var(--chart-runs);
+}
+/* A day with nothing still shows a tick, so the 30 days read as a scale. */
+.home-bars i[data-empty],
+.home-mirror-day[data-empty] span[data-series="found"] i {
+  min-height: 2px;
+  background: var(--color-kumo-line);
+}
+.home-stat[data-ledger="spend"] {
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-kumo-line);
 }
 .home-error {
   display: grid;
