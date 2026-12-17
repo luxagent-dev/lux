@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { workerCases } from "./ci-partitions.mjs";
 import { migrate } from "./migrate.ts";
+import { takeSlot } from "./ci-slot.mjs";
 import { caseWrappers } from "./test-cases.mjs";
 import { withDatabaseClient } from "../src/database-client.ts";
 import { provisionRuntimeRole } from "../src/database-permissions.ts";
@@ -63,14 +64,15 @@ async function prepare(scenario) {
   };
 }
 async function run(scenario, file, environment) {
+  const slot = await takeSlot();
   const code = await new Promise((done, fail) => {
     const child = spawn(process.execPath, [file], {
       stdio: "inherit",
-      env: { ...process.env, ...environment },
+      env: { ...process.env, ...environment, LUX_CI_SLOTS: "" },
     });
     child.once("error", fail);
     child.once("exit", (value) => done(value ?? 1));
-  });
+  }).finally(() => slot?.close());
   assert.equal(code, 0, `The ${scenario} worker scenario failed.`);
   const output = join(file, "../test-results/worker-cases.json");
   const receipt = JSON.parse(await readFile(output, "utf8"));

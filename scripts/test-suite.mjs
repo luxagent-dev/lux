@@ -173,7 +173,10 @@ for (const key of [
   "LUX_CI_SHARED_BROWSER_BUILD",
 ])
   delete environment[key];
-if (kind === "unit") delete environment.LUX_CI_PRODUCTION_BUILD;
+if (kind === "unit") {
+  delete environment.LUX_CI_PRODUCTION_BUILD;
+  delete environment.LUX_CI_SLOTS;
+}
 // Test processes load the same modules. Compile each one once for the suite.
 environment.NODE_COMPILE_CACHE ??= resolve(".cache/node-compile");
 
@@ -244,6 +247,10 @@ try {
       // Randomize tests inside each isolated child, without serializing the
       // parent scheduler. The explicit inventory retains its shuffled order.
       execArgv: [
+        // Unit files are light, and their time limit would include the wait.
+        ...(environment.LUX_CI_SLOTS
+          ? ["--import", join(import.meta.dirname, "ci-slot-preload.mjs")]
+          : []),
         "--import",
         join(import.meta.dirname, "../test/offline-openai.ts"),
         ...(isolated
