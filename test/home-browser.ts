@@ -439,7 +439,7 @@ try {
           .locator(".home-mirror-day")
           .nth(27)
           .hover({ force: true });
-        await mine.page.getByText(/· 0 found · 1 fixed$/).waitFor();
+        await mine.page.getByText(/· 0 found · 1 fixed · 1 run$/).waitFor();
         await mine.page
           .getByRole("link", { name: "Review", exact: true })
           .first()
