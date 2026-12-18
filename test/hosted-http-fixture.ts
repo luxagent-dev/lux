@@ -14,7 +14,9 @@ import { freePort } from "../scripts/local.ts";
 // Real production Next and Clerk JWT verification with an isolated disposable
 // database. Vendor transports are preloaded fixtures; no paid credentials enter it.
 export async function createHostedHTTPFixture(
-  settings: Record<string, string> = {},
+  settings:
+    | Record<string, string>
+    | ((databaseURL: string) => Record<string, string>) = {},
 ) {
   const clerk = clerkBuildFixture();
   const input = process.env.LUX_TEST_DATABASE_URL;
@@ -130,7 +132,9 @@ export async function createHostedHTTPFixture(
             "whsec_" + Buffer.alloc(32, 3).toString("base64"),
           CRON_SECRET: cronSecret,
           LUX_OPERATOR_USER_IDS: operatorUserId,
-          ...settings,
+          ...(typeof settings === "function"
+            ? settings(url.toString())
+            : settings),
         },
         stdio: ["ignore", "ignore", "inherit"],
       },

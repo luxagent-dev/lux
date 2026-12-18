@@ -1,10 +1,11 @@
 import { after } from "next/server";
 import { flushTelemetry } from "../../src/observability";
 import { customerAccount } from "../../src/customer-account";
-import { customerMCP } from "../../src/customer-mcp";
+import { customerMCP, mcpFailure } from "../../src/customer-mcp";
 import { appOrigin, authChallenge } from "../../src/agent-oauth";
 import { failure, requestDiagnostics } from "../../src/hosted-api";
 import { ensure } from "../../src/domain";
+import { DatabaseUnavailableError, httpFailure } from "../../src/http-errors";
 import { useAfterResponse } from "../../src/after-response";
 
 // Let shared code finish work after this route responds.
@@ -40,6 +41,7 @@ function handle(request: Request) {
 }
 async function execute(request: Request) {
   after(flushTelemetry);
+  const message = request.method === "POST" ? request.clone() : undefined;
   try {
     ensure(
       allowedOrigin(request),
@@ -49,7 +51,13 @@ async function execute(request: Request) {
     const access = await customerAccount(request);
     return cors(request, await customerMCP(request, access));
   } catch (error) {
-    return cors(request, authChallenge(request, failure(error)));
+    const response = authChallenge(request, failure(error));
+    return cors(
+      request,
+      message && httpFailure(error).cause instanceof DatabaseUnavailableError
+        ? await mcpFailure(message, response)
+        : response,
+    );
   }
 }
 export { handle as POST, handle as GET, handle as DELETE };
