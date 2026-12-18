@@ -205,6 +205,7 @@ import {
   Waiting,
 } from "./loading.tsx";
 import { leaveFor } from "./leave.ts";
+import { onPageReturn, pageAttended } from "./attention.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
 // React's use() reads status and value, so once the chunk has loaded every
@@ -1011,7 +1012,15 @@ export function Dashboard({
 
   useEffect(() => {
     const poll = () => {
-      if (document.visibilityState === "visible" && !loading.current)
+      // Someone may be watching a running test without touching the page.
+      const running = stateRef.current?.runs.some(
+        (run) => !terminalRun(run.state),
+      );
+      if (
+        document.visibilityState === "visible" &&
+        (pageAttended() || running) &&
+        !loading.current
+      )
         void refresh(
           false,
           // Keep retrying a run that has not loaded.
@@ -1021,14 +1030,13 @@ export function Dashboard({
         );
     };
     const interval = window.setInterval(poll, 30000);
-    const visible = () => {
-      if (document.visibilityState === "visible" && !loading.current)
+    const stopReturn = onPageReturn(() => {
+      if (!loading.current)
         void refresh(false, !["finding", "run"].includes(route.name), true);
-    };
-    document.addEventListener("visibilitychange", visible);
+    });
     return () => {
       window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", visible);
+      stopReturn();
     };
   }, [refresh, route.name]);
 
