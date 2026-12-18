@@ -10,7 +10,7 @@ test("artifact readiness requires this run's unique output and a healthy produce
     id: 1,
     name: expected.name,
     expired: false,
-    workflow_run: { id: 42 },
+    runId: 42,
   };
   assert.equal(artifactState([], producer, expected), "waiting");
   assert.equal(artifactState([artifact], producer, expected), "available");
@@ -31,11 +31,7 @@ test("artifact readiness requires this run's unique output and a healthy produce
   );
   assert.throws(() => artifactState([artifact, artifact], producer, expected));
   assert.throws(() =>
-    artifactState(
-      [{ ...artifact, workflow_run: { id: 43 } }],
-      producer,
-      expected,
-    ),
+    artifactState([{ ...artifact, runId: 43 }], producer, expected),
   );
   assert.equal(
     artifactState([{ ...artifact, expired: true }], producer, expected),

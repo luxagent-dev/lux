@@ -17,6 +17,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check the runner and GitHub connection
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,17 +31,11 @@ jobs:
           rm -rf runner-proof restored-proof
           mkdir -p runner-proof
           printf '%s\n' "$GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $GITHUB_SHA $RUNNER_NAME $RUNNER_OS $RUNNER_ARCH" > runner-proof/identity.txt
-      - uses: actions/upload-artifact@v4
-        id: upload
+      - uses: ./.github/actions/store
         with:
           name: runner-proof-${{ matrix.runner }}
           path: runner-proof/identity.txt
-          retention-days: 3
-      - name: Download this exact artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > runner-proof.zip
-          unzip -q runner-proof.zip -d restored-proof
+          retention-days: 1
+      - name: Read the artifact back from the shared CI artifact store
+        run: node scripts/ci-store.mjs get "runner-proof-${{ matrix.runner }}" --dir restored-proof
       - run: cmp runner-proof/identity.txt restored-proof/identity.txt

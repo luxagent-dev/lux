@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { deployableBuildFixture } from "./deployable-build-fixture.ts";
+import { ciStore } from "./ci-store-fixture.ts";
 
 test("the production release command uses the selected artifact after main advances", async () => {
   const dir = await mkdtemp(join(tmpdir(), "lux-pinned-release-"));
@@ -26,6 +27,12 @@ test("the production release command uses the selected artifact after main advan
     runId: "10",
     projectId: "project",
     orgId: "team",
+  });
+  const store = await ciStore(dir, {
+    [`10/queue-deployable-${sha}`]: {
+      "vercel-build.json": await readFile(join(stash, "vercel-build.json")),
+      "vercel-build.tgz": await readFile(join(stash, "vercel-build.tgz")),
+    },
   });
   await writeFile(join(dir, "event.json"), "{}");
   await mkdir(join(dir, "test-results"));
@@ -45,7 +52,7 @@ if(cmd==='git')return '${sha}';
 if(cmd==='tar')return realExec(cmd,args);
 if(cmd==='gh'){
  if(args[0]==='api')return JSON.stringify({run_attempt:1,conclusion:'success',event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/queue-integration.yml'});
- const dest=args[args.indexOf('--dir')+1];fs.mkdirSync(dest,{recursive:true});for(const name of ['vercel-build.json','vercel-build.tgz'])fs.copyFileSync(${JSON.stringify(stash)}+'/'+name,dest+'/'+name);return '';
+ throw Error('Unexpected gh '+args.join(' '));
 }
 if(cmd===process.execPath)return '';
 if(cmd==='podman'){if(args[0]==='image')return '1'.repeat(64);if(args[0]==='push')fs.writeFileSync(args[args.indexOf('--digestfile')+1],'${digest}');return '';}
@@ -84,6 +91,7 @@ throw Error(p);};`,
         cwd: dir,
         env: {
           ...process.env,
+          LUX_CI_STORE: store,
           GITHUB_ACTIONS: "true",
           GITHUB_EVENT_PATH: join(dir, "event.json"),
           GITHUB_REPOSITORY: "gholtzap/lux",
