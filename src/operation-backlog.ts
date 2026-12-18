@@ -14,15 +14,25 @@ import type { PostgresStore } from "./postgres.ts";
 export async function recordReconciliation(
   store: PostgresStore,
   state: "started" | "completed" | "failed",
+  changed = false,
 ) {
   await store.query(
-    `INSERT INTO lux_reconciliation_health(id,started_at,completed_at,failures)
-    VALUES('dispatch',now(),CASE WHEN $1='completed' THEN now() END,CASE WHEN $1='failed' THEN 1 ELSE 0 END)
+    `INSERT INTO lux_reconciliation_health(id,started_at,completed_at,failures,changed_at)
+    VALUES('dispatch',now(),CASE WHEN $1='completed' THEN now() END,CASE WHEN $1='failed' THEN 1 ELSE 0 END,CASE WHEN $2 THEN now() END)
     ON CONFLICT(id) DO UPDATE SET
       started_at=CASE WHEN $1='started' THEN now() ELSE lux_reconciliation_health.started_at END,
       completed_at=CASE WHEN $1='completed' THEN now() ELSE lux_reconciliation_health.completed_at END,
-      failures=CASE WHEN $1='failed' THEN lux_reconciliation_health.failures+1 WHEN $1='completed' THEN 0 ELSE lux_reconciliation_health.failures END`,
-    [state],
+      failures=CASE WHEN $1='failed' THEN lux_reconciliation_health.failures+1 WHEN $1='completed' THEN 0 ELSE lux_reconciliation_health.failures END,
+      changed_at=CASE WHEN $2 THEN now() ELSE lux_reconciliation_health.changed_at END,
+      idle_until=CASE WHEN $1='started' THEN lux_reconciliation_health.idle_until ELSE NULL END`,
+    [state, changed],
+  );
+}
+// The cron skips the database until this time unless a write wakes it.
+export async function recordIdle(store: PostgresStore, until: number) {
+  await store.query(
+    "UPDATE lux_reconciliation_health SET idle_until=$1 WHERE id='dispatch'",
+    [new Date(until)],
   );
 }
 export async function recordNativeProgress(
@@ -83,7 +93,7 @@ interface Backlog {
 export async function operationalHealth(store: PostgresStore) {
   const clock = (
     await store.query(
-      "SELECT started_at,completed_at,failures FROM lux_reconciliation_health WHERE id='dispatch'",
+      "SELECT started_at,completed_at,failures,idle_until FROM lux_reconciliation_health WHERE id='dispatch'",
     )
   ).rows[0];
   const rows = (
@@ -189,11 +199,17 @@ export async function operationalHealth(store: PostgresStore) {
   const reconciliation = {
     lastStartedAt: clock?.started_at?.toISOString() || null,
     lastCompletedAt: clock?.completed_at?.toISOString() || null,
+    idleUntil: clock?.idle_until?.toISOString() || null,
     failures: clock?.failures || 0,
   };
+  // An idle cron completes no ticks until its idle time ends.
+  const lastExpected = Math.max(
+    clock?.completed_at?.getTime() || 0,
+    clock?.completed_at ? clock?.idle_until?.getTime() || 0 : 0,
+  );
   const current =
     clock?.completed_at &&
-    Date.now() - clock.completed_at.getTime() <= 180000 &&
+    Date.now() - lastExpected <= 180000 &&
     !reconciliation.failures;
   return {
     status:

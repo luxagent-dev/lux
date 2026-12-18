@@ -9,6 +9,8 @@
 // entries are group-writable so any of them can replace or prune them.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import {
   chmod,
   copyFile,
@@ -303,7 +305,12 @@ export async function put(
       const stored = relative(upload.root, file);
       const destination = join(staging, stored);
       await makeTree(staging, dirname(stored));
-      await copyFile(file, destination);
+      // copyFile also copies the source's group, which would replace the
+      // store's shared group. A new file takes the folder's group instead.
+      await pipeline(
+        createReadStream(file),
+        createWriteStream(destination, { mode: 0o660 }),
+      );
       await chmod(destination, 0o660);
       size += (await stat(destination)).size;
       files.push(stored);
