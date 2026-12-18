@@ -1,0 +1,33 @@
+name: Save CI artifact
+description: Save files in the CI artifact store on the self-hosted CI machine instead of GitHub's quota-limited artifact storage.
+inputs:
+  name:
+    description: Artifact name, unique within the run attempt
+    required: true
+  path:
+    description: Files, folders, or globs to save, one per line
+    required: true
+  retention-days:
+    description: Days to keep the artifact, 1 to 90
+    default: "14"
+  overwrite:
+    description: Replace an artifact with the same name from this attempt
+    default: "false"
+  if-no-files-found:
+    description: warn, error, or ignore
+    default: warn
+  include-hidden-files:
+    description: Include files and folders whose names start with a dot
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: node "$GITHUB_ACTION_PATH/../../../scripts/ci-store.mjs" put
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_RETENTION_DAYS: ${{ inputs.retention-days }}
+        INPUT_OVERWRITE: ${{ inputs.overwrite }}
+        INPUT_IF_NO_FILES_FOUND: ${{ inputs.if-no-files-found }}
+        INPUT_INCLUDE_HIDDEN_FILES: ${{ inputs.include-hidden-files }}

@@ -24,7 +24,7 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - uses: ./.github/actions/browser-tools
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: always()
         with:
           name: ci-cache-${{ github.run_id }}

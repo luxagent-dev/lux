@@ -25,6 +25,7 @@ import {
   saveProductionBuild,
   validateProductionBuild,
 } from "./ci-production-build.mjs";
+import { get as getArtifact } from "./ci-store.mjs";
 
 const run = (command, args, options = {}) =>
   execFileSync(command, args, {
@@ -313,17 +314,11 @@ export async function restoreDeployableBuild(expected) {
   await mkdir("test-results", { recursive: true });
   const directory = await mkdtemp("test-results/vercel-release-");
   try {
-    run("gh", [
-      "run",
-      "download",
-      String(expected.runId),
-      "--repo",
-      "gholtzap/lux",
-      "--name",
+    await getArtifact(
+      expected.runId,
       `queue-deployable-${expected.sha}`,
-      "--dir",
       directory,
-    ]);
+    );
     const receipt = await json(join(directory, "vercel-build.json"));
     const archive = join(directory, "vercel-build.tgz");
     await validateDeployableBuild(
