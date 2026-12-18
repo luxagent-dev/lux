@@ -229,7 +229,7 @@ test("accepted batches remove both owned temporary source branches", async () =>
       removed.push(path);
       return null;
     }
-    return { artifacts: [] };
+    throw Error(`Unexpected request ${path}`);
   };
   await cloud.cleanupRelease([
     {
@@ -270,25 +270,31 @@ test("a diagnostic validation cannot authorize a production merge", async () => 
 test("failed integration diagnostics are bound to the exact candidate and attempt", async () => {
   const cloud = new GithubQueue();
   const entry = { candidate: { sha: "candidate", tree: "tree" }, attempts: 2 };
-  cloud.api = async (path) =>
-    path.includes("/artifacts")
-      ? {
-          artifacts: [{ name: "queue-gate-candidate", expired: false }],
-        }
-      : {
-          workflow_runs: [
-            {
-              display_title: "Integrate candidate attempt 2",
-              head_branch: "main",
-              head_repository: { full_name: "gholtzap/lux" },
-              event: "workflow_dispatch",
-              id: 123,
-              run_attempt: 1,
-              status: "completed",
-              conclusion: "failure",
-            },
-          ],
-        };
+  cloud.artifacts = async () => [
+    {
+      name: "queue-gate-candidate",
+      runId: 123,
+      attempt: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: "2026-01-02T00:00:00.000Z",
+      size: 1,
+      expired: false,
+    },
+  ];
+  cloud.api = async () => ({
+    workflow_runs: [
+      {
+        display_title: "Integrate candidate attempt 2",
+        head_branch: "main",
+        head_repository: { full_name: "gholtzap/lux" },
+        event: "workflow_dispatch",
+        id: 123,
+        run_attempt: 1,
+        status: "completed",
+        conclusion: "failure",
+      },
+    ],
+  });
   const failure = {
     sourceSha: "candidate",
     runId: "123",

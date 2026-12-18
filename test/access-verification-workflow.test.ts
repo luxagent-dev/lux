@@ -35,9 +35,7 @@ test("paid access qualification is manual, scoped and retains cleanup receipts",
   );
   assert.equal(privileged[1].if, "always()");
   assert.match(privileged[1].run, /--cleanup/);
-  const receipt = steps.find((s: any) =>
-    s.uses?.startsWith("actions/upload-artifact@"),
-  );
+  const receipt = steps.find((s: any) => s.uses === "./.github/actions/store");
   assert.equal(receipt.if, "always()");
   assert.deepEqual(receipt.with.path.trim().split("\n"), [
     "test-results/vault-provider.json",

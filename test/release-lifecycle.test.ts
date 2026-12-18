@@ -20,6 +20,14 @@ const selected = () => ({
   heads: ["head"],
   selectedAt: "2026-10-27T00:00:00Z",
 });
+function artifactList(names: string[]) {
+  return names.map((name, index) => ({
+    name,
+    runId: 123,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+    expired: false,
+  }));
+}
 function fixture() {
   const release = selected(),
     state = emptyState();
@@ -59,24 +67,16 @@ function fixture() {
     releaseAlert: async () => {
       alerts++;
     },
-    api: async (path: string) =>
-      path.includes("/artifacts")
-        ? {
-            artifacts: [...bundles.keys()].map((name, id) => ({
-              id,
-              name,
-              expired: false,
-            })),
-          }
-        : {
-            id: 123,
-            status: "completed",
-            run_attempt: 2,
-            event: "workflow_dispatch",
-            path: ".github/workflows/queue-release.yml",
-            head_branch: "main",
-            head_repository: { full_name: "gholtzap/lux" },
-          },
+    artifacts: async () => artifactList([...bundles.keys()]),
+    api: async (_path: string) => ({
+      id: 123,
+      status: "completed",
+      run_attempt: 2,
+      event: "workflow_dispatch",
+      path: ".github/workflows/queue-release.yml",
+      head_branch: "main",
+      head_repository: { full_name: "gholtzap/lux" },
+    }),
     downloadRelease: async (_id: string, name: string) => bundles.get(name),
   };
   const queue = new Queue(cloud, state);
@@ -254,22 +254,16 @@ test("receipt identity and successful billing/cleanup are required independently
 });
 test("a first-attempt failure before paid acceptance releases ownership with its failure evidence", async () => {
   const f = fixture();
-  f.cloud.api = async (path: string) =>
-    path.includes("/artifacts")
-      ? {
-          artifacts: [
-            { id: 1, name: "queue-production-123-1", expired: false },
-          ],
-        }
-      : {
-          id: 123,
-          status: "completed",
-          run_attempt: 1,
-          event: "workflow_dispatch",
-          path: ".github/workflows/queue-release.yml",
-          head_branch: "main",
-          head_repository: { full_name: "gholtzap/lux" },
-        };
+  f.cloud.artifacts = async () => artifactList(["queue-production-123-1"]);
+  f.cloud.api = async (_path: string) => ({
+    id: 123,
+    status: "completed",
+    run_attempt: 1,
+    event: "workflow_dispatch",
+    path: ".github/workflows/queue-release.yml",
+    head_branch: "main",
+    head_repository: { full_name: "gholtzap/lux" },
+  });
   f.bundles.set("queue-production-123-1", {
     outcome: {
       owner: "123",
@@ -370,20 +364,19 @@ test("a stalled live workflow raises an alert while retaining ownership and clea
 });
 test("a hold applied after selection defers work only when GitHub proves the first deployment job was skipped", async () => {
   const f = fixture();
+  f.cloud.artifacts = async () => [];
   f.cloud.api = async (path: string) =>
-    path.includes("/artifacts")
-      ? { artifacts: [] }
-      : path.includes("/jobs?")
-        ? ({ jobs: [{ name: "deploy", conclusion: "skipped" }] } as never)
-        : {
-            id: 123,
-            status: "completed",
-            run_attempt: 1,
-            event: "workflow_dispatch",
-            path: ".github/workflows/queue-release.yml",
-            head_branch: "main",
-            head_repository: { full_name: "gholtzap/lux" },
-          };
+    path.includes("/jobs?")
+      ? ({ jobs: [{ name: "deploy", conclusion: "skipped" }] } as never)
+      : {
+          id: 123,
+          status: "completed",
+          run_attempt: 1,
+          event: "workflow_dispatch",
+          path: ".github/workflows/queue-release.yml",
+          head_branch: "main",
+          head_repository: { full_name: "gholtzap/lux" },
+        };
   assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "deferred");
   assert.equal(f.state.release, null);
   assert.equal(f.state.entries[0]?.phase, "merged");
@@ -566,12 +559,12 @@ test("first-attempt runner setup failures release ownership only with complete s
     f.cloud.api = async (path: string) =>
       path.includes("/jobs?")
         ? ({ jobs: mode === "duplicate" ? [job, job] : [job] } as never)
-        : ({
+        : {
             ...(await api(path)),
             ...(path === "/actions/runs/123"
               ? { run_attempt: mode === "retry" ? 2 : 1 }
               : {}),
-          } as never);
+          };
     assert.equal(
       await reconcileRelease(f.cloud, f.queue, f.state),
       mode === "setup-failed" ? "failed" : "blocked",

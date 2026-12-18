@@ -23,6 +23,7 @@ for (const validate of [false, true])
       const a='a'.repeat(40),b='b'.repeat(40);
       const state={version:1,entries:[],release:null,deployed:null},pulls=[];
       Object.assign(GithubQueue.prototype,{
+        artifacts:async()=>[],
         load:async()=>state,save:async()=>writeFileSync('saved-state.json',JSON.stringify(state)),status:async()=>{},
         main:async()=>a,tree:async id=>id===a?'1'.repeat(40):'2'.repeat(40),ready:async()=>false,
         pull:async n=>({number:n,head:b,headRef:'lux-queue/batch/'+b,state:'open',draft:false,base:'main',repository:'gholtzap/lux',files:[]}),
@@ -86,6 +87,7 @@ const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='d'.repeat(40);
 const state={version:1,release:null,deployed:null,entries:[{number:10,head:b,devSha:b,phase:'testing',base:a,candidate:{sha:b,tree:'2'.repeat(40)}}]};
 const pulls=[{number:10,head:{ref:'lux-queue/batch/'+b,sha:b},base:{ref:'main'},labels:[{name:'queue:ready'}],draft:false}];
 Object.assign(GithubQueue.prototype,{
+artifacts:async()=>[],
 load:async()=>state,save:async()=>{},status:async()=>{},main:async()=>a,tree:async sha=>sha===a?'1'.repeat(40):sha===b?'2'.repeat(40):'3'.repeat(40),
 pull:async n=>({number:n,head:n===10?b:c,headRef:'lux-queue/batch/'+(n===10?b:c),state:'open',draft:false,base:'main',repository:'gholtzap/lux',files:[]}),
 integration:async()=>({status:'completed',conclusion:'failure',runId:123}),ready:async()=>true,

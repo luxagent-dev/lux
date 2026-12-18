@@ -147,29 +147,23 @@ export async function releaseBundles(cloud, release) {
       acceptance: release.acceptance,
       outcome: release.outcome,
     });
-  for (let page = 1; page <= 10; page++) {
-    const response = await cloud.api(
-      `/actions/runs/${release.owner}/artifacts?per_page=100&page=${page}`,
-    );
-    const artifacts = response.artifacts
-      .filter(
-        (a) =>
-          !a.expired &&
-          new RegExp(`^queue-production-${release.owner}-[0-9]+$`).test(a.name),
-      )
-      .sort((a, b) => b.id - a.id);
-    for (const artifact of artifacts) {
-      try {
-        bundles.push(await cloud.downloadRelease(release.owner, artifact.name));
-      } catch (error) {
-        console.error(
-          `Cannot read release evidence ${artifact.name}: ${error.message}`,
-        );
-      }
+  const artifacts = (await cloud.artifacts(release.owner))
+    .filter(
+      (a) =>
+        !a.expired &&
+        new RegExp(`^queue-production-${release.owner}-[0-9]+$`).test(a.name),
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const artifact of artifacts) {
+    try {
+      bundles.push(await cloud.downloadRelease(release.owner, artifact.name));
+    } catch (error) {
+      console.error(
+        `Cannot read release evidence ${artifact.name}: ${error.message}`,
+      );
     }
-    if (response.artifacts.length < 100) return bundles;
   }
-  throw Error("Release evidence pagination exceeded its safety limit.");
+  return bundles;
 }
 // A first workflow attempt can fail before it can write its own checkpoint.
 // Trust only GitHub's complete job record with a known setup prefix and every
