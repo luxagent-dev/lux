@@ -368,20 +368,44 @@ export async function callCustomerTool(
       isError: !response.ok,
     };
   } catch (error) {
-    const response = failure(error);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({
-            status: response.status,
-            ...(await response.json()),
-          }),
-        },
-      ],
-      isError: true,
-    };
+    return errorResult(failure(error));
   }
+}
+async function errorResult(response: Response) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({
+          status: response.status,
+          ...(await response.json()),
+        }),
+      },
+    ],
+    isError: true,
+  };
+}
+// Agents report an HTTP failure as "not responding". When Lux fails before it
+// can handle an MCP message, answer the message so the agent can show why.
+export async function mcpFailure(message: Request, response: Response) {
+  const parsed: unknown = await message.json().catch(() => undefined);
+  const { id, method } =
+    parsed !== null && typeof parsed === "object"
+      ? (parsed as { id?: unknown; method?: unknown })
+      : {};
+  if (typeof id !== "string" && typeof id !== "number") return response;
+  if (method === "tools/call")
+    return Response.json({
+      jsonrpc: "2.0",
+      id,
+      result: await errorResult(response),
+    });
+  const body = (await response.json()) as { error?: string };
+  return Response.json({
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32603, message: body.error, data: body },
+  });
 }
 export async function customerMCP(
   request: Request,

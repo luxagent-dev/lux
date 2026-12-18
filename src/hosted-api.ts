@@ -60,7 +60,7 @@ import {
   agentOrganizationSchema,
 } from "./agent-organization.ts";
 import { RateLimitError } from "./request-rates.ts";
-import { httpFailure } from "./http-errors.ts";
+import { DatabaseUnavailableError, httpFailure } from "./http-errors.ts";
 import {
   ProviderKeyRequiredError,
   defaultKeyStatus,
@@ -433,11 +433,14 @@ export function failure(error: unknown) {
       ...(cause instanceof OpenAIKeyError ||
       cause instanceof ProviderKeyRequiredError ||
       cause instanceof DatabaseMigrationError ||
+      cause instanceof DatabaseUnavailableError ||
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
       error:
-        serverFailure && !(cause instanceof OpenAIKeyError)
+        serverFailure &&
+        !(cause instanceof OpenAIKeyError) &&
+        !(cause instanceof DatabaseUnavailableError)
           ? "Lux is temporarily unavailable. Please try again later."
           : cause instanceof z.ZodError
             ? validationError(cause)
