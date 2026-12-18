@@ -159,7 +159,8 @@ async function checks(start: number, end: number, bucket: number, n: number) {
   const dataset = `[${JSON.stringify(synthetics())}]`;
   const [series, recent] = await Promise.all([
     queryAxiom(
-      `${dataset} | summarize passed = countif(passed == true), failed = countif(passed == false) by tier, bin(_time, ${bucket}s)`,
+      // A waiting full result checks nothing, so it is not counted as a pass.
+      `${dataset} | where not(reason startswith "Waiting:") | summarize passed = countif(passed == true), failed = countif(passed == false) by tier, bin(_time, ${bucket}s)`,
       start,
       end,
       n * 2 + 4,
