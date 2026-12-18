@@ -394,10 +394,17 @@ export function operationalLogs() {
     ),
   }));
 }
+let errorCount = 0;
+// Errors logged by this process. Work that failed must be tried again soon, so
+// the dispatcher compares this count before and after a tick.
+export function loggedErrors() {
+  return errorCount;
+}
 export const log = Object.fromEntries(
   (["debug", "info", "warn", "error"] as const).map((level) => [
     level,
-    (message: string, ...details: unknown[]) =>
+    (message: string, ...details: unknown[]) => {
+      if (level === "error") errorCount++;
       operationalLogs().emit(
         level,
         message,
@@ -406,7 +413,8 @@ export const log = Object.fromEntries(
           : details.length
             ? details
             : undefined,
-      ),
+      );
+    },
   ]),
 ) as Record<LogLevel, (message: string, ...details: unknown[]) => void>;
 export const flushLogs = () => operationalLogs().flush();

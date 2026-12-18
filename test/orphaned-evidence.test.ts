@@ -48,6 +48,14 @@ test(
         return res.writeHead(200).end("OK");
       }
       const key = url.pathname.slice("/lux-test/".length);
+      // Dispatch pacing saves small records in the same bucket on every
+      // database write; they are not evidence.
+      if (key.startsWith("evidence/__operations__/")) {
+        for await (const _ of req);
+        return req.method === "PUT"
+          ? res.writeHead(200, { ETag: '"fixture"' }).end()
+          : res.writeHead(404).end();
+      }
       if (req.method === "PUT") {
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk);
