@@ -10,8 +10,9 @@
 // - Expired artifacts or abandoned partial writes stay on disk forever, or the
 //   store grows past its size limit.
 // - Pattern downloads merge artifacts into one folder.
-// - Files are created without group access, so another runner account cannot
-//   read or delete them.
+// - Files are created without group access, or keep the writer's own group
+//   instead of the store's, so another runner account cannot read or delete
+//   them.
 // - Running outside the CI machine fails with an unclear error.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -28,6 +29,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const run = promisify(execFile);
@@ -38,6 +40,16 @@ async function fixture() {
   const store = join(base, "store"),
     workspace = join(base, "work");
   await mkdir(store, { mode: 0o2770 });
+  // Give the store a group other than the one workspace files get, like the
+  // shared CI group on the runner machine.
+  await mkdir(workspace, { recursive: true });
+  const own = (await stat(workspace)).gid;
+  const other = execFileSync("id", ["-G"], { encoding: "utf8" })
+    .trim()
+    .split(/\s+/)
+    .map(Number)
+    .find((gid) => gid !== own);
+  if (other !== undefined) execFileSync("chgrp", [String(other), store]);
   await mkdir(join(workspace, "test-results/nested"), { recursive: true });
   await mkdir(join(workspace, ".cache/ci-cases/a/test-results"), {
     recursive: true,
@@ -150,6 +162,13 @@ test("uploads keep GitHub's paths, hidden-file rule, and group access", async ()
       (await stat(join(directory, "receipt.json"))).mode & 0o060,
       0o060,
     );
+    const storeGroup = (await stat(f.store)).gid;
+    for (const file of [
+      "receipt.json",
+      "test-results/nested/log.txt",
+      ".lux-store.json",
+    ])
+      assert.equal((await stat(join(directory, file))).gid, storeGroup, file);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
