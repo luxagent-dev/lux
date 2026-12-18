@@ -1,7 +1,7 @@
 // Production synthetic checks for a long-running host such as the Mac mini.
 //
 //   node scripts/synthetics.ts quick     every minute: liveness and public pages
-//   node scripts/synthetics.ts full      every 30 minutes: API, MCP, sign-in and pages
+//   node scripts/synthetics.ts full      every minute, when due: API, MCP, sign-in and pages
 //   node scripts/synthetics.ts install   load both schedules into launchd (macOS)
 //   node scripts/synthetics.ts uninstall
 //   node scripts/synthetics.ts status    print the latest results
@@ -10,6 +10,22 @@
 // the full check refuses to continue if any active token on the account does.
 // Each pass sends one event to Axiom. Axiom monitors alert when an event
 // reports a failure, and when events stop arriving because this host stopped.
+//
+// The full check signs in and writes, which keeps the production database
+// awake for about six minutes. So it runs only when something may have
+// changed, read from the deployment ID on the cached /home page:
+//
+// | Facts                                              | Full pass        |
+// | no earlier run, or its state cannot be read        | run              |
+// | a deployment ID that differs from the last run's   | run              |
+// | the last run failed, 30 minutes ago or more        | run              |
+// | the last run was 24 hours ago or more              | run              |
+// | no deployment ID, last run 30 minutes ago or more  | run              |
+// | otherwise, last event 30 minutes ago or more       | waiting result   |
+// | otherwise                                          | nothing          |
+//
+// A waiting result marks every step skipped, so the monitor, which expects a
+// full result every 40 minutes, still knows this host is running.
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
@@ -47,6 +63,11 @@ const syntheticOrigin = "https://lux-synthetic-check.example.com";
 const syntheticName = "Lux synthetic check";
 const publicPaths = ["/home", "/pricing", "/privacy", "/terms", "/support"];
 const appSections = ["findings", "agents", "runs"];
+const pacing = {
+  retryMs: 30 * 60_000,
+  driftMs: 24 * 60 * 60_000,
+  waitingMs: 30 * 60_000,
+};
 const limits = {
   quick: { passMs: 45_000 },
   full: { passMs: 240_000 },
@@ -111,6 +132,12 @@ const quickSteps: Record<string, (context: Context) => Promise<string | void>> =
         const { response, text } = await request(path);
         check(response.status === 200, `${path} returned ${response.status}.`);
         check(/<html/i.test(text), `${path} did not return a page.`);
+        // The full check reads this instead of downloading the page again.
+        if (path === "/home")
+          await writeFile(
+            deploymentFile(),
+            JSON.stringify({ id: deploymentIn(text), at: Date.now() }),
+          );
       }
     },
   };
@@ -366,7 +393,102 @@ async function record(result: object) {
     );
 }
 
+type Pace = {
+  lastRunAt?: string;
+  deployment?: string | null;
+  passed?: boolean;
+  lastEventAt?: string;
+};
+const paceFile = () => join(home, "full-pace.json");
+async function readPace(): Promise<Pace> {
+  try {
+    const pace = JSON.parse(await readFile(paceFile(), "utf8")) as Pace;
+    return pace && typeof pace === "object" ? pace : {};
+  } catch {
+    return {};
+  }
+}
+// The deployment ID Next.js adds to asset URLs. The page is served from the
+// CDN, so reading it does not reach the database. The quick check saves it
+// every minute; the full check downloads the page only if that copy is stale.
+const deploymentFile = () => join(home, "deployment.json");
+const deploymentIn = (html: string) =>
+  /[?&]dpl=([\w-]+)/.exec(html)?.[1] ?? null;
+async function currentDeployment() {
+  try {
+    const saved = JSON.parse(await readFile(deploymentFile(), "utf8")) as {
+      id: string | null;
+      at: number;
+    };
+    if (Date.now() - saved.at < 5 * 60_000) return saved.id;
+  } catch {
+    // No usable copy: read the page.
+  }
+  try {
+    const { response, text } = await request("/home");
+    return response.ok ? deploymentIn(text) : null;
+  } catch {
+    return null;
+  }
+}
+function fullDue(pace: Pace, deployment: string | null, now: number) {
+  const ranAt = Date.parse(pace.lastRunAt || "");
+  if (!Number.isFinite(ranAt)) return "first run";
+  const since = now - ranAt;
+  if (deployment && deployment !== pace.deployment) return "new deployment";
+  if (pace.passed === false && since >= pacing.retryMs) return "retry";
+  if (since >= pacing.driftMs) return "daily check";
+  if (!deployment && since >= pacing.retryMs) return "unknown deployment";
+  return null;
+}
+
 async function runTier(tier: Tier) {
+  if (tier === "full") {
+    const pace = await readPace();
+    const deployment = await currentDeployment();
+    const now = Date.now();
+    if (!fullDue(pace, deployment, now)) {
+      const lastEvent = Date.parse(pace.lastEventAt || "");
+      if (Number.isFinite(lastEvent) && now - lastEvent < pacing.waitingMs)
+        return 0;
+      const result = {
+        ...event(
+          tier,
+          new Date(now).toISOString(),
+          Object.keys(fullSteps).map((name) => ({
+            name,
+            status: "skipped" as const,
+            ms: 0,
+            detail: "waiting",
+          })),
+        ),
+        reason: `Waiting: no new deployment since the last full check at ${pace.lastRunAt}.`,
+      };
+      const reported = await report(result);
+      await writeFile(
+        paceFile(),
+        JSON.stringify({ ...pace, lastEventAt: new Date(now).toISOString() }),
+      );
+      console.log(`${result.reason}\nAxiom: ${reported}`);
+      return 0;
+    }
+    // Saved as failed first: a pass that times out or crashes is retried.
+    const ran: Pace = {
+      lastRunAt: new Date(now).toISOString(),
+      deployment,
+      passed: false,
+      lastEventAt: new Date(now).toISOString(),
+    };
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    await writeFile(paceFile(), JSON.stringify(ran));
+    const code = await runChecks(tier);
+    await writeFile(paceFile(), JSON.stringify({ ...ran, passed: code === 0 }));
+    return code;
+  }
+  return runChecks(tier);
+}
+
+async function runChecks(tier: Tier) {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const startedAt = new Date().toISOString();
   const failureRoot = join(home, "failures");
@@ -431,7 +553,7 @@ const labels = {
   quick: "dev.luxagent.synthetics.quick",
   full: "dev.luxagent.synthetics.full",
 };
-const intervals = { quick: 60, full: 1800 };
+const intervals = { quick: 60, full: 60 };
 const agentsDir = join(homedir(), "Library", "LaunchAgents");
 const plistPath = (tier: Tier) => join(agentsDir, `${labels[tier]}.plist`);
 const escapeXML = (value: string) =>

@@ -71,7 +71,11 @@ test(
       const key = req.url!.split("?")[0]!;
       if (req.method === "PUT") {
         assert.equal(req.headers["x-amz-server-side-encryption"], "AES256");
-        assert(!objects.has(key), "Evidence must be immutable.");
+        // Run evidence is write-once; operations records are replaced.
+        assert(
+          key.includes("/__operations__/") || !objects.has(key),
+          "Evidence must be immutable.",
+        );
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk);
         objects.set(key, Buffer.concat(chunks));

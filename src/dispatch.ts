@@ -6,7 +6,7 @@ import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { reportFixCheckToLinear } from "./linear-sync.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
-import { log, withLogContext } from "./operational-logs.ts";
+import { log, loggedErrors, withLogContext } from "./operational-logs.ts";
 import { observe } from "./observability.ts";
 import {
   enqueueAutomaticRepairs,
@@ -35,9 +35,17 @@ import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
 import { deliverSlackRunThreads } from "./slack-run-threads.ts";
 import {
+  cleanupPending,
   deleteExpiredEvidence,
+  evidenceExpiresAt,
+  evidenceRun,
+  expiredRun,
   sweepExpiredEvidence,
 } from "./evidence-retention.ts";
+import { sendableDeliveries } from "./outgoing-webhook.ts";
+import { auditStreamWaiting } from "./workspace-audit.ts";
+import { NATIVE_RUN_SQL } from "./native-execution.ts";
+import { changedRows } from "./dispatch-pacing.ts";
 import { dispatchVanilla } from "./vanilla.ts";
 import { localRuntime } from "./runtime.ts";
 import { unseal } from "./secrets.ts";
@@ -161,7 +169,93 @@ export async function automationOwners(
   return rows.map((row) => row.owner as string);
 }
 
+const repairOwners = `SELECT DISTINCT owner FROM lux_records WHERE kind='project' AND ${automationEligibility.repair}`;
+// The earliest time a tick has timed work: a schedule, a retry, an expiry, or a
+// periodic check. now() means work is waiting or running. Work that follows a
+// database write is not listed: the write marker starts that tick. Keep each
+// branch in step with the selection it mirrors in dispatchCurrent.
+// changedSince: the last write the dispatcher may not have seen. Cost checks
+// repeat only after a change, because cost changes only when rows change.
+export async function nextDispatchDue(changedSince: Date | null) {
+  const result = await database().query(
+    `WITH clock AS (
+      SELECT GREATEST($1::timestamptz,(SELECT changed_at FROM lux_reconciliation_health WHERE id='dispatch')) changed_since
+    ), due(at) AS (
+      SELECT to_timestamp(min((data->>'nextRunAt')::bigint)/1000.0) FROM lux_records
+        WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+      UNION ALL SELECT min(next_attempt_at) FROM lux_run_admissions
+      UNION ALL SELECT now() WHERE
+        EXISTS (SELECT 1 FROM lux_jobs WHERE state NOT IN ('retired','blocked'))
+        OR EXISTS (SELECT 1 FROM lux_reservations r JOIN lux_jobs j ON j.run_id=r.run_id AND j.attempt_id=r.attempt_id WHERE r.settled_at IS NULL AND j.state='retired')
+        OR EXISTS (SELECT 1 FROM lux_records WHERE kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' IN ('queued','running','pausing','paused','stopping','cleaning'))
+        OR EXISTS (SELECT 1 FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND (value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner)) AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed))
+        OR EXISTS (SELECT 1 FROM lux_prepaid_reservations r JOIN lux_records x ON x.owner=r.owner AND x.id=r.run_id AND x.kind='run'
+          WHERE r.settled_at IS NULL AND x.data->>'state' IN ('completed','stopped','failed','blocked')
+          AND COALESCE((x.data->>'sessionCreating')::boolean,false)=false
+          AND NOT EXISTS (SELECT 1 FROM lux_jobs j WHERE j.run_id=r.run_id AND j.state<>'retired')
+          AND NOT EXISTS (SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.run_id AND NOT s.closed))
+        OR EXISTS (SELECT 1 FROM lux_metronome_usage_events WHERE delivered_at IS NULL)
+        -- Rotation reaches at most ten owners a tick.
+        OR (SELECT count(DISTINCT owner) FROM lux_records WHERE kind='project' AND ${automationEligibility.verification})>10
+        OR (SELECT count(*) FROM (${repairOwners}) o)>10
+      UNION ALL SELECT min(CASE WHEN cleanup_requested_at IS NOT NULL THEN now() ELSE expires_at END)
+        FROM lux_tests WHERE cleanup_completed_at IS NULL
+      UNION ALL SELECT min(GREATEST(${evidenceExpiresAt},s.attempted_at+interval '1 minute'))
+        FROM lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+        LEFT JOIN lux_evidence_sweeps s ON s.owner=r.owner AND s.run_id=r.id
+        WHERE r.kind='run' AND ${cleanupPending} AND s.completed_at IS NULL
+        AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL))
+      UNION ALL SELECT min(e.evidence_cleanup_attempted_at+interval '1 minute')
+        FROM lux_records e JOIN lux_records r ON ${evidenceRun} LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
+        WHERE e.kind='evidence' AND ${cleanupPending} AND ${expiredRun}
+      UNION ALL SELECT min(CASE WHEN checked_at IS NULL THEN now() ELSE checked_at+interval '5 minutes' END)
+        FROM lux_cost_alerts, clock WHERE threshold_cents IS NOT NULL
+        AND alerted_month IS DISTINCT FROM date_trunc('month',now() AT TIME ZONE 'UTC')::date
+        AND (checked_at IS NULL OR checked_at<clock.changed_since)
+      UNION ALL SELECT min(CASE WHEN checked_at IS NULL THEN now() ELSE checked_at+interval '5 minutes' END)
+        FROM lux_project_limits, clock WHERE threshold_cents IS NOT NULL
+        AND alerted_month IS DISTINCT FROM date_trunc('month',now() AT TIME ZONE 'UTC')::date
+        AND (checked_at IS NULL OR checked_at<clock.changed_since)
+      UNION ALL SELECT min(CASE WHEN d.status='pending' THEN d.next_attempt_at ELSE d.locked_at+interval '2 minutes' END)
+        FROM ${sendableDeliveries} AND d.status IN ('pending','sending')
+      UNION ALL SELECT min(locked_at+interval '2 minutes') FROM lux_webhook_deliveries WHERE status='sending' AND attempts>=5
+      UNION ALL SELECT min(CASE WHEN status='pending' THEN next_attempt_at ELSE locked_at+interval '2 minutes' END)
+        FROM lux_discord_run_threads WHERE status IN ('pending','sending')
+      UNION ALL SELECT min(CASE WHEN status='pending' THEN next_attempt_at ELSE locked_at+interval '2 minutes' END)
+        FROM lux_slack_run_threads WHERE status IN ('pending','sending')
+      UNION ALL SELECT min(GREATEST(next_attempt_at,lease_until)) FROM lux_workspace_audit_streams s WHERE ${auditStreamWaiting}
+      UNION ALL SELECT min(GREATEST(next_attempt_at,lease_until)) FROM lux_run_data_deletions WHERE state IN ('stopping','deleting')
+      -- Change requests on a fix PR are read from GitHub every five minutes.
+      UNION ALL SELECT min(to_timestamp(COALESCE((data->>'repairFeedbackCheckedAt')::bigint,0)/1000.0)+interval '5 minutes') FROM (
+        SELECT DISTINCT ON (owner,data#>>'{repair,findingId}') data FROM lux_records
+        WHERE kind='run' AND data ? 'repair' AND owner IN (${repairOwners})
+        ORDER BY owner,data#>>'{repair,findingId}',sequence DESC) latest
+        WHERE data ? 'repairResult' AND (data#>>'{repair,revision}')::int<3 AND data->>'state' IN ('completed','stopped')
+      -- Automatic fixes are limited per day; a waiting finding becomes eligible as one ages out.
+      UNION ALL SELECT min((r.data->>'createdAt')::timestamptz+interval '1 day') FROM lux_records r
+        WHERE r.kind='run' AND r.data ? 'repair' AND r.owner IN (${repairOwners})
+        AND (r.data->>'createdAt')::timestamptz>now()-interval '1 day'
+        AND EXISTS (SELECT 1 FROM lux_records f WHERE f.owner=r.owner AND f.kind='finding'
+          AND f.data->>'status' IN ('confirmed','suspected')
+          AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')='')
+    ) SELECT min(at) AS at FROM due`,
+    [changedSince],
+  );
+  const at = result.rows[0]?.at as Date | null;
+  return at ? at.getTime() : null;
+}
+
 export async function dispatch(
+  host?: WorkerHost,
+  injectedAPI?: AgentsAPI,
+  startWork = true,
+) {
+  return (await dispatchTick(host, injectedAPI, startWork)).result;
+}
+// The cron also needs to know whether the tick was quiet: it changed nothing,
+// logged no error, and finished well within its time budget, so it skipped
+// nothing for lack of time.
+export async function dispatchTick(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
   startWork = true,
@@ -191,15 +285,25 @@ async function dispatchLocked(
           "SELECT pg_try_advisory_xact_lock(hashtextextended('lux-dispatch',0)) AS locked",
         )
       ).rows[0].locked;
-      if (!locked) return { processed: 0 };
+      if (!locked) return { result: { processed: 0 }, quiet: false };
       // ponytail: one dispatcher at a time; use per-run leases if reconciliation throughput requires it.
       // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
       const health = new PostgresStore("__operations__");
       await recordReconciliation(health, "started");
       try {
+        const rows = changedRows(),
+          errors = loggedErrors(),
+          started = Date.now();
         const result = await dispatchCurrent(host, injectedAPI, startWork);
-        await recordReconciliation(health, "completed");
-        return result;
+        const changed = changedRows() > rows;
+        await recordReconciliation(health, "completed", changed);
+        return {
+          result,
+          quiet:
+            !changed &&
+            loggedErrors() === errors &&
+            Date.now() - started < 30000,
+        };
       } catch (error) {
         await recordReconciliation(health, "failed");
         throw error;

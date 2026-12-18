@@ -1,3 +1,4 @@
+import { onPageReturn, pageAttended } from "./attention.ts";
 import { WorkspaceBilling } from "./workspace-billing.tsx";
 import { centsText } from "../src/pricing.ts";
 import {
@@ -79,14 +80,13 @@ export function UsagePage({
   );
   useEffect(() => {
     void load();
-    const visible = () => {
-      if (document.visibilityState === "visible") void load(25000);
-    };
-    const interval = window.setInterval(visible, 60000);
-    document.addEventListener("visibilitychange", visible);
+    const interval = window.setInterval(() => {
+      if (pageAttended()) void load(25000);
+    }, 60000);
+    const stopReturn = onPageReturn(() => void load(25000));
     return () => {
       window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", visible);
+      stopReturn();
     };
   }, [load]);
   const [threshold, setThreshold] = useState("");

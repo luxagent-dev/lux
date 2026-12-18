@@ -274,3 +274,41 @@ export async function deleteEvidenceBatch(
     requestId: response.$metadata.requestId,
   };
 }
+
+// Small operational records, such as dispatch pacing, live beside evidence so
+// they need no new bucket or permission. Owner prefixes are hex digests, so
+// this name never collides with customer evidence.
+// The cron waits on these calls, so a slow store must not hold it up.
+const OPERATIONS_TIMEOUT_MS = 3000;
+const operationsKey = (name: string) => `evidence/__operations__/${name}.json`;
+export async function readOperationsRecord<T>(
+  name: string,
+): Promise<T | undefined> {
+  try {
+    const response = await s3().send(
+      new GetObjectCommand({ Bucket: bucket(), Key: operationsKey(name) }),
+      { abortSignal: AbortSignal.timeout(OPERATIONS_TIMEOUT_MS) },
+    );
+    return JSON.parse((await response.Body!.transformToString()) || "null");
+  } catch (error) {
+    if (
+      (error as { name?: string }).name === "NoSuchKey" ||
+      (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+        ?.httpStatusCode === 404
+    )
+      return undefined;
+    throw error;
+  }
+}
+export async function writeOperationsRecord(name: string, value: unknown) {
+  await s3().send(
+    new PutObjectCommand({
+      Bucket: bucket(),
+      Key: operationsKey(name),
+      Body: JSON.stringify(value),
+      ContentType: "application/json",
+      ServerSideEncryption: "AES256",
+    }),
+    { abortSignal: AbortSignal.timeout(OPERATIONS_TIMEOUT_MS) },
+  );
+}

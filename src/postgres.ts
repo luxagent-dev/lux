@@ -25,7 +25,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID, createHash } from "node:crypto";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
-import { withDatabaseClient } from "./database-client.ts";
+import {
+  countChangedRows,
+  mutatesRows,
+  withDatabaseClient,
+} from "./database-client.ts";
 import { log } from "./operational-logs.ts";
 import {
   databaseTimeouts,
@@ -55,27 +59,11 @@ const runBookkeeping = new Set([
 ]);
 const validId = (id: string) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
-// Read-only CTEs and SELECT ... FOR UPDATE are not mutations. Ignore SQL
-// literals/comments so polling cannot turn string values into audit events.
-// Data-modifying CTEs still use the same transaction and audit boundary.
-function mutatesRows(sql: string) {
-  const statement = sql
-    .replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ")
-    .replace(/"(?:""|[^"])*"/g, "identifier")
-    .trim();
-  return (
-    /^(INSERT|UPDATE|DELETE|MERGE)\b/i.test(statement) ||
-    (/^WITH\b/i.test(statement) &&
-      /\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|UPDATE\s+(?!OF\b|SKIP\b|NOWAIT\b)[a-z_])/i.test(
-        statement,
-      ))
-  );
-}
 export function database() {
   const url = process.env.LUX_RUNTIME_DATABASE_URL || process.env.DATABASE_URL;
   ensure(url, "DATABASE_URL is required.", 503);
   if (pool) return pool;
-  pool = createDatabasePool(url);
+  pool = countChangedRows(createDatabasePool(url));
   return pool;
 }
 export function migrationDatabase() {

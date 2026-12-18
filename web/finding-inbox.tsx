@@ -1,3 +1,4 @@
+import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
 import {
@@ -405,16 +406,16 @@ export function FindingInbox({
   useEffect(() => {
     void loadNotifications().catch(() => undefined);
     const update = () => {
-      if (document.visibilityState === "visible") {
-        setRevision((v) => v + 1);
-        void loadNotifications().catch(() => undefined);
-      }
+      setRevision((v) => v + 1);
+      void loadNotifications().catch(() => undefined);
     };
-    const timer = window.setInterval(update, 30000);
-    document.addEventListener("visibilitychange", update);
+    const timer = window.setInterval(() => {
+      if (pageAttended()) update();
+    }, 30000);
+    const stopReturn = onPageReturn(update);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", update);
+      stopReturn();
     };
   }, [loadNotifications]);
   const open = (next: Panel, event: { currentTarget: HTMLElement }) => {
