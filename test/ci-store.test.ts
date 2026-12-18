@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -50,6 +51,8 @@ async function fixture() {
     .map(Number)
     .find((gid) => gid !== own);
   if (other !== undefined) execFileSync("chgrp", [String(other), store]);
+  // Linux ignores the set-group bit in mkdir's mode; set it like CI setup does.
+  await chmod(store, 0o2770);
   await mkdir(join(workspace, "test-results/nested"), { recursive: true });
   await mkdir(join(workspace, ".cache/ci-cases/a/test-results"), {
     recursive: true,
