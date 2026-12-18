@@ -43,7 +43,7 @@ jobs:
           CI_VALIDATION_RESULT: ${{ job.status }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
         with:
           name: ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}
@@ -58,7 +58,7 @@ jobs:
         run: node scripts/queue-verify.mjs
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: github.event_name == 'push'
         with:
           name: queue-main-${{ github.sha }}

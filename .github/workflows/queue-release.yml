@@ -41,7 +41,7 @@ jobs:
           QUEUE_COMBINE_PENDING_RELEASES: ${{ vars.QUEUE_COMBINE_PENDING_RELEASES }}
           QUEUE_LIVE_ACCEPTANCE_ENABLED: ${{ vars.QUEUE_LIVE_ACCEPTANCE_ENABLED }}
           QUEUE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         with:
           name: queue-selection-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-selection.json
@@ -79,9 +79,7 @@ jobs:
           node-version: 24.19.0
       - name: Read the selected release identity
         working-directory: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "queue-selection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        run: node ../control/scripts/ci-store.mjs get "queue-selection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Record release start
         working-directory: source
         run: node ../control/scripts/release-progress.mjs selected
@@ -163,7 +161,7 @@ jobs:
           fi
         env:
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./control/.github/actions/store
         if: always()
         with:
           name: queue-production-${{ github.run_id }}-${{ github.run_attempt }}
@@ -205,7 +203,7 @@ jobs:
         run: node scripts/ci-budget.mjs production
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: always()
         with:
           name: queue-finished-${{ github.run_id }}-${{ github.run_attempt }}

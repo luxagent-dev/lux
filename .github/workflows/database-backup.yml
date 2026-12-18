@@ -94,7 +94,7 @@ jobs:
       - name: Remove the restore check database
         if: always()
         run: podman rm --force --ignore "lux-backup-check-$GITHUB_RUN_ID" >/dev/null
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: always()
         with:
           name: database-backup-${{ github.run_id }}
