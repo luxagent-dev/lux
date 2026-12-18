@@ -101,7 +101,7 @@ jobs:
               node scripts/verify-vault-delivery.ts "--allowance-cents=$LUX_ALLOWANCE_CENTS" --cleanup
             fi
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: always()
         with:
           name: access-verification-${{ github.run_id }}

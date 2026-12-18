@@ -455,6 +455,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
       "ci-production-build.mjs",
       "ci-archive.mjs",
       "ci-worker-cache.mjs",
+      "ci-store.mjs",
       "checked-source.mjs",
       "ci-test-durations.json",
     ])

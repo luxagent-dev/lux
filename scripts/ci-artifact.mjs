@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { get, list } from "./ci-store.mjs";
 
 // waiting + no output + running producer -> waiting
 // waiting + unique output + healthy producer -> available -> caller verifies receipt
@@ -25,7 +26,7 @@ export function artifactState(artifacts, producer, expected) {
   assert(matches.length <= 1, "Duplicate build artifacts.");
   if (matches.length) {
     assert.equal(
-      matches[0].workflow_run.id,
+      matches[0].runId,
       expected.runId,
       "The artifact belongs to another run.",
     );
@@ -65,9 +66,8 @@ export async function waitForArtifact(kind) {
   let producer,
     lastJobsAt = 0;
   while (Date.now() < deadline) {
-    const artifacts = api("artifacts?per_page=100");
-    assert(artifacts.total_count <= 100, "Artifact discovery was truncated.");
-    const present = artifacts.artifacts.some(
+    const artifacts = await list(runId);
+    const present = artifacts.some(
       (item) => item.name === name && !item.expired,
     );
     if (!producer || present || Date.now() - lastJobsAt >= 15000) {
@@ -76,23 +76,8 @@ export async function waitForArtifact(kind) {
       producer = jobs.jobs.find((job) => job.name === producerName);
       lastJobsAt = Date.now();
     }
-    if (
-      artifactState(artifacts.artifacts, producer, { name, runId }) ===
-      "available"
-    ) {
-      execFileSync(
-        "gh",
-        [
-          "run",
-          "download",
-          String(runId),
-          "-R",
-          "gholtzap/lux",
-          "--name",
-          name,
-        ],
-        { stdio: "inherit", timeout: 60000 },
-      );
+    if (artifactState(artifacts, producer, { name, runId }) === "available") {
+      await get(runId, name);
       await mkdir("test-results", { recursive: true });
       await writeFile(
         `test-results/ci-artifact-${kind}.json`,

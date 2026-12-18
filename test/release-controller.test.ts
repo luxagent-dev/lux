@@ -57,9 +57,9 @@ test("the protected controller reconciles success, blocks unknown cleanup, and r
      load:async()=>state,save:async()=>writeFile('state.json',JSON.stringify(state)),status:async()=>{},
      releaseAlert:async()=>writeFile('alert','cleanup evidence missing'),
      dispatchRelease:async()=>{throw Error('Unexpected release dispatch under hold');},
+     artifacts:async()=>${JSON.stringify(scenario === "success" ? [{ name: "queue-production-123-1", runId: 123, createdAt: "2026-10-27T00:00:00Z", expired: false }] : [])},
      api:async(path)=>{
       if(path.startsWith('/pulls?'))return [];
-      if(path.includes('/artifacts'))return {artifacts:${JSON.stringify(scenario === "success" ? [{ id: 1, name: "queue-production-123-1", expired: false }] : [])}};
       assert.equal(path,'/actions/runs/123');return {status:'completed',run_attempt:2,event:'workflow_dispatch',path:'.github/workflows/queue-release.yml',head_branch:'main',head_repository:{full_name:'gholtzap/lux'}};
      },
      downloadRelease:async()=>({receipt:{...state.release,queueOwner:'123',checkRunId:10,promoted:true,canonicalVerified:true},acceptance:{sha:state.release.sha,runId:'original-paid-run',passed:true,cleanupComplete:true,recordsRemoved:true,chargeStable:true}})
