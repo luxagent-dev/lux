@@ -16219,7 +16219,7 @@
       "number": 1133,
       "head": "24d06ff264a89b0e344bbedf4ac221e1d4b1513e",
       "devSha": "24d06ff264a89b0e344bbedf4ac221e1d4b1513e",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-18T21:16:27.847Z",
       "requestedAt": "2026-12-18T21:16:14.000Z",
       "separateRelease": true,
@@ -16231,7 +16231,8 @@
         "base": "4768a8f327b4999f6fd330c18cf5033a1bfe1026",
         "head": "24d06ff264a89b0e344bbedf4ac221e1d4b1513e",
         "branch": "lux-queue/candidate/1133-24d06ff264a8-4768a8f327b4"
-      }
+      },
+      "error": "EACCES: permission denied, copyfile '/srv/lux-ci-store/runs/50390141112/queue-gate-a5293933cadf1b404fc1ceacbbf1ce5071b4b543/ci-budget.json' -> '/tmp/lux-queue-artifact-IeGkaN/ci-budget.json'"
     }
   ],
   "release": null,
