@@ -132,6 +132,12 @@ const quickSteps: Record<string, (context: Context) => Promise<string | void>> =
         const { response, text } = await request(path);
         check(response.status === 200, `${path} returned ${response.status}.`);
         check(/<html/i.test(text), `${path} did not return a page.`);
+        // The full check reads this instead of downloading the page again.
+        if (path === "/home")
+          await writeFile(
+            deploymentFile(),
+            JSON.stringify({ id: deploymentIn(text), at: Date.now() }),
+          );
       }
     },
   };
@@ -403,12 +409,24 @@ async function readPace(): Promise<Pace> {
   }
 }
 // The deployment ID Next.js adds to asset URLs. The page is served from the
-// CDN, so reading it does not reach the database.
+// CDN, so reading it does not reach the database. The quick check saves it
+// every minute; the full check downloads the page only if that copy is stale.
+const deploymentFile = () => join(home, "deployment.json");
+const deploymentIn = (html: string) =>
+  /[?&]dpl=([\w-]+)/.exec(html)?.[1] ?? null;
 async function currentDeployment() {
   try {
+    const saved = JSON.parse(await readFile(deploymentFile(), "utf8")) as {
+      id: string | null;
+      at: number;
+    };
+    if (Date.now() - saved.at < 5 * 60_000) return saved.id;
+  } catch {
+    // No usable copy: read the page.
+  }
+  try {
     const { response, text } = await request("/home");
-    if (!response.ok) return null;
-    return /[?&]dpl=([\w-]+)/.exec(text)?.[1] ?? null;
+    return response.ok ? deploymentIn(text) : null;
   } catch {
     return null;
   }

@@ -27,6 +27,7 @@ let healthStatus = 200;
 let tokenScopes = ["read", "write", "cleanup"];
 let deployment: string | null = "dpl_first";
 let apiCalls = 0;
+let homeReads = 0;
 type Event = {
   tier: string;
   passed: boolean;
@@ -53,6 +54,7 @@ const server = createServer((req, res) => {
         .writeHead(healthStatus, { "content-type": "application/json" })
         .end(JSON.stringify({ status: healthStatus === 200 ? "ok" : "down" }));
     if (path.startsWith("/api/v1")) apiCalls++;
+    if (path === "/home") homeReads++;
     if (path === "/api/v1/tokens")
       return res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify([
@@ -167,8 +169,11 @@ async function paced(
   dir: string,
   expected: "ran" | "waited" | "silent",
 ) {
+  // On the Mac mini the quick check also runs every minute.
+  await check("quick", dir);
   events.length = 0;
   apiCalls = 0;
+  homeReads = 0;
   const result = await check("full", dir);
   const outcome =
     events.length === 0
@@ -230,6 +235,17 @@ await paced(
   pace,
   "ran",
 );
+
+// The quick check already downloads /home every minute. The full check uses
+// its copy of the deployment ID instead of downloading the page again.
+deployment = "dpl_fifth";
+await paced(
+  "a deployment seen by the quick check is checked at once",
+  pace,
+  "ran",
+);
+await paced("a quiet minute downloads nothing", pace, "silent");
+assert.equal(homeReads, 0);
 
 deployment = "dpl_fourth";
 await writeFile(paceFile(pace), "{damaged");
