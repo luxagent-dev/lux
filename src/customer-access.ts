@@ -69,7 +69,11 @@ export async function authenticateCustomer(
      FROM credential c`,
     [digest(header.slice(7))],
   );
-  ensure(result.rows[0], "API token is invalid, expired, or revoked.", 401);
+  ensure(
+    result.rows[0],
+    "This API token is invalid, expired, or revoked. Create a new token and reconnect with it.",
+    401,
+  );
   return { ...result.rows[0], kind: "token" };
 }
 
