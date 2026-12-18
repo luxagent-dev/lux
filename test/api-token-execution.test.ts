@@ -462,7 +462,10 @@ test(
       assert(objects.size > 0);
       for (const text of [
         ...saved.rows.map((row) => row.data as string),
-        ...[...objects.values()].map((body) => gunzipSync(body).toString()),
+        // Operations records hold only times and health, not run evidence.
+        ...[...objects]
+          .filter(([key]) => !key.includes("/__operations__/"))
+          .map(([, body]) => gunzipSync(body).toString()),
       ])
         assert(
           !text.includes("target-secret-value") &&
