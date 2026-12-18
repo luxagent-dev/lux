@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createSign } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { emptyState } from "./queue-core.mjs";
 import { batchSource } from "./batch-release.mjs";
+import { get, list } from "./ci-store.mjs";
 
 export const repository = "gholtzap/lux";
 const root = `/repos/${repository}`;
@@ -307,29 +307,14 @@ export class GithubQueue {
       },
     );
   }
+  // CI artifacts live in the self-hosted CI artifact store; see ci-store.mjs.
+  async artifacts(runId) {
+    return list(runId);
+  }
   async downloadFiles(runId, name, names) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
     try {
-      const { QUEUE_APP_PRIVATE_KEY: _unusedKey, ...environment } = process.env;
-      execFileSync(
-        "gh",
-        [
-          "run",
-          "download",
-          String(runId),
-          "-R",
-          repository,
-          "--name",
-          name,
-          "--dir",
-          directory,
-        ],
-        {
-          env: { ...environment, GH_TOKEN: await this.token() },
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 60000,
-        },
-      );
+      await get(runId, name, directory);
       const result = {};
       for (const name of names) {
         try {
@@ -364,13 +349,6 @@ export class GithubQueue {
   }
   async cleanupRelease(entries) {
     for (const entry of entries) {
-      const artifacts = await this.api(
-        `/actions/runs/${entry.integrationRunId}/artifacts?per_page=100`,
-      );
-      for (const artifact of artifacts.artifacts.filter(
-        (a) => a.name === `queue-worker-${entry.candidate.sha}`,
-      ))
-        await this.api(`/actions/artifacts/${artifact.id}`, "DELETE");
       if (entry.candidate.branch)
         await this.api(
           `/git/refs/heads/${entry.candidate.branch}`,
@@ -453,9 +431,7 @@ export class GithubQueue {
       };
       if (run.status === "completed") {
         const name = `queue-gate-${entry.candidate.sha}`;
-        const { artifacts } = await this.api(
-          `/actions/runs/${run.id}/artifacts?per_page=100`,
-        );
+        const artifacts = await this.artifacts(run.id);
         if (
           artifacts.some(
             (artifact) => artifact.name === name && !artifact.expired,

@@ -42,10 +42,10 @@ for (const mode of [
         candidate:async(n,base,head)=>({sha:c,tree:'2'.repeat(40),base,head}),
         dispatch:async entry=>{dispatched.push(entry.candidate);writeFileSync('dispatched.json',JSON.stringify(dispatched));},
         integration:async()=>null,
+        artifacts:async()=>[],
         dispatchRelease:async()=>{throw Error('Validation admitted paid production');},
         api:async(path,method='GET',body)=>{
           if(path==='/actions/runs/123')return{status:'completed',event:'workflow_dispatch',path:'.github/workflows/queue-release.yml',head_branch:'main',head_repository:{full_name:'gholtzap/lux'},run_attempt:1};
-          if(path.includes('/artifacts?'))return{artifacts:[]};
           if(path.includes('/attempts/1/jobs?'))return{jobs:[{name:'deploy',conclusion:'failure'}]};
           if(path==='/git/ref/heads/dev')return{object:{sha:b}};
           if(path.startsWith('/git/ref/heads/lux-queue/batch/'))return null;

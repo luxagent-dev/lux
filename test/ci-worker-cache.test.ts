@@ -11,6 +11,7 @@ import {
   workerDependencyInputs,
   validateWorkerCache,
 } from "../scripts/ci-worker-cache.mjs";
+import { ciStore } from "./ci-store-fixture.ts";
 
 test("worker dependency reuse rejects changed recipes, manifests and archives", async () => {
   const recipe = await readFile("Dockerfile.worker", "utf8");
@@ -404,22 +405,58 @@ test("real cache restoration skips unavailable history and rebased images", asyn
     await writeFile(
       join(root, "bin/gh"),
       `#!${process.execPath}
-const fs=require('node:fs'),path=require('node:path'),a=process.argv.slice(2);
-const sha=${JSON.stringify(historicalSha)},hash=${JSON.stringify(hash)};
-const receipt=id=>({sha:id===1?'d'.repeat(40):sha,tree:'a'.repeat(40),workerId:'b'.repeat(64),archiveSha256:hash,runId:id,runAttempt:1});
-if(a[0]==='api'){
- if(a[1].includes('/workflows/'))console.log(JSON.stringify({workflow_runs:[1,2,3].map(id=>({id,status:'completed',event:'workflow_dispatch',head_branch:'main',run_attempt:1}))}));
- else {const id=Number(a[1].split('/runs/')[1].split('/')[0]),s=receipt(id).sha;console.log(JSON.stringify({artifacts:['queue-receipt-','queue-acceptance-runtime-0-','queue-worker-'].map(prefix=>({name:prefix+s,expired:false}))}));}
-}else{
- const id=Number(a[2]),name=a[a.indexOf('--name')+1],dir=a[a.indexOf('--dir')+1],r=receipt(id);
- fs.mkdirSync(dir,{recursive:true});
- if(name.startsWith('queue-acceptance-')){fs.mkdirSync(path.join(dir,'test-results'));fs.writeFileSync(path.join(dir,'test-results/verification.json'),JSON.stringify({sourceSha:r.sha,stages:[{args:['test/local-infrastructure.ts'],state:'passed',exitCode:0},...(id===3?[{command:'podman',args:['build','-f','Dockerfile.worker'],state:'passed',exitCode:0}]:[])]}));fs.writeFileSync(path.join(dir,'test-results/ci-budget.json'),JSON.stringify({sourceSha:r.sha,correctnessPassed:true}));}
- else {fs.writeFileSync(path.join(dir,'receipt.json'),JSON.stringify(r));if(name.startsWith('queue-worker-'))fs.writeFileSync(path.join(dir,'worker.oci'),'image');}
-}`,
+const a=process.argv.slice(2);
+if(a[0]==='api'&&a[1].includes('/workflows/'))console.log(JSON.stringify({workflow_runs:[1,2,3].map(id=>({id,status:'completed',event:'workflow_dispatch',head_branch:'main',run_attempt:1}))}));
+else{console.error('Unexpected gh '+a.join(' '));process.exit(1);}`,
       { mode: 0o755 },
     );
+    const runReceipt = (id: number) => ({
+      sha: id === 1 ? "d".repeat(40) : historicalSha,
+      tree: "a".repeat(40),
+      workerId: "b".repeat(64),
+      archiveSha256: hash,
+      runId: id,
+      runAttempt: 1,
+    });
+    const artifacts: Record<string, Record<string, unknown>> = {};
+    for (const id of [1, 2, 3]) {
+      const r = runReceipt(id);
+      artifacts[`${id}/queue-receipt-${r.sha}`] = { "receipt.json": r };
+      artifacts[`${id}/queue-acceptance-runtime-0-${r.sha}`] = {
+        "test-results/verification.json": {
+          sourceSha: r.sha,
+          stages: [
+            {
+              args: ["test/local-infrastructure.ts"],
+              state: "passed",
+              exitCode: 0,
+            },
+            ...(id === 3
+              ? [
+                  {
+                    command: "podman",
+                    args: ["build", "-f", "Dockerfile.worker"],
+                    state: "passed",
+                    exitCode: 0,
+                  },
+                ]
+              : []),
+          ],
+        },
+        "test-results/ci-budget.json": {
+          sourceSha: r.sha,
+          correctnessPassed: true,
+        },
+      };
+      artifacts[`${id}/queue-worker-${r.sha}`] = {
+        "receipt.json": r,
+        "worker.oci": "image",
+      };
+    }
+    const store = await ciStore(root, artifacts);
     const environment: NodeJS.ProcessEnv = {
       ...process.env,
+      LUX_CI_STORE: store,
       PATH: `${join(root, "bin")}:${process.env.PATH}`,
       GITHUB_ACTIONS: "true",
       GH_TOKEN: "fixture",
