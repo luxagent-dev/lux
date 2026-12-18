@@ -10,9 +10,23 @@ import { promisify } from "node:util";
 // Run the real synthetic check script against a local app and Axiom ingest
 // endpoint, and prove what reaches Axiom when the app is healthy, when it
 // fails, and when the account could start paid runs.
+//
+// The full check signs in and writes, which wakes the production database for
+// about six minutes. It runs every minute but checks only when something may
+// have changed. Ways that pacing could fail, each covered below:
+// - a new deployment waits too long for its full check
+// - a failing full check is not retried
+// - weeks without a deployment leave drift unchecked
+// - an unreadable deployment ID stops full checks
+// - the monitor sees no full result for 40 minutes and alerts falsely
+// - a waiting result reads as a passed check
+// - most minutes send an event and flood Axiom and the history file
+// - a missing or damaged state file blocks the next check
 const run = promisify(execFile);
 let healthStatus = 200;
 let tokenScopes = ["read", "write", "cleanup"];
+let deployment: string | null = "dpl_first";
+let apiCalls = 0;
 type Event = {
   tier: string;
   passed: boolean;
@@ -38,6 +52,7 @@ const server = createServer((req, res) => {
       return res
         .writeHead(healthStatus, { "content-type": "application/json" })
         .end(JSON.stringify({ status: healthStatus === 200 ? "ok" : "down" }));
+    if (path.startsWith("/api/v1")) apiCalls++;
     if (path === "/api/v1/tokens")
       return res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify([
@@ -52,7 +67,9 @@ const server = createServer((req, res) => {
     if (["/home", "/pricing", "/privacy", "/terms", "/support"].includes(path))
       return res
         .writeHead(200, { "content-type": "text/html" })
-        .end("<!doctype html><html><body>Lux</body></html>");
+        .end(
+          `<!doctype html><html><body>Lux${deployment ? `<script src="/_next/static/chunks/a.js?dpl=${deployment}"></script>` : ""}</body></html>`,
+        );
     res.writeHead(404).end();
   });
 });
@@ -62,8 +79,8 @@ const address = server.address();
 assert(address && typeof address === "object");
 const origin = `http://127.0.0.1:${address.port}`;
 
-async function check(tier: "quick" | "full") {
-  const dir = await mkdtemp(join(tmpdir(), "lux-synthetics-"));
+async function check(tier: "quick" | "full", reuse?: string) {
+  const dir = reuse || (await mkdtemp(join(tmpdir(), "lux-synthetics-")));
   const env = {
     ...process.env,
     LUX_SYNTHETIC_DIR: dir,
@@ -80,7 +97,9 @@ async function check(tier: "quick" | "full") {
     (error: { code: number }) => error.code,
   );
   const latest = JSON.parse(
-    await readFile(join(dir, `latest-${tier}.json`), "utf8"),
+    await readFile(join(dir, `latest-${tier}.json`), "utf8").catch(
+      () => "null",
+    ),
   );
   return { exit, latest, dir };
 }
@@ -132,6 +151,90 @@ assert.equal(
 );
 receipts.push({ case: "account token can start runs", events: [...events] });
 
+// Pacing. Each case reuses one state directory, like the Mac mini does.
+const paceFile = (dir: string) => join(dir, "full-pace.json");
+async function age(
+  dir: string,
+  field: "lastRunAt" | "lastEventAt",
+  minutes: number,
+) {
+  const pace = JSON.parse(await readFile(paceFile(dir), "utf8"));
+  pace[field] = new Date(Date.now() - minutes * 60_000).toISOString();
+  await writeFile(paceFile(dir), JSON.stringify(pace));
+}
+async function paced(
+  name: string,
+  dir: string,
+  expected: "ran" | "waited" | "silent",
+) {
+  events.length = 0;
+  apiCalls = 0;
+  const result = await check("full", dir);
+  const outcome =
+    events.length === 0
+      ? "silent"
+      : events[0]!.reason.startsWith("Waiting:")
+        ? "waited"
+        : "ran";
+  // Waiting reads the cached page only, never the API.
+  if (outcome === "waited") assert.equal(apiCalls, 0, name);
+  assert.equal(outcome, expected, name);
+  assert(events.length <= 1, name);
+  receipts.push({ case: name, outcome, apiCalls, events: [...events] });
+  return result;
+}
+tokenScopes = ["read", "write", "cleanup"];
+deployment = "dpl_first";
+const pace = await mkdtemp(join(tmpdir(), "lux-synthetics-"));
+await paced("the first full pass runs", pace, "ran");
+await paced(
+  "the next minute on the same deployment sends nothing",
+  pace,
+  "silent",
+);
+await age(pace, "lastEventAt", 31);
+const waited = await paced(
+  "after 30 quiet minutes a waiting result keeps the monitor fed",
+  pace,
+  "waited",
+);
+assert.equal(waited.exit, 0);
+assert.equal(events[0]!.passed, true);
+assert.match(
+  events[0]!.reason,
+  /^Waiting: no new deployment since the last full check at /,
+);
+await paced("a waiting result is not repeated the next minute", pace, "silent");
+deployment = "dpl_second";
+await paced("a new deployment is checked at once", pace, "ran");
+await age(pace, "lastRunAt", 24 * 60 + 1);
+await paced("a day without a deployment runs a drift check", pace, "ran");
+
+tokenScopes = ["read", "write", "run", "cleanup"];
+deployment = "dpl_third";
+await paced("a failing full check reports its failure", pace, "ran");
+tokenScopes = ["read", "write", "cleanup"];
+await paced("a failed check is not retried the next minute", pace, "silent");
+await age(pace, "lastRunAt", 31);
+await paced("a failed check is retried after 30 minutes", pace, "ran");
+
+deployment = null;
+await paced(
+  "an unreadable deployment ID waits for the 30-minute pace",
+  pace,
+  "silent",
+);
+await age(pace, "lastRunAt", 31);
+await paced(
+  "an unreadable deployment ID still runs every 30 minutes",
+  pace,
+  "ran",
+);
+
+deployment = "dpl_fourth";
+await writeFile(paceFile(pace), "{damaged");
+await paced("a damaged state file runs the full check", pace, "ran");
+
 server.close();
 await mkdir("test-results", { recursive: true });
 await writeFile(
@@ -140,7 +243,7 @@ await writeFile(
     {
       command: "node test/synthetics-report-http.ts",
       expected:
-        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write.",
+        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write. The full check runs for a new deployment, a failure after 30 minutes, a day without a check, or an unreadable deployment after 30 minutes; otherwise it sends one waiting result every 30 minutes and nothing in between.",
       receipts,
     },
     null,
