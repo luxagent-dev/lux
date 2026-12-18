@@ -24,6 +24,10 @@ ACCOUNTS = {
     "lux-mini-control": "lux-actions",
     "lux-mini-app-build": "lux-app-build",
 }
+# CI artifacts stay on this machine instead of GitHub's monthly artifact quota.
+# Every Lux runner account joins one group that owns the shared store.
+STORE = "/srv/lux-ci-store"
+STORE_GROUP = "lux-ci"
 
 
 def github(path, *arguments):
@@ -58,7 +62,9 @@ cd /var/cache/lux-actions
 curl -fsSL {shlex.quote(archive['download_url'])} -o runner.tar.gz
 printf '%s\\n' {shlex.quote(archive['sha256_checksum'] + '  runner.tar.gz')} | sha256sum -c -
 apt-get update -qq
-apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
+apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
+getent group {STORE_GROUP} >/dev/null || groupadd --system {STORE_GROUP}
+install -d -o root -g {STORE_GROUP} -m 2770 {STORE}
 """)
     for name, labels in RUNNERS.items():
         account = ACCOUNTS.get(name, "lux-validation")
@@ -66,6 +72,7 @@ apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends ffmpeg libn
         guest(f"""
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
+usermod -aG {STORE_GROUP} {account}
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
 {account} ALL=(root) NOPASSWD: /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
@@ -91,6 +98,11 @@ cd {directory}
 sed -i '/^NODE_OPTIONS=/d' .env
 printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
 ./svc.sh start
+# A runner started before it joined the store group cannot write artifacts.
+service=$(cat .service)
+pid=$(systemctl show -p MainPID --value "$service")
+gid=$(getent group {STORE_GROUP} | cut -d: -f3)
+grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
 """)
         registered = github(f"repos/{REPOSITORY}/actions/runners")["runners"]
         runner = next(item for item in registered if item["name"] == name)
@@ -117,7 +129,8 @@ def configure_autostart():
 
 def install_build_runner():
     """Run amd64 builds with Rosetta in a dedicated rootless Podman account."""
-    existing = guest("systemctl is-active --quiet lux-build-runner.service && uid=$(id -u lux-build) && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner && echo configured || true").strip()
+    mounted = f"podman inspect lux-build-runner --format '{{{{range .Mounts}}}}{{{{.Destination}}}} {{{{end}}}}' | grep -qw {STORE}"
+    existing = guest(f"systemctl is-active --quiet lux-build-runner.service && uid=$(id -u lux-build) && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid {mounted} && echo configured || true").strip()
     if existing:
         guest("systemctl is-active lux-build-runner.service")
         print("Kept the existing lux-mini-build runner; active jobs were not interrupted")
@@ -126,6 +139,7 @@ def install_build_runner():
     guest(f"""
 id lux-build >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash lux-build
 loginctl enable-linger lux-build
+usermod -aG {STORE_GROUP} lux-build
 install -d -o lux-build -g lux-build -m 700 /home/lux-build/work /home/lux-build/bun /home/lux-build/cache /home/lux-build/image
 printf '%s' {shlex.quote(containerfile.read_text())} > /home/lux-build/image/Containerfile
 chown lux-build:lux-build /home/lux-build/image/Containerfile
@@ -133,7 +147,7 @@ uid=$(id -u lux-build)
 systemctl start user@$uid.service
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus systemctl --user enable --now podman.socket
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman build --platform linux/amd64 -f /home/lux-build/image/Containerfile -t localhost/lux-actions-amd64:2.338.2 /home/lux-build/image
-if runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container exists lux-build-runner && ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner; then
+if runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container exists lux-build-runner && ! {{ runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid {mounted}; }}; then
   runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman rm --force lux-build-runner
 fi
 if ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container exists lux-build-runner; then
@@ -142,6 +156,7 @@ if ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container
     -v /home/lux-build/bun:/root/.bun \\
     -v /home/lux-build/cache:/root/.cache \\
     -v /run/user/$uid/podman/podman.sock:/run/podman/podman.sock \\
+    -v {STORE}:{STORE} --runtime crun --group-add keep-groups \\
     localhost/lux-actions-amd64:2.338.2
 fi
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman start lux-build-runner
@@ -151,7 +166,7 @@ runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman start lux-buil
         token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
         guest(f"""
 uid=$(id -u lux-build)
-runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name lux-mini-build --labels lux-mini-bootstrap --work /home/lux-build/work
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name lux-mini-build --replace --labels lux-mini-bootstrap --work /home/lux-build/work
 """)
     guest("""
 uid=$(id -u lux-build)

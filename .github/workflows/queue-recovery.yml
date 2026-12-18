@@ -34,7 +34,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_RELEASE_API_TOKEN: ${{ secrets.LUX_RELEASE_API_TOKEN }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         with:
           name: release-cleanup-audit-${{ github.run_id }}
           overwrite: true
@@ -58,9 +58,7 @@ jobs:
         with:
           node-version: 24.19.0
       - name: Read this workflow's cleanup audit
-        run: gh run download "$GITHUB_RUN_ID" -R gholtzap/lux --name "release-cleanup-audit-$GITHUB_RUN_ID"
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-store.mjs get "release-cleanup-audit-$GITHUB_RUN_ID"
       - run: node scripts/queue.mjs close-audited-release
         env:
           LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
@@ -68,7 +66,7 @@ jobs:
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
           QUEUE_PRODUCTION_HOLD: ${{ vars.QUEUE_PRODUCTION_HOLD }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: ./.github/actions/store
         if: always()
         with:
           name: recovered-release-${{ github.run_id }}

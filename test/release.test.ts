@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { deployableBuildFixture } from "./deployable-build-fixture.ts";
+import { ciStore } from "./ci-store-fixture.ts";
 
 // Failure cases: a legacy release bypasses queue ownership; a promotion rebuilds;
 // denied access, a changed worker/source, or another owner moves traffic.
@@ -24,8 +25,24 @@ test("release checks access, prepares the tested image, then promotes the saved 
     projectId: "prj_test",
     orgId: "team_test",
   });
+  const deployable = async (corrupt = false) => {
+    const archive = await readFile(join(stash, "vercel-build.tgz"));
+    return ciStore(directory, {
+      [`123/queue-deployable-${sha}`]: {
+        "vercel-build.json": await readFile(
+          join(stash, "vercel-build.json"),
+          "utf8",
+        ),
+        "vercel-build.tgz": corrupt
+          ? Buffer.concat([archive, Buffer.from("changed")])
+          : archive,
+      },
+    });
+  };
+  const corruptStore = await deployable(true);
   const env = {
     ...process.env,
+    LUX_CI_STORE: await deployable(),
     GITHUB_ACTIONS: "true",
     GITHUB_EVENT_PATH: event,
     GITHUB_REPOSITORY: "gholtzap/lux",
@@ -64,11 +81,7 @@ child.execFileSync=(command,args)=>{
   if(command==='tar') return realExec(command,args);
   if(command==='gh') {
     if(args[0]==='api') return JSON.stringify({id:123,run_attempt:1,conclusion:'success',event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/queue-integration.yml'});
-    assert.deepEqual(args.slice(0,2),['run','download']);
-    const dest=args[args.indexOf('--dir')+1];fs.mkdirSync(dest,{recursive:true});
-    for(const name of ['vercel-build.json','vercel-build.tgz'])fs.copyFileSync(${JSON.stringify(stash)}+'/'+name,dest+'/'+name);
-    if(process.env.CORRUPT_ARCHIVE)fs.appendFileSync(dest+'/vercel-build.tgz','changed');
-    return '';
+    throw Error('Unexpected gh '+args.join(' '));
   }
   if(command===process.execPath) {
     assert(args.some(a=>a.endsWith('scripts/migrate.ts')));
@@ -152,7 +165,7 @@ globalThis.fetch=async(input,options={})=>{
       /Only queued production releases/,
     );
     await assert.rejects(
-      run("release.mjs", "prepare", { CORRUPT_ARCHIVE: "1" }),
+      run("release.mjs", "prepare", { LUX_CI_STORE: corruptStore }),
     );
     await assert.rejects(
       run("release.mjs", "prepare", { CHANGED_PUBLIC_ENV: "1" }),

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { ciStore } from "./ci-store-fixture.ts";
 
 test("a release retry restores its original paid-run and deployment receipts", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-recover-")),
@@ -16,8 +17,29 @@ test("a release retry restores its original paid-run and deployment receipts", a
     mainSha = "b".repeat(40);
   await writeFile(
     hook,
-    `import{createRequire,syncBuiltinESMExports}from'node:module';const require=createRequire(import.meta.url),fs=require('node:fs'),path=require('node:path');globalThis.fetch=async(input)=>String(input).includes('/git/ref/')?Response.json({object:{sha:'state'}}):String(input).includes('/contents/')?Response.json({content:Buffer.from(JSON.stringify({version:1,entries:[],release:{owner:'123',sha:'${sha}',mainSha:'${mainSha}',tree:'tree',integrationRunId:10}})).toString('base64')}):Response.json({artifacts:[{id:1,name:'queue-production-123-1',expired:false}]});require('node:child_process').execFileSync=(_cmd,args)=>{const dir=args[args.indexOf('--dir')+1];fs.writeFileSync(path.join(dir,'release-receipt.json'),JSON.stringify({sha:'${sha}',mainSha:'${mainSha}',queueOwner:process.env.WRONG_OWNER?'other':'123',checkRunId:10,tree:'tree',url:'https://lux-selected.vercel.app',execution:'openai_hosted'}));fs.writeFileSync(path.join(dir,'release-acceptance.json'),JSON.stringify({sha:'${sha}',runId:'existing-paid-run',balanceBeforeMicros:1000000}));return ''};syncBuiltinESMExports();`,
+    `import{createRequire,syncBuiltinESMExports}from'node:module';const require=createRequire(import.meta.url),fs=require('node:fs'),path=require('node:path');globalThis.fetch=async(input)=>String(input).includes('/git/ref/')?Response.json({object:{sha:'state'}}):String(input).includes('/contents/')?Response.json({content:Buffer.from(JSON.stringify({version:1,entries:[],release:{owner:'123',sha:'${sha}',mainSha:'${mainSha}',tree:'tree',integrationRunId:10}})).toString('base64')}):Response.json({artifacts:[{id:1,name:'queue-production-123-1',expired:false}]});syncBuiltinESMExports();`,
   );
+  const evidence = (queueOwner: string) =>
+    ciStore(directory, {
+      "123/queue-production-123-1": {
+        "release-receipt.json": {
+          sha,
+          mainSha,
+          queueOwner,
+          checkRunId: 10,
+          tree: "tree",
+          url: "https://lux-selected.vercel.app",
+          execution: "openai_hosted",
+        },
+        "release-acceptance.json": {
+          sha,
+          runId: "existing-paid-run",
+          balanceBeforeMicros: 1000000,
+        },
+      },
+    });
+  const foreign = await evidence("other"),
+    store = await evidence("123");
   const run = (extra = {}) =>
     promisify(execFile)(
       process.execPath,
@@ -37,13 +59,14 @@ test("a release retry restores its original paid-run and deployment receipts", a
           RELEASE_MAIN_SHA: mainSha,
           GH_TOKEN: "read",
           GITHUB_OUTPUT: join(directory, "output"),
+          LUX_CI_STORE: store,
           ...extra,
         },
         timeout: 10000,
       },
     );
   try {
-    await assert.rejects(run({ WRONG_OWNER: "1" }));
+    await assert.rejects(run({ LUX_CI_STORE: foreign }));
     await run();
     assert.equal(
       JSON.parse(
