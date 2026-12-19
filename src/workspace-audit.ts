@@ -124,6 +124,9 @@ export async function workspaceAuditAPI(
   return send({ error: "Audit operation not found." }, 404);
 }
 
+// Streams s with events to send. A stream with nothing new is not claimed, so an
+// idle stream does not write every minute.
+export const auditStreamWaiting = `s.paused_at IS NULL AND EXISTS(SELECT 1 FROM lux_workspace_audit a WHERE a.owner=s.owner AND a.id>s.cursor)`;
 // ready -> delivering on a leased claim; acknowledged delivery -> ready with
 // cursor advanced; failure -> ready with bounded backoff; fifth failure ->
 // paused. Reconfiguration -> ready. Expired leases retry the same event IDs.
@@ -142,7 +145,7 @@ export async function deliverAuditStreams(
     const row = (
       await database().query(
         `UPDATE lux_workspace_audit_streams SET lease_id=$1,lease_until=now()+interval '30 seconds'
-      WHERE owner=(SELECT owner FROM lux_workspace_audit_streams WHERE paused_at IS NULL AND next_attempt_at<=now()
+      WHERE owner=(SELECT owner FROM lux_workspace_audit_streams s WHERE ${auditStreamWaiting} AND next_attempt_at<=now()
       AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_attempt_at,owner FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`,
         [lease],
       )

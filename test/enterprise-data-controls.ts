@@ -227,7 +227,14 @@ try {
     "blocked",
     "Five failures pause automatic retries.",
   );
-  assert.equal(storage.objects.size, 0);
+  // Lux keeps its own pacing records beside evidence. They hold no customer data.
+  assert.deepEqual(
+    [...storage.objects.keys()].filter(
+      (key) => !key.startsWith("evidence/__operations__/"),
+    ),
+    [],
+    "Every evidence object for the run is deleted.",
+  );
   await assert.rejects(
     () =>
       store.insert("evidence", {

@@ -40,6 +40,14 @@ test(
     let partial = false;
     const failedPrefix = `evidence/${digest("test:failed")}/`;
     const storage = createServer(async (request, response) => {
+      // Dispatch pacing saves small records in the same bucket on every
+      // database write; they are not evidence.
+      if (request.url?.includes("/evidence/__operations__/")) {
+        for await (const _ of request);
+        return request.method === "PUT"
+          ? response.writeHead(200, { ETag: '"fixture"' }).end()
+          : response.writeHead(404).end();
+      }
       assert.equal(request.method, "POST");
       requests++;
       const parts: Buffer[] = [];

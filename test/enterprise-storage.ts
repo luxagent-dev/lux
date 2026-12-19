@@ -62,7 +62,8 @@ export async function enterpriseStorage() {
     if (req.method === "PUT") {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
-      if (objects.has(key)) return res.writeHead(412).end();
+      if (req.headers["if-none-match"] === "*" && objects.has(key))
+        return res.writeHead(412).end();
       objects.set(key, Buffer.concat(chunks));
       return res.writeHead(200, { ETag: '"offline"' }).end();
     }
