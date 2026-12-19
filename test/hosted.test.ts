@@ -153,7 +153,8 @@ test(
       const key = req.url!.split("?")[0]!;
       if (req.method === "PUT") {
         assert.equal(req.headers["x-amz-server-side-encryption"], "AES256");
-        if (objects.has(key)) {
+        // Like S3, refuse an overwrite only when the upload asks for that.
+        if (req.headers["if-none-match"] === "*" && objects.has(key)) {
           res.writeHead(412).end();
           return;
         }

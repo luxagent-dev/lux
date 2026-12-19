@@ -484,7 +484,11 @@ export async function authenticateOAuth(
   const token = request.headers
     .get("authorization")
     ?.match(/^Bearer +(lux_oauth_[A-Za-z0-9_-]{43})$/i)?.[1];
-  ensure(token, "Connect your agent to Lux.", 401);
+  ensure(
+    token,
+    "This Lux connection expired or was disconnected. Reconnect Lux in your agent's connector settings.",
+    401,
+  );
   const path = new URL(request.url).pathname;
   const resource = `${appOrigin()}${path === "/mcp" ? "/mcp" : "/api/v1"}`;
   const result = await database().query(
@@ -497,7 +501,7 @@ export async function authenticateOAuth(
   );
   ensure(
     result.rows[0],
-    "This connection is invalid, expired, or disconnected. Connect your agent to Lux again.",
+    "This Lux connection expired or was disconnected. Reconnect Lux in your agent's connector settings.",
     401,
   );
   return { ...result.rows[0], kind: "oauth" };
@@ -553,7 +557,12 @@ export function authChallenge(request: Request, response: Response) {
   if (response.status === 401)
     response.headers.set(
       "WWW-Authenticate",
-      `Bearer resource_metadata="${appOrigin()}/.well-known/oauth-protected-resource${new URL(request.url).pathname === "/mcp" ? "/mcp" : "/api/v1"}"`,
+      `Bearer resource_metadata="${appOrigin()}/.well-known/oauth-protected-resource${new URL(request.url).pathname === "/mcp" ? "/mcp" : "/api/v1"}"` +
+        // RFC 6750: label a rejected token so the client refreshes or signs
+        // in again. A request without a token gets no error label.
+        (request.headers.get("authorization")
+          ? `, error="invalid_token", error_description="The access token is invalid, expired, or revoked"`
+          : ""),
     );
   return response;
 }
