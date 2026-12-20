@@ -74,6 +74,7 @@ export function monitoringSetup(
   return {
     heartbeat: env.LUX_CRON_HEARTBEAT_URL ? "configured" : "missing",
     failureAlerts: env.LUX_CRON_FAILURE_URL ? "configured" : "missing",
+    logSearch: env.AXIOM_QUERY_TOKEN ? "configured" : "missing",
   } as const;
 }
 

@@ -204,10 +204,11 @@ test("a production cron without a heartbeat monitor is reported", () => {
   assert.deepEqual(monitoringSetup({}), {
     heartbeat: "missing",
     failureAlerts: "missing",
+    logSearch: "missing",
   });
   assert.deepEqual(
     monitoringSetup({ LUX_CRON_HEARTBEAT_URL: "https://hc-ping.com/check" }),
-    { heartbeat: "configured", failureAlerts: "missing" },
+    { heartbeat: "configured", failureAlerts: "missing", logSearch: "missing" },
   );
   assert.match(
     heartbeatProblem("disabled", { VERCEL_ENV: "production" })!,

@@ -87,6 +87,19 @@ test(
         JSON.parse(mcp.content[0]!.text).result.events[0].message,
         "Worker failed",
       );
+      // An operator sees which setting is missing, not a generic failure.
+      delete process.env.AXIOM_QUERY_TOKEN;
+      try {
+        await hostedAPI(request(), owner, access, store);
+        assert.fail("Search ran without a token");
+      } catch (error) {
+        const response = failure(error);
+        const body = await response.json();
+        assert.equal(response.status, 503);
+        assert.equal(body.code, "operator_logs_unavailable");
+        assert.match(body.error, /Set AXIOM_QUERY_TOKEN/);
+      }
+      process.env.AXIOM_QUERY_TOKEN = "test-query-token";
       process.env.LUX_OPERATOR_USER_IDS = "";
       await assert.rejects(
         hostedAPI(request(), owner, access, store),
