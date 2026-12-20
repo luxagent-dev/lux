@@ -19,6 +19,8 @@ const AUTOMATED = `ua in ("lux-synthetics", "vercel-cron/1.0") or ua contains "H
 // A stopped every-minute check is itself a problem.
 const QUICK_STALE_MS = 3 * 60000;
 const FULL_STALE_MS = 40 * 60000;
+// The usage check reports every 6 hours.
+const USAGE_STALE_MS = 13 * 60 * 60000;
 const RECENT_MS = 15 * 60000;
 
 type Section<T> = { data: T } | { error: string };
@@ -160,14 +162,14 @@ async function checks(start: number, end: number, bucket: number, n: number) {
   const [series, recent] = await Promise.all([
     queryAxiom(
       // A waiting full result checks nothing, so it is not counted as a pass.
-      `${dataset} | where not(reason startswith "Waiting:") | summarize passed = countif(passed == true), failed = countif(passed == false) by tier, bin(_time, ${bucket}s)`,
+      `${dataset} | where tier in ("quick", "full") and not(reason startswith "Waiting:") | summarize passed = countif(passed == true), failed = countif(passed == false) by tier, bin(_time, ${bucket}s)`,
       start,
       end,
       n * 2 + 4,
     ),
     // The latest result per tier and the failures in this window.
     queryAxiom(
-      `${dataset} | where passed == false or _time > ago(${Math.ceil(FULL_STALE_MS / 60000)}m)
+      `${dataset} | where tier in ("quick", "full") and (passed == false or _time > ago(${Math.ceil(FULL_STALE_MS / 60000)}m))
         | project _time, tier, passed, failed, reason, durationMs | order by _time desc | take 80`,
       Math.min(start, end - FULL_STALE_MS),
       end,
@@ -209,6 +211,39 @@ async function checks(start: number, end: number, bucket: number, n: number) {
     failures: results
       .filter((item) => !item.passed && Date.parse(item.at) >= start)
       .slice(0, 10),
+  };
+}
+
+// The latest metered database use, from the usage check.
+async function databaseUsage(end: number) {
+  const value = (name: string, as: "todouble" | "tostring") =>
+    `${as}(column_ifexists(${JSON.stringify(name)}, ""))`;
+  const { rows } = await queryAxiom(
+    `[${JSON.stringify(synthetics())}] | where tier == "usage"
+      | project _time, passed, reason = tostring(reason),
+        hoursPerDay = ${value("computeHoursPerDay", "todouble")}, budgetHoursPerDay = ${value("computeBudgetPerDay", "todouble")},
+        periodHours = ${value("computeHoursPeriod", "todouble")}, periodStart = ${value("computePeriodStart", "tostring")},
+        periodEnd = ${value("computePeriodEnd", "tostring")}, meteredAt = ${value("computeMeteredAt", "tostring")}
+      | order by _time desc | take 1`,
+    end - 24 * 60 * 60000,
+    end,
+    1,
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const hours = (name: string) =>
+    typeof row[name] === "number" ? row[name] : null;
+  const text = (name: string) => String(row[name] || "") || null;
+  return {
+    checkedAt: String(row._time),
+    passed: row.passed === true,
+    reason: text("reason")?.slice(0, 2000) ?? null,
+    hoursPerDay: hours("hoursPerDay"),
+    budgetHoursPerDay: hours("budgetHoursPerDay"),
+    periodHours: hours("periodHours"),
+    periodStart: text("periodStart"),
+    periodEnd: text("periodEnd"),
+    meteredAt: text("meteredAt"),
   };
 }
 
@@ -268,7 +303,7 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
   const unavailable = {
     error: "Set AXIOM_QUERY_TOKEN in the deployment to load this.",
   };
-  const [requests, issues, synthetic, background] = await Promise.all([
+  const [requests, issues, synthetic, usage, background] = await Promise.all([
     axiom
       ? section(() => traffic(start, end, bucket, n))
       : Promise.resolve(unavailable),
@@ -278,6 +313,7 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
     axiom
       ? section(() => checks(start, end, bucket, n))
       : Promise.resolve(unavailable),
+    axiom ? section(() => databaseUsage(end)) : Promise.resolve(unavailable),
     section(() => work(store, start, bucket, n)),
   ]);
   return {
@@ -287,10 +323,11 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
     bucketSeconds: bucket,
     generatedAt: new Date(now).toISOString(),
     refreshSeconds: OVERVIEW_WINDOWS[window].ttl,
-    status: assess(now, start, bucket, requests, synthetic, background),
+    status: assess(now, start, bucket, requests, synthetic, usage, background),
     traffic: requests,
     problems: issues,
     synthetics: synthetic,
+    databaseUsage: usage,
     work: background,
     consoleUrl: logConsoleUrl(),
   };
@@ -303,6 +340,7 @@ function assess(
   bucket: number,
   requests: Section<Awaited<ReturnType<typeof traffic>>>,
   synthetic: Section<Awaited<ReturnType<typeof checks>>>,
+  usage: Section<Awaited<ReturnType<typeof databaseUsage>>>,
   background: Section<Awaited<ReturnType<typeof work>>>,
 ) {
   const problems: string[] = [];
@@ -336,13 +374,25 @@ function assess(
         `${earlier} server ${earlier === 1 ? "error" : "errors"} earlier in this period.`,
       );
   }
+  if ("data" in usage) {
+    if (!usage.data || now - Date.parse(usage.data.checkedAt) > USAGE_STALE_MS)
+      warnings.push("The database usage check stopped reporting.");
+    else if (!usage.data.passed)
+      warnings.push(
+        usage.data.hoursPerDay !== null &&
+          usage.data.budgetHoursPerDay !== null &&
+          usage.data.hoursPerDay > usage.data.budgetHoursPerDay
+          ? `The database is using ${usage.data.hoursPerDay} compute hours a day, over its ${usage.data.budgetHoursPerDay}-hour budget.`
+          : "The database usage check is failing.",
+      );
+  }
   if ("data" in background && background.data.status !== "healthy")
     warnings.push(
       background.data.backlogs.some((item) => item.overdue)
         ? "Background work is behind."
         : "Background reconciliation has not finished recently.",
     );
-  const missing = [requests, synthetic, background].some(
+  const missing = [requests, synthetic, usage, background].some(
     (item) => "error" in item,
   );
   const level = problems.length
