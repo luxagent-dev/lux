@@ -12,7 +12,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
-import type { RequestFn, WebhookStatus } from "./model.ts";
+import type { AlertRecipient, RequestFn, WebhookStatus } from "./model.ts";
 import { LinearConnection } from "./linear.tsx";
 import { JiraConnection } from "./jira.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
@@ -292,8 +292,135 @@ function ChatDestination({
   );
 }
 
-// Hidden when this Lux instance cannot send email. The address is always the
-// verified sign-in email; people cannot type another one.
+const recipientStates: Record<AlertRecipient["state"], string> = {
+  pending: "Waiting for them to confirm",
+  expired: "Link expired",
+  confirmed: "Gets confirmed bugs",
+  unsubscribed: "Unsubscribed",
+};
+
+// Other people who get confirmed bugs. Lux asks each one to confirm first.
+function EmailRecipients({
+  recipients,
+  request,
+  refresh,
+  notify,
+}: {
+  recipients: AlertRecipient[];
+  request: RequestFn;
+  refresh: () => Promise<void>;
+  notify: (message: string) => void;
+}) {
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const act = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not update email.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const invite = (email: string) =>
+    act(async () => {
+      await request("/api/account/webhook/recipients", "POST", { email });
+      notify(`Confirmation sent to ${email}.`);
+    });
+  return (
+    <div className="email-recipients">
+      <h4 id="email-recipients-title">Other people</h4>
+      {recipients.length ? (
+        <ul aria-labelledby="email-recipients-title">
+          {recipients.map((recipient) => (
+            <li key={recipient.id}>
+              <div className="email-recipient-text">
+                <span>{recipient.email}</span>
+                <span className="hint">{recipientStates[recipient.state]}</span>
+                {recipient.lastError ? (
+                  <span className="form-error">{recipient.lastError}</span>
+                ) : null}
+              </div>
+              <div className="email-recipient-actions">
+                {recipient.state === "pending" ||
+                recipient.state === "expired" ? (
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    aria-label={`Resend link to ${recipient.email}`}
+                    onClick={() => void invite(recipient.email)}
+                  >
+                    Resend link
+                  </Button>
+                ) : null}
+                {recipient.state === "unsubscribed" ? null : (
+                  <Button
+                    variant="ghost"
+                    disabled={busy}
+                    aria-label={`Remove ${recipient.email}`}
+                    onClick={() =>
+                      void act(async () => {
+                        await request(
+                          `/api/account/webhook/recipients/${recipient.id}`,
+                          "DELETE",
+                        );
+                        notify(`${recipient.email} removed.`);
+                      })
+                    }
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const email = address.trim();
+          void act(async () => {
+            await request("/api/account/webhook/recipients", "POST", { email });
+            setAddress("");
+            notify(`Confirmation sent to ${email}.`);
+          });
+        }}
+      >
+        <Input
+          label="Email address"
+          description="They get confirmed bugs after they accept by email."
+          type="email"
+          required
+          maxLength={254}
+          value={address}
+          onValueChange={setAddress}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <div className="chat-actions">
+          <Button type="submit" variant="secondary" disabled={busy}>
+            Add person
+          </Button>
+        </div>
+      </form>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// Hidden when this Lux instance cannot send email. Your own address is always
+// the verified sign-in email. Other people must confirm theirs.
 function EmailDestination({
   status,
   request,
@@ -311,8 +438,26 @@ function EmailDestination({
     available: boolean;
     address?: string;
   }>();
+  const [recipients, setRecipients] = useState<AlertRecipient[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const loadRecipients = useCallback(async () => {
+    const saved = await request<{ recipients: AlertRecipient[] }>(
+      "/api/account/webhook/recipients",
+    );
+    setRecipients(saved.recipients);
+  }, [request]);
+  const available = email?.available;
+  useEffect(() => {
+    if (available)
+      void loadRecipients().catch((cause) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load other people.",
+        ),
+      );
+  }, [available, loadRecipients]);
   useEffect(() => {
     void request<{ available: boolean; address?: string }>(
       "/api/account/webhook/email",
@@ -321,18 +466,22 @@ function EmailDestination({
       .catch(() => setEmail({ available: false }));
   }, [request]);
   useEffect(() => {
-    onSummary(
-      !email
-        ? { state: "loading" }
-        : !email.available
-          ? { state: "hidden" }
-          : status?.configured
-            ? status.lastError
-              ? { state: "attention", detail: status.target ?? "Connected" }
-              : { state: "connected", detail: status.target ?? "Connected" }
-            : { state: "off", detail: "Not connected" },
-    );
-  }, [email, status, onSummary]);
+    if (!email) return onSummary({ state: "loading" });
+    if (!email.available) return onSummary({ state: "hidden" });
+    const others =
+      recipients?.filter((person) => person.state === "confirmed") ?? [];
+    const people = others.length === 1 ? "1 person" : `${others.length} people`;
+    if (!status?.configured && !others.length)
+      return onSummary({ state: "off", detail: "Not connected" });
+    const own = status?.configured ? (status.target ?? "Connected") : "";
+    onSummary({
+      state:
+        status?.lastError || others.some((person) => person.lastError)
+          ? "attention"
+          : "connected",
+      detail: own ? (others.length ? `${own} and ${people}` : own) : people,
+    });
+  }, [email, recipients, status, onSummary]);
   if (!email?.available) return null;
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -414,6 +563,14 @@ function EmailDestination({
         <p className="form-error" role="alert">
           {error}
         </p>
+      ) : null}
+      {recipients ? (
+        <EmailRecipients
+          recipients={recipients}
+          request={request}
+          refresh={loadRecipients}
+          notify={notify}
+        />
       ) : null}
     </div>
   );

@@ -30,6 +30,8 @@ async function execute(request: Request) {
       path === "/api/findings/team/invites/accept" ||
       path === "/api/findings/workspaces" ||
       path === "/api/account/webhook/email" ||
+      (path === "/api/account/webhook/recipients" &&
+        request.method === "POST") ||
       (path === "/api/account/webhook" && request.method === "PUT");
     const email = needsUser
       ? await verifiedAccountEmail(identity.owner)

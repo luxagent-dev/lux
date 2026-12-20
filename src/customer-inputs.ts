@@ -115,6 +115,7 @@ import {
   webhookInputSchema,
   webhookMentionSchema,
 } from "./outgoing-webhook.ts";
+import { alertRecipientSchema } from "./alert-recipients.ts";
 import {
   findingQueueQuerySchema,
   findingQueueUpdateSchema,
@@ -265,6 +266,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /account/provider-keys/anthropic": openAIKeySchema,
   "PUT /account/provider-keys/google": openAIKeySchema,
   "PUT /account/webhook": webhookInputSchema,
+  "POST /account/webhook/recipients": alertRecipientSchema,
   "PUT /account/webhook/mention": webhookMentionSchema,
   "POST /projects": projectSchema,
   "PATCH /projects/{id}": projectPatchSchema,

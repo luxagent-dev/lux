@@ -6,9 +6,10 @@ import { createHmac, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
-import { emailAvailable, emailRequest } from "./email.ts";
+import { emailAvailable, emailRequest, type EmailMessage } from "./email.ts";
 import { safeRequest } from "./network.ts";
 import { PostgresStore, database } from "./postgres.ts";
+import { recipientLink, recipientUnsubscribeLink } from "./alert-recipients.ts";
 import { deliverDiscordFinding } from "./discord-finding-threads.ts";
 import { renderDiscordFindingSummary } from "./discord-finding-presentation.ts";
 import { localRuntime } from "./runtime.ts";
@@ -51,7 +52,9 @@ export const webhookMentionSchema = z
 type WebhookRow = {
   id: string;
   owner: string;
-  kind: WebhookKind;
+  // A recipient is another person who confirmed their address. See
+  // alert-recipients.ts; destination settings never list or change them.
+  kind: WebhookKind | "recipient";
   target_box: string;
   secret_box: string | null;
   mention_id: string | null;
@@ -131,7 +134,9 @@ function validTarget(kind: WebhookKind, value: string) {
   return url.toString();
 }
 
+// Alert emails each day: one account, and other people across all of Lux.
 const DAILY_EMAIL_LIMIT = 50;
+const DAILY_RECIPIENT_EMAIL_LIMIT = 500;
 
 export function emailAlertStatus(address?: string) {
   return emailAvailable()
@@ -181,6 +186,7 @@ function displayTarget(kind: WebhookKind, target: string) {
 }
 
 type StatusRow = WebhookRow & {
+  kind: WebhookKind;
   updated_at: Date | string;
   last_delivery_at: Date | string | null;
   last_delivery_status: WebhookStatus["lastDeliveryStatus"] | null;
@@ -232,7 +238,7 @@ export async function listWebhooks(
 ): Promise<WebhookStatus[]> {
   const rows = (
     await store.query(
-      "SELECT * FROM lux_webhooks WHERE owner=$1 ORDER BY kind",
+      "SELECT * FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' ORDER BY kind",
       [store.owner],
     )
   ).rows as StatusRow[];
@@ -382,11 +388,11 @@ export async function deleteWebhook(store: PostgresStore, kind?: WebhookKind) {
   }
   return store.transaction(async () => {
     await store.query(
-      "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND ($2::text IS NULL OR webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind=$2))",
+      "DELETE FROM lux_webhook_deliveries WHERE owner=$1 AND webhook_id IN (SELECT id FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' AND ($2::text IS NULL OR kind=$2))",
       [store.owner, kind ?? null],
     );
     const changed = await store.query(
-      "DELETE FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2) RETURNING id",
+      "DELETE FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' AND ($2::text IS NULL OR kind=$2) RETURNING id",
       [store.owner, kind ?? null],
     );
     ensure(changed.rowCount, "Outgoing webhook not found.", 404);
@@ -422,7 +428,7 @@ export async function setWebhookMention(store: PostgresStore, input: unknown) {
   return store.transaction(async () => {
     const rows = (
       await store.query(
-        "SELECT id,kind,connected_user_id FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2) FOR UPDATE",
+        "SELECT id,kind,connected_user_id FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' AND ($2::text IS NULL OR kind=$2) FOR UPDATE",
         [store.owner, kind ?? null],
       )
     ).rows as Pick<WebhookRow, "id" | "kind" | "connected_user_id">[];
@@ -476,12 +482,13 @@ export async function queueReportedFinding(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
        AND ($4::boolean OR (kind='discord' AND EXISTS(SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)))
+       AND (kind<>'recipient' OR $5::boolean)
        AND (kind='discord' OR NOT EXISTS (
          SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
        AND NOT EXISTS (
          SELECT 1 FROM lux_slack_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
-    [store.owner, finding.id, run.id, notify],
+    [store.owner, finding.id, run.id, notify, finding.status !== "suspected"],
   );
 }
 
@@ -498,7 +505,7 @@ async function queueAgentEvent(
   await store.query(
     `INSERT INTO lux_webhook_deliveries
       (id,owner,webhook_id,event_type,event_key,event_payload)
-     SELECT gen_random_uuid(),$1,id,$2,$3,$4::jsonb FROM lux_webhooks WHERE owner=$1
+     SELECT gen_random_uuid(),$1,id,$2,$3,$4::jsonb FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient'
        AND ($5::uuid IS NULL OR (NOT EXISTS (
          SELECT 1 FROM lux_discord_run_threads WHERE run_id=$5 AND webhook_id=lux_webhooks.id)
          AND NOT EXISTS (
@@ -574,7 +581,7 @@ export async function queueCostAlert(
     `INSERT INTO lux_webhook_deliveries
       (id,owner,webhook_id,event_type,event_key,event_payload)
      SELECT gen_random_uuid(),$1,id,'cost.threshold',$2,$3::jsonb
-     FROM lux_webhooks WHERE owner=$1 ON CONFLICT DO NOTHING`,
+     FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' ON CONFLICT DO NOTHING`,
     [
       store.owner,
       project ? `${month}:${project.id}` : month,
@@ -705,6 +712,31 @@ function emailAlert(event: AlertEvent, summary: string, to: string) {
     ]
       .filter(Boolean)
       .join("\n\n"),
+  };
+}
+
+// Other people may have no Lux account, so this leaves out the Lux link and
+// the steps, and always says how to stop.
+function recipientAlert(
+  event: ReturnType<typeof eventPayload>,
+  to: string,
+  token: string,
+) {
+  const { finding, project } = event;
+  return {
+    to,
+    subject: clip(
+      `${event.type === "finding.reopened" ? "Bug returned" : "Confirmed bug"}: ${finding.title}`,
+      200,
+    ),
+    text: [
+      clip(finding.title, 300),
+      `${finding.severity} · ${project.name}`,
+      clip(finding.actual, 600),
+      `Stop these emails: ${recipientLink(token)}`,
+    ].join("\n\n"),
+    idempotencyKey: `alert/${event.id}`,
+    unsubscribeUrl: recipientUnsubscribeLink(token),
   };
 }
 
@@ -866,10 +898,14 @@ function webhookRequest(row: WebhookRow, event: AlertEvent, summary: string) {
     "content-type": "application/json",
     "user-agent": "Lux-Webhooks/1",
   };
-  if (row.kind === "email") {
-    const request = emailRequest(
-      emailAlert(event, summary, new URL(target).pathname),
-    );
+  if (row.kind === "email" || row.kind === "recipient") {
+    const address = new URL(target).pathname;
+    let message: EmailMessage;
+    if (row.kind === "recipient") {
+      ensure(secret && "finding" in event, "Notification is invalid.");
+      message = recipientAlert(event, address, secret);
+    } else message = emailAlert(event, summary, address);
+    const request = emailRequest(message);
     ensure(
       Buffer.byteLength(request.body) <= 64000,
       "Webhook payload is too large.",
@@ -914,7 +950,7 @@ export async function sendTestWebhook(
 ) {
   if (!kind) {
     const rows = await store.query(
-      "SELECT id FROM lux_webhooks WHERE owner=$1",
+      "SELECT id FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient'",
       [store.owner],
     );
     ensure((rows.rowCount ?? 0) <= 1, "Choose a webhook destination.");
@@ -922,7 +958,7 @@ export async function sendTestWebhook(
   const row = (
     await store.query(
       `UPDATE lux_webhooks SET last_test_at=now()
-       WHERE owner=$1 AND ($2::text IS NULL OR kind=$2)
+       WHERE owner=$1 AND kind<>'recipient' AND ($2::text IS NULL OR kind=$2)
          AND (last_test_at IS NULL OR last_test_at<=now()-interval '1 minute')
        RETURNING *`,
       [store.owner, kind ?? null],
@@ -930,7 +966,7 @@ export async function sendTestWebhook(
   ).rows[0] as WebhookRow | undefined;
   if (!row) {
     const configured = await store.query(
-      "SELECT 1 FROM lux_webhooks WHERE owner=$1 AND ($2::text IS NULL OR kind=$2)",
+      "SELECT 1 FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' AND ($2::text IS NULL OR kind=$2)",
       [store.owner, kind ?? null],
     );
     ensure(configured.rowCount, "Save an outgoing webhook first.", 404);
@@ -1012,10 +1048,19 @@ export async function deliverPendingWebhooks(
         )
       ).rows[0] as WebhookRow | undefined;
       if (!row) continue;
-      if (row.kind === "email") {
-        const sent = await store.query(
-          "SELECT count(*)::int AS n FROM lux_webhook_deliveries WHERE webhook_id=$1 AND status='delivered' AND delivered_at>now()-interval '1 day'",
-          [row.id],
+      if (row.kind === "email" || row.kind === "recipient") {
+        const sent = await database().query(
+          `SELECT count(*) FILTER (WHERE d.owner=$1)::int AS n,
+             count(*) FILTER (WHERE w.kind='recipient')::int AS recipients
+           FROM lux_webhook_deliveries d JOIN lux_webhooks w ON w.id=d.webhook_id
+           WHERE w.kind IN ('email','recipient') AND d.status='delivered' AND d.delivered_at>now()-interval '1 day'`,
+          [row.owner],
+        );
+        ensure(
+          row.kind === "email" ||
+            sent.rows[0].recipients < DAILY_RECIPIENT_EMAIL_LIMIT,
+          "Lux reached its daily limit for alerts to other people.",
+          409,
         );
         ensure(
           sent.rows[0].n < DAILY_EMAIL_LIMIT,
@@ -1054,6 +1099,11 @@ export async function deliverPendingWebhooks(
           ["confirmed", "suspected"].includes(finding.status) ||
             (finding.status === "duplicate" && finding.regressionOf),
           "Finding has no reportable status.",
+        );
+        ensure(
+          row.kind !== "recipient" || finding.status !== "suspected",
+          "This bug is no longer confirmed.",
+          409,
         );
         const run = await store.get("run", finding.runId);
         event = eventPayload(delivery, finding, run);
