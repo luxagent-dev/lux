@@ -1,7 +1,13 @@
 // Failures: consumers wait behind completed builds, accept a failed producer,
 // confuse a previous attempt's artifact, or wait forever after cancellation.
+// One failed GitHub read ends the wait, or hides that the producer failed.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { promisify } from "node:util";
 import { artifactState } from "../scripts/ci-artifact.mjs";
 test("artifact readiness requires this run's unique output and a healthy producer", () => {
   const expected = { name: "queue-app-" + "a".repeat(40), runId: 42 };
@@ -37,4 +43,95 @@ test("artifact readiness requires this run's unique output and a healthy produce
     artifactState([{ ...artifact, expired: true }], producer, expected),
     "waiting",
   );
+});
+
+// Runs the real command against a real store. Only the GitHub CLI is replaced:
+// its first call fails, and later calls report the given producer.
+async function waitAfterFailedRead(producer: object) {
+  const base = await mkdtemp(join(tmpdir(), "lux-ci-artifact-"));
+  try {
+    const candidate = "a".repeat(40),
+      name = `queue-app-${candidate}`;
+    const entry = join(base, "store/runs/42", name),
+      bin = join(base, "bin"),
+      work = join(base, "work");
+    for (const path of [entry, bin, work])
+      await mkdir(path, { recursive: true });
+    await writeFile(join(entry, "app.txt"), "built\n");
+    await writeFile(
+      join(entry, ".lux-store.json"),
+      JSON.stringify({
+        name,
+        runId: 42,
+        attempt: 1,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+        size: 6,
+        files: ["app.txt"],
+      }),
+    );
+    await writeFile(
+      join(base, "jobs.json"),
+      JSON.stringify({
+        total_count: 1,
+        jobs: [{ name: "prepare", ...producer }],
+      }),
+    );
+    await writeFile(
+      join(bin, "gh"),
+      `#!/bin/sh
+echo call >> "${base}/calls"
+[ "$(wc -l < "${base}/calls")" -eq 1 ] && { echo "HTTP 502" >&2; exit 1; }
+cat "${base}/jobs.json"
+`,
+      { mode: 0o755 },
+    );
+    const result = await promisify(execFile)(
+      process.execPath,
+      [join(process.cwd(), "scripts/ci-artifact.mjs"), "app"],
+      {
+        cwd: work,
+        timeout: 30000,
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH}`,
+          LUX_CI_STORE: join(base, "store"),
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_RUN_ID: "42",
+          GITHUB_RUN_ATTEMPT: "1",
+          CANDIDATE: candidate,
+        },
+      },
+    ).then(
+      () => ({ ok: true, stderr: "" }),
+      (error) => ({ ok: false, stderr: String(error.stderr) }),
+    );
+    return {
+      ...result,
+      calls:
+        (await readFile(join(base, "calls"), "utf8")).split("\n").length - 1,
+      output: await readFile(join(work, "app.txt"), "utf8").catch(() => null),
+    };
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+}
+test("one failed GitHub read does not end the wait or hide a failed producer", async () => {
+  const healthy = await waitAfterFailedRead({
+    status: "in_progress",
+    conclusion: null,
+  });
+  assert.equal(healthy.ok, true, healthy.stderr);
+  assert.equal(healthy.output, "built\n");
+  assert.equal(healthy.calls, 2);
+
+  const failed = await waitAfterFailedRead({
+    status: "completed",
+    conclusion: "failure",
+  });
+  assert.equal(failed.ok, false);
+  assert.match(failed.stderr, /The artifact producer failed/);
+  assert.equal(failed.output, null);
+  assert.equal(failed.calls, 2);
 });
