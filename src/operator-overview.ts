@@ -19,8 +19,8 @@ const AUTOMATED = `ua in ("lux-synthetics", "vercel-cron/1.0") or ua contains "H
 // A stopped every-minute check is itself a problem.
 const QUICK_STALE_MS = 3 * 60000;
 const FULL_STALE_MS = 40 * 60000;
-// The usage check reports every hour.
-const USAGE_STALE_MS = 3 * 60 * 60000;
+// The usage check reports every 6 hours.
+const USAGE_STALE_MS = 13 * 60 * 60000;
 const RECENT_MS = 15 * 60000;
 
 type Section<T> = { data: T } | { error: string };
@@ -214,7 +214,7 @@ async function checks(start: number, end: number, bucket: number, n: number) {
   };
 }
 
-// The latest metered database use, from the hourly usage check.
+// The latest metered database use, from the usage check.
 async function databaseUsage(end: number) {
   const value = (name: string, as: "todouble" | "tostring") =>
     `${as}(column_ifexists(${JSON.stringify(name)}, ""))`;

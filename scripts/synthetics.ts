@@ -2,7 +2,7 @@
 //
 //   node scripts/synthetics.ts quick     every minute: liveness and public pages
 //   node scripts/synthetics.ts full      every minute, when due: API, MCP, sign-in and pages
-//   node scripts/synthetics.ts usage     every hour: database compute hours
+//   node scripts/synthetics.ts usage     every 6 hours: database compute hours
 //   node scripts/synthetics.ts install   load every schedule into launchd (macOS)
 //   node scripts/synthetics.ts uninstall
 //   node scripts/synthetics.ts status    print the latest results
@@ -31,6 +31,8 @@
 // The usage check reads the compute hours Neon metered for the production
 // database, through the Vercel CLI signed in on this host. It only reads, and
 // it never reaches the database. It fails when the last day ran over budget.
+// The Axiom monitor emails for each failed event and again once it clears, so
+// this runs every 6 hours rather than sending that pair every hour.
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import {
@@ -314,7 +316,7 @@ const usage = {
   hoursPerDay: Number(process.env.LUX_SYNTHETIC_DATABASE_HOURS_PER_DAY || 4),
   staleMs: 24 * 60 * 60_000,
   dayMs: 24 * 60 * 60_000,
-  samples: 24 * 8,
+  samples: 4 * 8,
 };
 // Only these fields are read. The answer also lists connection secrets.
 const meterSchema = z.object({
@@ -736,7 +738,7 @@ const labels = {
   full: "dev.luxagent.synthetics.full",
   usage: "dev.luxagent.synthetics.usage",
 };
-const intervals = { quick: 60, full: 60, usage: 3600 };
+const intervals = { quick: 60, full: 60, usage: 6 * 3600 };
 const agentsDir = join(homedir(), "Library", "LaunchAgents");
 const plistPath = (tier: Tier) => join(agentsDir, `${labels[tier]}.plist`);
 const escapeXML = (value: string) =>
