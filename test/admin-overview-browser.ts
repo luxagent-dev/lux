@@ -231,6 +231,8 @@ try {
   assert.equal(overview.status.level, "ok", JSON.stringify(overview.status));
   assert.equal(overview.status.headline, "Everything is working.");
   assert.equal(overview.synthetics.data.latest.quick.passed, true);
+  assert.equal(overview.databaseUsage.data.passed, true);
+  assert.equal(overview.databaseUsage.data.hoursPerDay, 0.8);
   assert(
     overview.problems.data.some((item: { text: string }) =>
       item.text.includes("/mcp status=401"),

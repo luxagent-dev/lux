@@ -1,6 +1,7 @@
 import { logSearchSchema } from "./operational-log-inputs.ts";
 export { logSearchSchema } from "./operational-log-inputs.ts";
 import { ensure, UserError } from "./domain.ts";
+import { OperatorLogsError } from "./http-errors.ts";
 import { operationalLogs, logDetail } from "./operational-logs.ts";
 import type { PostgresStore } from "./postgres.ts";
 
@@ -105,11 +106,10 @@ export async function queryAxiom(
   maxRows: number,
 ) {
   const { origin } = configuration();
-  ensure(
-    process.env.AXIOM_QUERY_TOKEN,
-    "Log queries are not configured. Set AXIOM_QUERY_TOKEN.",
-    503,
-  );
+  if (!process.env.AXIOM_QUERY_TOKEN)
+    throw new OperatorLogsError(
+      "Log search is not configured. Set AXIOM_QUERY_TOKEN in the deployment, or open Axiom.",
+    );
   const response = await fetch(
     new URL("/v1/query/_apl?format=tabular", origin),
     {
@@ -129,6 +129,10 @@ export async function queryAxiom(
   );
   if (!response.ok) {
     await response.body?.cancel();
+    if (response.status === 401 || response.status === 403)
+      throw new OperatorLogsError(
+        "Axiom rejected AXIOM_QUERY_TOKEN. Replace it with a token that can query Lux's datasets.",
+      );
     throw Error(`Axiom returned ${response.status}.`);
   }
   // Bound response memory even if a provider returns too much data.
@@ -179,11 +183,6 @@ export async function queryAxiom(
 export async function searchOperationalLogs(raw: unknown) {
   const input = logSearchSchema.parse(raw);
   const { dataset, projectId } = configuration();
-  ensure(
-    process.env.AXIOM_QUERY_TOKEN,
-    "Log search is not configured. Open Axiom or configure AXIOM_QUERY_TOKEN.",
-    503,
-  );
   const end = input.end ? Date.parse(input.end) : Date.now();
   const start = input.start ? Date.parse(input.start) : end - 15 * 60000;
   ensure(
@@ -223,9 +222,8 @@ export async function searchOperationalLogs(raw: unknown) {
     };
   } catch (error) {
     if (error instanceof UserError) throw error;
-    throw new UserError(
+    throw new OperatorLogsError(
       "Log search is temporarily unavailable. Open Axiom or try a shorter time window.",
-      503,
     );
   }
 }

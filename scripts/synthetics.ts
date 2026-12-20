@@ -2,7 +2,8 @@
 //
 //   node scripts/synthetics.ts quick     every minute: liveness and public pages
 //   node scripts/synthetics.ts full      every minute, when due: API, MCP, sign-in and pages
-//   node scripts/synthetics.ts install   load both schedules into launchd (macOS)
+//   node scripts/synthetics.ts usage     every hour: database compute hours
+//   node scripts/synthetics.ts install   load every schedule into launchd (macOS)
 //   node scripts/synthetics.ts uninstall
 //   node scripts/synthetics.ts status    print the latest results
 //
@@ -26,8 +27,12 @@
 //
 // A waiting result marks every step skipped, so the monitor, which expects a
 // full result every 40 minutes, still knows this host is running.
+//
+// The usage check reads the compute hours Neon metered for the production
+// database, through the Vercel CLI signed in on this host. It only reads, and
+// it never reaches the database. It fails when the last day ran over budget.
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   appendFile,
   mkdir,
@@ -38,17 +43,24 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { z } from "zod";
 
-type Tier = "quick" | "full";
+const tiers = ["quick", "full", "usage"] as const;
+type Tier = (typeof tiers)[number];
 type Outcome = {
   name: string;
   status: "passed" | "failed" | "skipped";
   ms: number;
   detail?: string;
 };
-type Context = { failureDir: string };
+// facts: measured values sent with the event, so they can be charted.
+type Context = {
+  failureDir: string;
+  facts: Record<string, string | number>;
+};
 
 const home =
   process.env.LUX_SYNTHETIC_DIR || join(homedir(), ".lux-synthetics");
@@ -71,6 +83,7 @@ const pacing = {
 const limits = {
   quick: { passMs: 45_000 },
   full: { passMs: 240_000 },
+  usage: { passMs: 90_000 },
   stepMs: 20_000,
   retryDelayMs: 5_000,
   failureDirs: 10,
@@ -293,6 +306,168 @@ const fullSteps: Record<string, (context: Context) => Promise<string | void>> =
     },
   };
 
+const usage = {
+  cli: process.env.LUX_SYNTHETIC_VERCEL_CLI || "vercel",
+  team: process.env.LUX_SYNTHETIC_VERCEL_TEAM || "",
+  store: process.env.LUX_SYNTHETIC_DATABASE_STORE || "",
+  // An always-on database at Neon's smallest size uses 6 hours a day.
+  hoursPerDay: Number(process.env.LUX_SYNTHETIC_DATABASE_HOURS_PER_DAY || 4),
+  staleMs: 24 * 60 * 60_000,
+  dayMs: 24 * 60 * 60_000,
+  samples: 24 * 8,
+};
+// Only these fields are read. The answer also lists connection secrets.
+const meterSchema = z.object({
+  store: z.object({
+    usageQuotaExceeded: z.boolean().optional(),
+    billingDataV2: z.object({
+      usage: z.object({
+        timestamp: z.iso.datetime(),
+        periodStart: z.iso.datetime(),
+        periodEnd: z.iso.datetime(),
+        items: z.array(
+          z.object({
+            name: z.string(),
+            units: z.string(),
+            periodValue: z.number().nonnegative(),
+          }),
+        ),
+      }),
+    }),
+  }),
+});
+const samplesSchema = z.array(
+  z.object({ at: z.number(), periodStart: z.number(), hours: z.number() }),
+);
+type Sample = z.infer<typeof samplesSchema>[number];
+
+async function readMeter() {
+  let stdout: string;
+  try {
+    ({ stdout } = await promisify(execFile)(
+      usage.cli,
+      [
+        "api",
+        `/v1/storage/stores/${encodeURIComponent(usage.store)}?teamId=${encodeURIComponent(usage.team)}`,
+      ],
+      {
+        timeout: limits.stepMs,
+        maxBuffer: 4 * 1024 ** 2,
+        // The CLI is a Node script, and launchd starts jobs with a bare PATH.
+        env: {
+          ...process.env,
+          PATH: [
+            dirname(process.execPath),
+            "/opt/homebrew/bin",
+            process.env.PATH,
+          ].join(delimiter),
+        },
+      },
+    ));
+  } catch {
+    // The CLI's own message can repeat the answer, which holds secrets.
+    throw new CheckError(
+      "The Vercel CLI could not read database usage. Run `vercel whoami` on this host to check that it is signed in.",
+    );
+  }
+  let answer: unknown = null;
+  try {
+    answer = JSON.parse(stdout);
+  } catch {
+    // Reported below with any other unexpected answer.
+  }
+  const parsed = meterSchema.safeParse(answer);
+  const reading = parsed.data?.store.billingDataV2.usage;
+  const compute = reading?.items.find(
+    (item) => item.name === "Compute" && item.units === "hours",
+  );
+  check(
+    parsed.success && reading && compute,
+    "Vercel did not report compute hours for the database.",
+  );
+  return {
+    at: Date.parse(reading.timestamp),
+    periodStart: Date.parse(reading.periodStart),
+    periodEnd: Date.parse(reading.periodEnd),
+    hours: compute.periodValue,
+    quotaSpent: parsed.data.store.usageQuotaExceeded === true,
+  };
+}
+
+// Hours used per day since the newest sample at least a day old. Until one
+// exists, the average for this billing period stands in.
+function hoursPerDay(samples: Sample[]) {
+  const latest = samples.at(-1)!;
+  const from = samples.findLastIndex(
+    (sample) => latest.at - sample.at >= usage.dayMs,
+  );
+  let used = latest.hours;
+  let since = latest.periodStart;
+  if (from >= 0) {
+    since = samples[from]!.at;
+    used = samples.slice(from + 1).reduce((total, sample, index) => {
+      const previous = samples[from + index]!;
+      // The meter starts again from zero with each billing period.
+      return (
+        total +
+        (sample.periodStart === previous.periodStart
+          ? Math.max(0, sample.hours - previous.hours)
+          : sample.hours)
+      );
+    }, 0);
+  }
+  const days = Math.max(latest.at - since, 60 * 60_000) / usage.dayMs;
+  return Math.round((used / days) * 100) / 100;
+}
+
+const usageSteps: Record<string, (context: Context) => Promise<string | void>> =
+  {
+    async "database compute"(context) {
+      if (!usage.store)
+        return "skipped: set LUX_SYNTHETIC_DATABASE_STORE to check usage";
+      check(
+        Number.isFinite(usage.hoursPerDay) && usage.hoursPerDay > 0,
+        "LUX_SYNTHETIC_DATABASE_HOURS_PER_DAY is not a positive number.",
+      );
+      const meter = await readMeter();
+      const file = join(home, "usage-history.json");
+      let samples: Sample[] = [];
+      try {
+        samples = samplesSchema.parse(JSON.parse(await readFile(file, "utf8")));
+      } catch {
+        // No usable history: start again.
+      }
+      const { at, periodStart, hours } = meter;
+      if (!samples.length || at > samples.at(-1)!.at)
+        samples.push({ at, periodStart, hours });
+      samples = samples.slice(-usage.samples);
+      await writeFile(file, JSON.stringify(samples));
+      const perDay = hoursPerDay(samples);
+      Object.assign(context.facts, {
+        computeHoursPerDay: perDay,
+        computeBudgetPerDay: usage.hoursPerDay,
+        computeHoursPeriod: Math.round(hours * 100) / 100,
+        computePeriodStart: new Date(periodStart).toISOString(),
+        computePeriodEnd: new Date(meter.periodEnd).toISOString(),
+        computeMeteredAt: new Date(at).toISOString(),
+      });
+      check(
+        !meter.quotaSpent,
+        "The database's usage quota is spent, so it may refuse connections.",
+      );
+      check(
+        Date.now() - at < usage.staleMs,
+        `The database meter has not updated since ${new Date(at).toISOString()}.`,
+      );
+      check(
+        perDay <= usage.hoursPerDay,
+        `The database used ${perDay} compute hours a day, over the ${usage.hoursPerDay}-hour budget. Something may be keeping it awake.`,
+      );
+      return `${perDay} compute hours a day, budget ${usage.hoursPerDay}`;
+    },
+  };
+const stepsFor = { quick: quickSteps, full: fullSteps, usage: usageSteps };
+
 // Nothing after a failed safety check may run: it could write with a token
 // that is able to start paid runs.
 const gates = new Set(["token cannot start runs"]);
@@ -355,7 +530,12 @@ async function report(event: Record<string, unknown>) {
   }
 }
 
-function event(tier: Tier, startedAt: string, outcomes: Outcome[]) {
+function event(
+  tier: Tier,
+  startedAt: string,
+  outcomes: Outcome[],
+  facts: Context["facts"] = {},
+) {
   const failed = outcomes.filter((outcome) => outcome.status === "failed");
   return {
     _time: startedAt,
@@ -372,6 +552,7 @@ function event(tier: Tier, startedAt: string, outcomes: Outcome[]) {
       .join("; ")
       .slice(0, 2000),
     durationMs: outcomes.reduce((total, outcome) => total + outcome.ms, 0),
+    ...facts,
     outcomes,
   };
 }
@@ -492,10 +673,11 @@ async function runChecks(tier: Tier) {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const startedAt = new Date().toISOString();
   const failureRoot = join(home, "failures");
-  const context = {
+  const context: Context = {
+    facts: {},
     failureDir: join(failureRoot, `${startedAt.replace(/[:.]/g, "-")}-${tier}`),
   };
-  const steps = tier === "quick" ? quickSteps : fullSteps;
+  const steps = stepsFor[tier];
   const outcomes: Outcome[] = [];
   const deadline = setTimeout(async () => {
     const detail = `The ${tier} check did not finish within ${limits[tier].passMs / 1000} seconds.`;
@@ -529,7 +711,7 @@ async function runChecks(tier: Tier) {
         (outcome.detail ? `: ${outcome.detail}` : ""),
     )
     .join("\n");
-  const result = event(tier, startedAt, outcomes);
+  const result = event(tier, startedAt, outcomes, context.facts);
   const reported = await report(result);
   Object.assign(result, { reported });
   await writeFile(
@@ -552,8 +734,9 @@ async function runChecks(tier: Tier) {
 const labels = {
   quick: "dev.luxagent.synthetics.quick",
   full: "dev.luxagent.synthetics.full",
+  usage: "dev.luxagent.synthetics.usage",
 };
-const intervals = { quick: 60, full: 60 };
+const intervals = { quick: 60, full: 60, usage: 3600 };
 const agentsDir = join(homedir(), "Library", "LaunchAgents");
 const plistPath = (tier: Tier) => join(agentsDir, `${labels[tier]}.plist`);
 const escapeXML = (value: string) =>
@@ -599,27 +782,27 @@ async function install() {
   await mkdir(home, { recursive: true, mode: 0o700 });
   await mkdir(agentsDir, { recursive: true });
   const domain = `gui/${process.getuid!()}`;
-  for (const tier of ["quick", "full"] as const) {
+  for (const tier of tiers) {
     launchctl("bootout", `${domain}/${labels[tier]}`);
     await writeFile(plistPath(tier), plist(tier));
     execFileSync("launchctl", ["bootstrap", domain, plistPath(tier)]);
   }
   console.log(
-    `Loaded ${labels.quick} every ${intervals.quick}s and ${labels.full} every ${intervals.full}s.\nSettings: ${join(home, "env")}`,
+    `${tiers.map((tier) => `Loaded ${labels[tier]} every ${intervals[tier]}s.`).join("\n")}\nSettings: ${join(home, "env")}`,
   );
 }
 
 async function uninstall() {
   const domain = `gui/${process.getuid!()}`;
-  for (const tier of ["quick", "full"] as const) {
+  for (const tier of tiers) {
     launchctl("bootout", `${domain}/${labels[tier]}`);
     await rm(plistPath(tier), { force: true });
   }
-  console.log("Removed both synthetic check schedules.");
+  console.log("Removed every synthetic check schedule.");
 }
 
 async function status() {
-  for (const tier of ["quick", "full"] as const) {
+  for (const tier of tiers) {
     const latest = await readFile(
       join(home, `latest-${tier}.json`),
       "utf8",
@@ -629,14 +812,14 @@ async function status() {
 }
 
 const command = process.argv[2];
-if (command === "quick" || command === "full")
-  process.exitCode = await runTier(command);
+const tier = tiers.find((name) => name === command);
+if (tier) process.exitCode = await runTier(tier);
 else if (command === "install") await install();
 else if (command === "uninstall") await uninstall();
 else if (command === "status") await status();
 else {
   console.error(
-    "Usage: node scripts/synthetics.ts quick|full|install|uninstall|status",
+    "Usage: node scripts/synthetics.ts quick|full|usage|install|uninstall|status",
   );
   process.exitCode = 2;
 }
