@@ -10,6 +10,19 @@ import { get, list } from "./ci-store.mjs";
 
 export const repository = "gholtzap/lux";
 const root = `/repos/${repository}`;
+// The state branch holds no app. Without this file, Vercel starts a preview
+// build for every state update, and each one fails.
+const stateFiles = (content) =>
+  [
+    ["state.json", content],
+    ["vercel.json", '{\n  "git": { "deploymentEnabled": false }\n}\n'],
+  ].map(([path, text]) => ({
+    path,
+    mode: "100644",
+    type: "blob",
+    content: text,
+  }));
+
 export class GithubQueue {
   constructor(options = {}) {
     this.options = options;
@@ -122,14 +135,7 @@ export class GithubQueue {
     )
       return;
     const tree = await this.api("/git/trees", "POST", {
-      tree: [
-        {
-          path: "state.json",
-          mode: "100644",
-          type: "blob",
-          content: JSON.stringify(emptyState(), null, 2),
-        },
-      ],
+      tree: stateFiles(JSON.stringify(emptyState(), null, 2)),
     });
     const commit = await this.api("/git/commits", "POST", {
       message: "Initialize the Lux merge and release queue",
@@ -168,14 +174,7 @@ export class GithubQueue {
     const parent = await this.api(`/git/commits/${this.parent}`);
     const input = {
       base_tree: parent.tree.sha,
-      tree: [
-        {
-          path: "state.json",
-          mode: "100644",
-          type: "blob",
-          content,
-        },
-      ],
+      tree: stateFiles(content),
     };
     let tree;
     try {
