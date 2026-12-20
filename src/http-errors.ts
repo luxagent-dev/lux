@@ -8,6 +8,13 @@ export class DatabaseUnavailableError extends UserError {
     super("Lux can't reach its database right now. Try again later.", 503);
   }
 }
+// Only operators reach log queries, so the reason is safe to show them.
+export class OperatorLogsError extends UserError {
+  readonly code = "operator_logs_unavailable";
+  constructor(message: string) {
+    super(message, 503);
+  }
+}
 // How PostgreSQL, the pg driver and Neon report that the database cannot take
 // queries. Neon refuses new sessions this way when a plan quota is spent.
 const unavailableStates = new Set(["53300", "57P01", "57P02", "57P03"]);
