@@ -35,6 +35,7 @@ env:
   LUX_CI_PARTITION_COUNTS: '{"unit":1,"browser":1,"hosted":1}'
 jobs:
   prepare:
+    needs: admit
     environment: Production
     # Built without emulation; the build pins and checks x86_64 functions. This
     # runner has its own account, apart from pull request code and the queue key.
@@ -202,6 +203,7 @@ jobs:
   # The three test jobs share one machine, so each takes about as long as the
   # whole run. Ten minutes stops a runaway job without cutting a slow run short.
   unit:
+    needs: admit
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 10
     env:
@@ -256,6 +258,7 @@ jobs:
         if: always()
   # Source checks use the time before the application is ready.
   checks:
+    needs: admit
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 10
     env:
@@ -308,6 +311,7 @@ jobs:
           retention-days: 3
         if: always()
   services:
+    needs: admit
     permissions:
       contents: read
       actions: read
@@ -369,6 +373,7 @@ jobs:
           retention-days: 3
         if: always()
   images:
+    needs: admit
     permissions:
       contents: read
       actions: read
@@ -422,8 +427,20 @@ jobs:
           include-hidden-files: true
           retention-days: 3
         if: always()
+  # L9 CI shares this machine. Take its build slot before the heavy jobs start;
+  # see scripts/ci-shared-machine.sh. The timing budget starts once it is taken.
+  admit:
+    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+    timeout-minutes: 115
+    outputs:
+      admitted_at: ${{ steps.admit.outputs.admitted_at }}
+    steps:
+      - *a1
+      - *a2
+      - id: admit
+        run: bash scripts/ci-shared-machine.sh
   gate:
-    needs: [prepare, unit, checks, images, services]
+    needs: [admit, prepare, unit, checks, images, services]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -440,6 +457,7 @@ jobs:
         if: always()
         env:
           CI_VALIDATION_RESULT: ${{ job.status }}
+          LUX_CI_ADMITTED_AT: ${{ needs.admit.outputs.admitted_at }}
       - uses: ./.github/actions/store
         with:
           name: queue-receipt-${{ inputs.candidate }}

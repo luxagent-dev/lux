@@ -77,9 +77,23 @@ test("validation waits for its artifacts without starving builds or omitting rec
   );
   // Waiting jobs fill the three validation runners. Artifact producers must use
   // others. The build reads release credentials, so it cannot share a runner with
-  // pull request code or with the queue controller.
+  // pull request code or with the queue controller. They wait only for the
+  // shared machine, which L9 CI also uses, and then start together.
   for (const name of ["prepare", "images", "unit", "checks", "services"])
-    assert.equal(jobs[name].needs, undefined);
+    assert.equal(jobs[name].needs, "admit");
+  assert.equal(jobs.admit.needs, undefined);
+  assert(
+    jobs.admit.steps.some(
+      (step: any) => step.run === "bash scripts/ci-shared-machine.sh",
+    ),
+  );
+  const budget = jobs.gate.steps.find(
+    (step: any) => step.run === "node scripts/ci-budget.mjs",
+  );
+  assert.equal(
+    budget.env.LUX_CI_ADMITTED_AT,
+    "${{ needs.admit.outputs.admitted_at }}",
+  );
   assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
   assert.match(jobs.images["runs-on"], /LUX_BUILD_RUNNER/);
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_BUILD, "true");
