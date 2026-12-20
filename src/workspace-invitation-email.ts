@@ -9,7 +9,7 @@ import { workspaceRoleLabels, type WorkspaceRole } from "./workspace-roles.ts";
 const DAILY_LIMITS = { address: 3, owner: 20, total: 100 };
 
 // Counts name+tag@ and n.ame@ as name@, since they often share one inbox.
-const inbox = (column: string) =>
+export const inbox = (column: string) =>
   `replace(split_part(split_part(${column},'@',1),'+',1),'.','')||'@'||split_part(${column},'@',2)`;
 
 // Takes one email from the day's allowance. Returns false when the person

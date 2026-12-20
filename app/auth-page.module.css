@@ -240,6 +240,7 @@
 }
 .secondary {
   border: 1px solid var(--auth-border);
+  background: transparent;
   color: var(--auth-text);
 }
 

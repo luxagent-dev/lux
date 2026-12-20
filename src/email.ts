@@ -2,7 +2,15 @@ import { ensure } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { localRuntime } from "./runtime.ts";
 
-export type EmailMessage = { to: string; subject: string; text: string };
+export type EmailMessage = {
+  to: string;
+  subject: string;
+  text: string;
+  // Repeating a key within 24 hours does not send a second email.
+  idempotencyKey?: string;
+  // Lets the mail app show its own unsubscribe button (RFC 8058).
+  unsubscribeUrl?: string;
+};
 
 function emailEndpoint() {
   const url = new URL(process.env.EMAIL_API_URL || "https://api.resend.com");
@@ -21,11 +29,18 @@ export function emailAvailable() {
   return !!process.env.RESEND_API_KEY && !!process.env.LUX_EMAIL_FROM;
 }
 
-export function emailRequest({ to, subject, text }: EmailMessage) {
+export function emailRequest({
+  to,
+  subject,
+  text,
+  idempotencyKey,
+  unsubscribeUrl,
+}: EmailMessage) {
   ensure(emailAvailable(), "Email is not set up on this Lux instance.", 503);
   const headers: Record<string, string> = {
     "content-type": "application/json",
     authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+    ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
   };
   return {
     target: emailEndpoint(),
@@ -34,6 +49,14 @@ export function emailRequest({ to, subject, text }: EmailMessage) {
       to: [to],
       subject,
       text,
+      ...(unsubscribeUrl
+        ? {
+            headers: {
+              "List-Unsubscribe": `<${unsubscribeUrl}>`,
+              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            },
+          }
+        : {}),
     }),
     headers,
   };

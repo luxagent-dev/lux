@@ -1,4 +1,9 @@
 import {
+  addAlertRecipient,
+  listAlertRecipients,
+  removeAlertRecipient,
+} from "./alert-recipients.ts";
+import {
   isPersonOwner,
   memberId,
   personOwner,
@@ -1029,6 +1034,25 @@ async function handleHostedAPI(
     return send(await listWebhooks(store));
   if (path === "/api/account/webhook/email" && method === "GET")
     return send(emailAlertStatus(await signInEmail()));
+  if (path === "/api/account/webhook/recipients") {
+    if (method === "GET") return send(await listAlertRecipients(store));
+    if (method === "POST")
+      return send(
+        await addAlertRecipient(
+          store,
+          await jsonBody(request, 4096),
+          currentWorkspaceRequest()?.actor || owner,
+          await signInEmail(),
+        ),
+        201,
+      );
+    ensure(false, "Method not allowed.", 405);
+  }
+  const recipientId = path.match(
+    /^\/api\/account\/webhook\/recipients\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (recipientId && method === "DELETE")
+    return send(await removeAlertRecipient(store, z.uuid().parse(recipientId)));
   if (path === "/api/account/webhook") {
     if (method === "GET") return send(await webhookStatus(store));
     if (method === "PUT") {

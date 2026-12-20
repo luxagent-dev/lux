@@ -41,7 +41,7 @@ export const customerGuide = {
   openaiKey:
     "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Only OpenAI runs using this customer key and their cleanup block replacement or deletion. First saves, same-key validation, and runs using other providers do not block it. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Lux credits are an alternative for Claude models: start or check a run with paymentMethod set to prepaid, and Lux uses its own Anthropic key, holds the run's maxCostCents from the credit balance, and charges provider usage plus the published markup. Unused credit returns when the run settles. Buy credits in a signed-in browser.",
   outgoingWebhook:
-    "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
+    "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all of them. Other people who get confirmed bugs by email are managed separately under /account/webhook/recipients. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
   copyAgent:
     "POST /agents/{id}/copy with optional assignment overrides. The copy retains the saved assignment, model, execution and limits; schedules are disabled unless explicitly supplied. Add start:true to create and queue the copy atomically with run permission. Reuse Idempotency-Key after a lost response. Regression checks must be saved from a finding. Destination projects must belong to your account and support the selected MCP tools.",
   scheduledAgents:
@@ -974,7 +974,7 @@ export const customerGuide = {
       "PUT",
       "/account/webhook",
       "credentials",
-      'Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, Discord {kind,url}, or email {kind:"email"}. Email goes only to the account\'s verified sign-in address, at most 50 a day.',
+      'Save or replace one destination: user automation {kind,url,secret}, GitHub {kind,repository,token}, Slack {kind,url}, Discord {kind,url}, or email {kind:"email"}. Email goes only to the account\'s verified sign-in address; add other people with POST /account/webhook/recipients. Lux sends at most 50 alert emails a day for each account, including theirs.',
     ],
     [
       "GET",
@@ -1011,6 +1011,24 @@ export const customerGuide = {
       "/account/webhook/email",
       "read",
       "Return {available, address}: whether this Lux instance can send email alerts, and the verified sign-in address they go to.",
+    ],
+    [
+      "GET",
+      "/account/webhook/recipients",
+      "read",
+      "List other people who get confirmed bugs by email: {limit, recipients:[{id,email,state,lastDeliveryStatus}]}. State is pending, expired, confirmed or unsubscribed.",
+    ],
+    [
+      "POST",
+      "/account/webhook/recipients",
+      "credentials",
+      "Email confirmed bugs to another person. Supply {email}, one address per call, up to 10 people. Lux asks them to confirm first; repeat the call to send a new link. Suspected bugs, run failures and cost alerts are not sent to them.",
+    ],
+    [
+      "DELETE",
+      "/account/webhook/recipients/{id}",
+      "credentials",
+      "Stop emailing one person and cancel their unconfirmed link",
     ],
     [
       "DELETE",
