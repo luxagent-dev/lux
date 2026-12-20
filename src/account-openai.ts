@@ -378,6 +378,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_google_journal",
       "lux_provider_resources",
       "lux_webhooks",
+      "lux_alert_recipients",
       "lux_linear_connections",
       "lux_jira_connections",
     ])
@@ -439,6 +440,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
       store.owner,
     ]);
     await store.query("DELETE FROM lux_webhooks WHERE owner=$1", [store.owner]);
+    await store.query("DELETE FROM lux_alert_recipients WHERE owner=$1", [
+      store.owner,
+    ]);
     await store.query(
       "DELETE FROM lux_linear_project_defaults WHERE owner=$1",
       [store.owner],

@@ -78,6 +78,8 @@ const DASHBOARD_ONLY = {
   "/integrations/linear/start": "Browser OAuth redirect.",
   "/integrations/notifications/{id}/start": "Browser OAuth redirect.",
   "/findings/team/members/{id}": "Existing gap before this check.",
+  "/alert-emails":
+    "The person who got the email decides. Their link is the credential, so agents must not use it.",
   "/operator/logs/open": "Operator console, not a customer operation.",
   "/account/billing/checkout":
     "A person pays in Stripe checkout. Agents can read the balance and spend credits.",

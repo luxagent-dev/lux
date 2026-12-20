@@ -1,4 +1,9 @@
 import {
+  addAlertRecipient,
+  listAlertRecipients,
+  removeAlertRecipient,
+} from "./alert-recipients.ts";
+import {
   isPersonOwner,
   memberId,
   personOwner,
@@ -60,7 +65,11 @@ import {
   agentOrganizationSchema,
 } from "./agent-organization.ts";
 import { RateLimitError } from "./request-rates.ts";
-import { DatabaseUnavailableError, httpFailure } from "./http-errors.ts";
+import {
+  DatabaseUnavailableError,
+  OperatorLogsError,
+  httpFailure,
+} from "./http-errors.ts";
 import {
   ProviderKeyRequiredError,
   defaultKeyStatus,
@@ -434,13 +443,15 @@ export function failure(error: unknown) {
       cause instanceof ProviderKeyRequiredError ||
       cause instanceof DatabaseMigrationError ||
       cause instanceof DatabaseUnavailableError ||
+      cause instanceof OperatorLogsError ||
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
       error:
         serverFailure &&
         !(cause instanceof OpenAIKeyError) &&
-        !(cause instanceof DatabaseUnavailableError)
+        !(cause instanceof DatabaseUnavailableError) &&
+        !(cause instanceof OperatorLogsError)
           ? "Lux is temporarily unavailable. Please try again later."
           : cause instanceof z.ZodError
             ? validationError(cause)
@@ -1023,6 +1034,25 @@ async function handleHostedAPI(
     return send(await listWebhooks(store));
   if (path === "/api/account/webhook/email" && method === "GET")
     return send(emailAlertStatus(await signInEmail()));
+  if (path === "/api/account/webhook/recipients") {
+    if (method === "GET") return send(await listAlertRecipients(store));
+    if (method === "POST")
+      return send(
+        await addAlertRecipient(
+          store,
+          await jsonBody(request, 4096),
+          currentWorkspaceRequest()?.actor || owner,
+          await signInEmail(),
+        ),
+        201,
+      );
+    ensure(false, "Method not allowed.", 405);
+  }
+  const recipientId = path.match(
+    /^\/api\/account\/webhook\/recipients\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (recipientId && method === "DELETE")
+    return send(await removeAlertRecipient(store, z.uuid().parse(recipientId)));
   if (path === "/api/account/webhook") {
     if (method === "GET") return send(await webhookStatus(store));
     if (method === "PUT") {

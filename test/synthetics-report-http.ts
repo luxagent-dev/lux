@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +29,17 @@ import { promisify } from "node:util";
 // - a waiting result reads as a passed check
 // - most minutes send an event and flood Axiom and the history file
 // - a missing or damaged state file blocks the next check
+//
+// The usage check reads the compute hours Neon has metered, through the Vercel
+// CLI signed in on this host. Ways it could fail, each covered below:
+// - use climbs and nothing reports it until the quota is spent
+// - one day of high use hides inside a long, quiet billing period
+// - a new billing period resets the meter and reads as negative or zero use
+// - the meter stops updating and old figures keep passing
+// - the CLI is signed out, or its answer changes shape, and the check passes
+// - a damaged history file blocks the check
+// - the answer's connection secrets reach Axiom or this host's files
+// - a host without these settings reports a false failure
 const run = promisify(execFile);
 let healthStatus = 200;
 let tokenScopes = ["read", "write", "cleanup"];
@@ -34,6 +52,9 @@ type Event = {
   failed: string;
   skipped: string;
   reason: string;
+  computeHoursPerDay?: number;
+  computeHoursPeriod?: number;
+  computeBudgetPerDay?: number;
 };
 const events: Event[] = [];
 let authorization = "";
@@ -81,7 +102,11 @@ const address = server.address();
 assert(address && typeof address === "object");
 const origin = `http://127.0.0.1:${address.port}`;
 
-async function check(tier: "quick" | "full", reuse?: string) {
+async function check(
+  tier: "quick" | "full" | "usage",
+  reuse?: string,
+  extra: Record<string, string> = {},
+) {
   const dir = reuse || (await mkdtemp(join(tmpdir(), "lux-synthetics-")));
   const env = {
     ...process.env,
@@ -91,6 +116,8 @@ async function check(tier: "quick" | "full", reuse?: string) {
     LUX_SYNTHETIC_INGEST_ENDPOINT: `${origin}/v1/ingest/lux-synthetics`,
     LUX_SYNTHETIC_INGEST_TOKEN: "xaat-fixture",
     LUX_SYNTHETIC_CLERK_SECRET_KEY: "",
+    LUX_SYNTHETIC_DATABASE_STORE: "",
+    ...extra,
   };
   const exit = await run(process.execPath, ["scripts/synthetics.ts", tier], {
     env,
@@ -251,6 +278,166 @@ deployment = "dpl_fourth";
 await writeFile(paceFile(pace), "{damaged");
 await paced("a damaged state file runs the full check", pace, "ran");
 
+// Usage. A stand-in for the Vercel CLI prints the answer saved beside it.
+const usage = await mkdtemp(join(tmpdir(), "lux-synthetics-"));
+const answer = join(usage, "answer.json");
+const cli = join(usage, "vercel");
+await writeFile(
+  cli,
+  `#!/bin/sh\necho "$@" > "${usage}/args"\ncat "${answer}"\n`,
+);
+await chmod(cli, 0o755);
+const settings = {
+  LUX_SYNTHETIC_VERCEL_CLI: cli,
+  LUX_SYNTHETIC_VERCEL_TEAM: "team_fixture",
+  LUX_SYNTHETIC_DATABASE_STORE: "store_fixture",
+  LUX_SYNTHETIC_DATABASE_HOURS_PER_DAY: "4",
+};
+const HOUR = 3_600_000;
+const clock = Date.now();
+const at = (hoursAgo: number) =>
+  new Date(clock - hoursAgo * HOUR).toISOString();
+async function metered(
+  name: string,
+  reading: { ago: number; started: number; hours: number; exceeded?: boolean },
+) {
+  await writeFile(
+    answer,
+    JSON.stringify({
+      store: {
+        usageQuotaExceeded: reading.exceeded ?? false,
+        secrets: [{ name: "DATABASE_URL", value: "fixture-private-value" }],
+        billingDataV2: {
+          usage: {
+            timestamp: at(reading.ago),
+            periodStart: at(reading.started),
+            periodEnd: at(reading.started - 720),
+            items: [
+              { name: "Storage", units: "GB", periodValue: 99 },
+              { name: "Compute", units: "hours", periodValue: reading.hours },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  return usageCheck(name);
+}
+async function usageCheck(name: string, extra: Record<string, string> = {}) {
+  events.length = 0;
+  const result = await check("usage", usage, { ...settings, ...extra });
+  assert.equal(events.length, 1, name);
+  assert.equal(events[0]!.tier, "usage", name);
+  receipts.push({ case: name, events: [...events] });
+  return { ...result, event: events[0]! };
+}
+
+const first = await metered("with no history, the period's average is used", {
+  ago: 23,
+  started: 71,
+  hours: 4,
+});
+assert.equal(first.exit, 0);
+assert.equal(first.event.computeHoursPerDay, 2);
+assert.equal(first.event.computeHoursPeriod, 4);
+assert.equal(first.event.computeBudgetPerDay, 4);
+assert.equal(
+  (await readFile(join(usage, "args"), "utf8")).trim(),
+  "api /v1/storage/stores/store_fixture?teamId=team_fixture",
+);
+
+// Moves saved readings back in time, as hours passing on the Mac mini would.
+const historyFile = join(usage, "usage-history.json");
+async function ageHistory(hours: number) {
+  const samples = JSON.parse(await readFile(historyFile, "utf8")) as {
+    at: number;
+  }[];
+  for (const sample of samples) sample.at -= hours * HOUR;
+  await writeFile(historyFile, JSON.stringify(samples));
+}
+await ageHistory(2);
+const quiet = await metered("a quiet day passes", {
+  ago: 1,
+  started: 71,
+  hours: 5,
+});
+assert.equal(quiet.exit, 0);
+assert.equal(quiet.event.computeHoursPerDay, 1);
+
+await ageHistory(24);
+const busy = await metered("a busy day fails even in a quiet period", {
+  ago: 1,
+  started: 71,
+  hours: 11,
+});
+assert.equal(busy.exit, 1);
+assert.equal(busy.event.computeHoursPerDay, 6);
+assert.match(
+  busy.event.reason,
+  /6 compute hours a day, over the 4-hour budget/,
+);
+
+const reset = await metered("a new billing period counts from its reset", {
+  ago: 0,
+  started: 0.5,
+  hours: 0.5,
+});
+// 6 hours before the reset and 0.5 after it, over the last 25 hours.
+assert.equal(reset.exit, 1);
+assert.equal(reset.event.computeHoursPerDay, 6.24);
+
+await writeFile(historyFile, "{damaged");
+const exceeded = await metered("a spent quota fails at any pace", {
+  ago: 0,
+  started: 48,
+  hours: 2,
+  exceeded: true,
+});
+assert.equal(exceeded.exit, 1);
+assert.equal(exceeded.event.computeHoursPerDay, 1);
+assert.match(exceeded.event.reason, /usage quota is spent/);
+
+await writeFile(historyFile, "{damaged");
+const recovered = await metered("a damaged history starts again", {
+  ago: 0,
+  started: 48,
+  hours: 2,
+});
+assert.equal(recovered.exit, 0);
+
+await writeFile(historyFile, "[]");
+const stale = await metered("a meter that stopped updating fails", {
+  ago: 30,
+  started: 48,
+  hours: 1,
+});
+assert.equal(stale.exit, 1);
+assert.match(stale.event.reason, /has not updated/);
+
+await writeFile(answer, JSON.stringify({ error: { code: "forbidden" } }));
+const refused = await usageCheck("a refused request fails");
+assert.equal(refused.exit, 1);
+assert.match(refused.event.reason, /did not report compute hours/);
+const missing = await usageCheck("a missing CLI fails", {
+  LUX_SYNTHETIC_VERCEL_CLI: join(usage, "absent"),
+});
+assert.equal(missing.exit, 1);
+assert.match(missing.event.reason, /Vercel CLI/);
+const unset = await usageCheck("a host without these settings skips", {
+  LUX_SYNTHETIC_DATABASE_STORE: "",
+});
+assert.equal(unset.exit, 0);
+assert.equal(unset.event.skipped, "database compute");
+assert(!JSON.stringify(receipts).includes("fixture-private-value"));
+for (const name of await readdir(usage))
+  if (name !== "answer.json" && name !== "failures")
+    assert(
+      !(await readFile(join(usage, name), "utf8")).includes(
+        "fixture-private-value",
+      ),
+      name,
+    );
+
 server.close();
 await mkdir("test-results", { recursive: true });
 await writeFile(
@@ -259,7 +446,7 @@ await writeFile(
     {
       command: "node test/synthetics-report-http.ts",
       expected:
-        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write. The full check runs for a new deployment, a failure after 30 minutes, a day without a check, or an unreadable deployment after 30 minutes; otherwise it sends one waiting result every 30 minutes and nothing in between.",
+        "Each pass sends one Axiom event. A failure names the failed step and reason. A run-capable token fails the full check before any write. The full check runs for a new deployment, a failure after 30 minutes, a day without a check, or an unreadable deployment after 30 minutes; otherwise it sends one waiting result every 30 minutes and nothing in between. The usage check fails when metered compute runs over its daily budget, the quota is spent, or the meter cannot be read.",
       receipts,
     },
     null,

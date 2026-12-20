@@ -203,6 +203,21 @@ globalThis.fetch = async (input, init) => {
     );
   }
 
+  if (body.apl.includes('tier == "usage"'))
+    return table([
+      {
+        _time: new Date(now - 20 * 60000).toISOString(),
+        passed: !failing,
+        reason: failing ? "database compute: over budget" : "",
+        hoursPerDay: failing ? 6 : 0.8,
+        budgetHoursPerDay: 4,
+        periodHours: 12.4,
+        periodStart: "2026-12-01T00:00:00.000Z",
+        periodEnd: "2027-01-01T00:00:00.000Z",
+        meteredAt: new Date(now - 45 * 60000).toISOString(),
+      },
+    ]);
+
   // Log search from the logs page.
   const text = /contains "([^"]*)"/.exec(body.apl)?.[1] || "";
   return table(

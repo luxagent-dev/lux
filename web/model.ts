@@ -346,6 +346,16 @@ export interface TokenRecord {
   revoked_at: string | null;
 }
 
+export interface AlertRecipient {
+  id: string;
+  email: string;
+  state: "pending" | "expired" | "confirmed" | "unsubscribed";
+  createdAt: string;
+  lastDeliveryAt?: string;
+  lastDeliveryStatus?: "retrying" | "delivered" | "failed";
+  lastError?: string;
+}
+
 export interface WebhookStatus {
   configured: boolean;
   kind?: "automation" | "github" | "slack" | "discord" | "email";

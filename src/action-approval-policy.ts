@@ -37,6 +37,10 @@ export const approvalActions = {
     durations: ["once", "hour", "day", "always"],
     perHour: 5,
   },
+  "alert.recipient": {
+    title: "Email confirmed bugs to another person",
+    durations: ["once"],
+  },
   "deployment.rule": {
     title: "Run an agent after GitHub deployments",
     durations: ["once", "hour", "day"],

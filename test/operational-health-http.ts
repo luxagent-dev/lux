@@ -152,6 +152,7 @@ try {
   assert.deepEqual(initial.monitoring, {
     heartbeat: "configured",
     failureAlerts: "configured",
+    logSearch: "missing",
   });
   assert.equal((await fetch(app.origin + "/api/cron")).status, 401);
   assert.equal(healthyPings, 0);

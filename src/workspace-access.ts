@@ -276,6 +276,18 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "DELETE /integrations/jira": { roles: ["admin"], policy: "credentials" },
   "GET /findings/{id}/jira": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/{id}/jira": { roles: ["admin", "operator"] },
+  "GET /account/webhook/recipients": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "POST /account/webhook/recipients": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "DELETE /account/webhook/recipients/{id}": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
   "GET /account/webhook/email": { roles: ["admin"], policy: "credentials" },
   "DELETE /account/webhook": { roles: ["admin"], policy: "credentials" },
   "PUT /account/webhook/mention": { roles: ["admin"], policy: "credentials" },
