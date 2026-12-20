@@ -4,6 +4,7 @@ import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import { settleFixRequests } from "./fix-request.ts";
+import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
 import { reportFixCheckToLinear } from "./linear-sync.ts";
 import { recordReconciliation } from "./operation-backlog.ts";
 import { log, loggedErrors, withLogContext } from "./operational-logs.ts";
@@ -237,7 +238,9 @@ export async function nextDispatchDue(changedSince: Date | null) {
         AND (r.data->>'createdAt')::timestamptz>now()-interval '1 day'
         AND EXISTS (SELECT 1 FROM lux_records f WHERE f.owner=r.owner AND f.kind='finding'
           AND f.data->>'status' IN ('confirmed','suspected')
-          AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')='')
+          AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
+          AND NOT f.data ? 'pullRequest')
+      UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
     [changedSince],
   );
@@ -415,6 +418,10 @@ async function dispatchCurrent(
   if (startWork)
     await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
       log.error("Fix request settlement needs another attempt.", error),
+    );
+  if (startWork)
+    await advancePreviewChecks(10, started + 15000).catch((error) =>
+      log.error("Preview checks need another attempt.", error),
     );
   const jobs = await rotatingSelection(
     // Live jobs, plus retired jobs whose reservation is still open. Two

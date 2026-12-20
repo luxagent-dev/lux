@@ -77,6 +77,12 @@
   --color-recording-surface: #0e0f0f;
   --color-change-outline: #ffce62;
   --color-change-outline-edge: #171719;
+  --color-recording-fixed: #22c58b;
+  /* The ground behind a pull request test's screenshots. */
+  --color-stage: light-dark(#ececef, #0c0c0d);
+  --shadow-stage:
+    0 0 0 1px light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08)),
+    0 16px 48px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.32));
   /* The wipe divider sits on screenshots, so it stays white in both themes. */
   --color-wipe: #ffffff;
   --color-wipe-ink: #171719;

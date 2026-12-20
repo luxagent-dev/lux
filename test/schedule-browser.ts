@@ -184,6 +184,8 @@ try {
   assert.equal(kept.scheduleWindow.maxRunsPerMonth, 200);
 
   // Schedule end dates preserve their exact instant across reopen/save in non-UTC timezones.
+  // The end date must stay in the future. December keeps Pacific time at UTC-8.
+  const endYear = new Date().getUTCFullYear() + 1;
   const pacific = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     reducedMotion: "reduce",
@@ -197,14 +199,16 @@ try {
     await pacificPage
       .getByRole("button", { name: "End date and limits" })
       .click();
-    await pacificPage.getByLabel("End date and time").fill("2026-12-20T14:00");
+    await pacificPage
+      .getByLabel("End date and time")
+      .fill(`${endYear}-12-20T14:00`);
     await pacificPage.locator("#save-editor").click();
     await pacificPage
       .getByRole("button", { name: "Schedule agent", exact: true })
       .click();
     await pacificPage.locator("#editor").waitFor({ state: "hidden" });
     const firstSavedEnd = app.store.get("agent", saved.id).scheduleEndAt;
-    assert.equal(firstSavedEnd, "2026-12-20T22:00:00.000Z");
+    assert.equal(firstSavedEnd, `${endYear}-12-20T22:00:00.000Z`);
 
     await openSettings(pacificPage, saved.id);
     await pacificPage
@@ -212,14 +216,14 @@ try {
       .click();
     assert.equal(
       await pacificPage.getByLabel("End date and time").inputValue(),
-      "2026-12-20T14:00",
+      `${endYear}-12-20T14:00`,
     );
     await pacificPage.getByLabel("Agent name").fill("Pacific schedule check");
     await pacificPage.locator("#save-editor").click();
     await pacificPage.locator("#editor").waitFor({ state: "hidden" });
     assert.equal(
       app.store.get("agent", saved.id).scheduleEndAt,
-      "2026-12-20T22:00:00.000Z",
+      `${endYear}-12-20T22:00:00.000Z`,
     );
   } finally {
     await pacific.close();

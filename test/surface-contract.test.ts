@@ -339,7 +339,7 @@ test(
           expectedContinuation: 0,
           additionalActions: 1,
           additionalMinutes: 1,
-          maxCostCents: 200,
+          maxCostCents: 250,
         });
         assert.equal((await store.get("run", run.id)).state, "queued");
         await invoke("stop continuation", "POST", `/runs/${run.id}/control`, {

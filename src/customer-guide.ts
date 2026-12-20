@@ -403,6 +403,18 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/deployments/github/preview-checks",
+      "read",
+      "List recent pull request preview checks, newest first: {limit?} (default 20, at most 50). Each has its pull request, commit, state (waiting, running, reporting, reported, skipped, superseded or failed), reason, runId, commentUrl, and result: whether testing finished, and counts of bugs, tests that work, and tests not done.",
+    ],
+    [
+      "GET",
+      "/deployments/github/preview-checks/{id}",
+      "read",
+      "Read one preview check by its ID or run ID: each bug with its step screenshots (evidenceId, caption, and mark: the position of the problem as fractions of the picture), the commit that fixed it, tests done and not done, cost, and the other checked commits of the pull request. Read a picture at /evidence/{evidenceId}/screenshot.",
+    ],
+    [
+      "GET",
       "/deployments/github/repositories",
       "read",
       "List repositories for a connected GitHub installation. Query: {installationId, page?}.",
@@ -417,7 +429,7 @@ export const customerGuide = {
       "POST",
       "/deployments/github/rules",
       "run",
-      "Run a saved agent after each successful deployment: {installationId, repositoryId, repositoryName, agentId, maxRunsPerDay?}. The agent needs a cost limit. Needs approval.",
+      "Run a saved agent after each successful deployment: {installationId, repositoryId, repositoryName, agentId, environment?, maxRunsPerDay?}. environment is production (default) or preview. With preview, each successful preview deployment tests what its pull request changes and keeps one results comment on the pull request. A newer commit stops the older commit's run. Preview runs get no saved logins, tokens, files, or MCP connections, skip forks, and start at most 5 times per pull request in 24 hours, within maxRunsPerDay. The agent needs a cost limit. Needs approval.",
     ],
     [
       "DELETE",

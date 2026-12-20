@@ -46,7 +46,8 @@ export function FindingContent({
   );
   return (
     <div className={rows ? "finding-content finding-rows" : "finding-content"}>
-      {facts ? (
+      {/* A bug fixed on its pull request has no open severity to show. */}
+      {facts && !(finding.pullRequest && finding.closeReason) ? (
         <div className="queue-facts">
           <StatusBadge value={findingVerificationLabel(finding)} />
           <StatusBadge value={finding.severity} />

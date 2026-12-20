@@ -10,7 +10,7 @@
   "colorSchemes": ["light", "dark"],
   "typeRules": [
     {
-      "selector": ".review-source h1",
+      "selector": ".review-source h1, .check-layout[data-pictures] h1",
       "sizes": [18]
     },
     {

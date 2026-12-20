@@ -8,6 +8,7 @@ import { Pool } from "pg";
 import { PostgresStore } from "../src/postgres.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { seal } from "../src/secrets.ts";
+import { CLEANUP_CONFIRM_MS } from "../src/run-cleanup.ts";
 
 let unavailable = true,
   deletes = 0,
@@ -190,7 +191,11 @@ try {
     explorerSessionId: "operations-session",
     sessionAttempt: randomUUID(),
     nativeReconciliationFailures: 2,
-    stoppingAt: new Date(Date.now() - 3600000).toISOString(),
+    // The stub rejects the key, and Lux ends such a stop once it is
+    // CLEANUP_CONFIRM_MS old. Stay overdue (5 minutes) but short of that limit.
+    stoppingAt: new Date(
+      Date.now() - CLEANUP_CONFIRM_MS + 300000,
+    ).toISOString(),
   });
   await owner.query(
     "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",

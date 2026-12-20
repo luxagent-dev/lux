@@ -51,6 +51,7 @@ import { GitPullRequestClosedIcon } from "@primer/octicons-react/GitPullRequestC
 import { BrowserIcon as Browser } from "@phosphor-icons/react/dist/csr/Browser";
 import { FilesIcon as Files } from "@phosphor-icons/react/dist/csr/Files";
 import { SparkleIcon as Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { CursorIcon as Cursor } from "@phosphor-icons/react/dist/csr/Cursor";
 import { CircleNotchIcon as CircleNotch } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { TrayIcon as Tray } from "@phosphor-icons/react/dist/csr/Tray";
 import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
@@ -95,6 +96,7 @@ export const MailIcon = icon(EnvelopeSimple);
 export const DownloadIcon = icon(DownloadSimple);
 export const ConnectionIcon = icon(PlugsConnected);
 export const VerifyFixIcon = icon(ShieldCheck);
+export const CursorIcon = icon(Cursor);
 export const PlayIcon = icon(PlayCircle);
 export const PauseIcon = icon(PauseCircle);
 export const LinkIcon = icon(Link);

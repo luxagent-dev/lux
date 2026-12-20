@@ -9,6 +9,8 @@ import { get, list } from "./ci-store.mjs";
 // waiting + unique output + healthy producer -> available -> caller verifies receipt
 // any + failed/cancelled producer, duplicate/foreign output, or missing completed
 // output -> failed; the caller's bounded deadline also stops an abandoned wait.
+// waiting + unreadable producer -> waiting; output is never used until GitHub
+// confirms its producer, and the same deadline bounds the repeated reads.
 export function artifactState(artifacts, producer, expected) {
   assert(
     producer,
@@ -64,6 +66,7 @@ export async function waitForArtifact(kind) {
   const started = Date.now(),
     deadline = started + 180000;
   let producer,
+    readError,
     lastJobsAt = 0;
   while (Date.now() < deadline) {
     const artifacts = await list(runId);
@@ -71,7 +74,18 @@ export async function waitForArtifact(kind) {
       (item) => item.name === name && !item.expired,
     );
     if (!producer || present || Date.now() - lastJobsAt >= 15000) {
-      const jobs = api(`attempts/${attempt}/jobs?per_page=100`);
+      let jobs;
+      try {
+        jobs = api(`attempts/${attempt}/jobs?per_page=100`);
+        readError = undefined;
+      } catch (error) {
+        readError = error;
+        console.log(
+          `::warning::Could not read the build status from GitHub. Trying again: ${error.message}`,
+        );
+        await setTimeout(2000);
+        continue;
+      }
       assert(jobs.total_count <= 100, "Producer discovery was truncated.");
       producer = jobs.jobs.find((job) => job.name === producerName);
       lastJobsAt = Date.now();
@@ -96,6 +110,7 @@ export async function waitForArtifact(kind) {
   }
   throw Error(
     `The checked ${kind} artifact was not produced before its deadline.`,
+    { cause: readError },
   );
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
