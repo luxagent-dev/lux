@@ -602,6 +602,25 @@ export const ACTIVE: RunState[] = [
   "cleaning",
   "blocked",
 ];
+export interface PullRequestCheck {
+  repository: string;
+  number: number;
+  title: string;
+  url: string;
+  sha: string;
+}
+export interface PreviewReport {
+  tested: { flow: string; result: "works" | "bug" }[];
+  notTested: { flow: string; reason: string }[];
+  earlierFindings: {
+    id: string;
+    status: "fixed" | "still_failing" | "not_checked";
+    evidenceId: string | null;
+  }[];
+}
+// A repair and a preview run both execute code nobody has merged or reviewed.
+export const runsUntrustedCode = (run: Pick<Run, "repair" | "pullRequest">) =>
+  !!(run.repair || run.pullRequest);
 export interface Run extends RecordBase {
   budgetCents?: number;
   budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
@@ -634,6 +653,10 @@ export interface Run extends RecordBase {
     environment: string;
     url: string;
   };
+  // Set when the target is a pull request's preview. Unmerged code receives no
+  // saved logins, tokens, files, or connections.
+  pullRequest?: PullRequestCheck;
+  previewReport?: PreviewReport;
   fixCheck?: {
     findingId: string;
     sourceRunId: string;
@@ -740,12 +763,17 @@ export function canSendRunInput(
   );
 }
 
+// Position on a screenshot, as fractions of its width and height.
+export type PictureMark = { x: number; y: number; w: number; h: number };
 export interface Observation {
   file?: { name: string; size: number; sha256: string; data?: string };
   recording?: { mediaType: "video/mp4" | "video/webm"; data: string };
   screenshot?: { mediaType: "image/jpeg" | "image/png"; data: string };
   hasScreenshot?: boolean;
   screenshotBytes?: number;
+  // What a screenshot shows, and the part it is about.
+  caption?: string;
+  mark?: PictureMark;
   targetLabel?: string;
   status?: number;
   body?: string;
@@ -889,6 +917,10 @@ export function evidenceSummary(e: Evidence): Evidence {
             screenshotBytes: e.observation.screenshot
               ? base64Bytes(e.observation.screenshot.data)
               : (e.observation.screenshotBytes ?? LEGACY_SCREENSHOT_BYTES),
+            ...(e.observation.caption
+              ? { caption: e.observation.caption }
+              : {}),
+            ...(e.observation.mark ? { mark: e.observation.mark } : {}),
           }
         : {}),
     },
@@ -935,6 +967,10 @@ export interface Finding extends RecordBase {
   reportAttachments?: AttachmentSelection;
   runId: string;
   projectId: string;
+  // The pull request whose preview has this bug. It may not be in production.
+  pullRequest?: Pick<PullRequestCheck, "repository" | "number" | "url">;
+  // Screenshots of the steps to this preview bug, in order.
+  stepEvidenceIds?: string[];
   title: string;
   severity: "low" | "medium" | "high" | "critical";
   surface: string;

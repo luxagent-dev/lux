@@ -118,8 +118,18 @@ export function FindingReportActions({
   );
 }
 
-function copyFindingReport(
-  finding: Finding,
+export function copyFindingReport(
+  finding: Pick<
+    Finding,
+    | "title"
+    | "impact"
+    | "expected"
+    | "actual"
+    | "surface"
+    | "steps"
+    | "suggestedFix"
+    | "verification"
+  >,
   notify: (message: string) => void,
 ) {
   return navigator.clipboard

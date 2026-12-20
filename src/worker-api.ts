@@ -32,6 +32,7 @@ import {
   inScope,
 } from "./domain.ts";
 import { matchingFixEvidence } from "./fix-check.ts";
+import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
 import { digest, seal, unseal } from "./secrets.ts";
@@ -298,6 +299,8 @@ async function storeOperation(
         "projectId",
         "snapshot",
         "fixCheck",
+        "pullRequest",
+        "previewReport",
         "repair",
         "repairResult",
         "repairPublishing",
@@ -1068,7 +1071,7 @@ async function handleWorkerOperation(
         "This worker image does not support repository fixes.",
         409,
       );
-      const login = run.repair
+      const login = runsUntrustedCode(run)
         ? undefined
         : await readLogin(store, run.snapshot.project.id);
       ensure(
@@ -1092,8 +1095,8 @@ async function handleWorkerOperation(
         "This worker image does not support software testing.",
         409,
       );
-      // A repair runs repository code and receives no secrets.
-      const apiTokens = run.repair
+      // Repair and preview runs execute unreviewed code; they receive no secrets.
+      const apiTokens = runsUntrustedCode(run)
         ? []
         : (
             await runApiTokens(store, run.snapshot.project, {
@@ -1111,7 +1114,7 @@ async function handleWorkerOperation(
         "SELECT name,value FROM lux_secrets WHERE owner=$1 AND project_id=$2",
         [store.owner, run.snapshot.project.id],
       );
-      const allowed = run.repair
+      const allowed = runsUntrustedCode(run)
         ? []
         : (run.snapshot.agent.software?.credentials.map((item) =>
             softwareSecretName(item.variable),

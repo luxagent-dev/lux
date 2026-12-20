@@ -39,6 +39,7 @@ import type {
   Resource,
   Evidence,
   Observation,
+  PictureMark,
   TraceStep,
 } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
@@ -1134,6 +1135,7 @@ export class Executor {
       state?: "visible" | "hidden" | "attached" | "detached";
       timeoutMs?: number;
       controlOffset?: number;
+      caption?: string;
     },
   ): Promise<Evidence> {
     const signal = executionSignal();
@@ -1397,6 +1399,10 @@ export class Executor {
           RUN_SCREENSHOT_BUDGET_BYTES,
         SCREENSHOT_BUDGET_MESSAGE,
       );
+    const mark =
+      args.action === "screenshot" && args.selector
+        ? await this.mark(page, args.selector)
+        : undefined;
     const screenshot =
       args.action === "screenshot"
         ? screenshotSchema.parse({
@@ -1525,7 +1531,13 @@ export class Executor {
               ),
             }
           : {}),
-        ...(screenshot ? { screenshot } : {}),
+        ...(screenshot
+          ? {
+              screenshot,
+              ...(args.caption ? { caption: args.caption } : {}),
+              ...(mark ? { mark } : {}),
+            }
+          : {}),
         blocked: identity.blocked,
       },
       identity,
@@ -1696,6 +1708,31 @@ export class Executor {
       { url: surface, body: result.output, exitCode: result.code },
       identity,
     );
+  }
+  // Where one element is on the next screenshot. A selector that does not match
+  // one visible element leaves the screenshot unmarked; the agent sees that.
+  private async mark(
+    page: Page,
+    selector: string,
+  ): Promise<PictureMark | undefined> {
+    const view = page.viewportSize();
+    const element = page.locator(selector);
+    const box = await element
+      .scrollIntoViewIfNeeded({ timeout: 2000 })
+      .then(() => element.boundingBox({ timeout: 2000 }))
+      .catch(() => null);
+    if (!box || !view) return undefined;
+    const left = Math.max(0, box.x),
+      top = Math.max(0, box.y),
+      right = Math.min(view.width, box.x + box.width),
+      bottom = Math.min(view.height, box.y + box.height);
+    if (right <= left || bottom <= top) return undefined;
+    return {
+      x: left / view.width,
+      y: top / view.height,
+      w: (right - left) / view.width,
+      h: (bottom - top) / view.height,
+    };
   }
   // Recording needs a new browser context. Carry cookies and storage into it
   // and return to the same page, so the identity keeps its sign-in.

@@ -17,6 +17,12 @@ export async function prepareRepair(
 ): Promise<RepairPreparation> {
   const finding = await store.get("finding", input.findingId);
   const source = await store.get("run", finding.runId);
+  // Lux writes fixes from the default branch, which does not have this bug.
+  ensure(
+    !finding.pullRequest,
+    "This bug is in an open pull request. Fix it there.",
+    409,
+  );
   ensure(
     (finding.status === "confirmed" ||
       (finding.status === "suspected" &&

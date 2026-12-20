@@ -46,8 +46,38 @@ export const evidenceReportSchema = autonomousReportSchema.extend({
     .max(50),
 });
 
+// A preview run also says what it covered, for the pull request comment.
+const flow = text.max(120);
+export const previewReportSchema = evidenceReportSchema.extend({
+  findings: z
+    .array(
+      evidenceReportSchema.shape.findings.element.extend({
+        stepEvidenceIds: z.array(z.string().uuid()).max(6),
+      }),
+    )
+    .max(50),
+  tested: z
+    .array(z.object({ flow, result: z.enum(["works", "bug"]) }).strict())
+    .max(20),
+  notTested: z
+    .array(z.object({ flow, reason: text.max(200) }).strict())
+    .max(20),
+  earlierFindings: z
+    .array(
+      z
+        .object({
+          id: z.string().uuid(),
+          status: z.enum(["fixed", "still_failing", "not_checked"]),
+          evidenceId: z.string().uuid().nullable(),
+        })
+        .strict(),
+    )
+    .max(20),
+});
+
 type Report =
   | z.infer<typeof autonomousReportSchema>
+  | z.infer<typeof previewReportSchema>
   | z.infer<typeof evidenceReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
@@ -56,8 +86,13 @@ function worthwhileAssessment(
   return finding.severity !== "none";
 }
 
-export function parseAutonomousReport(answer: string, version?: 2) {
+export function parseAutonomousReport(
+  answer: string,
+  version?: 2,
+  preview = false,
+): Report {
   const json: unknown = JSON.parse(agentReportJSON(answer));
+  if (preview) return previewReportSchema.parse(json);
   if (version === 2) return evidenceReportSchema.parse(json);
   return z.union([evidenceReportSchema, autonomousReportSchema]).parse(json);
 }
@@ -88,6 +123,7 @@ export async function saveAutonomousFindings(
   const report = parseAutonomousReport(
     redact(answer, secrets),
     run.agentReportVersion,
+    !!run.pullRequest,
   );
   const origins = new Set([
     run.snapshot.project.origin,
@@ -141,7 +177,19 @@ export async function saveAutonomousFindings(
   };
   type SavedFinding = z.infer<
     typeof autonomousReportSchema
-  >["findings"][number] & { severity: Finding["severity"] };
+  >["findings"][number] &
+    Pick<Finding, "severity" | "stepEvidenceIds">;
+  // Pictures explain a bug; the cited evidence proves it. A wrong picture ID is
+  // left out instead of losing the report.
+  const stepPictures = async (ids: string[]) => {
+    runEvidence ??= await store.forRun("evidence", run.id, false);
+    const pictures = new Set(
+      runEvidence
+        .filter((e) => e.observation.hasScreenshot || e.observation.screenshot)
+        .map((e) => e.id),
+    );
+    return [...new Set(ids)].filter((id) => pictures.has(id));
+  };
   const findings: SavedFinding[] = [];
   for (const [index, input] of report.findings.entries()) {
     if (!worthwhileAssessment(input)) continue;
@@ -178,6 +226,8 @@ export async function saveAutonomousFindings(
           finding = { ...fields, surface: fields.surface };
         }
       } else finding = input;
+      if (finding.stepEvidenceIds)
+        finding.stepEvidenceIds = await stepPictures(finding.stepEvidenceIds);
       for (const id of finding.evidenceIds) {
         const observation = await observationFor(id);
         if ("primaryEvidenceId" in input && input.surface === null) {
@@ -290,6 +340,15 @@ export async function saveAutonomousFindings(
           ...finding,
           runId: run.id,
           projectId: run.snapshot.project.id,
+          ...(run.pullRequest
+            ? {
+                pullRequest: {
+                  repository: run.pullRequest.repository,
+                  number: run.pullRequest.number,
+                  url: run.pullRequest.url,
+                },
+              }
+            : {}),
           severity: input.severity,
           status: prior ? "duplicate" : "suspected",
           ...(prior

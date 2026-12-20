@@ -72,7 +72,14 @@ export function GitHubDeployments({
     );
   }, [settings, error, onSummary]);
   const refresh = useCallback(async () => {
-    const next = await request<Settings>("/api/deployments/github");
+    const { rules, ...connection } = await request<Settings>(
+      "/api/deployments/github",
+    );
+    // Pull request tests are set up on the Reviews page.
+    const next = {
+      ...connection,
+      rules: rules.filter((rule) => rule.environment !== "preview"),
+    };
     setSettings(next);
     setInstallation((current) =>
       next.installations.some(

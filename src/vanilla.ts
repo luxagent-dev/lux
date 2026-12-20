@@ -39,7 +39,8 @@ import { unseal } from "./secrets.ts";
 import { modelTraceSecrets, captureProviderDiagnostics } from "./traces.ts";
 import { readLogin } from "./login-credentials.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
-import { ensure, redact, UserError } from "./domain.ts";
+import { ensure, redact, runsUntrustedCode, UserError } from "./domain.ts";
+import { previewTask, readPreviewContext } from "./preview-report.ts";
 import { ZodError } from "zod";
 import { providerRejectedKey, providerTurnError } from "./provider.ts";
 import { modelProvider, PROVIDERS } from "./models.ts";
@@ -52,6 +53,7 @@ import {
 import {
   saveAutonomousFindings,
   parseAutonomousReport,
+  previewReportSchema,
   autonomousReportText,
 } from "./autonomous-findings.ts";
 import type { Run } from "./domain.ts";
@@ -172,12 +174,13 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     // Keep checking until the provider confirms whether one exists.
     return;
   }
-  // A fix run executes repository code in the sandbox; it receives no secrets.
-  const login = run.repair
+  // Repair and preview runs execute unreviewed code; they receive no secrets.
+  const untrusted = runsUntrustedCode(run);
+  const login = untrusted
     ? undefined
     : await readLogin(store, run.snapshot.project.id);
   // Project runs keep saved access idle, so admission's token checks still hold.
-  const connectionTokens = run.repair
+  const connectionTokens = untrusted
     ? {}
     : Object.fromEntries(
         Object.entries(
@@ -190,7 +193,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
         ).map(([name, token]) => [name, token.value]),
       );
   const credentials: Record<string, string> = {};
-  const allowed = run.repair
+  const allowed = untrusted
     ? []
     : (run.snapshot.agent.software?.credentials.map((c) =>
         softwareSecretName(c.variable),
@@ -305,6 +308,9 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     : [];
   const input = [
     nativeTask(run),
+    run.pullRequest && !run.nativeCheck
+      ? previewTask(run.pullRequest, await readPreviewContext(store, run.id))
+      : "",
     cliInstructions(run.snapshot.agent.software?.clis),
     "Save user-requested output files under /workspace/outputs/files/, up to four files of 1 MiB each. Use filenames without folders. Never copy saved credentials into outputs.",
     run.snapshot.agent.inputFiles?.length
@@ -364,7 +370,9 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
                 ),
               }),
             }
-          : {}),
+          : run.pullRequest
+            ? { reportSchema: previewReportSchema }
+            : {}),
         ...(run.repair
           ? { repairSchema: z.toJSONSchema(repairPayloadSchema) }
           : {}),
@@ -793,7 +801,9 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         run.snapshot.project.origin,
         ...(run.snapshot.agent.additionalOrigins ?? []),
       ],
-      run.repair ? undefined : await readLogin(store, run.snapshot.project.id),
+      runsUntrustedCode(run)
+        ? undefined
+        : await readLogin(store, run.snapshot.project.id),
     );
     return;
   }
@@ -852,8 +862,17 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         const report = parseAutonomousReport(
           safeAnswer,
           run.agentReportVersion,
+          !!run.pullRequest,
         );
         blockers = report.blockers;
+        if ("tested" in report)
+          await store.update("run", run.id, {
+            previewReport: {
+              tested: report.tested,
+              notTested: report.notTested,
+              earlierFindings: report.earlierFindings,
+            },
+          });
         resultText = autonomousReportText(report);
       }
       if (run.execution === "openai_hosted") {
