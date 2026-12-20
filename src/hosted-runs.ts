@@ -17,10 +17,16 @@ import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
 import {
+  lockHostedAdmission,
+  requireHostedCapacity,
+} from "./hosted-capacity.ts";
+export { HOSTED_RUN_LIMIT, hostedRunCount } from "./hosted-capacity.ts";
+import {
   nativeExecution,
   NATIVE_RUN_SQL,
   requireHostedPolicy,
   UnsupportedExecutionPolicy,
+  type PreviewPreparation,
 } from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
@@ -288,17 +294,6 @@ export function hostedServiceCheck() {
   };
 }
 
-export const HOSTED_RUN_LIMIT = 5;
-export async function hostedRunCount(store: PostgresStore) {
-  return Number(
-    (
-      await store.query(
-        `SELECT count(*)::int AS count FROM lux_records WHERE kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)`,
-      )
-    ).rows[0].count,
-  );
-}
-
 export async function activeRunCount(store: PostgresStore) {
   return (
     await store.query(
@@ -370,6 +365,7 @@ export async function enqueue(
   expectedFixReview?: string,
   billingKey?: { id?: string; revision?: number },
   verificationMinutes?: number,
+  preview?: PreviewPreparation,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -383,7 +379,7 @@ export async function enqueue(
             await launchDefaults(store),
             verificationMinutes,
           )
-        : undefined;
+        : preview;
     if (expectedFixReview) {
       ensure(
         fix && ("check" in fix || "nativeCheck" in fix),
@@ -412,7 +408,7 @@ export async function enqueue(
       409,
     );
     // Fix checks and repairs prepare their own execution; this guards agent runs.
-    if (!fix) requireHostedPolicy(agent, 409);
+    if (!fix || preview) requireHostedPolicy(agent, 409);
     await requireAgentExecution(store, agent, fix?.snapshot.project, true);
     if (agent.nativeRegression)
       ensure(
@@ -433,14 +429,8 @@ export async function enqueue(
       fix?.snapshot.project || (await store.get("project", agent.projectId)),
       agent,
     );
-    await store.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
-    );
-    if (!local && (await hostedRunCount(store)) >= HOSTED_RUN_LIMIT)
-      throw new AdmissionCapacityError(
-        "hosted_capacity",
-        "Hosted agent capacity is full. Try again later.",
-      );
+    await lockHostedAdmission(store);
+    if (!local) await requireHostedCapacity(store);
     ensure(
       agent.maxCostCents && agent.maxCostCents > 0,
       "Set a projected cost limit before starting a run.",
@@ -564,6 +554,7 @@ export async function command(
   runId: string,
   name: string,
   message?: string,
+  stopReason = "Stopped by user",
 ) {
   if (!["stop", "pause"].includes(name))
     await requireRunNotDeleting(store, runId);
@@ -583,7 +574,7 @@ export async function command(
         if (run.state !== "stopping") {
           await store.update("run", runId, {
             state: "stopping",
-            stopReason: "Stopped by user",
+            stopReason,
             budgetPause: undefined,
             budgetResume: undefined,
           });
@@ -608,6 +599,8 @@ export async function command(
           "This run has no time remaining.",
           409,
         );
+        // The provider call below must not hold the platform-wide lock.
+        await requireHostedCapacity(store);
         if (run.sessionId)
           await (
             await accountProvider(store, false, run)
@@ -896,14 +889,8 @@ export async function continueRun(
       ...run.snapshot.agent,
       execution: local ? "local_worker" : "openai_hosted",
     });
-    await store.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended('lux-global-admission',0))",
-    );
-    if (!local && (await hostedRunCount(store)) >= HOSTED_RUN_LIMIT)
-      throw new AdmissionCapacityError(
-        "hosted_capacity",
-        "Hosted agent capacity is full. Try again later.",
-      );
+    await lockHostedAdmission(store);
+    if (!local) await requireHostedCapacity(store);
     const reservedMinutes = data.additionalMinutes + 10;
     // Earlier attempts are settled, so only the raised limit is new exposure.
     const reservedCents =

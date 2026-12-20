@@ -14,6 +14,10 @@ import { checkFixesAfterDeploy } from "./fix-request.ts";
 import { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
+import {
+  receivePreviewDeployment,
+  requirePreviewAgent,
+} from "./preview-checks.ts";
 
 const id = z.coerce.number().int().positive().safe();
 const eventInput = z.object({
@@ -22,8 +26,17 @@ const eventInput = z.object({
     id,
     full_name: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   }),
-  deployment: z.object({ id, environment: z.string() }),
-  deployment_status: z.object({ id, state: z.string() }),
+  deployment: z.object({
+    id,
+    environment: z.string(),
+    sha: z.string().optional(),
+  }),
+  deployment_status: z.object({
+    id,
+    state: z.string(),
+    environment_url: z.string().nullish(),
+    target_url: z.string().nullish(),
+  }),
 });
 
 function setting(name: string) {
@@ -124,6 +137,30 @@ export const gh = {
       id: z.number().optional(),
       body: z.string().nullish(),
       user: login,
+    }),
+  ),
+  savedComment: z.object({ id: z.number(), html_url: z.string() }),
+  commitPulls: z.array(
+    z.object({
+      number: z.number(),
+      title: z.string(),
+      state: z.string(),
+      body: z.string().nullish(),
+      // A deleted fork has no repository.
+      head: z.object({
+        sha: z.string(),
+        repo: z.object({ id: z.number() }).nullable(),
+      }),
+      base: z.object({ repo: z.object({ id: z.number() }) }),
+    }),
+  ),
+  pullFiles: z.array(
+    z.object({
+      filename: z.string(),
+      status: z.string(),
+      additions: z.number(),
+      deletions: z.number(),
+      patch: z.string().optional(),
     }),
   ),
   permission: z.object({ permission: z.string() }),
@@ -514,6 +551,7 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
     [store.owner, agent.projectId],
   );
   ensure(!test.rowCount, "Use a saved project agent for deployment runs.", 409);
+  if (data.environment === "preview") requirePreviewAgent(agent);
   const repository = await github(
     gh.repositoryId,
     `/repos/${data.repositoryName}`,
@@ -528,8 +566,8 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
     const existing = await store.query(
-      "SELECT 1 FROM lux_deployment_rules WHERE owner=$1 AND repository_id=$2 AND environment='production'",
-      [store.owner, data.repositoryId],
+      "SELECT 1 FROM lux_deployment_rules WHERE owner=$1 AND repository_id=$2 AND environment=$3",
+      [store.owner, data.repositoryId, data.environment],
     );
     if (!existing.rowCount) {
       const count = await store.query(
@@ -543,8 +581,8 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
       );
     }
     const saved = await store.query(
-      `INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id,enabled,max_runs_per_day)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      `INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id,enabled,max_runs_per_day,environment)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
        ON CONFLICT(owner,repository_id,environment) DO UPDATE SET installation_id=EXCLUDED.installation_id,
          repository_name=EXCLUDED.repository_name,agent_id=EXCLUDED.agent_id,enabled=EXCLUDED.enabled,
          max_runs_per_day=EXCLUDED.max_runs_per_day,updated_at=now()
@@ -558,6 +596,7 @@ export async function saveDeploymentRule(store: PostgresStore, input: unknown) {
         data.agentId,
         data.enabled,
         data.maxRunsPerDay,
+        data.environment,
       ],
     );
     return { id: saved.rows[0].id };
@@ -687,10 +726,27 @@ export async function receiveGithubWebhook(
   const environment = event.deployment.environment.toLowerCase();
   const rules = await store.query(
     "SELECT id,owner FROM lux_deployment_rules WHERE installation_id=$1 AND repository_id=$2 AND environment=$3 AND enabled ORDER BY id",
-    [event.installation.id, event.repository.id, environment],
+    [
+      event.installation.id,
+      event.repository.id,
+      // Vercel names a monorepo's previews "Preview – project".
+      environment.startsWith("preview ") ? "preview" : environment,
+    ],
   );
   for (const rule of rules.rows) {
     const account = new PostgresStore(rule.owner, store.pool);
+    if (environment.startsWith("preview")) {
+      await receivePreviewDeployment(account, rule.id, {
+        repository: event.repository.full_name,
+        deploymentId: event.deployment.id,
+        environment,
+        sha: event.deployment.sha,
+        url:
+          event.deployment_status.environment_url ||
+          event.deployment_status.target_url,
+      });
+      continue;
+    }
     let deployedProject: string | undefined;
     await account.transaction(async () => {
       const current = (
@@ -802,8 +858,8 @@ export function githubReturnDestination(
   returnTo: string | undefined,
 ) {
   const destination = new URL(appOrigin());
-  if (!agentId && returnTo === "reviews") {
-    destination.hash = "reviews";
+  if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {
+    destination.hash = returnTo;
     return destination;
   }
   destination.searchParams.set("github", "connected");

@@ -334,3 +334,61 @@ test("the exact workflow revision owns its timing policy during an upgrade", asy
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Failures: time spent waiting while another project's CI holds the shared
+// machine fails a healthy release; a forged admission time before the run or in
+// the future shrinks the measured time.
+test("time spent waiting for the shared CI machine is not charged to the release", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-machine-budget-"));
+  try {
+    await mkdir(join(root, "test-results"));
+    await writeFile(
+      join(root, "test-results/verification.json"),
+      JSON.stringify({ sourceSha: "b".repeat(40) }),
+    );
+    const now = Date.parse("2026-12-01T21:00:00Z");
+    const hook = join(root, "provider.mjs");
+    await writeFile(
+      hook,
+      `import{createRequire,syncBuiltinESMExports}from'node:module';const c=createRequire(import.meta.url)('node:child_process');Date.now=()=>${now};c.execFileSync=(cmd,args)=>JSON.stringify(args[1].includes('/contents/')?{encoding:'base64',content:Buffer.from(JSON.stringify({integration:{targetSeconds:120,maximumSeconds:240}})).toString('base64')}:{id:123,head_sha:'a'.repeat(40),created_at:new Date(${now}-3600000).toISOString()});syncBuiltinESMExports();`,
+    );
+    const run = (admittedAt?: string) =>
+      promisify(execFile)(
+        process.execPath,
+        ["--import", hook, resolve("scripts/ci-budget.mjs"), "integration"],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_RUN_ID: "123",
+            CI_VALIDATION_RESULT: "success",
+            LUX_CI_ADMITTED_AT: admittedAt ?? "",
+          },
+          timeout: 10000,
+        },
+      );
+    const receipt = async () =>
+      JSON.parse(
+        await readFile(join(root, "test-results/ci-budget.json"), "utf8"),
+      );
+    await run(new Date(now - 200000).toISOString());
+    const admitted = await receipt();
+    assert.equal(admitted.elapsedSeconds, 200);
+    assert.equal(admitted.startSource, "machine-admission");
+    assert.equal(admitted.passed, true);
+    // Without admission, the hour in the queue counts, as before.
+    await assert.rejects(run());
+    assert.equal((await receipt()).startSource, "workflow-request");
+    for (const forged of [
+      new Date(now - 7200000).toISOString(),
+      new Date(now + 1000).toISOString(),
+      "soon",
+    ]) {
+      await assert.rejects(run(forged));
+      assert.match((await receipt()).error, /admission time/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -24,7 +24,10 @@ type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
 type TraceSnapshot = {
   api: AnthropicAgentsAPI;
   sessionId: string;
-  events?: Promise<BetaManagedAgentsSessionEvent[]>;
+  events?: Promise<{
+    events: BetaManagedAgentsSessionEvent[];
+    truncated: boolean;
+  }>;
 };
 const traceSnapshots = new AsyncLocalStorage<{ current?: TraceSnapshot }>();
 const seconds = (date: string) => Date.parse(date) / 1000;
@@ -149,7 +152,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
     );
     if (session.status === "idle") {
-      const events = await this.timeline(id);
+      const events = await this.conversation(id);
       const idle = events.findLast((e) => e.type === "session.status_idle");
       if (
         idle?.type === "session.status_idle" &&
@@ -231,15 +234,54 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     // Share the in-flight read too. A failed capture drops it before retrying.
     return (snapshot.events ??= this.readTimeline(id));
   }
+  // Traces keep the first 2,000 events of a longer session.
   private async readTimeline(id: string) {
     const events: BetaManagedAgentsSessionEvent[] = [];
     let page = await this.events(id);
     for (let i = 0; i < 20; i++) {
       events.push(...page.data);
-      if (!page.hasNextPage()) return events;
+      if (!page.hasNextPage()) return { events, truncated: false };
       page = await this.call(() => page.getNextPage());
     }
-    throw new Error("Anthropic history exceeds the bounded read limit.");
+    return { events, truncated: true };
+  }
+  // Turn state and answers depend on the newest events. When the history is
+  // too long to read in full, add the events of the latest turn.
+  private async conversation(id: string) {
+    const { events, truncated } = await this.timeline(id);
+    if (!truncated) return events;
+    const recent: BetaManagedAgentsSessionEvent[] = [];
+    let page = await this.call(() =>
+      this.anthropic.beta.sessions.events.list(id, {
+        limit: 100,
+        order: "desc",
+        types: [
+          "user.message",
+          "user.interrupt",
+          "agent.message",
+          "agent.custom_tool_use",
+          "session.status_idle",
+          "session.status_terminated",
+        ],
+      }),
+    );
+    for (let i = 0; i < 20; i++) {
+      recent.push(...page.data);
+      if (
+        page.data.some((event) => event.type === "user.message") ||
+        !page.hasNextPage()
+      ) {
+        const known = new Set(events.map((event) => event.id));
+        return [
+          ...events,
+          ...recent.reverse().filter((event) => !known.has(event.id)),
+        ];
+      }
+      page = await this.call(() => page.getNextPage());
+    }
+    throw new Error(
+      "The latest Anthropic turn exceeds the bounded read limit.",
+    );
   }
   private turnsFrom(
     session: ManagedSession,
@@ -298,7 +340,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const events = await this.timeline(id);
+    const { events } = await this.timeline(id);
     let turnId = "";
     const data: AgentSessionItem[] = events.map((event) => {
       if (event.type === "user.message") turnId = event.id;
@@ -352,7 +394,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       this.normalize(
         await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
       ),
-      await this.timeline(id),
+      await this.conversation(id),
     );
     if (params.order === "desc") turns.reverse();
     const start = params.after
@@ -379,7 +421,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
   override async finalAnswer(id: string, turnId: string) {
     let current = "";
     let answer = "";
-    for (const event of await this.timeline(id)) {
+    for (const event of await this.conversation(id)) {
       if (event.type === "user.message") current = event.id;
       if (current === turnId && event.type === "agent.message")
         answer = event.content

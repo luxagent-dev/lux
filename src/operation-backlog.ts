@@ -112,6 +112,8 @@ export async function operationalHealth(store: PostgresStore) {
     UNION ALL SELECT 'stop_cleanup',r.id::text,r.id::text,r.data->>'sessionAttempt',
       COALESCE(r.data->>'stoppingAt',r.data->>'createdAt')::timestamptz,r.data->>'nativeLastReconciledAt',COALESCE((r.data->>'nativeReconciliationFailures')::int,0)
       FROM lux_records r WHERE r.kind='run' AND ${stopCleanupRun}
+      -- Lux cannot act on a run it released without confirming cleanup.
+      AND r.data->>'cleanupUnconfirmedAt' IS NULL
     UNION ALL SELECT 'stop_cleanup',r.id::text,r.id::text,r.data->>'sessionAttempt',
       COALESCE(r.data->>'stoppingAt',r.data->>'createdAt')::timestamptz,r.data->>'nativeLastReconciledAt',COALESCE((r.data->>'nativeReconciliationFailures')::int,0)
       FROM (SELECT DISTINCT owner,(data->>'runId')::uuid run_id FROM lux_records

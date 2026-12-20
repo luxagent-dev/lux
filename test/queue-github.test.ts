@@ -366,3 +366,32 @@ test("state writes retry one uncertain immutable tree creation only", async () =
     assert.equal(updates, ["transient", "branch"].includes(mode) ? 1 : 0);
   }
 });
+
+// Failure cases: Vercel builds every state update as a preview and fails, because
+// the state branch has no app; a state write drops the branch's other files.
+test("every queue state commit tells Vercel not to build the state branch", async () => {
+  const cloud = new GithubQueue();
+  const trees: any[] = [];
+  cloud.api = async (path, _method, body) => {
+    if (path === "/git/ref/heads/lux-queue-state")
+      return { object: { sha: "old" } };
+    if (path === "/git/commits/old") return { tree: { sha: "base-tree" } };
+    if (path === "/git/trees") {
+      trees.push(body);
+      return { sha: "new-tree" };
+    }
+    if (path === "/git/commits") return { sha: "next" };
+    if (path === "/git/refs/heads/lux-queue-state") return {};
+    throw Error(path);
+  };
+  cloud.parent = "old";
+  await cloud.save({ version: 1, entries: [{ number: 1 }] });
+  assert.equal(trees[0].base_tree, "base-tree");
+  const files = Object.fromEntries(
+    trees[0].tree.map((file: any) => [file.path, file.content]),
+  );
+  assert.equal(JSON.parse(files["state.json"]).entries[0].number, 1);
+  assert.deepEqual(JSON.parse(files["vercel.json"]), {
+    git: { deploymentEnabled: false },
+  });
+});
