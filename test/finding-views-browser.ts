@@ -277,6 +277,11 @@ try {
           exact: true,
         })
         .waitFor({ state: "hidden" });
+      // The row is also hidden while the delete is running, and the dialog
+      // ignores Escape until it ends. Wait for the list that follows it.
+      await page
+        .getByRole("button", { name: "Checkout blockers", exact: true })
+        .waitFor();
       await audit("list");
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-views.png`,
