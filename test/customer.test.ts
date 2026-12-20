@@ -506,7 +506,7 @@ test(
       await api(`/agents/${scheduled.id}`, "DELETE", undefined, randomUUID(), [
         "cleanup",
       ]);
-      await api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 300 });
+      await api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 600 });
       await assert.rejects(
         api("/account", "PUT", { concurrentRuns: 2, monthlyCents: 10001 }),
         /exceed your account allowance/,

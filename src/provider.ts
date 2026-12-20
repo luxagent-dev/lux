@@ -73,6 +73,11 @@ export type ProviderResourceKind =
   | "interaction"
   | "browser"
   | "credential";
+export const providerRejectedKey = (
+  error: unknown,
+): error is APIError & { status: 401 | 403; headers: Headers } =>
+  error instanceof APIError && (error.status === 401 || error.status === 403);
+
 export class AgentsAPI {
   client: OpenAI;
   resources?: {

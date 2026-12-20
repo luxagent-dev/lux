@@ -41,7 +41,14 @@ import { readLogin } from "./login-credentials.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { ensure, redact, UserError } from "./domain.ts";
 import { ZodError } from "zod";
-import { providerTurnError } from "./provider.ts";
+import { providerRejectedKey, providerTurnError } from "./provider.ts";
+import { modelProvider, PROVIDERS } from "./models.ts";
+import { runBillingMode } from "./prepaid.ts";
+import {
+  CLEANUP_CONFIRM_MS,
+  CLEANUP_GIVE_UP_MS,
+  stopOlderThan,
+} from "./run-cleanup.ts";
 import {
   saveAutonomousFindings,
   parseAutonomousReport,
@@ -50,6 +57,8 @@ import {
 import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { settleReservation } from "./account-allowances.ts";
+
+const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
 
 async function complete(
   store: PostgresStore,
@@ -418,6 +427,7 @@ async function finish(
   endedTurn?: Turn,
 ) {
   if (!run.sessionId) {
+    const absenceConfirmed = stopOlderThan(run, CLEANUP_CONFIRM_MS);
     if (
       run.sessionCreating &&
       run.sessionAttempt &&
@@ -431,10 +441,17 @@ async function finish(
         await attachSession(store, run, found);
         return finish(store, await store.get("run", run.id), api);
       }
-      return;
+      if (!absenceConfirmed) return;
     }
     await api.cleanupAttempt();
-    if (!(await deleteRunVault(store, run, api))) return;
+    if (!(await deleteRunVault(store, run, api, absenceConfirmed))) return;
+    if (run.sessionCreating && run.stopReason === BROWSER_STARTUP_EXPIRED)
+      return complete(
+        store,
+        run,
+        "failed",
+        `${api.providerName} did not confirm that the agent started. Start a new run.`,
+      );
     await complete(
       store,
       run,
@@ -553,7 +570,9 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     Date.now() - Date.parse(run.nativeBrowserStartedAt!) >= 180000;
   const expired = nativeRunExpiresAt(run) <= Date.now();
   if (
-    (browserStartupExpired && ["queued", "running"].includes(run.state)) ||
+    (browserStartupExpired &&
+      (["queued", "running"].includes(run.state) ||
+        (run.state === "pausing" && run.sessionCreating))) ||
     (expired &&
       ["queued", "running", "paused", "pausing"].includes(run.state)) ||
     (!preparingBrowser &&
@@ -564,7 +583,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     run = await store.update("run", run.id, {
       state: "stopping",
       stopReason: browserStartupExpired
-        ? "Browser startup exceeded three minutes"
+        ? BROWSER_STARTUP_EXPIRED
         : "Time limit reached",
     });
   }
@@ -904,6 +923,55 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   return finish(store, stopping, api, turn);
 }
 
+// A provider that keeps failing must not hold a run slot forever. The run ends
+// as blocked and says that its session is unconfirmed. See run-cleanup.ts for
+// the rules. Returns true when the run ended.
+async function releaseUnreachableRun(
+  store: PostgresStore,
+  id: string,
+  error: unknown,
+) {
+  return store.transaction(async () => {
+    const run = await store.get("run", id);
+    // Lux pays for credit runs, so their cleanup and usage must finish.
+    if (runFinished(run) || runBillingMode(run) === "prepaid") return false;
+    const rejected = providerRejectedKey(error);
+    const provider = PROVIDERS[modelProvider(run.model)];
+    if (!["stopping", "cleaning"].includes(run.state)) {
+      const checkedAt =
+        run.nativeLastReconciledAt ||
+        run.continuation?.createdAt ||
+        run.createdAt;
+      if (rejected && Date.now() - Date.parse(checkedAt) >= CLEANUP_CONFIRM_MS)
+        await store.update("run", id, {
+          state: "stopping",
+          stopReason: "Provider access was rejected",
+          error: `${provider} rejected the saved key. Check it in Settings.`,
+          budgetPause: undefined,
+          budgetResume: undefined,
+        });
+      return false;
+    }
+    if (!stopOlderThan(run, rejected ? CLEANUP_CONFIRM_MS : CLEANUP_GIVE_UP_MS))
+      return false;
+    for (const table of ["lux_sessions", "lux_provider_resources"])
+      await store.query(
+        `UPDATE ${table} SET closed=true WHERE owner=$1 AND run_id=$2`,
+        [store.owner, id],
+      );
+    const cause = rejected
+      ? `${provider} rejected the saved key`
+      : `${provider} did not confirm cleanup for 24 hours`;
+    const message = `${cause}, so Lux could not confirm that this run's session ended. ${run.sessionId ? `Check session ${run.sessionId}` : "Check for an open session"} in your ${provider} account.`;
+    const released = await store.update("run", id, {
+      cleanupUnconfirmedAt: new Date().toISOString(),
+    });
+    await complete(store, released, "blocked", message);
+    await store.event(id, message);
+    return true;
+  });
+}
+
 export async function reconcileVanillaRun(
   store: PostgresStore,
   id: string,
@@ -924,6 +992,7 @@ export async function reconcileVanillaRun(
     );
   } catch (error) {
     await recordNativeProgress(store, run.id, false);
+    if (await releaseUnreachableRun(store, run.id, error)) return;
     throw error;
   }
   await recordNativeProgress(store, run.id, true);
