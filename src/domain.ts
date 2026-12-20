@@ -616,6 +616,8 @@ export interface Run extends RecordBase {
   nativeLastReconciledAt?: string;
   nativeReconciliationFailures?: number;
   stoppingAt?: string;
+  // Lux ended this run without confirming that its provider session is gone.
+  cleanupUnconfirmedAt?: string;
   nativeBrowserStartedAt?: string;
   nativeBrowserReadyAt?: string;
   repair?: RepairPlan;

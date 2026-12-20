@@ -327,14 +327,12 @@ test("Anthropic latest turn reads each history page once and preserves fresh tur
   }
   unlimited = true;
   cursors.length = 0;
-  await assert.rejects(
-    () => api.latestTurn("sesn_test"),
-    /history exceeds the bounded read limit/,
-  );
+  const newest = await api.latestTurn("sesn_test");
+  assert.equal(newest?.id, "page-22", "the newest turn is read directly");
   assert.equal(
     cursors.length,
-    21,
-    "an oversized history still stops at the existing limit",
+    22,
+    "an oversized history stops at the existing limit plus one recent page",
   );
   await mkdir("test-results/anthropic-turn-history", { recursive: true });
   await writeFile(
