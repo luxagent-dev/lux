@@ -50,6 +50,8 @@ import {
 import { exportFindingQueue } from "./finding-export.ts";
 import { prepareVerification } from "./verification.ts";
 import { requireHostedPolicy } from "./native-execution.ts";
+import { listPreviewChecks, readPreviewCheck } from "./preview-checks.ts";
+import { previewChecksQuerySchema } from "./deployment-inputs.ts";
 import {
   agentVerificationDefault,
   saveAgentVerificationDefault,
@@ -985,6 +987,19 @@ async function handleHostedAPI(
     const url = new URL(request.url);
     if (path === "/api/deployments/github" && method === "GET")
       return send(await deploymentSettings(store));
+    if (path === "/api/deployments/github/preview-checks" && method === "GET")
+      return send(
+        await listPreviewChecks(
+          store,
+          previewChecksQuerySchema.parse(Object.fromEntries(url.searchParams))
+            .limit,
+        ),
+      );
+    const checkId = path.match(
+      /^\/api\/deployments\/github\/preview-checks\/([a-f0-9-]{36})$/,
+    )?.[1];
+    if (checkId && method === "GET")
+      return send(await readPreviewCheck(store, z.uuid().parse(checkId)));
     if (path === "/api/deployments/github/repositories" && method === "GET") {
       const installationId = z.coerce
         .number()

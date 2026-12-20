@@ -1,7 +1,7 @@
 import { APIError } from "openai";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
-import type { AgentsAPI } from "./provider.ts";
+import { providerRejectedKey, type AgentsAPI } from "./provider.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import {
@@ -126,6 +126,8 @@ export async function deleteRunVault(
   store: PostgresStore,
   run: Run,
   api: AgentsAPI,
+  // The provider has had enough time to list every vault it created.
+  absenceConfirmed = false,
 ) {
   if (!run.apiVault || run.apiVault.state === "deleted") return true;
   try {
@@ -143,6 +145,10 @@ export async function deleteRunVault(
       );
       // Metadata filtering is eventually consistent. Absence cannot resolve an
       // uncertain creation, and must never authorize a second vault.
+      if (!matches.length && absenceConfirmed) {
+        await saveVault(store, run, "deleted");
+        return true;
+      }
       if (!matches.length) {
         const message =
           "API token vault creation is uncertain. Cleanup is pending.";
@@ -173,7 +179,15 @@ export async function deleteRunVault(
     }
     await saveVault(store, run, "deleted", id);
     return true;
-  } catch {
+  } catch (error) {
+    // Keep the status only. The provider's message can echo credentials.
+    if (providerRejectedKey(error))
+      throw APIError.generate(
+        error.status,
+        { message: "The provider rejected the saved key during cleanup." },
+        undefined,
+        error.headers,
+      );
     throw new UserError("API token cleanup is pending. Lux will retry.", 503);
   }
 }

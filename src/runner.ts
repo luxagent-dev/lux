@@ -1,6 +1,9 @@
 import { prepareVerification } from "./verification.ts";
 import { toolCallPhase } from "./tools.ts";
-import type { NativeFixPreparation } from "./native-execution.ts";
+import type {
+  NativeFixPreparation,
+  PreviewPreparation,
+} from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
 import { RepairWorkspace } from "./repair-workspace.ts";
 import { testingInstructions } from "./agent-instructions.ts";
@@ -110,7 +113,11 @@ export class Runner {
   async startRun(
     agentId: string,
     scheduled = false,
-    fix?: FixPreparation | RepairPreparation | NativeFixPreparation,
+    fix?:
+      | FixPreparation
+      | RepairPreparation
+      | NativeFixPreparation
+      | PreviewPreparation,
     source: Run["source"] = scheduled ? "schedule" : "api",
     paymentMethod?: PaymentMethod,
   ): Promise<Run> {
@@ -202,6 +209,9 @@ export class Runner {
         },
         ...(fix && "nativeCheck" in fix
           ? { nativeCheck: fix.nativeCheck }
+          : {}),
+        ...(fix && "pullRequest" in fix && fix.pullRequest
+          ? { pullRequest: fix.pullRequest }
           : {}),
         ...(replay
           ? { fixCheck: replay.check, fixIndex: 0 }

@@ -29,6 +29,7 @@ import {
   findingTeamInviteSchema,
 } from "./finding-team-inputs.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
+import type { DeploymentEnvironment } from "./deployment-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 
@@ -36,6 +37,10 @@ import { digest } from "./secrets.ts";
 // agent only after the account owner approves that exact request in the
 // browser, or a standing approval with the same scope covers it.
 
+const runsAfter = (environment: DeploymentEnvironment) =>
+  environment === "preview"
+    ? "Each pull request preview. Lux comments on the pull request."
+    : "Each production deployment";
 type Prepared = { facts: ApprovalFact[]; scope: Record<string, string> };
 type Request = {
   store: PostgresStore;
@@ -211,6 +216,7 @@ const routes: Route[] = [
       return {
         facts: [
           { label: "Repository", value: input.repositoryName },
+          { label: "Runs after", value: runsAfter(input.environment) },
           { label: "Agent", value: agent.name },
           { label: "Runs per day", value: String(input.maxRunsPerDay) },
         ],
@@ -228,7 +234,7 @@ const routes: Route[] = [
     async prepare({ store, access, match }) {
       const rule = (
         await store.query(
-          "SELECT repository_name,agent_id,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
+          "SELECT repository_name,environment,agent_id,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2",
           [access.owner, match[1]],
         )
       ).rows[0];
@@ -237,6 +243,7 @@ const routes: Route[] = [
       return {
         facts: [
           { label: "Repository", value: rule.repository_name },
+          { label: "Runs after", value: runsAfter(rule.environment) },
           { label: "Agent", value: agent.name },
           { label: "Runs per day", value: String(rule.max_runs_per_day) },
         ],

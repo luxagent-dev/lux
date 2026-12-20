@@ -33,9 +33,9 @@ async function execute(request: NextRequest) {
     });
     response.cookies.set(
       "lux_github_return",
-      request.nextUrl.searchParams.get("returnTo") === "reviews"
-        ? "reviews"
-        : "",
+      ["reviews", "checks"].find(
+        (page) => page === request.nextUrl.searchParams.get("returnTo"),
+      ) ?? "",
       {
         httpOnly: true,
         secure: new URL(appOrigin()).protocol === "https:",

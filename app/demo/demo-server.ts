@@ -2265,6 +2265,9 @@ export function createServer(db: Db, onChange: () => void) {
           last_result: null,
         })),
       });
+    // The demo has no GitHub deployments, so no pull request was checked yet.
+    if (path === "/api/deployments/github/preview-checks")
+      return json({ checks: [] });
     if (path === "/api/deployments/github/repositories")
       return json({ repositories, hasMore: false });
     if (path === "/api/deployments/github/rules" && method === "POST") {
@@ -2676,8 +2679,9 @@ export function createServer(db: Db, onChange: () => void) {
     const findingId = target.searchParams.get("findingId");
     if (path === "/api/integrations/github/start") {
       connectGithub();
-      if (!agentId && target.searchParams.get("returnTo") === "reviews")
-        return { search: "", hash: "reviews" };
+      const returnTo = target.searchParams.get("returnTo");
+      if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
+        return { search: "", hash: returnTo };
       const search = new URLSearchParams({ github: "connected" });
       if (agentId) search.set("agentId", agentId);
       return {

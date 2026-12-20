@@ -58,7 +58,7 @@ export async function projectWatchesDeploys(
   const result = await store.query(
     `SELECT 1 FROM lux_deployment_rules r JOIN lux_records a
        ON a.owner=r.owner AND a.kind='agent' AND a.id::text=r.agent_id::text
-     WHERE r.owner=$1 AND r.enabled AND a.data->>'projectId'=$2 LIMIT 1`,
+     WHERE r.owner=$1 AND r.enabled AND r.environment='production' AND a.data->>'projectId'=$2 LIMIT 1`,
     [store.owner, projectId],
   );
   return !!result.rowCount;
@@ -100,6 +100,13 @@ export async function markFindingFixed(
     ensure(
       ["confirmed", "suspected"].includes(finding.status),
       "Only confirmed or suspected findings can be marked fixed.",
+      409,
+    );
+    // A production deploy says nothing about an unmerged pull request. The next
+    // preview check tests this finding again.
+    ensure(
+      !finding.pullRequest || checkNow,
+      "Push the fix to the pull request. Lux checks this finding again on the next preview.",
       409,
     );
     const { state } = await openState(store, finding);
@@ -167,6 +174,7 @@ export async function checkFixesAfterDeploy(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
        AND data ? 'fixRequest' AND NOT (data->'fixRequest' ? 'settledAt')
        AND NOT (data->'fixRequest' ? 'autoCheckedAt') AND data->>'projectId'=$2
+       AND NOT data ? 'pullRequest'
        ORDER BY data#>>'{fixRequest,requestedAt}' LIMIT $3`,
       [store.owner, projectId, DEPLOY_FIX_CHECK_LIMIT],
     )

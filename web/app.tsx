@@ -205,6 +205,7 @@ import {
   Waiting,
 } from "./loading.tsx";
 import { leaveFor } from "./leave.ts";
+import { CheckTests } from "./check-tests.tsx";
 import { onPageReturn, pageAttended } from "./attention.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
@@ -341,6 +342,17 @@ const UsagePage = lazy(() =>
 const loadReviews = () => import("./reviews.tsx");
 const Reviews = lazy(() =>
   loadReviews().then((module) => ({ default: module.Reviews })),
+);
+const CheckList = lazy(() =>
+  import("./check-list.tsx").then((module) => ({ default: module.CheckList })),
+);
+const CheckPage = lazy(() =>
+  import("./check-page.tsx").then((module) => ({ default: module.CheckPage })),
+);
+const FindingReplay = lazy(() =>
+  import("./finding-replay.tsx").then((module) => ({
+    default: module.FindingReplay,
+  })),
 );
 const FixSettingsDialog = lazy(() =>
   import("./fix-settings.tsx").then((module) => ({
@@ -1590,43 +1602,43 @@ export function Dashboard({
         ) : null}
         <div className="page-shell">
           {noticeBanner}
-          {route.name !== "reviews" &&
-            route.name !== "findings" &&
-            route.name !== "home" && (
-              <section className="page-top">
-                <div>
-                  {title ? (
-                    <h1>{title}</h1>
-                  ) : (
-                    <Placeholder width={280} size="title" />
-                  )}
-                </div>
-                {route.name === "agents" ? (
-                  <a className="mobile-page-link" href="#runs">
-                    Runs
-                    <NextIcon />
-                  </a>
-                ) : null}
-                {canCreate &&
-                route.name !== "runs" &&
-                !(route.name === "agents" && !state.agents.length) ? (
-                  <Button
-                    id="new-agent"
-                    className="primary-action"
-                    icon={<PlusIcon />}
-                    onClick={() =>
-                      route.name === "agents"
-                        ? setQuickStartOpen(true)
-                        : openEditor({
-                            type: state.projects.length ? "agent" : "setup",
-                          })
-                    }
-                  >
-                    Create agent
-                  </Button>
-                ) : null}
-              </section>
-            )}
+          {!["reviews", "checks", "check", "findings", "home"].includes(
+            route.name,
+          ) && (
+            <section className="page-top">
+              <div>
+                {title ? (
+                  <h1>{title}</h1>
+                ) : (
+                  <Placeholder width={280} size="title" />
+                )}
+              </div>
+              {route.name === "agents" ? (
+                <a className="mobile-page-link" href="#runs">
+                  Runs
+                  <NextIcon />
+                </a>
+              ) : null}
+              {canCreate &&
+              route.name !== "runs" &&
+              !(route.name === "agents" && !state.agents.length) ? (
+                <Button
+                  id="new-agent"
+                  className="primary-action"
+                  icon={<PlusIcon />}
+                  onClick={() =>
+                    route.name === "agents"
+                      ? setQuickStartOpen(true)
+                      : openEditor({
+                          type: state.projects.length ? "agent" : "setup",
+                        })
+                  }
+                >
+                  Create agent
+                </Button>
+              ) : null}
+            </section>
+          )}
           {route.name === "agents" && session === "ready" ? (
             <QuickStart
               request={request}
@@ -1946,7 +1958,9 @@ function sectionFor(route: Route) {
       ? "findings"
       : route.name === "agent"
         ? "agents"
-        : route.name;
+        : route.name === "check" || route.name === "checks"
+          ? "reviews"
+          : route.name;
 }
 
 function backLinkFor(route: Route, origin?: Route) {
@@ -2028,7 +2042,7 @@ function WorkspaceFrame({
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
 }
 
 function BootPage({
@@ -2081,7 +2095,8 @@ function pageCopy(
       // Unknown until the finding loads when it is not on the first page.
       title: state.findings.find((finding) => finding.id === route.id)?.title,
     };
-  if (route.name === "reviews") return { title: "Reviews" };
+  if (["reviews", "checks", "check"].includes(route.name))
+    return { title: "Reviews" };
   if (route.name === "usage") return { title: "Usage and billing" };
   if (route.name === "findings")
     return {
@@ -2098,6 +2113,7 @@ function pageCopy(
   if (route.name === "run")
     return {
       title:
+        detail?.run.pullRequest?.title ??
         detail?.run.snapshot.agent.name ??
         state.runs.find((run) => run.id === route.id)?.agentName,
     };
@@ -2516,6 +2532,26 @@ function WorkspaceView(props: {
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
+  const canEdit =
+    !props.state.permissions || props.state.permissions.includes("run");
+  if (props.route.name === "checks")
+    return (
+      <CheckList
+        agents={props.state.agents}
+        request={props.request}
+        canEdit={canEdit}
+      />
+    );
+  if (props.route.name === "check")
+    return (
+      <CheckPage
+        key={props.route.id}
+        id={props.route.id}
+        request={props.request}
+        notify={props.notify}
+        canEdit={canEdit}
+      />
+    );
   if (props.route.name === "home")
     return (
       <Home
@@ -2696,6 +2732,7 @@ const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
   runs: "Runs",
   findings: "Findings",
   reviews: "Reviews",
+  checks: "Reviews",
   usage: "Usage and billing",
 };
 
@@ -4821,6 +4858,8 @@ function FindingView({
     canVerify &&
     canSnooze &&
     !finding.duplicateOf &&
+    // The next preview check tests this finding again.
+    !finding.pullRequest &&
     ["confirmed", "suspected"].includes(finding.status) &&
     (!fixStatus ||
       fixStatus.state === "still_broken" ||
@@ -4998,6 +5037,11 @@ function FindingView({
             refresh={() => refresh(true)}
           />
         ) : null}
+        {finding.pullRequest ? (
+          <DeferredContent placeholder={null}>
+            <FindingReplay finding={finding} request={request} />
+          </DeferredContent>
+        ) : null}
         {isFindingSnoozed(finding) ? (
           <p className="finding-snooze-until">
             Snoozed until {date(finding.snoozedUntil!)}.
@@ -5100,6 +5144,7 @@ function FindingView({
               </div>
             </dl>
             {canVerify &&
+            !finding.pullRequest &&
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
@@ -5737,6 +5782,8 @@ function RunView(
             (run.state === "blocked" && terminal)) &&
           !run.fixCheck &&
           !run.nativeCheck &&
+          // Run again would test production, not this preview.
+          !run.pullRequest &&
           state.agents.some((agent) => agent.id === run.agentId) ? (
             <>
               <RunButton
@@ -5884,7 +5931,23 @@ function RunView(
           onOpenChange={(open) => setDisclosure("cleanup", open)}
         />
       ) : null}
-      {run.deployment ? (
+      {run.pullRequest ? (
+        <p className="hint">
+          {run.nativeCheck ? "Checks a bug on" : "Tests"}{" "}
+          <a
+            className="pull-request-link"
+            href={run.pullRequest.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            pull request #{run.pullRequest.number}
+          </a>{" "}
+          at commit {run.pullRequest.sha.slice(0, 7)}.{" "}
+          <a className="pull-request-link" href={`#check/${run.id}`}>
+            Open test
+          </a>
+        </p>
+      ) : run.deployment ? (
         <p className="hint">
           Started after the {run.deployment.environment} deployment of{" "}
           <a
@@ -6565,6 +6628,12 @@ function RunOverview({
             />
           ))}
         </section>
+      ) : null}
+      {run.previewReport ? (
+        <CheckTests
+          tested={run.previewReport.tested}
+          notTested={run.previewReport.notTested}
+        />
       ) : null}
       {!terminalRun(run.state) ? <RunProgress detail={detail} /> : null}
       {coverage.length ? (

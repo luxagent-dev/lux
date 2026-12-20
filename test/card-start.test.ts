@@ -100,7 +100,7 @@ test(
         );
       const saved = await (await call()).json();
       assert.equal(saved.agent.task, "Find any bug.");
-      assert.equal(saved.agent.maxMinutes, 1440);
+      assert.equal(saved.agent.maxMinutes, 120);
       assert.equal((await (await call()).json()).agent.id, saved.agent.id);
       assert.equal(saved.agent.mode, "coverage");
       assert.equal(saved.agent.maxFindings, 10);

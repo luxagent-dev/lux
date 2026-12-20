@@ -5,7 +5,7 @@ import { isDefaultScope } from "./scope.ts";
 import { repairWorkspaceConfig } from "./repair-plan.ts";
 import * as z from "zod";
 import { ensure, redact, UserError } from "./domain.ts";
-import type { Run, Snapshot } from "./domain.ts";
+import type { PullRequestCheck, Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { runFinished } from "./run-transitions.ts";
 import { runLimits } from "./run-limits.ts";
@@ -21,6 +21,11 @@ export type NativeCheck = {
 export type NativeFixPreparation = {
   snapshot: Snapshot;
   nativeCheck: NativeCheck;
+  pullRequest?: PullRequestCheck;
+};
+export type PreviewPreparation = {
+  snapshot: Snapshot;
+  pullRequest: PullRequestCheck;
 };
 export const nativeExecution = (
   run: Pick<Run, "execution" | "snapshot"> & Partial<Pick<Run, "fixCheck">>,
@@ -92,8 +97,12 @@ export async function prepareNativeFix(
     "Original cleanup is incomplete.",
     409,
   );
-  const project = await store.get("project", finding.projectId);
+  // A preview bug is checked where it was found, with the same limited access.
+  const project = source.pullRequest
+    ? source.snapshot.project
+    : await store.get("project", finding.projectId);
   return {
+    ...(source.pullRequest ? { pullRequest: source.pullRequest } : {}),
     snapshot: {
       project,
       agent: {

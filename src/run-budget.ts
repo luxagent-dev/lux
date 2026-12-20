@@ -6,6 +6,10 @@ import { randomUUID } from "node:crypto";
 import { ensure } from "./domain.ts";
 import { runCost } from "./costs.ts";
 import { digest } from "./secrets.ts";
+import {
+  lockHostedAdmission,
+  requireHostedCapacity,
+} from "./hosted-capacity.ts";
 import { nativeExecution } from "./native-execution.ts";
 import {
   budgetSessionAvailable,
@@ -17,7 +21,7 @@ import type { PostgresStore } from "./postgres.ts";
 
 // State | event | guard | result
 // paused at budget | save ceiling | live session, higher authorized total | paused
-// paused at budget | continue | higher ceiling and time remaining | resume queued
+// paused at budget | continue | higher ceiling, time remaining, free platform slot | resume queued
 // resume queued | repeated request | same request/body | return its receipt
 // resume queued | provider confirms ceiling | same run/session | running
 // paused or queued | stop/expiry | existing lifecycle rules | cleanup
@@ -98,6 +102,10 @@ export async function changeRunBudget(
       "Set a total budget above recorded spending. Wait if usage is unavailable.",
       409,
     );
+    if (data.resume) {
+      await lockHostedAdmission(store);
+      await requireHostedCapacity(store);
+    }
     const changed = await store.update("run", runId, {
       budgetCents: data.maxCostCents,
       ...(data.resume
