@@ -195,10 +195,10 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND COALESCE((x.data->>'sessionCreating')::boolean,false)=false
           AND NOT EXISTS (SELECT 1 FROM lux_jobs j WHERE j.run_id=r.run_id AND j.state<>'retired')
           AND NOT EXISTS (SELECT 1 FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.run_id AND NOT s.closed))
-        OR EXISTS (SELECT 1 FROM lux_metronome_usage_events WHERE delivered_at IS NULL)
         -- Rotation reaches at most ten owners a tick.
         OR (SELECT count(DISTINCT owner) FROM lux_records WHERE kind='project' AND ${automationEligibility.verification})>10
         OR (SELECT count(*) FROM (${repairOwners}) o)>10
+      UNION ALL SELECT min(next_attempt_at) FROM lux_metronome_usage_events WHERE status='pending'
       UNION ALL SELECT min(CASE WHEN cleanup_requested_at IS NOT NULL THEN now() ELSE expires_at END)
         FROM lux_tests WHERE cleanup_completed_at IS NULL
       UNION ALL SELECT min(GREATEST(${evidenceExpiresAt},s.attempted_at+interval '1 minute'))
