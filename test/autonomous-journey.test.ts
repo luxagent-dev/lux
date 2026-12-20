@@ -282,8 +282,8 @@ test(
       ).json();
       assert.equal(setup.agent.mode, "coverage");
       assert.equal(setup.agent.maxFindings, 10);
-      assert.equal(setup.agent.maxMinutes, 1440);
-      assert.equal(setup.agent.maxCostCents, 200);
+      assert.equal(setup.agent.maxMinutes, 120);
+      assert.equal(setup.agent.maxCostCents, 250);
       await saveApiCredential(store, setup.project.id, {
         name: "Unused",
         value: "private-unused-mcp",

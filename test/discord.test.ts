@@ -108,9 +108,9 @@ test("create requires an explicit task and defaults to all target paths within a
     "DELETE",
     "OPTIONS",
   ]);
-  assert.equal(input.agent.maxMinutes, 1440);
+  assert.equal(input.agent.maxMinutes, 120);
   assert.equal(input.agent.maxActions, undefined);
-  assert.equal(input.agent.maxCostCents, 200);
+  assert.equal(input.agent.maxCostCents, 250);
   assert.equal(input.agent.intervalMinutes, 0);
   for (const value of [
     "https://target.test | No task",
