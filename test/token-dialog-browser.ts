@@ -308,6 +308,9 @@ try {
       assert.equal(await expired.getByText(/^Expires /).count(), 0);
       await page.screenshot({ path: `${output}/${width}-${theme}-ended.png` });
       await activate(ended);
+      // Closing the list shrinks the centered dialog, which moves New token by
+      // more than its height. A click aimed before then lands outside it.
+      await expired.waitFor({ state: "hidden" });
       await activate(
         page.getByRole("button", { name: "New token", exact: true }),
       );
