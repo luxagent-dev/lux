@@ -1219,7 +1219,7 @@ export const customerGuide = {
       "GET",
       "/evidence/{id}/screenshot",
       "read",
-      "Read a private JPEG screenshot",
+      "Read a private JPEG or PNG screenshot",
     ],
     [
       "PUT",
