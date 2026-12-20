@@ -22,6 +22,11 @@ import { PostgresStore } from "../src/postgres.ts";
 import { defaultScope } from "../src/scope.ts";
 import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
+
+// The monthly limit equals a new agent's projected cost, so one run holds all of it.
+const heldLimit = DEFAULT_TEST.maxCostCents;
+const heldDollars = `$${(heldLimit / 100).toFixed(2)}`;
 
 const clerk = clerkBuildFixture();
 const journey = caseValues("journey", ["all", "token", "named", "customer"])[0];
@@ -893,8 +898,9 @@ async function verify() {
       "sk-test-browser-openai",
     ),
   );
-  await pool.query("UPDATE lux_limits SET monthly_cents=200 WHERE owner=$1", [
+  await pool.query("UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1", [
     owner,
+    heldLimit,
   ]);
   // Hosted runs reject the scope rule saved above, and Lux now checks a run as
   // soon as it starts. Clear the rule so the run below stays active.
@@ -926,8 +932,9 @@ async function verify() {
   await page
     .getByRole("heading", { name: "Hosted login", exact: true })
     .waitFor();
-  await pool.query("UPDATE lux_limits SET monthly_cents=200 WHERE owner=$1", [
+  await pool.query("UPDATE lux_limits SET monthly_cents=$2 WHERE owner=$1", [
     owner,
+    heldLimit,
   ]);
   await openSetting("Credentials");
   await page.getByLabel("Test username").fill("blocked@example.test");
@@ -1003,7 +1010,7 @@ async function verify() {
     await page
       .getByRole("meter", { name: "Monthly spending", exact: true })
       .getAttribute("aria-valuetext"),
-    "$2.00 / $2.00",
+    `${heldDollars} / ${heldDollars}`,
   );
   await usageStarted;
   const refreshedRun = page.waitForResponse(
