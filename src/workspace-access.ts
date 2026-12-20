@@ -109,6 +109,12 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /integrations/linear/teams": { roles: ["admin", "operator", "viewer"] },
   "GET /integrations/linear/issues": { roles: ["admin", "operator", "viewer"] },
   "GET /deployments/github": { roles: ["admin", "operator", "viewer"] },
+  "GET /deployments/github/preview-checks": {
+    roles: ["admin", "operator", "viewer"],
+  },
+  "GET /deployments/github/preview-checks/{id}": {
+    roles: ["admin", "operator", "viewer"],
+  },
   "GET /deployments/github/repositories": {
     roles: ["admin", "operator", "viewer"],
   },

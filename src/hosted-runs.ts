@@ -21,6 +21,7 @@ import {
   NATIVE_RUN_SQL,
   requireHostedPolicy,
   UnsupportedExecutionPolicy,
+  type PreviewPreparation,
 } from "./native-execution.ts";
 import { prepareRepair } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
@@ -370,6 +371,7 @@ export async function enqueue(
   expectedFixReview?: string,
   billingKey?: { id?: string; revision?: number },
   verificationMinutes?: number,
+  preview?: PreviewPreparation,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -383,7 +385,7 @@ export async function enqueue(
             await launchDefaults(store),
             verificationMinutes,
           )
-        : undefined;
+        : preview;
     if (expectedFixReview) {
       ensure(
         fix && ("check" in fix || "nativeCheck" in fix),
@@ -412,7 +414,7 @@ export async function enqueue(
       409,
     );
     // Fix checks and repairs prepare their own execution; this guards agent runs.
-    if (!fix) requireHostedPolicy(agent, 409);
+    if (!fix || preview) requireHostedPolicy(agent, 409);
     await requireAgentExecution(store, agent, fix?.snapshot.project, true);
     if (agent.nativeRegression)
       ensure(
@@ -564,6 +566,7 @@ export async function command(
   runId: string,
   name: string,
   message?: string,
+  stopReason = "Stopped by user",
 ) {
   if (!["stop", "pause"].includes(name))
     await requireRunNotDeleting(store, runId);
@@ -583,7 +586,7 @@ export async function command(
         if (run.state !== "stopping") {
           await store.update("run", runId, {
             state: "stopping",
-            stopReason: "Stopped by user",
+            stopReason,
             budgetPause: undefined,
             budgetResume: undefined,
           });

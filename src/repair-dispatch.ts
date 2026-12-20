@@ -9,6 +9,7 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
      AND data->>'status' IN ('confirmed','suspected')
      AND coalesce(data->>'duplicateOf','')='' AND coalesce(data->>'repairAutoAttemptedAt','')=''
+     AND NOT data ? 'pullRequest'
      ORDER BY sequence DESC LIMIT 20`,
       [store.owner],
     )

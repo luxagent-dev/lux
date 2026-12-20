@@ -102,7 +102,10 @@ import {
   costReconciliationSchema,
 } from "./account-allowances.ts";
 import { tokenSchema } from "./customer-access.ts";
-import { deploymentRuleSchema } from "./deployment-inputs.ts";
+import {
+  deploymentRuleSchema,
+  previewChecksQuerySchema,
+} from "./deployment-inputs.ts";
 import { quickstartInput } from "./quickstart-inputs.ts";
 import { agentDraftSchema } from "./domain.ts";
 import { reviewRepositorySchema } from "./review-inputs.ts";
@@ -196,6 +199,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /integrations/linear/issues": z
     .object({ query: z.string().max(200).optional() })
     .strict(),
+  "GET /deployments/github/preview-checks": previewChecksQuerySchema,
   "GET /deployments/github/repositories": z
     .object({
       installationId: z.number().int().positive().safe(),

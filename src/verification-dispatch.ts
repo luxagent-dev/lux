@@ -29,7 +29,7 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
      AND p.data#>>'{verificationSettings,enabled}'='true'
      AND f.data->>'createdAt'>=p.data->>'verificationEnabledAt'
      AND source.data->>'state'='completed'
-     AND NOT (source.data ? 'nativeCheck' OR source.data ? 'fixCheck' OR source.data ? 'repair')
+     AND NOT (source.data ? 'nativeCheck' OR source.data ? 'fixCheck' OR source.data ? 'repair' OR source.data ? 'pullRequest')
      AND coalesce((p.data#>>'{verificationSettings,totalBudgetCents}')::int,100)-coalesce((p.data->>'verificationReservedCents')::int,0)
        >= least(coalesce((source.data#>>'{snapshot,agent,maxCostCents}')::int,25),coalesce((p.data#>>'{verificationSettings,maxCostCents}')::int,25))
      AND NOT EXISTS (SELECT 1 FROM lux_records check_run WHERE check_run.owner=$1 AND check_run.kind='run'

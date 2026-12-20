@@ -28,6 +28,11 @@ export async function saveRegression(store: Storage, findingId: string) {
   return store.transaction(async () => {
     const finding = await store.get("finding", findingId);
     const source = await store.get("run", finding.runId);
+    ensure(
+      !finding.pullRequest,
+      "This bug was found on a preview. Save a regression test for a bug on the project's own address.",
+      409,
+    );
     if (nativeExecution(source)) {
       const prepared = await prepareNativeFix(store, findingId);
       const existing = (await store.list("agent")).find(

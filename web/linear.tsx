@@ -138,6 +138,10 @@ type Context = Status & {
   canSaveDefault: boolean;
 };
 type Mode = "create" | "link";
+type LinearFinding = Pick<
+  Finding,
+  "id" | "projectId" | "title" | "status" | "expected" | "actual" | "steps"
+>;
 type Operation =
   | { state: "idle" }
   | { state: "creating" }
@@ -149,7 +153,7 @@ export function LinearFindingAction({
   resume,
   onResumeHandled,
 }: {
-  finding: Finding;
+  finding: LinearFinding;
   request: RequestFn;
   resume?: boolean;
   onResumeHandled: () => void;
@@ -369,7 +373,7 @@ export function LinearFindingDialog({
   close,
   saved,
 }: {
-  finding: Finding;
+  finding: LinearFinding;
   context: Context;
   initialMode?: Mode;
   request: RequestFn;

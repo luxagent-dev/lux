@@ -246,6 +246,7 @@ export function FindingList({
                       state.category === "open" &&
                       state.key !== CHECKING_FIX.key &&
                       !item.duplicateOf &&
+                      !item.pullRequest &&
                       ["confirmed", "suspected"].includes(item.status) ? (
                         <ControlTooltip label="Mark fixed">
                           <Button
