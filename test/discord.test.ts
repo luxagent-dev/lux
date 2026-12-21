@@ -247,7 +247,7 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
   } as unknown as RunReport;
   assert.match(
     reportText(report, "https://lux.test"),
-    /No issues found in this run/,
+    /No bugs found in this run/,
   );
   assert(!reportText(report, "https://lux.test").includes("@everyone"));
   report.run.state = "blocked";
@@ -262,7 +262,7 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
     },
   ] as RunReport["findings"];
   const text = reportText(report, "https://lux.test");
-  assert.match(text, /1 confirmed bug/);
+  assert.match(text, /1 bug found/);
   assert.match(text, /still need verification/);
   assert.match(text, /Confirmed bug/);
   assert(!text.includes("Not confirmed"));
@@ -275,9 +275,9 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
     },
   ] as RunReport["findings"];
   const suspectedText = reportText(report, "https://lux.test");
-  assert.match(suspectedText, /1 suspected issue/);
+  assert.match(suspectedText, /1 bug found/);
   assert.match(suspectedText, /Saved text disappears/);
-  assert(!suspectedText.includes("No confirmed bugs"));
+  assert(!suspectedText.includes("No bugs found"));
   report.run.fixCheck = { findingId: "finding" } as NonNullable<
     RunReport["run"]["fixCheck"]
   >;
@@ -285,7 +285,7 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
   assert.match(reportText(report, "https://lux.test"), /no final verdict yet/);
   report.run.state = "completed";
   assert.match(reportText(report, "https://lux.test"), /bug is still present/);
-  assert(!reportText(report, "https://lux.test").includes("No confirmed bugs"));
+  assert(!reportText(report, "https://lux.test").includes("No bugs found"));
 });
 
 test("the Lux API client requires a secure API origin", () => {
@@ -367,7 +367,7 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
   assert.equal(payload.flags, 32768);
   assert(!("content" in payload));
   const encoded = JSON.stringify(payload);
-  assert.match(encoded, /1 confirmed bug/);
+  assert.match(encoded, /1 bug found/);
   assert.match(encoded, /1 untested/);
   assert.match(encoded, /1 resources outstanding/);
   assert(!encoded.includes("Verify fix"));
@@ -910,7 +910,7 @@ test("Completed run cards stay compact", async () => {
     ),
   );
   assert.match(json, /Open run thread/);
-  assert.match(json, /No issues found in this run/);
+  assert.match(json, /No bugs found in this run/);
   assert(!json.includes("0 checks passed"));
 });
 

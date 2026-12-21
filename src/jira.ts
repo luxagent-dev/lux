@@ -277,8 +277,8 @@ export async function createJiraIssue(
   jiraIssueInputSchema.parse(input);
   const finding = await store.get("finding", findingId);
   ensure(
-    finding.status === "confirmed" && !finding.duplicateOf,
-    "Only an original confirmed finding can be sent to Jira.",
+    ["confirmed", "suspected"].includes(finding.status) && !finding.duplicateOf,
+    "Only an original finding can be sent to Jira.",
     409,
   );
   return store.transaction(async () => {

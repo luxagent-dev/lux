@@ -52,8 +52,23 @@ export type FixReview = ReturnType<typeof fixReview> & {
 
 type ResolutionFinding = Pick<
   Finding,
-  "id" | "status" | "duplicateOf" | "createdAt" | "observedAt" | "verifiedAt"
+  | "id"
+  | "status"
+  | "duplicateOf"
+  | "createdAt"
+  | "observedAt"
+  | "verifiedAt"
+  | "verificationAutoAttemptedAt"
 >;
+// Whether this run is the finding's automatic second check. Admission saves the
+// run and then this time together, and allows no earlier check, so any check
+// made later was asked for, usually to confirm a fix.
+export const isSecondCheck = (
+  finding: Pick<Finding, "verificationAutoAttemptedAt">,
+  run: Pick<Run, "createdAt">,
+) =>
+  !!finding.verificationAutoAttemptedAt &&
+  run.createdAt <= finding.verificationAutoAttemptedAt;
 type ResolutionRun = Pick<
   Run,
   "id" | "createdAt" | "updatedAt" | "state" | "uncertainWrite" | "fixResult"
@@ -138,6 +153,8 @@ export function findingResolutions<T extends ResolutionFinding>(
       (check.fixResult!.observedAt || check.updatedAt || check.createdAt);
     const verified = valid.find((r) => r.fixResult!.status === "still_failing");
     const fixed = valid.find((r) => r.fixResult!.status === "fixed");
+    const root = group.find((item) => item.id === id);
+    const second = root && valid.find((run) => isSecondCheck(root, run));
     states.set(id, {
       resolution: check
         ? time(latest) > checkedAt!
@@ -160,6 +177,17 @@ export function findingResolutions<T extends ResolutionFinding>(
       occurrenceCount: group.length,
       lastObservedAt: time(latest),
       latestOccurrenceId: latest.id,
+      ...(second
+        ? {
+            secondCheck: {
+              runId: second.id,
+              result:
+                second.fixResult!.status === "fixed"
+                  ? "not_reproduced"
+                  : "reproduced",
+            },
+          }
+        : {}),
     });
   }
   return findings.map((f) => ({ ...f, ...states.get(f.duplicateOf || f.id) }));

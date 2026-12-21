@@ -38,7 +38,7 @@ export const approvalActions = {
     perHour: 5,
   },
   "alert.recipient": {
-    title: "Email confirmed bugs to another person",
+    title: "Email bugs to another person",
     durations: ["once"],
   },
   "deployment.rule": {

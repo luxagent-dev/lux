@@ -1,6 +1,7 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
-import { checkedAlert, checksFinding } from "./automatic-check.ts";
+import { wantsBugAlerts } from "./bug-alerts.ts";
+import { isSecondCheck } from "./fix-check.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
@@ -77,9 +78,15 @@ type DeliveryRow = {
   owner: string;
   webhook_id: string;
   finding_id: string | null;
-  event_type: "run.failed" | "schedule.completed" | "cost.threshold" | null;
+  event_type:
+    | "run.failed"
+    | "schedule.completed"
+    | "cost.threshold"
+    | "finding.not_reproduced"
+    | null;
   event_payload: {
     summary: string;
+    findingId?: string;
     run?: { id: string };
     agent?: { id: string; name: string };
     project?: { id: string; name: string };
@@ -473,27 +480,13 @@ export async function queueReportedFinding(
   const saved = await store.get("finding", finding.id);
   if (await findingSnoozedUntil(store, saved)) return;
   const run = await store.get("run", saved.runId);
-  // With automatic checks on, an unchecked report waits in the queue. Delivery
-  // decides what it is and who asked for it.
-  const held =
-    saved.status === "suspected" &&
-    !saved.regressionOf &&
-    checksFinding(await store.get("project", saved.projectId), saved);
-  const notify =
-    wantsAlert(
-      run,
-      finding.status === "suspected"
-        ? "finding.suspected"
-        : "finding.confirmed",
-    ) ||
-    (held && wantsAlert(run, "finding.confirmed"));
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
        AND ($4::boolean OR (kind='discord' AND EXISTS(SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)))
-       AND (kind<>'recipient' OR $5::boolean AND EXISTS (
+       AND (kind<>'recipient' OR EXISTS (
          SELECT 1 FROM lux_alert_recipients r WHERE r.id=lux_webhooks.id AND r.owner=$1
-           AND (r.project_ids IS NULL OR $6::uuid=ANY(r.project_ids))))
+           AND (r.project_ids IS NULL OR $5::uuid=ANY(r.project_ids))))
        AND (kind='discord' OR NOT EXISTS (
          SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
        AND NOT EXISTS (
@@ -503,34 +496,38 @@ export async function queueReportedFinding(
       store.owner,
       finding.id,
       run.id,
-      notify,
-      held || finding.status !== "suspected",
+      wantsBugAlerts(run.snapshot.agent.notificationEvents),
       saved.projectId,
     ],
   );
 }
 
-const wantsAlert = (
-  run: Run,
-  event: "finding.confirmed" | "finding.suspected",
-) =>
-  !run.snapshot.agent.notificationEvents ||
-  run.snapshot.agent.notificationEvents.includes(event);
-
-async function runThread(store: PostgresStore, webhook: string, run: string) {
-  return !!(
-    await store.query(
-      "SELECT 1 FROM lux_discord_run_threads WHERE run_id=$1 AND webhook_id=$2",
-      [run, webhook],
-    )
-  ).rowCount;
-}
-
-const HELD_ALERT_RETRY_MS = 5 * 60_000;
 async function waitDelivery(store: PostgresStore, id: string, until: string) {
   await store.query(
     "UPDATE lux_webhook_deliveries SET status='pending',attempts=greatest(0,attempts-1),next_attempt_at=$2,locked_at=NULL,updated_at=now() WHERE id=$1",
     [id, until],
+  );
+}
+
+// The second check could not reproduce a bug. Everyone who was told about the
+// bug hears that too; nobody else does.
+export async function queueNotReproduced(store: PostgresStore, run: Run) {
+  const findingId = (run.nativeCheck || run.fixCheck)?.findingId;
+  if (!findingId || run.fixResult?.status !== "fixed") return;
+  const finding = await store.get("finding", findingId);
+  if (!isSecondCheck(finding, run)) return;
+  if (await findingSnoozedUntil(store, finding)) return;
+  await store.query(
+    `INSERT INTO lux_webhook_deliveries
+      (id,owner,webhook_id,event_type,event_key,event_payload)
+     SELECT gen_random_uuid(),$1,webhook_id,'finding.not_reproduced',$2,$3::jsonb
+     FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id::text=$2 AND status<>'failed'
+     ON CONFLICT DO NOTHING`,
+    [
+      store.owner,
+      findingId,
+      JSON.stringify({ summary: "", findingId, run: { id: run.id } }),
+    ],
   );
 }
 
@@ -683,8 +680,23 @@ function slackText(value: string) {
     .replaceAll(">", "&gt;");
 }
 
+// The bug's own details go out again, so a receiver can match the first alert.
+function notReproducedPayload(
+  delivery: DeliveryRow,
+  finding: Finding,
+  run: Run,
+) {
+  const alert = eventPayload(delivery, finding, run);
+  return {
+    ...alert,
+    type: "finding.not_reproduced" as const,
+    run: { id: delivery.event_payload!.run!.id },
+  };
+}
+
 type AlertEvent =
   | ReturnType<typeof eventPayload>
+  | ReturnType<typeof notReproducedPayload>
   | {
       id: string;
       type:
@@ -702,8 +714,17 @@ type AlertEvent =
 // One headline for every destination: what happened, the detail line, and
 // the Lux page to open.
 function alertHeadline(event: AlertEvent, summary: string) {
-  const finding = "finding" in event ? event.finding : undefined;
   const origin = process.env.APP_ORIGIN?.replace(/\/$/, "");
+  // Short, with no fix or severity: there may be no bug to act on.
+  if (event.type === "finding.not_reproduced" && "finding" in event)
+    return {
+      finding: undefined,
+      origin,
+      link: event.finding.url,
+      title: "Couldn't reproduce this bug",
+      detail: `${event.finding.title}\nA second agent followed the steps and didn't see it.`,
+    };
+  const finding = "finding" in event ? event.finding : undefined;
   const link =
     finding?.url ||
     (event.run && origin
@@ -712,13 +733,9 @@ function alertHeadline(event: AlertEvent, summary: string) {
         ? `${origin}/#agent/${event.agent.id}`
         : undefined);
   const title = finding
-    ? finding.suggestedFix && finding.impact
-      ? "Suggested fix"
-      : event.type === "finding.reopened"
-        ? "Bug returned"
-        : event.type === "finding.suspected"
-          ? "Reported bug"
-          : "Confirmed bug"
+    ? event.type === "finding.reopened"
+      ? "Bug returned"
+      : "Bug found"
     : event.type === "run.failed"
       ? "Run failed"
       : event.type === "schedule.completed"
@@ -739,7 +756,7 @@ function alertHeadline(event: AlertEvent, summary: string) {
 function emailAlert(event: AlertEvent, summary: string, to: string) {
   const { finding, link, title, detail } = alertHeadline(event, summary);
   const name =
-    finding?.title ||
+    ("finding" in event && event.finding.title) ||
     ("agent" in event && event.agent ? event.agent.name : undefined);
   return {
     to,
@@ -760,21 +777,26 @@ function emailAlert(event: AlertEvent, summary: string, to: string) {
 // Other people may have no Lux account, so this leaves out the Lux link and
 // the steps, and always says how to stop.
 function recipientAlert(
-  event: ReturnType<typeof eventPayload>,
+  event:
+    | ReturnType<typeof eventPayload>
+    | ReturnType<typeof notReproducedPayload>,
   to: string,
   token: string,
 ) {
   const { finding, project } = event;
+  const missing = event.type === "finding.not_reproduced";
   return {
     to,
     subject: clip(
-      `${event.type === "finding.reopened" ? "Bug returned" : "Confirmed bug"}: ${finding.title}`,
+      `${missing ? "Couldn't reproduce this bug" : event.type === "finding.reopened" ? "Bug returned" : "Bug found"}: ${finding.title}`,
       200,
     ),
     text: [
       clip(finding.title, 300),
       `${finding.severity} · ${project.name}`,
-      clip(finding.actual, 600),
+      missing
+        ? "A second agent followed the steps and didn't see it."
+        : clip(finding.actual, 600),
       `Stop these emails: ${recipientLink(token)}`,
     ].join("\n\n"),
     idempotencyKey: `alert/${event.id}`,
@@ -1021,7 +1043,7 @@ export async function sendTestWebhook(
       type: "webhook.test",
       createdAt: new Date().toISOString(),
     },
-    "Lux test notification. New confirmed findings will appear here.",
+    "Lux test notification. New bugs will appear here.",
   );
   const response = await send(request.target, {
     method: "POST",
@@ -1111,6 +1133,7 @@ export async function deliverPendingWebhooks(
       }
       let event:
         | ReturnType<typeof eventPayload>
+        | ReturnType<typeof notReproducedPayload>
         | {
             id: string;
             type: "run.failed" | "schedule.completed" | "cost.threshold";
@@ -1139,45 +1162,25 @@ export async function deliverPendingWebhooks(
           "Finding has no reportable status.",
         );
         const run = await store.get("run", finding.runId);
-        // A run started from a chat thread reports there at once.
-        if (
-          finding.status === "suspected" &&
-          !finding.regressionOf &&
-          !(await runThread(store, row.id, run.id))
-        ) {
-          const next = await checkedAlert(
-            store,
-            finding,
-            run,
-            new Date(delivery.created_at).getTime(),
-          );
-          if (next === "wait") {
-            await waitDelivery(
-              store,
-              delivery.id,
-              new Date(Date.now() + HELD_ALERT_RETRY_MS).toISOString(),
-            );
-            continue;
-          }
-          if (
-            next === "drop" ||
-            (next === "suspected" &&
-              (row.kind === "recipient" ||
-                !wantsAlert(run, "finding.suspected")))
-          ) {
-            await store.query(
-              "DELETE FROM lux_webhook_deliveries WHERE id=$1",
-              [delivery.id],
-            );
-            continue;
-          }
-          finding = { ...finding, status: next };
-        }
         event = eventPayload(delivery, finding, run);
         summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
+      } else if (delivery.event_payload?.findingId) {
+        // Not kept in `finding`: that would post it as a new bug in Discord.
+        const checked = await store.get(
+          "finding",
+          delivery.event_payload.findingId,
+        );
+        event = notReproducedPayload(
+          delivery,
+          checked,
+          await store.get("run", checked.runId),
+        );
+        summary = `Couldn't reproduce this bug: ${checked.title}\n${event.finding.url}`;
       } else {
         ensure(
-          delivery.event_type && delivery.event_payload,
+          delivery.event_type &&
+            delivery.event_type !== "finding.not_reproduced" &&
+            delivery.event_payload,
           "Notification is invalid.",
         );
         event = {

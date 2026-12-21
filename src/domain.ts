@@ -1,5 +1,6 @@
 import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { normalizeTotpSecret } from "./totp.ts";
+import { bugAlertEvents } from "./bug-alerts.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 export { httpUrl } from "./http-url.ts";
@@ -387,15 +388,14 @@ const agentFields = {
   notificationEvents: z
     .array(
       z.enum([
-        "finding.confirmed",
-        "finding.suspected",
+        ...bugAlertEvents,
         "run.failed",
         "schedule.completed",
         "run.thread",
       ]),
     )
     .max(5)
-    .default(["finding.confirmed", "finding.suspected"]),
+    .default([...bugAlertEvents]),
 };
 const hasTestSurface = (agent: {
   mode: "first" | "coverage" | "vanilla";
@@ -987,6 +987,8 @@ export interface Finding extends RecordBase {
   readBy?: Record<string, string>;
   verificationAutoAttemptedAt?: string;
   verificationRunId?: string;
+  // What the automatic second check found. Derived from its run, never stored.
+  secondCheck?: { runId: string; result: "reproduced" | "not_reproduced" };
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;
   runId: string;

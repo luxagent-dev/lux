@@ -241,7 +241,7 @@ export async function addAlertRecipient(
       to: email,
       subject: "Confirm bug alerts from Lux",
       text: [
-        `${inviter || "A Lux user"} wants to email you when Lux confirms a bug in their software.`,
+        `${inviter || "A Lux user"} wants to email you when Lux finds a bug in their software.`,
         `Confirm or decline: ${recipientLink(token)}`,
         "This link works for 7 days. If you don't confirm, you won't get any alerts.",
       ].join("\n\n"),

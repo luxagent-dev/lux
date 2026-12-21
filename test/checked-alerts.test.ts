@@ -1,17 +1,18 @@
-// Alerts wait for a project's automatic second check. Real PostgreSQL, queue
-// and delivery loop; only the outgoing request and the check's result are
-// synthetic.
+// Every new bug alerts at once; the automatic second check only adds to it.
+// Real PostgreSQL, queue and delivery loop; only the outgoing request and the
+// check's result are synthetic.
 //
-// due alert, second check           | effect
-// possible, queued or running       | wait 5 minutes, no attempt used
-// reproduced the bug                | send as confirmed
-// did not reproduce the bug         | drop, never send
-// impossible, inconclusive, 3 hours | send as suspected to agents that ask
-// checks off, or bug came back      | unchanged: send at once
+// event                                    | effect
+// new bug, whatever its stored status      | send at once, checks on or off
+// second check reproduced it               | nothing more is sent
+// second check did not reproduce it        | one follow-up to who got the alert
+// second check inconclusive                | nothing more is sent
+// later check of a fix did not reproduce   | nothing: that is a fix
 //
-// Failures: an unchecked report reaches a confirmed-only agent; a reproduced
-// bug never alerts it; an alert is sent twice or lost when no check can run; a
-// wait uses up delivery attempts; projects without checks change behavior.
+// Failures: an alert waits for a check; an agent saved with one older event
+// name misses bugs; an agent with no bug alerts gets one, or the follow-up; the
+// follow-up is sent twice, looks like a new bug, or goes out after a fix check
+// a person asked for; a snoozed bug sends one.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -27,7 +28,7 @@ import {
 import { newProjectVerification } from "../src/verification-settings.ts";
 
 test(
-  "alerts wait for the second check and report what it found",
+  "every bug alerts at once, and a failed second check follows up",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
   async () => {
     const previous = {
@@ -58,10 +59,8 @@ test(
       // One agent and one finished run that reported one suspected bug.
       const report = async (
         options: {
-          events?: ("finding.confirmed" | "finding.suspected")[];
+          events?: ("finding.confirmed" | "finding.suspected" | "run.failed")[];
           checks?: boolean;
-          state?: Run["state"];
-          reservedCents?: number;
         } = {},
       ) => {
         const project = await store.insert("project", {
@@ -74,14 +73,14 @@ test(
             : {
                 ...newProjectVerification(),
                 verificationEnabledAt: "2026-01-01T00:00:00.000Z",
-                verificationReservedCents: options.reservedCents ?? 0,
+                verificationReservedCents: 0,
               }),
         });
         const agent = await store.insert(
           "agent",
           agentSchema.parse({
             projectId: project.id,
-            notificationEvents: options.events ?? ["finding.confirmed"],
+            ...(options.events ? { notificationEvents: options.events } : {}),
           }),
         );
         const run = (changes: Partial<Run>) =>
@@ -94,7 +93,7 @@ test(
             completedAt: new Date().toISOString(),
             ...changes,
           } as Parameters<typeof store.insert<"run">>[1]);
-        const source = await run({ state: options.state ?? "completed" });
+        const source = await run({});
         const finding = await store.insert("finding", {
           runId: source.id,
           projectId: project.id,
@@ -113,8 +112,10 @@ test(
         });
         return {
           finding,
-          check: (changes: Partial<Run>) =>
-            run({
+          // Checks finish the way a real one does: result first, then state.
+          check: async (status?: "still_failing" | "fixed", asked = false) => {
+            const saved = await run({
+              state: "running",
               nativeCheck: {
                 findingId: finding.id,
                 sourceRunId: source.id,
@@ -123,8 +124,14 @@ test(
                 steps: finding.steps,
                 surface: finding.surface,
               },
-              ...changes,
-            }),
+            });
+            if (!asked)
+              await store.update("finding", finding.id, {
+                verificationAutoAttemptedAt: new Date().toISOString(),
+              });
+            if (status) await store.update("run", saved.id, result(status));
+            await store.update("run", saved.id, { state: "completed" });
+          },
         };
       };
       const result = (status: "still_failing" | "fixed") => ({
@@ -155,75 +162,69 @@ test(
         );
         return bodies.filter((body) => body.includes(finding.title));
       };
-      const delivery = async (finding: Finding) =>
-        (
-          await pool.query(
-            "SELECT status,attempts,next_attempt_at>now() AS waiting FROM lux_webhook_deliveries WHERE finding_id=$1",
-            [finding.id],
-          )
-        ).rows[0];
+      const types = async (finding: Finding) =>
+        (await sent(finding)).map(
+          (body) => (JSON.parse(body) as { type: string }).type,
+        );
+
+      for (const events of [
+        undefined,
+        ["finding.confirmed"],
+        ["finding.suspected"],
+      ] as const)
+        for (const checks of [true, false]) {
+          const { finding } = await report({
+            checks,
+            ...(events ? { events: [...events] } : {}),
+          });
+          assert.deepEqual(await types(finding), ["finding.suspected"]);
+          assert.deepEqual(await types(finding), []);
+        }
 
       const reproduced = await report();
-      assert.deepEqual(await sent(reproduced.finding), []);
-      assert.deepEqual(await delivery(reproduced.finding), {
-        status: "pending",
-        attempts: 0,
-        waiting: true,
-      });
-      const check = await reproduced.check({ state: "running" });
-      assert.deepEqual(await sent(reproduced.finding), []);
-      await store.update("run", check.id, {
-        state: "completed",
-        ...result("still_failing"),
-      });
-      const [confirmed, ...again] = await sent(reproduced.finding);
-      assert.match(confirmed!, /confirmed/i);
-      assert.doesNotMatch(confirmed!, /suspected/i);
+      assert.equal((await types(reproduced.finding)).length, 1);
+      await reproduced.check("still_failing");
+      assert.deepEqual(await types(reproduced.finding), []);
+
+      const inconclusive = await report();
+      assert.equal((await types(inconclusive.finding)).length, 1);
+      await inconclusive.check();
+      assert.deepEqual(await types(inconclusive.finding), []);
+
+      const missing = await report();
+      assert.equal((await types(missing.finding)).length, 1);
+      await missing.check("fixed");
+      const [body, ...again] = await sent(missing.finding);
       assert.deepEqual(again, []);
-      assert.deepEqual(await sent(reproduced.finding), []);
+      const followUp = JSON.parse(body!) as {
+        type: string;
+        finding: { id: string; url: string };
+      };
+      assert.equal(followUp.type, "finding.not_reproduced");
+      assert.equal(followUp.finding.id, missing.finding.id);
+      assert.match(followUp.finding.url, new RegExp(missing.finding.id));
+      // Someone asks for another check later: that is about a fix.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await missing.check("fixed", true);
+      assert.deepEqual(await types(missing.finding), []);
 
-      const both = ["finding.confirmed", "finding.suspected"] as const;
-      const missing = await report({ events: [...both] });
-      await missing.check(result("fixed"));
-      assert.deepEqual(await sent(missing.finding), []);
-      assert.equal(await delivery(missing.finding), undefined);
+      const fixed = await report({ checks: false });
+      assert.equal((await types(fixed.finding)).length, 1);
+      await fixed.check("fixed", true);
+      assert.deepEqual(await types(fixed.finding), []);
 
-      // Asking only for unchecked reports must not lose the ones that hold up.
-      const reports = await report({ events: ["finding.suspected"] });
-      await reports.check(result("still_failing"));
-      assert.equal((await sent(reports.finding)).length, 1);
+      const quiet = await report({ events: ["run.failed"] });
+      assert.deepEqual(await types(quiet.finding), []);
+      await quiet.check("fixed");
+      assert.deepEqual(await types(quiet.finding), []);
 
-      // No check will come: say so to agents that ask, and only to them.
-      for (const [name, options, checkRun] of [
-        ["inconclusive check", {}, { state: "completed" }],
-        ["blocked source run", { state: "blocked" }, undefined],
-        ["budget used up", { reservedCents: 90 }, undefined],
-      ] as const) {
-        const loud = await report({ ...options, events: [...both] });
-        const quiet = await report(options);
-        if (checkRun) {
-          await loud.check(checkRun);
-          await quiet.check(checkRun);
-        }
-        const bodies = await sent(loud.finding);
-        assert.equal(bodies.length, 1, name);
-        assert.match(bodies[0]!, /suspected/i, name);
-        assert.deepEqual(await sent(quiet.finding), [], name);
-        assert.equal(await delivery(quiet.finding), undefined, name);
-      }
-
-      const late = await report({ events: [...both] });
-      assert.deepEqual(await sent(late.finding), []);
-      await pool.query(
-        "UPDATE lux_webhook_deliveries SET created_at=now()-interval '4 hours' WHERE finding_id=$1",
-        [late.finding.id],
-      );
-      assert.equal((await sent(late.finding)).length, 1);
-
-      const unchecked = await report({ checks: false, events: [...both] });
-      assert.equal((await sent(unchecked.finding)).length, 1);
-      const silent = await report({ checks: false });
-      assert.equal(await delivery(silent.finding), undefined);
+      const snoozed = await report();
+      assert.equal((await types(snoozed.finding)).length, 1);
+      await store.update("finding", snoozed.finding.id, {
+        snoozedUntil: new Date(Date.now() + 86_400_000).toISOString(),
+      });
+      await snoozed.check("fixed");
+      assert.deepEqual(await types(snoozed.finding), []);
     } finally {
       await database().end();
       await pool.end();

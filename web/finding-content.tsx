@@ -6,6 +6,22 @@ import { FindingEvidence } from "./finding-evidence.tsx";
 import { StatusBadge } from "./ui.tsx";
 import { FindingText, ReproductionSteps } from "./finding-links.tsx";
 
+// What Lux knows beyond the report itself. A bug nobody has checked again needs
+// no label.
+export function FindingCheck({ finding }: { finding: Finding }) {
+  if (finding.secondCheck)
+    return finding.secondCheck.result === "reproduced" ? (
+      <StatusBadge value="verified" label="Reproduced by a second agent" />
+    ) : (
+      <StatusBadge
+        value="warning"
+        label="A second agent couldn't reproduce this"
+      />
+    );
+  const label = findingVerificationLabel(finding);
+  return label === "reported" ? null : <StatusBadge value={label} />;
+}
+
 export function FindingContent({
   finding,
   evidence,
@@ -49,9 +65,13 @@ export function FindingContent({
       {/* A bug fixed on its pull request has no open severity to show. */}
       {facts && !(finding.pullRequest && finding.closeReason) ? (
         <div className="queue-facts">
-          <StatusBadge value={findingVerificationLabel(finding)} />
+          <FindingCheck finding={finding} />
           <StatusBadge value={finding.severity} />
-          {finding.resolution && finding.resolution !== "open" ? (
+          {/* The second check already says this until a later check runs. */}
+          {finding.resolution &&
+          finding.resolution !== "open" &&
+          (!finding.secondCheck ||
+            finding.fixRunId !== finding.secondCheck.runId) ? (
             <StatusBadge
               value={
                 finding.resolution === "fixed"

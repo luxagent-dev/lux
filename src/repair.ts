@@ -138,7 +138,7 @@ export async function prepareRepair(
       mcpTools: [],
       maxMinutes: settings.maxMinutes,
       maxCostCents: settings.maxCostCents,
-      task: `Fix only this confirmed bug: ${finding.title}`,
+      task: `Fix only this bug: ${finding.title}`,
     },
   };
   return {
