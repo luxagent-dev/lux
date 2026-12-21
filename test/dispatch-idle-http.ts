@@ -12,6 +12,8 @@
 // 9. A private connector's liveness heartbeat, which changes nothing the
 //    dispatcher acts on, wakes every tick; or a heartbeat that does change
 //    something (new process, image, or a return from offline) does not.
+// 10. Reading data wakes the dispatcher, because authentication and rate
+//    limits record each request.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -19,6 +21,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { digest } from "../src/secrets.ts";
+import { evidenceSummary } from "../src/domain.ts";
 import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 
 const objects = new Map<string, string>();
@@ -39,7 +42,10 @@ const storage = createServer(async (req, res) => {
   }
   if (req.method === "GET" && objects.has(key))
     return res
-      .writeHead(200, { "content-type": "application/json" })
+      .writeHead(200, {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(objects.get(key)!),
+      })
       .end(objects.get(key));
   res
     .writeHead(404, { "content-type": "application/xml" })
@@ -191,9 +197,7 @@ try {
       "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at) VALUES($1,$2,'Idle drill',$3,$4,now()+interval '1 hour')",
       [randomUUID(), owner, digest(token), ["read", "write"]],
     );
-    // Health requests above saved request records, which woke this tick.
-    // The direct insert is setup, not an app write, so the next tick sleeps.
-    await settle();
+    // The health reads above and this direct setup insert leave it asleep.
     assert.equal((await cron()).body.idle, true);
     const created = await fetch(app.origin + "/api/v1/projects", {
       method: "POST",
@@ -212,6 +216,69 @@ try {
     assert.equal(woken.body.idle, undefined, "The write wakes the tick.");
     await settle();
     assert.equal((await cron()).body.idle, true, "Then it sleeps again.");
+  });
+
+  await step("reading data leaves the dispatcher asleep", async () => {
+    // A fresh token, so the first read also records when it was first used.
+    const token = `lux_${randomBytes(32).toString("base64url")}`;
+    await app.pool.query(
+      "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at) VALUES($1,$2,'Idle reads',$3,$4,now()+interval '1 hour')",
+      [randomUUID(), owner, digest(token), ["read"]],
+    );
+    const run = randomUUID(),
+      evidence = randomUUID(),
+      key = `evidence/${digest(owner)}/${run}/${evidence}.json`,
+      image = Buffer.concat([
+        Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"),
+        randomBytes(64),
+      ]);
+    const saved = {
+      id: evidence,
+      runId: run,
+      createdAt: new Date().toISOString(),
+      contextId: randomUUID(),
+      phase: "explore",
+      kind: "browser",
+      action: { action: "screenshot" },
+      observation: {
+        url: "https://idle.example.test/",
+        screenshot: { mediaType: "image/png", data: image.toString("base64") },
+      },
+    };
+    objects.set(key, JSON.stringify(saved));
+    await app.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
+      [
+        owner,
+        evidence,
+        {
+          ...evidenceSummary(saved as never),
+          blob: { key, hash: digest(JSON.stringify(saved)) },
+        },
+      ],
+    );
+    assert.equal((await cron()).body.idle, true, "Setup leaves it asleep.");
+    const puts = markerPuts();
+    const reads: Record<string, number> = {};
+    const read = async (path: string, headers: Record<string, string>) => {
+      const response = await fetch(app.origin + path, { headers });
+      assert.equal(response.status, 200, `${path}: ${await response.text()}`);
+      reads[path] = (reads[path] || 0) + 1;
+    };
+    const bearer = { authorization: `Bearer ${token}` };
+    for (let i = 0; i < 2; i++) {
+      await read(`/api/v1/evidence/${evidence}/screenshot`, bearer);
+      await read(`/api/v1/evidence/${evidence}`, bearer);
+      await read("/api/v1/projects", bearer);
+      await read("/api/state", app.headers());
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const marked = markerPuts() - puts;
+    const tick = await cron();
+    assert.equal(marked, 0, "Reads save no write marker.");
+    assert.equal(tick.body.idle, true, "Reads leave the next tick asleep.");
+    await app.pool.query("DELETE FROM lux_records WHERE id=$1", [evidence]);
+    return { reads, markerWrites: marked };
   });
 
   await step("a connector heartbeat wakes a tick only on change", async () => {

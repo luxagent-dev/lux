@@ -8,6 +8,7 @@ import { ensure } from "./domain.ts";
 import { scheduleEnabled } from "./schedule.ts";
 
 import { recordCredentialUse, scopes } from "./customer-permissions.ts";
+import { asBookkeeping } from "./dispatch-pacing.ts";
 import { authenticateOAuth } from "./agent-oauth.ts";
 export { scopes } from "./customer-permissions.ts";
 export type CustomerAccess = {
@@ -55,8 +56,10 @@ export async function authenticateCustomer(
     "Connect your agent to Lux, or supply a customer API token.",
     401,
   );
-  const result = await database().query(
-    `WITH credential AS (
+  // The use time is bookkeeping: checking a token is not new work.
+  const result = await asBookkeeping(() =>
+    database().query(
+      `WITH credential AS (
        SELECT t.id,t.owner,t.scopes,t.service_account_id,t.last_used_at FROM lux_customer_tokens t
        WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()
          AND (t.service_account_id IS NULL OR EXISTS (
@@ -67,7 +70,8 @@ export async function authenticateCustomer(
        CASE WHEN c.service_account_id IS NOT NULL THEN 'service:' || c.service_account_id::text ELSE c.owner END AS actor,
        (SELECT role FROM lux_workspace_service_accounts s WHERE s.id=c.service_account_id AND s.owner=c.owner) AS role
      FROM credential c`,
-    [digest(header.slice(7))],
+      [digest(header.slice(7))],
+    ),
   );
   ensure(
     result.rows[0],
