@@ -125,7 +125,7 @@ export async function operationalHealth(store: PostgresStore) {
     UNION ALL SELECT 'schedule',r.id::text,NULL,NULL,to_timestamp((r.data->>'nextRunAt')::bigint/1000.0),NULL,0
       FROM lux_records r WHERE r.kind='agent' AND r.data->>'archivedAt' IS NULL AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
       AND (r.data->>'nextRunAt')::bigint<extract(epoch FROM now())*1000
-    UNION ALL SELECT 'notification',d.id::text,d.event_payload#>>'{run,id}',NULL,d.created_at,NULL,d.attempts
+    UNION ALL SELECT 'notification',d.id::text,d.event_payload#>>'{run,id}',NULL,CASE WHEN d.status='pending' AND d.attempts=0 THEN GREATEST(d.created_at,d.next_attempt_at) ELSE d.created_at END,NULL,d.attempts
       FROM lux_webhook_deliveries d WHERE d.status IN ('pending','sending','failed')
     UNION ALL SELECT 'notification','discord:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_discord_run_threads d WHERE d.status IN ('pending','sending','failed')
     UNION ALL SELECT 'notification','slack:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_slack_run_threads d WHERE d.status IN ('pending','sending','failed')
