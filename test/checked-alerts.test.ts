@@ -12,7 +12,8 @@
 // Failures: an alert waits for a check; an agent saved with one older event
 // name misses bugs; an agent with no bug alerts gets one, or the follow-up; the
 // follow-up is sent twice, looks like a new bug, or goes out after a fix check
-// a person asked for; a snoozed bug sends one.
+// a person asked for; a snoozed bug sends one; a check whose finding was
+// erased can't finish.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -225,6 +226,14 @@ test(
       });
       await snoozed.check("fixed");
       assert.deepEqual(await types(snoozed.finding), []);
+
+      const erased = await report();
+      assert.equal((await types(erased.finding)).length, 1);
+      await pool.query("DELETE FROM lux_records WHERE id=$1", [
+        erased.finding.id,
+      ]);
+      await erased.check("fixed", true);
+      assert.deepEqual(await types(erased.finding), []);
     } finally {
       await database().end();
       await pool.end();

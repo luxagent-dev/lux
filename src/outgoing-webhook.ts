@@ -514,8 +514,14 @@ async function waitDelivery(store: PostgresStore, id: string, until: string) {
 export async function queueNotReproduced(store: PostgresStore, run: Run) {
   const findingId = (run.nativeCheck || run.fixCheck)?.findingId;
   if (!findingId || run.fixResult?.status !== "fixed") return;
-  const finding = await store.get("finding", findingId);
-  if (!isSecondCheck(finding, run)) return;
+  // A saved regression test can outlive its finding. Its runs must still end.
+  const finding = (
+    await store.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind='finding' AND id::text=$2",
+      [store.owner, findingId],
+    )
+  ).rows[0]?.data as Finding | undefined;
+  if (!finding || !isSecondCheck(finding, run)) return;
   if (await findingSnoozedUntil(store, finding)) return;
   await store.query(
     `INSERT INTO lux_webhook_deliveries
