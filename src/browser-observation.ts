@@ -52,8 +52,8 @@ export function shellToolText(result: {
 // Same frame + equal field -> reference the last output that included that field.
 // Same frame + few changed controls -> only those controls, new baseline.
 // Changed field / explicit inspect -> include it and replace its baseline.
-// The page address is not part of the frame: many products keep state in it,
-// and every output includes it.
+// The frame ignores the address after ? or #, because many products keep state
+// there. A different page is a different frame. Every output has the address.
 // Scoped inspect / incomplete / oversized -> full output, no baseline update.
 // More than 32 contexts -> evict the oldest; its next output is full again.
 type BrowserBaseline = {
@@ -63,6 +63,7 @@ type BrowserBaseline = {
   controls: { value: string; id: string; list: Control[] };
 };
 type Control = Record<string, unknown>;
+const page = (url: unknown) => String(url).replace(/[?#].*$/s, "");
 
 // Controls that differ from the previous output, or undefined when the whole
 // list is clearer. Selectors identify controls, so they must be unique.
@@ -106,9 +107,13 @@ export class BrowserObservationPresenter {
       return view;
     }
     const frame = JSON.stringify([
+      page(observation.url),
       observation.viewport,
       Array.isArray(observation.tabs)
-        ? observation.tabs.map((tab: { active?: unknown }) => tab.active)
+        ? observation.tabs.map((tab: { url?: unknown }) => ({
+            ...tab,
+            url: page(tab.url),
+          }))
         : null,
       (observation.controlRange as { offset?: number } | undefined)?.offset,
     ]);
