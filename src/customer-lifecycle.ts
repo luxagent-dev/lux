@@ -104,11 +104,12 @@ export async function testReport(store: PostgresStore, id: string) {
   ).rows[0];
   ensure(row, "Test record not found.", 404);
   const runs = await store.listRuns({ projectId: row.project_id });
+  const cleanup = await runsCleanup(store, runs);
   const details = [];
-  for (const run of runs) {
+  for (const [index, run] of runs.entries()) {
     details.push({
       run,
-      ...(await runCleanup(store, run.id)),
+      ...cleanup[index]!,
       findings: await store.forRun("finding", run.id),
       coverage: await store.forRun("coverage", run.id),
       exportUrl: `/api/v1/runs/${run.id}/export`,
@@ -339,13 +340,11 @@ export async function customerLifecycle(
       const runs = await store.listRuns(
         kind === "project" ? { projectId: id } : { agentId: id },
       );
-      for (const run of runs) {
-        ensure(
-          (await runCleanup(store, run.id)).cleanupComplete,
-          "Finish and verify resource cleanup before deletion.",
-          409,
-        );
-      }
+      ensure(
+        (await runsCleanup(store, runs)).every((run) => run.cleanupComplete),
+        "Finish and verify resource cleanup before deletion.",
+        409,
+      );
       if (kind === "project") {
         ensure(
           !(await store.list("agent")).some((a) => a.projectId === id),
@@ -388,13 +387,11 @@ export async function customerLifecycle(
     return store.transaction(async () => {
       await store.get("project", credential[1]!);
       const runs = await store.listRuns({ projectId: credential[1]! });
-      for (const run of runs) {
-        ensure(
-          (await runCleanup(store, run.id)).cleanupComplete,
-          "Finish resource cleanup before removing credentials.",
-          409,
-        );
-      }
+      ensure(
+        (await runsCleanup(store, runs)).every((run) => run.cleanupComplete),
+        "Finish resource cleanup before removing credentials.",
+        409,
+      );
       await store.query(
         "DELETE FROM lux_secrets WHERE owner=$1 AND project_id=$2 AND name=$3",
         [store.owner, credential[1], input.name],

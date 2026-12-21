@@ -134,7 +134,7 @@ import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
-import { observe } from "./observability.ts";
+import { observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
@@ -153,7 +153,7 @@ import {
 import { repairStatus } from "./repair.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
-import { runStartSchema } from "./domain.ts";
+import { runStartSchema, evidenceWithoutScreenshot } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
   saveRegression,
@@ -437,7 +437,9 @@ export function requestDiagnostics(
 export function failure(error: unknown) {
   const { cause, status } = httpFailure(error);
   const serverFailure = status >= 500;
-  if (serverFailure) log.error("Hosted request failed", error);
+  // Inside a request, the error goes on that request's one log line.
+  if (serverFailure && !recordRequestFailure(error))
+    log.error("Hosted request failed", error);
   return Response.json(
     {
       ...(currentLogContext()?.requestId
@@ -472,6 +474,33 @@ export function failure(error: unknown) {
     },
   );
 }
+// Saved evidence never changes, so the hash of its stored object names the
+// image. A repeat view costs one database read and no storage download; the
+// owner and retention checks still run first. The shortest retention is one
+// day, so a private copy kept for five minutes adds little to it.
+const SCREENSHOT_CACHE = "private, max-age=300";
+async function screenshotResponse(
+  store: PostgresStore,
+  id: string,
+  request: Request,
+) {
+  const saved = await store.stored("evidence", id);
+  const etag = `"${saved.blob?.hash || digest(JSON.stringify(saved))}"`;
+  const headers = { ETag: etag, "Cache-Control": SCREENSHOT_CACHE };
+  const known = (request.headers.get("if-none-match") || "")
+    .split(",")
+    .map((tag) => tag.trim().replace(/^W\//, ""));
+  if (saved.observation.hasScreenshot && known.includes(etag))
+    return new Response(null, { status: 304, headers });
+  const evidence = (await store.hydrate(saved)) as typeof saved;
+  return new Response(new Uint8Array(evidenceScreenshot(evidence)), {
+    headers: {
+      ...headers,
+      "Content-Type": evidence.observation.screenshot!.mediaType,
+    },
+  });
+}
+
 export async function hostedAPI(
   request: Request,
   owner: string,
@@ -2766,14 +2795,7 @@ async function handleHostedAPI(
     /^\/api\/evidence\/([a-f0-9-]+)\/screenshot$/,
   );
   if (screenshotMatch && method === "GET")
-    return new Response(
-      new Uint8Array(
-        evidenceScreenshot(await store.get("evidence", screenshotMatch[1]!)),
-      ),
-      {
-        headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
-      },
-    );
+    return screenshotResponse(store, screenshotMatch[1]!, request);
   const generatedFile = path.match(/^\/api\/evidence\/([a-f0-9-]{36})\/file$/);
   if (generatedFile && method === "GET")
     return send(await readGeneratedFile(store, generatedFile[1]!));
@@ -2782,7 +2804,9 @@ async function handleHostedAPI(
     return send(await listGeneratedFiles(store, generatedFiles[1]!));
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
-    return send(await store.get("evidence", evidenceMatch[1]!));
+    return send(
+      evidenceWithoutScreenshot(await store.get("evidence", evidenceMatch[1]!)),
+    );
   const runMatch = path.match(
     /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );

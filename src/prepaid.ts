@@ -6,6 +6,8 @@ import type { PostgresStore } from "./postgres.ts";
 import { workerCharge } from "./costs.ts";
 import { coverBudgetOverrun } from "./billing.ts";
 import { HOSTED_MARKUP_PERCENT } from "./pricing.ts";
+import { DELIVERY_ATTEMPTS, DELIVERY_RETRY_SECONDS } from "./delivery-retry.ts";
+import { log } from "./operational-logs.ts";
 
 // Lux credits run only on providers whose sessions stop at a spending limit
 // partway through a turn. OpenAI's session limit applies between turns, and
@@ -324,29 +326,77 @@ export async function settlePrepaid(store: PostgresStore, run: Run) {
   });
 }
 
-export async function deliverPrepaidUsage(store: PostgresStore) {
-  const pending = await store.query(
-    `SELECT transaction_id,event FROM lux_metronome_usage_events
-     WHERE delivered_at IS NULL ORDER BY created_at LIMIT 3`,
+// A usage event is pending until Metronome accepts it (delivered) or its last
+// allowed attempt fails (failed). Each attempt first moves the event's next
+// attempt to its retry time, so an attempt cut short is retried later rather
+// than at once. One event's failure does not delay others. Metronome ignores a
+// repeated transaction_id, so a retry cannot double-charge.
+export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
+  await store.query(
+    `UPDATE lux_metronome_usage_events SET status='failed',
+       last_error=COALESCE(last_error,$2)
+     WHERE status='pending' AND attempts>=$1 AND next_attempt_at<=now()`,
+    [
+      DELIVERY_ATTEMPTS,
+      `Delivery stopped after ${DELIVERY_ATTEMPTS} attempts.`,
+    ],
   );
-  if (!pending.rowCount) return;
-  ensure(process.env.METRONOME_API_TOKEN, "Metronome is unavailable.", 503);
-  for (const row of pending.rows) {
-    const response = await fetch("https://api.metronome.com/v1/ingest", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${process.env.METRONOME_API_TOKEN}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify([row.event]),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok)
-      throw new Error(`Metronome usage delivery failed: ${response.status}`);
+  for (let index = 0; index < limit; index++) {
+    const claimed = await store.query(
+      `WITH due AS (
+         SELECT transaction_id FROM lux_metronome_usage_events
+         WHERE status='pending' AND attempts<$1 AND next_attempt_at<=now()
+         ORDER BY next_attempt_at,created_at
+         FOR UPDATE SKIP LOCKED LIMIT 1
+       )
+       UPDATE lux_metronome_usage_events e SET attempts=e.attempts+1,
+         next_attempt_at=now()+make_interval(secs=>($2::int[])[e.attempts+1])
+       FROM due WHERE e.transaction_id=due.transaction_id
+       RETURNING e.transaction_id,e.event,e.attempts`,
+      [DELIVERY_ATTEMPTS, DELIVERY_RETRY_SECONDS],
+    );
+    const row = claimed.rows[0];
+    if (!row) return;
+    let error: string | undefined;
+    if (!process.env.METRONOME_API_TOKEN)
+      error = "Metronome is not configured.";
+    else
+      try {
+        const response = await fetch("https://api.metronome.com/v1/ingest", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${process.env.METRONOME_API_TOKEN}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify([row.event]),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) error = `Metronome returned HTTP ${response.status}.`;
+      } catch {
+        error = "Metronome could not be reached.";
+      }
+    if (!error) {
+      await store.query(
+        `UPDATE lux_metronome_usage_events
+         SET status='delivered',delivered_at=now(),last_error=NULL
+         WHERE transaction_id=$1 AND status='pending'`,
+        [row.transaction_id],
+      );
+      continue;
+    }
+    const final = row.attempts >= DELIVERY_ATTEMPTS;
     await store.query(
-      `UPDATE lux_metronome_usage_events SET delivered_at=now()
-       WHERE transaction_id=$1 AND delivered_at IS NULL`,
-      [row.transaction_id],
+      `UPDATE lux_metronome_usage_events SET last_error=$2,
+         status=CASE WHEN $3 THEN 'failed' ELSE status END
+       WHERE transaction_id=$1 AND status='pending'`,
+      [row.transaction_id, error, final],
+    );
+    log.error(
+      final
+        ? "Metronome usage delivery stopped."
+        : "Metronome usage delivery needs another attempt.",
+      row.transaction_id,
+      error,
     );
   }
 }

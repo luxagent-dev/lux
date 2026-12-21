@@ -10,6 +10,7 @@ import {
   evidenceRun,
 } from "./evidence-retention.ts";
 import type { PostgresStore } from "./postgres.ts";
+import { DELIVERY_ATTEMPTS } from "./delivery-retry.ts";
 
 export async function recordReconciliation(
   store: PostgresStore,
@@ -56,6 +57,7 @@ const thresholds = {
   stop_cleanup: 300,
   schedule: 600,
   notification: 900,
+  usage_delivery: 900,
   retention: 86400,
   evidence_sweep: 86400,
   deleted_account: 300,
@@ -127,6 +129,8 @@ export async function operationalHealth(store: PostgresStore) {
       FROM lux_webhook_deliveries d WHERE d.status IN ('pending','sending','failed')
     UNION ALL SELECT 'notification','discord:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_discord_run_threads d WHERE d.status IN ('pending','sending','failed')
     UNION ALL SELECT 'notification','slack:'||d.run_id::text,d.run_id::text,NULL,d.next_attempt_at,NULL,d.attempts FROM lux_slack_run_threads d WHERE d.status IN ('pending','sending','failed')
+    UNION ALL SELECT 'usage_delivery',m.transaction_id::text,m.run_id::text,NULL,m.created_at,NULL,m.attempts
+      FROM lux_metronome_usage_events m WHERE m.status<>'delivered'
     UNION ALL SELECT 'retention',e.id::text,r.id::text,NULL,
       ${evidenceExpiresAt},NULL,
       CASE WHEN e.evidence_cleanup_attempted_at IS NULL THEN 0 ELSE 1 END
@@ -139,7 +143,7 @@ export async function operationalHealth(store: PostgresStore) {
       WHERE r.kind='run' AND ${cleanupPending} AND ${expiredRun} AND s.completed_at IS NULL
     UNION ALL SELECT 'deleted_account',k.owner,NULL,NULL,k.deleted_at,NULL,0 FROM lux_openai_keys k
       WHERE k.deleted_at IS NOT NULL AND (k.value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))
-  ), assessed AS (SELECT *,(at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'retention' THEN 86400 WHEN 'evidence_sweep' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage='notification' AND failures>=5)) AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
+  ), assessed AS (SELECT *,(at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'usage_delivery' THEN 900 WHEN 'retention' THEN 86400 WHEN 'evidence_sweep' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage IN ('notification','usage_delivery') AND failures>=${DELIVERY_ATTEMPTS})) AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
     SELECT stage,count(*)::int pending,
       COALESCE(max(GREATEST(0,extract(epoch FROM now()-at))),0)::float8 oldest_age_seconds,
       count(*) FILTER(WHERE overdue)::int overdue,

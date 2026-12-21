@@ -2008,7 +2008,10 @@ test(
         owner,
         scopes: ["read"],
       });
-      assert.equal(preview.headers.get("cache-control"), "no-store");
+      assert.equal(
+        preview.headers.get("cache-control"),
+        "private, max-age=300",
+      );
       assert.equal(preview.headers.get("content-type"), "image/jpeg");
       assert.deepEqual(
         Buffer.from(await preview.arrayBuffer()),
