@@ -52,11 +52,18 @@ function pacing() {
   return Boolean(process.env.S3_BUCKET && process.env.CRON_SECRET);
 }
 
-const dispatcher = new AsyncLocalStorage<true>();
-// The dispatcher's own writes are its work, not new work for it.
+// Writes that are not new work for the dispatcher. Its own writes are its
+// work: they count toward its tick but set no marker. Bookkeeping, such as a
+// liveness time that nothing waits on, neither counts nor sets a marker.
+const writer = new AsyncLocalStorage<"dispatcher" | "bookkeeping">();
 export function asDispatcher<T>(work: () => Promise<T>) {
-  return dispatcher.run(true, work);
+  return writer.run("dispatcher", work);
 }
+// Only for writes that no dispatcher step reads to decide what to do.
+export function asBookkeeping<T>(work: () => Promise<T>) {
+  return writer.run("bookkeeping", work);
+}
+export const bookkeeping = () => writer.getStore() === "bookkeeping";
 
 let rowsChanged = 0;
 // Rows changed by this process. A tick compares it before and after its work.
@@ -69,9 +76,9 @@ let queued = false;
 // Call after rows changed and committed. Outside the dispatcher, record the
 // time so the next tick runs. The request stays open until the marker saves.
 export function noteChangedRows(count: number) {
-  if (!count) return;
+  if (!count || bookkeeping()) return;
   rowsChanged += count;
-  if (dispatcher.getStore() || !pacing()) return;
+  if (writer.getStore() || !pacing()) return;
   const marker = saveWriteMarker();
   try {
     waitUntil(marker);
