@@ -21,6 +21,7 @@ import {
 } from "./finding-history.ts";
 import type { KnownFindingsQuery, FindingVerdict } from "./finding-history.ts";
 import {
+  queueNotReproduced,
   queueReportedFinding,
   queueRunNotifications,
   queueScheduleCompletion,
@@ -259,10 +260,7 @@ export class PostgresStore implements Storage {
         intervalMinutes: 0,
         cronExpression: undefined,
         nextRunAt: undefined,
-        scheduleDisabledReason:
-          finding.status === "suspected"
-            ? "Stopped after an issue report."
-            : "Stopped after a confirmed bug.",
+        scheduleDisabledReason: "Stopped after a bug was found.",
       });
       if (!run.scheduled) await queueScheduleCompletion(this, stopped);
     }
@@ -631,8 +629,10 @@ export class PostgresStore implements Storage {
         "state" in changes &&
         changes.state === "completed" &&
         !run.uncertainWrite
-      )
+      ) {
         await bumpFindingRevision(this, run.snapshot.project.id);
+        await queueNotReproduced(this, run);
+      }
     }
     return updated;
   }

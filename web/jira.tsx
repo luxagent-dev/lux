@@ -96,7 +96,7 @@ export function JiraConnection({
         <p>
           {status?.connected
             ? `New issues go to ${projectLabel(status)}. Signed in as ${status.email}.`
-            : "Create Jira issues from confirmed findings."}
+            : "Create Jira issues from findings."}
         </p>
       ) : null}
       {!editing ? (

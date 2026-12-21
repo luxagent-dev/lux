@@ -2062,7 +2062,7 @@ test(
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
       assert.match(
         (await alice.get("agent", agent.id)).scheduleDisabledReason!,
-        /confirmed bug/,
+        /a bug was found/,
       );
       await alice.update("agent", agent.id, { stopOnFinding: false });
       assert.equal(
@@ -2411,7 +2411,7 @@ test(
           assert.match(providerBody.text, /<@U012AB3CD>/);
           assert.match(providerBody.text, /&lt;!here&gt;/);
           assert.equal(providerBody.blocks[0].type, "section");
-          assert.match(providerBody.blocks[0].text.text, /\|Confirmed bug>\*$/);
+          assert.match(providerBody.blocks[0].text.text, /\|Bug found>\*$/);
           assert.equal(providerBody.unfurl_links, false);
           assert.equal(providerBody.unfurl_media, false);
         }
@@ -2489,8 +2489,8 @@ test(
           ),
           1,
         );
-        assert.match(suspectedBody, /Suspected|suspected/);
-        assert.doesNotMatch(suspectedBody, /Confirmed bug|finding.confirmed/);
+        assert(suspectedBody.includes(suspected.title));
+        assert.doesNotMatch(suspectedBody, /finding.confirmed/);
         if (provider.input.kind === "github") {
           const payload = JSON.parse(suspectedBody);
           assert.equal(payload.event_type, "lux_finding_suspected");

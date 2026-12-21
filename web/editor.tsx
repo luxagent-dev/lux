@@ -26,6 +26,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope-rules.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
+import { bugAlertEvents, savedAlerts, shownAlerts } from "../src/bug-alerts.ts";
 import type {
   Agent,
   ContractExpectation,
@@ -246,10 +247,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       : (source?.scheduledCostCapacityCents ??
         (source?.scheduledRunsTotal ?? 0) * (source?.maxCostCents ?? 0)),
     stopOnFinding: source?.stopOnFinding ?? false,
-    notificationEvents: source?.notificationEvents ?? [
-      "finding.confirmed",
-      "finding.suspected",
-    ],
+    notificationEvents: source?.notificationEvents ?? [...bugAlertEvents],
     scheduleDays: source?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6],
     scheduleStart: source?.scheduleWindow?.start ?? "00:00",
     scheduleEnd:
@@ -1416,18 +1414,14 @@ export function EditorDialog({
                   <section className="setup-section">
                     <Checkbox.Group
                       legend="Send notifications for"
-                      value={draft.notificationEvents}
+                      value={shownAlerts(draft.notificationEvents)}
                       onValueChange={(values) =>
-                        update("notificationEvents", values)
+                        update("notificationEvents", savedAlerts(values))
                       }
                     >
                       <Checkbox.Item
                         value="finding.confirmed"
-                        label="Reproduced during testing"
-                      />
-                      <Checkbox.Item
-                        value="finding.suspected"
-                        label="Reported bugs"
+                        label="Bugs found"
                       />
                       <Checkbox.Item value="run.failed" label="Failed runs" />
                       <Checkbox.Item value="run.thread" label="Run threads" />

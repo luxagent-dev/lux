@@ -11,8 +11,8 @@ export function discordRunOutcome(run: Run, findings?: Finding[]) {
     return `${pending} ${pending === 1 ? "finding needs" : "findings need"} review`;
   if (run.state === "completed")
     return count
-      ? `${count} ${count === 1 ? "issue" : "issues"} found`
-      : "No issues found in this run";
+      ? `${count} ${count === 1 ? "bug" : "bugs"} found`
+      : "No bugs found in this run";
   if (["failed", "blocked"].includes(run.state))
     return run.actions ? "Testing couldn’t finish" : "Couldn’t test";
   return run.state.charAt(0).toUpperCase() + run.state.slice(1);

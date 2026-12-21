@@ -96,8 +96,11 @@ try {
     surface: finding.surface,
     status: "suspected",
   });
+  assert.equal((await request("GET", finding.id)).status, 200);
+  await app.store.update("finding", finding.id, { status: "rejected" });
   assert.equal((await request("GET", finding.id)).status, 409);
-  await app.store.update("finding", finding.id, { status: "confirmed" });
+  // Hosted runs save every bug this way, so the browser steps below use it.
+  await app.store.update("finding", finding.id, { status: "suspected" });
   await app.store.update("finding", finding.id, {
     title: "Checkout & shipping? title=wrong #fragment",
   });

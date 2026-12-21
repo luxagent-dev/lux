@@ -113,6 +113,7 @@ try {
   app.store.insert("finding", {
     ...finding,
     title: "Coupon may be ignored",
+    severity: "low",
     status: "suspected",
     fingerprint: "coupon",
   });
@@ -127,37 +128,17 @@ try {
     await page.goto(`${app.origin}/#run/${run.id}`);
     await page
       .getByRole("heading", {
-        name: "2 confirmed bugs, 1 reported",
+        name: "3 bugs found",
         exact: true,
       })
       .waitFor();
-    // Reported bugs are listed open, under a plain heading, without a click.
-    const suspectedToggle = page.getByRole("button", {
-      name: "Reported bugs",
-      exact: true,
-    });
-    assert.equal(await suspectedToggle.getAttribute("aria-expanded"), "true");
-    await page
-      .getByRole("heading", { name: "Coupon may be ignored" })
-      .waitFor();
-    const coupon = page
-      .locator(".finding-report")
-      .filter({ hasText: "Coupon may be ignored" });
-    // Every report shows what was expected, what happened, and the steps.
-    for (const text of [finding.expected, finding.actual, finding.steps])
-      assert(await coupon.getByText(text, { exact: true }).first().isVisible());
-    assert.equal(
-      await coupon.locator(".finding-severity").textContent(),
-      "High",
-    );
-    assert.equal(
-      await coupon.getByText("Reported", { exact: true }).count(),
-      1,
-    );
-    // Linear actions carry the Linear logo.
-    const linear = coupon.getByRole("button", { name: /Linear/ });
-    await linear.waitFor();
-    assert.equal((await linear.locator("svg, img").count()) > 0, true);
+    // Every bug is in one list, whatever status it was saved with.
+    const coupon = page.getByRole("heading", { name: "Coupon may be ignored" });
+    if (width >= 1100)
+      assert.equal(await page.locator(".run-finding-option").count(), 3);
+    else await coupon.waitFor();
+    for (const old of [/Reported/, /Confirmed/, /Suspected/])
+      assert.equal(await page.getByText(old).count(), 0);
     // The spend bar shows the share of the limit in color.
     const spend = page.getByRole("meter", {
       name: "Estimated cost",
@@ -171,13 +152,6 @@ try {
     assert.equal(
       await page.locator(".run-cost-meter").getAttribute("data-spend"),
       "low",
-    );
-    // Reported bugs are not verified, so they open to the report, as in the feed.
-    assert.equal(
-      await coupon
-        .getByRole("link", { name: "Review report", exact: true })
-        .count(),
-      1,
     );
     assert.equal(await page.getByText("Awaiting verification").count(), 0);
     assert.equal(await page.getByText("Review finding").count(), 0);
@@ -973,27 +947,37 @@ try {
   const page = await newPage();
   await withCost(page, run.id, 1_900_000);
   await page.goto(`${app.origin}/#run/${run.id}`);
-  // A completed run with only suspected bugs must not claim it found nothing.
+  // A completed run whose bugs were never confirmed must not claim it found nothing.
   await page
-    .getByRole("heading", { name: "1 reported bug to review", exact: true })
+    .getByRole("heading", { name: "1 bug found", exact: true })
     .waitFor();
   assert.equal(
-    await page
-      .getByRole("heading", { name: "No confirmed bugs found" })
-      .count(),
+    await page.getByRole("heading", { name: "No bugs found" }).count(),
     0,
   );
   // Without a suggested fix the link names the report, not a fix.
   const alone = page
-    .getByRole("region", { name: "Reported bugs" })
+    .getByRole("region", { name: "Bugs found" })
     .locator(".finding-report")
     .filter({ hasText: unconfirmed.title });
   await alone
     .getByRole("link", { name: "Review report", exact: true })
     .waitFor();
+  // Every report shows what was expected, what happened, and the steps.
+  for (const text of [
+    unconfirmed.expected,
+    unconfirmed.actual,
+    unconfirmed.steps,
+  ])
+    assert(await alone.getByText(text, { exact: true }).first().isVisible());
+  // Linear actions carry the Linear logo.
+  const linear = alone.getByRole("button", { name: /Linear/ });
+  await linear.waitFor();
+  assert((await linear.locator("svg, img").count()) > 0);
+  assert.equal(await page.getByText("Reported", { exact: true }).count(), 0);
   // The run heading already names the bugs, so no second heading repeats it.
   assert.equal(
-    await page.getByRole("button", { name: "Reported bugs" }).count(),
+    await page.getByRole("button", { name: "Not checked" }).count(),
     0,
   );
   assert.equal(await alone.getByText("Suggested fix").count(), 0);
@@ -1034,7 +1018,7 @@ try {
   await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);
   await page
-    .getByRole("heading", { name: "No confirmed bugs found", exact: true })
+    .getByRole("heading", { name: "No bugs found", exact: true })
     .waitFor();
   await page.close();
   await writeFile(`${output}/report.json`, JSON.stringify(reports, null, 2));

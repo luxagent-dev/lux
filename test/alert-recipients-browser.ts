@@ -320,7 +320,7 @@ try {
   await audit(visitor.page, "confirm-1440");
   await visitor.page.getByRole("button", { name: "Get alerts" }).click();
   await visitor.page
-    .getByRole("heading", { name: "You get confirmed bugs by email" })
+    .getByRole("heading", { name: "You get bugs by email" })
     .waitFor();
   await audit(visitor.page, "confirmed-1440");
   assert.equal((await act(linkFor(dan), "confirm")).status, 303);
@@ -334,10 +334,9 @@ try {
     "A signed-out person confirms from the email; settings shows it.",
   );
 
-  // Each person gets their own copy, and only confirmed bugs.
+  // Each person gets their own copy, for bugs found and nothing else.
   refused.add(dan);
   await report("Checkout rejects saved addresses");
-  await report("Only a suspicion", "suspected");
   await queueCostAlert(
     new PostgresStore(alice.owner),
     "2026-12",
@@ -358,7 +357,7 @@ try {
   assert.deepEqual(alert.message.to, [carol]);
   assert.equal(
     alert.message.subject,
-    "Confirmed bug: Checkout rejects saved addresses",
+    "Bug found: Checkout rejects saved addresses",
   );
   assert.match(alert.message.text, /high · Fieldwork/);
   assert.match(alert.message.text, /Checkout rejects the saved address\./);
@@ -370,7 +369,7 @@ try {
     "List-Unsubscribe=One-Click",
   );
   checks.push(
-    "Separate copies; a refused address retries alone; suspected bugs and cost alerts stay out; no Lux link or steps.",
+    "Separate copies; a refused address retries alone; cost alerts stay out; no Lux link or steps.",
   );
 
   // Unsubscribing in one step from a mail app.
@@ -609,13 +608,13 @@ try {
       .map(({ message }) => message.subject)
       .filter((subject) => !subject.startsWith("Confirm "));
   await reportLux("Lux confirmed");
-  await reportDocs("Docs confirmed");
+  await reportDocs("Docs suspected", "suspected");
   assert.equal(await deliver(), 4);
-  assert.deepEqual(subjects(luxInbox), ["Confirmed bug: Lux confirmed"]);
-  assert.deepEqual(subjects(docsInbox), ["Confirmed bug: Docs confirmed"]);
+  assert.deepEqual(subjects(luxInbox), ["Bug found: Lux confirmed"]);
+  assert.deepEqual(subjects(docsInbox), ["Bug found: Docs suspected"]);
   assert.deepEqual(subjects(everyInbox).sort(), [
-    "Confirmed bug: Docs confirmed",
-    "Confirmed bug: Lux confirmed",
+    "Bug found: Docs suspected",
+    "Bug found: Lux confirmed",
   ]);
   await pool.query("DELETE FROM lux_records WHERE owner=$1 AND id=$2", [
     nina.owner,
@@ -750,10 +749,7 @@ try {
     await seed(workspace)
   )("Company bug");
   assert.equal(await deliver(), 1);
-  assert.equal(
-    sentTo(ivan).at(-1)!.message.subject,
-    "Confirmed bug: Company bug",
-  );
+  assert.equal(sentTo(ivan).at(-1)!.message.subject, "Bug found: Company bug");
   for (const width of [1440, 390]) {
     const adminView = await open(admin, width, "light", workspace);
     const panel = await openEmail(adminView.page, width);

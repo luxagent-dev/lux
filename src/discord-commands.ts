@@ -182,8 +182,9 @@ export type RunReport = {
 };
 export function reportText(report: RunReport, origin: string) {
   const { run, findings, coverage, resources, worker } = report;
-  const confirmed = findings.filter((f) => f.status === "confirmed");
-  const suspected = findings.filter((f) => f.status === "suspected");
+  const bugs = findings.filter((f) =>
+    ["confirmed", "suspected"].includes(f.status),
+  );
   const unresolved = findings.filter((f) =>
     ["candidate", "unresolved"].includes(f.status),
   );
@@ -192,36 +193,20 @@ export function reportText(report: RunReport, origin: string) {
     `Run: ${run.id}`,
     run.fixCheck || run.nativeCheck
       ? `Fix check: ${run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "fixed" ? "fixed; the saved expectation passed" : run.state === "completed" && !run.uncertainWrite && run.fixResult?.status === "still_failing" ? "the recorded bug is still present" : "no final verdict yet"}.`
-      : confirmed.length
-        ? `${confirmed.length} confirmed bug(s):\n${confirmed
+      : bugs.length
+        ? `${bugs.length} ${bugs.length === 1 ? "bug" : "bugs"} found:\n${bugs
             .slice(0, 5)
             .map(
               (f) =>
                 `• ${f.severity}: ${safeText(f.title).slice(0, 100)} (${f.id})`,
             )
             .join("\n")}`
-        : suspected.length
-          ? `${suspected.length} suspected issue(s):\n${suspected
-              .slice(0, 5)
-              .map(
-                (f) =>
-                  `• ${f.severity}: ${safeText(f.title).slice(0, 100)} (${f.id})`,
-              )
-              .join("\n")}`
-          : run.state === "blocked"
-            ? "Testing was blocked."
-            : "No issues found in this run.",
-    ...(confirmed.length && suspected.length
+        : run.state === "blocked"
+          ? "Testing was blocked."
+          : "No bugs found in this run.",
+    ...(bugs.length > 5
       ? [
-          `${suspected.length} suspected issue(s): ${suspected
-            .slice(0, 5)
-            .map((f) => safeText(f.title).slice(0, 100))
-            .join("; ")}`,
-        ]
-      : []),
-    ...(confirmed.length > 5
-      ? [
-          `Showing 5 of ${confirmed.length} bugs. All findings are in the full results.`,
+          `Showing 5 of ${bugs.length} bugs. All findings are in the full results.`,
         ]
       : []),
     ...(unresolved.length

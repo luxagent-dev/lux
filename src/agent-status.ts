@@ -5,7 +5,7 @@
 // Reasons a schedule ends as configured, rather than because of an error.
 // Also used as a Postgres regular expression.
 export const plannedScheduleStopPattern =
-  "^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a confirmed bug|Stopped after an issue report)";
+  "^(Total scheduled run limit|Schedule end|Schedule time budget|Schedule cost budget|Stopped after a bug was found|Stopped after a confirmed bug|Stopped after an issue report)";
 export const plannedScheduleStop = (reason: string) =>
   new RegExp(plannedScheduleStopPattern).test(reason);
 

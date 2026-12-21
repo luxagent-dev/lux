@@ -179,12 +179,12 @@ function ChatDestination({
       <p>
         {status?.configured
           ? status.channelName
-            ? `New confirmed bugs post to ${status.channelName} in ${status.workspaceName}.`
-            : `New confirmed bugs go to ${status.target}.`
+            ? `New bugs post to ${status.channelName} in ${status.workspaceName}.`
+            : `New bugs go to ${status.target}.`
           : loadError
             ? "Connection status unavailable."
             : loaded
-              ? `Choose a ${name} channel for new confirmed bugs.`
+              ? `Choose a ${name} channel for new bugs.`
               : "Loading connection status…"}
       </p>
       {status?.lastDeliveryStatus ? (
@@ -295,7 +295,7 @@ function ChatDestination({
 const recipientStates: Record<AlertRecipient["state"], string> = {
   pending: "Waiting for them to confirm",
   expired: "Link expired",
-  confirmed: "Gets confirmed bugs",
+  confirmed: "Gets bugs",
   unsubscribed: "Unsubscribed",
 };
 
@@ -405,7 +405,7 @@ function EmailRecipients({
       >
         <Input
           label="Email address"
-          description="They get confirmed bugs after they accept by email."
+          description="They get bugs after they accept by email."
           type="email"
           required
           maxLength={254}
@@ -511,9 +511,9 @@ function EmailDestination({
     <div className="connection-panel-body">
       <p>
         {status?.configured
-          ? `Sending new confirmed bugs to ${status.target}.`
+          ? `Sending new bugs to ${status.target}.`
           : email.address
-            ? `Get new confirmed bugs at ${email.address}.`
+            ? `Get new bugs at ${email.address}.`
             : "Verify your sign-in email to get email alerts."}
       </p>
       {status?.lastDeliveryStatus ? (
@@ -862,7 +862,7 @@ export function ConnectionsDialog({
         title="Connections"
         description={
           agentId
-            ? "Your agent is ready. Choose where new confirmed bugs from your agents go."
+            ? "Your agent is ready. Choose where new bugs from your agents go."
             : undefined
         }
         onClose={close}
