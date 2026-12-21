@@ -135,6 +135,21 @@ interface Identity {
   recordingDirectory?: string;
   restore?: Awaited<ReturnType<BrowserContext["storageState"]>>;
 }
+const BROWSER_RESTARTED =
+  "The browser stopped responding, so Lux restarted it. Navigate again to continue. Sign-in, saved browser data and any recording in progress are gone.";
+async function settledWithin(
+  ms: number,
+  work: (Promise<unknown> | undefined)[],
+) {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    Promise.allSettled(work),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
+}
 export class Executor {
   store: Storage;
   browser?: Browser;
@@ -1139,27 +1154,79 @@ export class Executor {
     },
   ): Promise<Evidence> {
     const signal = executionSignal();
-    const abort = () => {
-      // Best-effort cleanup; browser may already be closed.
-      void this.browser?.close().catch(() => {});
-    };
     signal?.throwIfAborted();
+    let abort = () => {};
+    // A frozen browser never answers, so do not wait for the action itself.
+    const stopped = new Promise<never>((_, reject) => {
+      abort = () =>
+        void this.discardBrowser().finally(() =>
+          reject(new Error(BROWSER_RESTARTED, { cause: signal!.reason })),
+        );
+    });
     signal?.addEventListener("abort", abort, { once: true });
+    const action = this.performBrowserAction(run, args);
+    // The action can still fail after the browser is discarded.
+    action.catch(() => {});
     try {
-      return await this.performBrowserAction(run, args);
+      const result = await Promise.race([action, stopped]);
+      return signal?.aborted ? await stopped : result;
+    } catch (error) {
+      if (signal?.aborted) await stopped;
+      throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
-      if (signal?.aborted) {
-        // Best-effort cleanup; browser may already be closed.
-        await this.browser?.close().catch(() => {});
-        // Route handlers journal uncertain writes after their fetch is aborted.
-        // They must settle before registered resource cleanup can begin.
-        await Promise.allSettled(
-          [...this.identities.values()].flatMap((identity) => [
-            ...identity.pending,
-          ]),
-        );
-      }
+    }
+  }
+  // Forget the browser, so the next command starts a new one. Closing a frozen
+  // browser can take long or never finish, so the wait is limited.
+  private async discardBrowser() {
+    const browser = this.browser;
+    this.browser = undefined;
+    const identities = [...this.identities.values()];
+    const recordings = identities.flatMap(
+      ({ recordingDirectory }) => recordingDirectory || [],
+    );
+    for (const identity of identities) {
+      identity.context = undefined;
+      identity.page = undefined;
+      identity.recordingDirectory = undefined;
+      identity.dialogs.clear();
+    }
+    await settledWithin(5000, [browser?.close()]);
+    // Route handlers journal uncertain writes after their fetch is aborted.
+    // They must settle before registered resource cleanup can begin.
+    await settledWithin(
+      5000,
+      identities.flatMap((identity) => [...identity.pending]),
+    );
+    await settledWithin(
+      1000,
+      recordings.map((path) => rm(path, { recursive: true, force: true })),
+    );
+  }
+  // A page that never loads holds up every later command in its tab. Clear the
+  // tab, which keeps the sign-in, or start a new browser if it is frozen.
+  private async load(
+    identity: Identity,
+    page: Page,
+    open: () => Promise<unknown>,
+  ) {
+    try {
+      await this.interact(identity, open);
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "TimeoutError")
+        throw error;
+      const cleared = await page
+        .goto("about:blank", { timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!cleared) await this.discardBrowser();
+      throw new Error(
+        cleared
+          ? "The page did not finish loading, so Lux cleared the tab. Navigate again to continue."
+          : `The page did not finish loading. ${BROWSER_RESTARTED}`,
+        { cause: error },
+      );
     }
   }
   private async performBrowserAction(
@@ -1236,7 +1303,7 @@ export class Executor {
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
       const url = await this.guard(run, args.url, "GET");
-      await this.interact(identity, () =>
+      await this.load(identity, page, () =>
         page.goto(url, { waitUntil: "domcontentloaded" }),
       );
     } else {
@@ -1356,7 +1423,7 @@ export class Executor {
           timeout: Math.max(1, Math.min(timeout, run.deadline - Date.now())),
         });
       } else if (args.action === "reload")
-        await this.interact(identity, () =>
+        await this.load(identity, page, () =>
           page.reload({ waitUntil: "domcontentloaded" }),
         );
       else

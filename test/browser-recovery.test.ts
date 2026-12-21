@@ -1,0 +1,142 @@
+// Real Chromium, the real executor and a local site. The browser process is
+// frozen to copy a live run where one stuck page ended all testing.
+//
+// Failures: a page that never loads leaves its tab stuck, so later commands
+// time out; a command stopped by its time limit leaves Lux using a closed
+// browser, so every later command fails; a browser that cannot close holds up
+// the next command; a slow page signs the customer out; a recording lost in a
+// restart blocks the next recording.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as Effect from "effect/Effect";
+import { Store } from "../src/sqlite-store.ts";
+import { Executor } from "../src/executor.ts";
+import { executionTask } from "../src/execution-scope.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+
+// Only the browser process itself; ps and other helpers are children too.
+const browserProcesses = () =>
+  execFileSync("ps", ["-A", "-o", "pid=,ppid=,comm="])
+    .toString()
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(
+      ([, parent, ...name]) =>
+        Number(parent) === process.pid &&
+        /chrom|headless/i.test(name.join(" ")),
+    )
+    .map(([pid]) => Number(pid));
+
+test("testing continues after a page or the browser gets stuck", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-browser-recovery-"));
+  const store = new Store(directory);
+  const server = createServer((request, response) => {
+    if (request.url === "/never") return;
+    response.writeHead(200, {
+      "content-type": "text/html",
+      ...(request.url === "/sign-in" ? { "set-cookie": "session=kept" } : {}),
+    });
+    response.end(`<h1>Cookie: ${request.headers.cookie || "none"}</h1>`);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const project = store.insert(
+    "project",
+    projectSchema.parse({ origin, allowLocal: true }),
+  );
+  const agent = store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Recovery",
+      task: "Open pages",
+      maxCostCents: 25,
+    }),
+  );
+  const run = store.insert("run", {
+    agentId: agent.id,
+    snapshot: { project, agent },
+    state: "running",
+    phase: "explore",
+    deadline: Date.now() + 300000,
+    actions: 0,
+    verifierSessionIds: [],
+  });
+  const executor = new Executor(store);
+  const act = (action: string, args: object = {}, limit = 55000) =>
+    Effect.runPromise(
+      executionTask(() =>
+        executor.browserAction(run, { identity: "customer", action, ...args }),
+      ),
+      { signal: AbortSignal.timeout(limit) },
+    );
+  const receipts: { step: string; ms: number }[] = [];
+  const timed = async (step: string, work: () => Promise<unknown>) => {
+    const started = Date.now();
+    await work();
+    receipts.push({ step, ms: Date.now() - started });
+    return receipts.at(-1)!.ms;
+  };
+  let frozen: number[] = [];
+  try {
+    await act("navigate", { url: `${origin}/sign-in` });
+
+    // Shorten Chromium's 30-second page limit so the test stays quick.
+    (await executor.page(run, "customer")).page.setDefaultNavigationTimeout(
+      1000,
+    );
+    await assert.rejects(
+      () => act("navigate", { url: `${origin}/never` }),
+      /did not finish loading/i,
+    );
+    await timed("next page after one that never loads", async () => {
+      const seen = await act("navigate", { url: `${origin}/account` });
+      assert.match(seen.observation.body || "", /session=kept/);
+    });
+
+    await act("start_recording");
+    frozen = browserProcesses();
+    assert(frozen.length, "Chromium is running");
+    for (const pid of frozen) process.kill(pid, "SIGSTOP");
+    const stopped = await timed("stop a command in a frozen browser", () =>
+      assert.rejects(() => act("screenshot", {}, 1000)),
+    );
+    assert(stopped < 15000, `Stopping took ${stopped} ms`);
+    await timed("next page after a frozen browser", async () => {
+      const seen = await act("navigate", { url: `${origin}/account` });
+      assert.match(seen.observation.body || "", /Cookie:/);
+    });
+    await act("start_recording");
+    const saved = await act("save_recording");
+    assert(saved.observation.recording);
+
+    await mkdir("test-results", { recursive: true });
+    await writeFile(
+      "test-results/browser-recovery.json",
+      JSON.stringify({
+        command: "node --test test/browser-recovery.test.ts",
+        steps: receipts,
+      }) + "\n",
+    );
+  } finally {
+    for (const pid of frozen)
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already closed.
+      }
+    server.closeAllConnections();
+    await executor.close();
+    store.close();
+    await new Promise<void>((done) => server.close(() => done()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
