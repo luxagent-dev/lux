@@ -520,6 +520,53 @@ test(
         };
       },
     );
+    await t.test(
+      "the inbox finds related findings through indexes in a large workspace",
+      async () => {
+        // Unrelated duplicates the inbox page skips; enough rows that a full
+        // scan of the workspace is the planner's alternative to the indexes.
+        await pool.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           SELECT $1,'finding',gen_random_uuid(),jsonb_build_object('projectId',$2::text,'runId',$3::text,
+             'title','Seeded '||g,'status','duplicate','duplicateOf',gen_random_uuid()::text)
+           FROM generate_series(1,20000) g`,
+          [owner, project.id, run.id],
+        );
+        await pool.query("ANALYZE lux_records");
+        const original = store.query.bind(store);
+        const related: [string, unknown[]][] = [];
+        const mock = t.mock.method(
+          store,
+          "query",
+          (sql: string, values: unknown[] = []) => {
+            if (/kind='finding'[\s\S]*data->>'duplicateOf'=ANY/.test(sql))
+              related.push([sql, values]);
+            return original(sql, values);
+          },
+        );
+        let queue;
+        try {
+          queue = await listFindingQueue(store);
+        } finally {
+          mock.mock.restore();
+        }
+        assert.equal(
+          queue.items.find((item) => item.id === finding.id)?.observationCount,
+          2,
+        );
+        assert.equal(related.length, 1);
+        const [sql, values] = related[0]!;
+        const plan = (
+          await pool.query(`EXPLAIN (ANALYZE, COSTS OFF) ${sql}`, values)
+        ).rows
+          .map((row) => row["QUERY PLAN"])
+          .join("\n");
+        receipt.relatedFindingsPlan = plan;
+        assert.doesNotMatch(plan, /Seq Scan/, plan);
+        assert.match(plan, /lux_records_pkey/, plan);
+        assert.match(plan, /lux_findings_original/, plan);
+      },
+    );
     await mkdir("test-results/efficient-reads", { recursive: true });
     await writeFile(
       "test-results/efficient-reads/receipt.json",

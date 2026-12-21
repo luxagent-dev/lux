@@ -29,7 +29,11 @@ import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
 import { removeOldActionApprovals } from "./action-approvals.ts";
-import { accountProvider, eraseDeletedAccountKey } from "./account-openai.ts";
+import {
+  accountProvider,
+  ERASABLE_DELETED_ACCOUNT,
+  eraseDeletedAccountKey,
+} from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { checkCostAlerts } from "./cost-alerts.ts";
@@ -189,7 +193,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
         EXISTS (SELECT 1 FROM lux_jobs WHERE state NOT IN ('retired','blocked'))
         OR EXISTS (SELECT 1 FROM lux_reservations r JOIN lux_jobs j ON j.run_id=r.run_id AND j.attempt_id=r.attempt_id WHERE r.settled_at IS NULL AND j.state='retired')
         OR EXISTS (SELECT 1 FROM lux_records WHERE kind='run' AND ${NATIVE_RUN_SQL} AND data->>'state' IN ('queued','running','pausing','paused','stopping','cleaning'))
-        OR EXISTS (SELECT 1 FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND (value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner)) AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed))
+        OR EXISTS (SELECT 1 FROM lux_openai_keys k WHERE ${ERASABLE_DELETED_ACCOUNT})
         OR EXISTS (SELECT 1 FROM lux_prepaid_reservations r JOIN lux_records x ON x.owner=r.owner AND x.id=r.run_id AND x.kind='run'
           WHERE r.settled_at IS NULL AND x.data->>'state' IN ('completed','stopped','failed','blocked')
           AND COALESCE((x.data->>'sessionCreating')::boolean,false)=false
@@ -864,10 +868,14 @@ async function dispatchCurrent(
       log.error("Evidence retention needs another attempt.", error);
     }
   const deleted = await pool.query(
-    "SELECT owner FROM lux_openai_keys k WHERE deleted_at IS NOT NULL AND (value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner)) AND NOT EXISTS (SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired') AND NOT EXISTS (SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed) ORDER BY updated_at,owner LIMIT 20",
+    `SELECT owner FROM lux_openai_keys k WHERE ${ERASABLE_DELETED_ACCOUNT} ORDER BY updated_at,owner LIMIT 20`,
   );
   for (const row of deleted.rows)
-    await eraseDeletedAccountKey(new PostgresStore(row.owner));
+    try {
+      await eraseDeletedAccountKey(new PostgresStore(row.owner));
+    } catch (error) {
+      log.error("Deleted account cleanup needs another attempt.", error);
+    }
   {
     // Paid work can end while a blocked run still needs customer review.
     const billing = await pool.query(

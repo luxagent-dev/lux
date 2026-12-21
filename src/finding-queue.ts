@@ -276,7 +276,7 @@ export async function listFindingQueue(
     const findings = (
       await store.query(
         `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-         AND (id::text=ANY($2::text[]) OR data->>'duplicateOf'=ANY($2::text[]))`,
+         AND (id=ANY($2::uuid[]) OR data->>'duplicateOf'=ANY($2::text[]))`,
         [store.owner, rootIds],
       )
     ).rows.map(({ data }) => data as Finding);

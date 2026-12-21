@@ -617,6 +617,54 @@ try {
     };
   });
 
+  await step(
+    "a deleted account with blocked cleanup lets the cron sleep",
+    async () => {
+      // A resource whose cleanup never completes blocks erasing this account.
+      const blocked = `clerk:user_token_journey_${randomUUID()}`;
+      await app.pool.query(
+        "INSERT INTO lux_openai_keys(owner,value,deleted_at) VALUES($1,'sealed',now())",
+        [blocked],
+      );
+      await app.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'resource',$2,$3)",
+        [blocked, randomUUID(), { state: "deleting" }],
+      );
+      const updated = async () =>
+        (
+          await app.pool.query(
+            "SELECT updated_at FROM lux_openai_keys WHERE owner=$1",
+            [blocked],
+          )
+        ).rows[0].updated_at.getTime() as number;
+      const before = await updated();
+      expire();
+      await cron();
+      await settle();
+      assert.equal((await cron()).body.idle, true, "Blocked cleanup spins.");
+      assert.equal(await updated(), before, "Each tick rewrites the account.");
+      // An account with nothing left open is still erased.
+      const erasable = `clerk:user_token_journey_${randomUUID()}`;
+      await app.pool.query(
+        "INSERT INTO lux_openai_keys(owner,value,deleted_at) VALUES($1,'sealed',now())",
+        [erasable],
+      );
+      expire();
+      await cron();
+      const erased = await app.pool.query(
+        "SELECT value FROM lux_openai_keys WHERE owner=$1",
+        [erasable],
+      );
+      assert.equal(erased.rows[0].value, null, "The account is not erased.");
+      await settle();
+      assert.equal((await cron()).body.idle, true);
+      await app.pool.query("DELETE FROM lux_records WHERE owner=$1", [blocked]);
+      await app.pool.query("DELETE FROM lux_openai_keys WHERE owner=ANY($1)", [
+        [blocked, erasable],
+      ]);
+    },
+  );
+
   await step("unreadable storage runs a full tick", async () => {
     storageDown = true;
     const tick = await cron();
