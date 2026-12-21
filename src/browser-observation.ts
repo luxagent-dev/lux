@@ -15,20 +15,23 @@ export function compactBrowserEvidence<T extends { observation: Observation }>(
   const controls = evidence.observation.controls;
   if (!Array.isArray(controls))
     return { ...evidence, observation: { ...evidence.observation } };
-  const columns = [
-    ...new Set(controls.flatMap((control) => Object.keys(control))),
-  ];
   return {
     ...evidence,
     observation: {
       ...evidence.observation,
-      controls: {
-        columns,
-        rows: controls.map((control) =>
-          columns.map((column) => control[column] ?? null),
-        ),
-      },
+      controls: controlTable(controls),
     },
+  };
+}
+function controlTable(controls: Record<string, unknown>[]): ControlTable {
+  const columns = [
+    ...new Set(controls.flatMap((control) => Object.keys(control))),
+  ];
+  return {
+    columns,
+    rows: controls.map((control) =>
+      columns.map((column) => control[column] ?? null),
+    ),
   };
 }
 
@@ -47,15 +50,35 @@ export function shellToolText(result: {
 // Model output state, independent of immutable saved evidence.
 // No baseline / changed frame -> full output, remember the current fields.
 // Same frame + equal field -> reference the last output that included that field.
+// Same frame + few changed controls -> only those controls, new baseline.
 // Changed field / explicit inspect -> include it and replace its baseline.
+// The frame ignores the address after ? or #, because many products keep state
+// there. A different page is a different frame. Every output has the address.
 // Scoped inspect / incomplete / oversized -> full output, no baseline update.
 // More than 32 contexts -> evict the oldest; its next output is full again.
 type BrowserBaseline = {
   frame: string;
   lastId: string;
   body: { value: string; id: string };
-  controls: { value: string; id: string };
+  controls: { value: string; id: string; list: Control[] };
 };
+type Control = Record<string, unknown>;
+const page = (url: unknown) => String(url).replace(/[?#].*$/s, "");
+
+// Controls that differ from the previous output, or undefined when the whole
+// list is clearer. Selectors identify controls, so they must be unique.
+function controlChanges(before: Control[], after: Control[]) {
+  const previous = new Map(before.map((item) => [item.selector, item]));
+  const current = new Set(after.map((item) => item.selector));
+  if (previous.size !== before.length || current.size !== after.length) return;
+  const changed = after.filter(
+    (item) =>
+      JSON.stringify(previous.get(item.selector)) !== JSON.stringify(item),
+  );
+  const removed = [...previous.keys()].filter((key) => !current.has(key));
+  if ((changed.length + removed.length) * 2 > after.length) return;
+  return { changed, removed };
+}
 export class BrowserObservationPresenter {
   private previous = new Map<string, BrowserBaseline>();
 
@@ -84,17 +107,26 @@ export class BrowserObservationPresenter {
       return view;
     }
     const frame = JSON.stringify([
-      observation.url,
+      page(observation.url),
       observation.viewport,
-      observation.tabs,
-      observation.controlRange,
+      Array.isArray(observation.tabs)
+        ? observation.tabs.map((tab: { url?: unknown }) => ({
+            ...tab,
+            url: page(tab.url),
+          }))
+        : null,
+      (observation.controlRange as { offset?: number } | undefined)?.offset,
     ]);
     const previous = this.previous.get(key);
     const next: BrowserBaseline = {
       frame,
       lastId: evidence.id,
       body: { value: observation.body, id: evidence.id },
-      controls: { value: controls, id: evidence.id },
+      controls: {
+        value: controls,
+        id: evidence.id,
+        list: observation.controls,
+      },
     };
     const unchanged: Partial<Record<"body" | "controls", string>> = {};
     if (
@@ -119,6 +151,19 @@ export class BrowserObservationPresenter {
         view.observation.controls = undefined;
         unchanged.controls = previous.controls.id;
         next.controls = previous.controls;
+      } else {
+        const changes = controlChanges(
+          previous.controls.list,
+          observation.controls,
+        );
+        if (changes) {
+          view.observation.controls = undefined;
+          view.observation.controlChanges = {
+            since: previous.lastId,
+            ...controlTable(changes.changed),
+            removed: changes.removed,
+          };
+        }
       }
       if (Object.keys(unchanged).length) view.observation.unchanged = unchanged;
     }

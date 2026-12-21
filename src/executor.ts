@@ -161,6 +161,8 @@ export class Executor {
   loginCodes = new Set<string>();
   apiTokens?: { projectId: string; tokens: RunApiToken[] };
   software = new SoftwareComputer();
+  // Receives each complete, redacted HTTP response. Saved evidence is shorter.
+  onResponse?: (evidenceId: string, body: string) => Promise<void>;
   // Workers receive a run's saved access once, for its project only.
   useRunAccess(
     projectId: string,
@@ -628,7 +630,7 @@ export class Executor {
           url,
           response,
         );
-    return await this.evidence(
+    const evidence = await this.evidence(
       run,
       "http",
       { ...args, headers: args.headers, url },
@@ -643,6 +645,11 @@ export class Executor {
       identity,
       cleanup,
     );
+    await this.onResponse?.(
+      evidence.id,
+      redact(body, [...identity.secrets.values(), ...this.loginSecrets()]),
+    );
+    return evidence;
   }
   async page(
     run: Run,
