@@ -32,6 +32,7 @@ import {
 } from "../src/agent-order.ts";
 
 import { runFinished } from "../src/run-transitions.ts";
+import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
@@ -1076,7 +1077,21 @@ export function Dashboard({
         );
         if (cancelled || runRevision.current?.id !== route.id) return;
         if (version.revision !== runRevision.current.value) {
-          const updated = await request<Detail>(`/api/runs/${route.id}`);
+          // Ask only for records newer than the page holds; read the whole
+          // run again when the merged copy no longer matches it.
+          const held = detailRef.current;
+          const after =
+            held?.run.id === route.id ? newestRunRecord(held) : undefined;
+          const updated =
+            (after &&
+              held &&
+              (await mergeRunDetail(
+                held,
+                await request<Detail>(
+                  `/api/runs/${route.id}?after=${encodeURIComponent(after)}`,
+                ),
+              ))) ||
+            (await request<Detail>(`/api/runs/${route.id}`));
           if (cancelled) return;
           runRevision.current = {
             id: route.id,
