@@ -19062,7 +19062,7 @@
       "number": 1197,
       "head": "11e00cc7fccaf260aab86e38290b16c406197e23",
       "devSha": "11e00cc7fccaf260aab86e38290b16c406197e23",
-      "phase": "merging",
+      "phase": "merged",
       "queuedAt": "2026-12-21T21:58:14.859Z",
       "requestedAt": "2026-12-21T21:58:01.000Z",
       "separateRelease": false,
@@ -19076,7 +19076,9 @@
       },
       "checkId": 157148639801,
       "integrationRunId": 50909030109,
-      "integrationConclusion": "success"
+      "integrationConclusion": "success",
+      "mainSha": "bc6d33d9c60e423f95e147936f08f834c702ceff",
+      "mergedAt": "2026-12-21T22:05:54.567Z"
     }
   ],
   "release": null,
