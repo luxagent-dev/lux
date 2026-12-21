@@ -1214,7 +1214,12 @@ export const customerGuide = {
       "run",
       "{command:pause|resume|stop|message|close,message?}. Close acknowledges unverified cleanup; it does not certify it.",
     ],
-    ["GET", "/evidence/{id}", "read", "Read private evidence"],
+    [
+      "GET",
+      "/evidence/{id}",
+      "read",
+      "Read private evidence. Screenshot bytes are left out; when observation.hasScreenshot is true, read the image from /evidence/{id}/screenshot.",
+    ],
     [
       "GET",
       "/evidence/{id}/screenshot",

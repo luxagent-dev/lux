@@ -865,6 +865,20 @@ export function evidenceText(e: Evidence): Evidence {
     },
   };
 }
+// One full record without its image bytes. Clients read the picture from its
+// own endpoint when hasScreenshot is true, so the bytes are sent only once.
+export function evidenceWithoutScreenshot(e: Evidence): Evidence {
+  const { screenshot, ...observation } = e.observation;
+  if (!screenshot) return e;
+  return {
+    ...e,
+    observation: {
+      ...observation,
+      hasScreenshot: true,
+      screenshotBytes: base64Bytes(screenshot.data),
+    },
+  };
+}
 // Keep list responses small. Full saved inputs and results load on demand.
 export function evidenceSummary(e: Evidence): Evidence {
   return {

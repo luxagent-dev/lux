@@ -153,7 +153,7 @@ import {
 import { repairStatus } from "./repair.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
-import { runStartSchema } from "./domain.ts";
+import { runStartSchema, evidenceWithoutScreenshot } from "./domain.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -2802,7 +2802,9 @@ async function handleHostedAPI(
     return send(await listGeneratedFiles(store, generatedFiles[1]!));
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
-    return send(await store.get("evidence", evidenceMatch[1]!));
+    return send(
+      evidenceWithoutScreenshot(await store.get("evidence", evidenceMatch[1]!)),
+    );
   const runMatch = path.match(
     /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );
