@@ -91,6 +91,8 @@ export class AgentsAPI {
   }
   // Cents of a new session's budget to hold back for its final report.
   reportReserveCents = 0;
+  // Open the product's start page before a new session's agent begins.
+  openStartPage = false;
   async setBudget(
     _id: string,
     _maxCostCents: number,
