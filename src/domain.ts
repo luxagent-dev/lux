@@ -91,12 +91,21 @@ export const loginUpdateSchema = loginCredentialsSchema
 // provider's placeholder as value; the provider substitutes the secret.
 export type RunApiToken = { name: string; hosts: string[]; value: string };
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
+// Whether agents may keep what they create. shared (the default): clean up.
+// dedicated: the account exists for testing, so keep and reuse test data.
+export const testAccountSchema = z
+  .enum(["shared", "dedicated"])
+  .describe(
+    "shared (default): agents clean up what they create. dedicated: the account is only for testing, so agents create what they need and keep it for later runs.",
+  );
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: originUrl,
   notes: z.string().max(20000).default(""),
   references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
+  // Absent means shared, including projects saved before this setting.
+  testAccount: testAccountSchema.optional(),
   mcps: z
     .array(
       z.object({
@@ -126,6 +135,7 @@ export const projectPatchSchema = z
     notes: z.string().max(20000),
     references: z.array(httpUrl).max(5),
     allowLocal: z.boolean(),
+    testAccount: testAccountSchema,
     mcps: projectSchema.shape.mcps.unwrap(),
   })
   .partial()

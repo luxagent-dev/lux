@@ -23,6 +23,7 @@ export function editProject(
     notes: current.notes,
     references: current.references,
     allowLocal: current.allowLocal,
+    testAccount: current.testAccount,
     mcps: current.mcps,
     ...patch,
   });
