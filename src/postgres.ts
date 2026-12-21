@@ -42,7 +42,11 @@ import {
 import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
-import { putEvidence, readEvidence } from "./evidence-bucket.ts";
+import {
+  deleteEvidenceBatch,
+  putEvidence,
+  readEvidence,
+} from "./evidence-bucket.ts";
 import { evidenceExpired, expiredRun } from "./evidence-retention.ts";
 import { queueDiscordRunThread } from "./discord-run-threads.ts";
 import { queueSlackRunThread } from "./slack-run-threads.ts";
@@ -112,7 +116,9 @@ export interface StagedEvidence {
   input: string;
   privacy: string;
   row: Records["evidence"];
-  saved: unknown;
+  saved: { blob: { key: string; hash: string } };
+  // Set when an insert saves the staged object's record.
+  used?: boolean;
 }
 export class PostgresStore implements Storage {
   readonly owner: string;
@@ -383,8 +389,8 @@ export class PostgresStore implements Storage {
   }
   // Uploads evidence before a transaction takes the account lock, so slow
   // storage never holds the lock or a pooled connection. Rejected and repeated
-  // inserts upload nothing. If the insert still fails, the object has no
-  // record; the run's retention sweep deletes its whole prefix.
+  // inserts upload nothing. Run the insert through withStagedEvidence so an
+  // upload that the locked insert rejects or replaces is deleted again.
   async stageEvidence(
     data: Omit<Records["evidence"], keyof RecordBase>,
   ): Promise<StagedEvidence | undefined> {
@@ -407,6 +413,36 @@ export class PostgresStore implements Storage {
       },
     };
   }
+  // Runs a transaction that may save a staged upload. When it saves no record
+  // for the object (a race lost to the screenshot budget, a repeated trace
+  // step, changed retention settings, or a rejection before the insert), the
+  // object is deleted instead of waiting for the run's retention sweep. An
+  // object whose insert ran is kept even if the transaction then failed: a
+  // failed COMMIT may still have saved the record.
+  async withStagedEvidence<T>(
+    staged: StagedEvidence | undefined,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    if (!staged) return work();
+    try {
+      return await work();
+    } finally {
+      if (!staged.used) await this.discardStaged(staged);
+    }
+  }
+  private async discardStaged(staged: StagedEvidence) {
+    const { runId, id } = staged.row;
+    try {
+      const { confirmed } = await deleteEvidenceBatch(this.owner, [
+        { runId, id, key: staged.saved.blob.key },
+      ]);
+      if (!confirmed.has(id))
+        log.warn("Unused evidence upload was not deleted.", { runId });
+    } catch (error) {
+      // The run's retention sweep still deletes its whole storage prefix.
+      log.warn("Unused evidence upload was not deleted.", { runId, error });
+    }
+  }
   async insert<K extends keyof Records>(
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
@@ -420,7 +456,9 @@ export class PostgresStore implements Storage {
               data as Omit<Records["evidence"], keyof RecordBase>,
             )))
           : undefined;
-      return this.transaction(() => this.insert(kind, data, upload));
+      return this.withStagedEvidence(upload, () =>
+        this.transaction(() => this.insert(kind, data, upload)),
+      );
     }
     const existing = await this.insertable(kind, data);
     if (existing) return existing;
@@ -439,6 +477,7 @@ export class PostgresStore implements Storage {
       ) {
         row = staged.row as Records[K];
         saved = staged.saved;
+        staged.used = true;
       } else {
         // Callers already inside a transaction, or a staged upload made with
         // settings that changed since, upload while holding the lock.
