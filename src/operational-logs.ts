@@ -400,6 +400,11 @@ let errorCount = 0;
 export function loggedErrors() {
   return errorCount;
 }
+// An error that a request will log on its one line when it finishes still
+// counts now, while the work that failed is running.
+export function countDeferredError() {
+  errorCount++;
+}
 export const log = Object.fromEntries(
   (["debug", "info", "warn", "error"] as const).map((level) => [
     level,
