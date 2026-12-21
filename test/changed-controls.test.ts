@@ -130,6 +130,7 @@ test(
       assert.equal(inspected.controls.rows.length, 84);
       const opened2 = await act("click", { selector: "#link-1" });
       assert.match(opened2.url, /page-1/);
+      assert.equal(opened2.controls.rows.length, 84, "A new page is complete");
 
       const click = sizes[1]!;
       assert(click.shown < click.complete * 0.2, JSON.stringify(click));
