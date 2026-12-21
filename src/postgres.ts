@@ -1,6 +1,10 @@
 import { LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { recordRunAttribution, financialRunFields } from "./run-attribution.ts";
-import { retainedEvidence, requireRunDataWritable } from "./workspace-data.ts";
+import {
+  dataPrivacy,
+  retainedEvidence,
+  requireRunDataWritable,
+} from "./workspace-data.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { auditWorkspaceMutation } from "./workspace-audit-events.ts";
 import type { AuditedResource } from "./workspace-audit-events.ts";
@@ -101,6 +105,14 @@ export async function requireRuntimeDatabase() {
   // installations keep working until their operator provisions and switches it.
   if (process.env.LUX_RUNTIME_DATABASE_URL)
     await requireRestrictedDatabase(database());
+}
+// Evidence uploaded before the account lock, with the input and retention
+// settings it was made from. An insert uses it only when both still match.
+export interface StagedEvidence {
+  input: string;
+  privacy: string;
+  row: Records["evidence"];
+  saved: unknown;
 }
 export class PostgresStore implements Storage {
   readonly owner: string;
@@ -299,6 +311,15 @@ export class PostgresStore implements Storage {
     return result.rows.map((r) => r.data as Records[K]);
   }
   async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
+    const saved: Records[keyof Records] = await this.stored(kind, id);
+    return this.hydrate(saved) as Promise<Records[K]>;
+  }
+  // The saved row without its storage object. Evidence rows hold a summary
+  // and the stored object's key and hash; expired evidence is refused.
+  async stored<K extends keyof Records>(
+    kind: K,
+    id: string,
+  ): Promise<Records[K] & { blob?: { key: string; hash: string } }> {
     ensure(validId(id), `${kind} not found.`, 404);
     const result = await this.query(
       kind === "evidence"
@@ -317,7 +338,7 @@ export class PostgresStore implements Storage {
         "Evidence has expired. Finding summaries remain saved.",
         410,
       );
-    return this.hydrate(result.rows[0].data) as Promise<Records[K]>;
+    return result.rows[0].data;
   }
   async listRuns(selection: RunSelection): Promise<Run[]> {
     const result = await this.query(
@@ -335,12 +356,12 @@ export class PostgresStore implements Storage {
     );
     return result.rows.map((row) => row.data as Run);
   }
-  async insert<K extends keyof Records>(
+  // Checks that an insert may proceed. Returns the saved record when this trace
+  // step was already saved.
+  private async insertable<K extends keyof Records>(
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,
-  ): Promise<Records[K]> {
-    if (!this.context.getStore())
-      return this.transaction(() => this.insert(kind, data));
+  ): Promise<Records[K] | undefined> {
     if ("runId" in data) await requireRunDataWritable(this, String(data.runId));
     if (kind === "evidence" && "trace" in data && data.trace) {
       const trace = traceStepSchema.parse(data.trace);
@@ -358,20 +379,79 @@ export class PostgresStore implements Storage {
     }
     if ("runId" in data) await this.get("run", String(data.runId));
     if ("projectId" in data) await this.get("project", String(data.projectId));
+    return undefined;
+  }
+  // Uploads evidence before a transaction takes the account lock, so slow
+  // storage never holds the lock or a pooled connection. Rejected and repeated
+  // inserts upload nothing. If the insert still fails, the object has no
+  // record; the run's retention sweep deletes its whole prefix.
+  async stageEvidence(
+    data: Omit<Records["evidence"], keyof RecordBase>,
+  ): Promise<StagedEvidence | undefined> {
+    if (this.context.getStore()) return undefined;
+    if (await this.insertable("evidence", data)) return undefined;
+    const privacy = await dataPrivacy(this);
+    const row: Records["evidence"] = {
+      ...data,
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+    };
+    const evidence = await retainedEvidence(this, row, privacy);
+    return {
+      input: JSON.stringify(data),
+      privacy: JSON.stringify(privacy),
+      row,
+      saved: {
+        ...evidenceSummary(evidence),
+        blob: await putEvidence(this.owner, evidence),
+      },
+    };
+  }
+  async insert<K extends keyof Records>(
+    kind: K,
+    data: Omit<Records[K], keyof RecordBase>,
+    staged?: StagedEvidence,
+  ): Promise<Records[K]> {
+    if (!this.context.getStore()) {
+      const upload =
+        kind === "evidence"
+          ? (staged ??
+            (await this.stageEvidence(
+              data as Omit<Records["evidence"], keyof RecordBase>,
+            )))
+          : undefined;
+      return this.transaction(() => this.insert(kind, data, upload));
+    }
+    const existing = await this.insertable(kind, data);
+    if (existing) return existing;
     // oxlint-disable-next-line typescript/consistent-type-assertions -- TypeScript cannot relate a spread generic record to Records[K].
-    const row = {
+    let row = {
       ...data,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     } as Records[K];
     let saved: unknown = row;
     if (kind === "evidence") {
-      const evidence = await retainedEvidence(this, row as Records["evidence"]);
-      const blob = await putEvidence(this.owner, evidence);
-      saved = {
-        ...evidenceSummary(evidence),
-        blob,
-      };
+      const privacy = await dataPrivacy(this);
+      if (
+        staged?.input === JSON.stringify(data) &&
+        staged.privacy === JSON.stringify(privacy)
+      ) {
+        row = staged.row as Records[K];
+        saved = staged.saved;
+      } else {
+        // Callers already inside a transaction, or a staged upload made with
+        // settings that changed since, upload while holding the lock.
+        const evidence = await retainedEvidence(
+          this,
+          row as Records["evidence"],
+          privacy,
+        );
+        saved = {
+          ...evidenceSummary(evidence),
+          blob: await putEvidence(this.owner, evidence),
+        };
+      }
     }
     await this.query(
       "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
@@ -648,7 +728,7 @@ export class PostgresStore implements Storage {
   }
   async release(_owner: string) {}
   async close() {}
-  private async hydrate(
+  async hydrate(
     data: Records[keyof Records] & { blob?: { key: string; hash: string } },
   ) {
     if (data.blob && "runId" in data) {
