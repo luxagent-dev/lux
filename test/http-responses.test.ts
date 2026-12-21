@@ -112,7 +112,11 @@ test(
         method: "GET",
       });
       assert.equal(short.evidence.observation.body, '{"ok":true}');
-      assert.equal(short.evidence.observation.bodyFile, undefined);
+      // Scripts can use every response without copying it or asking again.
+      assert.equal(
+        await readFile(short.evidence.observation.bodyFile, "utf8"),
+        '{"ok":true}',
+      );
 
       await mkdir("test-results", { recursive: true });
       await writeFile(

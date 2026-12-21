@@ -23,7 +23,7 @@ const outputDirectory = resolve(
   process.env.LUX_BROWSER_OUTPUT_DIR || "/workspace/outputs/browser",
 );
 // A long response would fill the agent's context, and every later request pays
-// to read it again. Show the start and keep the full text in a file.
+// to read it again. Show the start and keep every full text in a file.
 const SHOWN_BODY_CHARACTERS = 4000;
 async function main() {
   // Provider images may use Node 22, which does not enable proxy-aware fetch
@@ -161,14 +161,13 @@ async function main() {
     const shutdown = new AbortController();
     let pendingActions: Promise<void> = Promise.resolve();
     const browserObservations = new BrowserObservationPresenter();
-    const longResponses = new Map<string, { path: string; length: number }>();
+    const responses = new Map<string, { path: string; length: number }>();
     let responseDirectory: Promise<string> | undefined;
     executor.onResponse = async (evidenceId, body) => {
-      if (body.length <= SHOWN_BODY_CHARACTERS) return;
       responseDirectory ??= mkdtemp(resolve(tmpdir(), "lux-responses-"));
       const path = resolve(await responseDirectory, `${evidenceId}.txt`);
       await writeFile(path, body, { mode: 0o600 });
-      longResponses.set(evidenceId, { path, length: body.length });
+      responses.set(evidenceId, { path, length: body.length });
     };
     let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
@@ -210,7 +209,7 @@ async function main() {
           await mkdir(outputDirectory, { recursive: true });
           await writeFile(artifactPath, Buffer.from(screenshot.data, "base64"));
         }
-        const response = full ? undefined : longResponses.get(evidence.id);
+        const response = full ? undefined : responses.get(evidence.id);
         const presented =
           evidence.kind === "browser" && !full
             ? browserObservations.present(evidence)
@@ -219,12 +218,16 @@ async function main() {
                   ...evidence,
                   observation: {
                     ...evidence.observation,
-                    body: String(evidence.observation.body).slice(
-                      0,
-                      SHOWN_BODY_CHARACTERS,
-                    ),
-                    bodyTruncated: true,
-                    bodyCharacters: response.length,
+                    ...(response.length > SHOWN_BODY_CHARACTERS
+                      ? {
+                          body: String(evidence.observation.body).slice(
+                            0,
+                            SHOWN_BODY_CHARACTERS,
+                          ),
+                          bodyTruncated: true,
+                          bodyCharacters: response.length,
+                        }
+                      : {}),
                     bodyFile: response.path,
                   },
                 }
@@ -307,7 +310,7 @@ async function main() {
     server.registerTool(
       "http_request",
       {
-        description: `Send an HTTP request through Lux scope and credential enforcement and save its evidence. A body over ${SHOWN_BODY_CHARACTERS} characters is cut short; bodyFile then holds the full text. Read only the parts you need from it, for example with node or python, instead of printing it all.`,
+        description: `Send an HTTP request through Lux scope and credential enforcement and save its evidence. bodyFile holds the full body, so a script can read it without another request. A body over ${SHOWN_BODY_CHARACTERS} characters is cut short here. Read only the parts you need from it, for example with node or python, instead of printing it all.`,
         inputSchema: schemas.http_request,
       },
       (args, extra) =>
