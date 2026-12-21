@@ -426,6 +426,11 @@ test(
       }
       providerStatus = "idle";
       await store.update("run", run.id, { state: "running" });
+      // The first stop spends the held-back money on a report. Without one, the
+      // next stop pauses the run.
+      await reconcileVanillaRun(store, run.id, api);
+      assert.equal((await store.get("run", run.id)).state, "running");
+      providerStatus = "idle";
       await reconcileVanillaRun(store, run.id, api);
       const atBudget = await store.get("run", run.id);
       const stopRequest = {

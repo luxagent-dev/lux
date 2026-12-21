@@ -89,10 +89,26 @@ export class AgentsAPI {
   get supportsBudgetResume() {
     return false;
   }
-  async setBudget(_id: string, _maxCostCents: number): Promise<ManagedSession> {
+  // Cents of a new session's budget to hold back for its final report.
+  reportReserveCents = 0;
+  async setBudget(
+    _id: string,
+    _maxCostCents: number,
+    _heldCents = 0,
+  ): Promise<ManagedSession> {
     throw new UnsupportedExecutionPolicy(
       "This provider cannot continue a budget-paused session.",
     );
+  }
+  // Stop the current work and start a new turn with this message.
+  async redirect(_id: string, _message: string): Promise<void> {
+    throw new UnsupportedExecutionPolicy(
+      "This provider cannot redirect a running session.",
+    );
+  }
+  // The newest message from the agent, whichever turn it belongs to.
+  async lastMessage(_id: string): Promise<string> {
+    return "";
   }
   get providerName() {
     return "OpenAI";

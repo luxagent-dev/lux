@@ -1,0 +1,479 @@
+// Real PostgreSQL and the real Anthropic adapter; only Anthropic is synthetic.
+// The fake session follows the documented budget rules: it rejects messages at
+// its cap, resumes paused work when the cap rises, and lets the request that
+// crosses the cap finish.
+//
+// Failures: a run that reaches its spending or time limit loses bugs it already
+// found; a finished report is dropped because the same request used up the
+// budget; asking for the report spends past the run's limit; a lost response or
+// a second check asks twice; the short idle gap after an interrupt ends the run;
+// a session that cannot be asked, or that ignores the request, stops being
+// resumable; a saved check is told to write a bug report.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import type { Run } from "../src/domain.ts";
+import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
+import { reconcileVanillaRun } from "../src/vanilla.ts";
+import { changeRunBudget } from "../src/run-budget.ts";
+
+type Event = { id: string; type: string; [key: string]: unknown };
+
+// Cents of claude-sonnet-5-5 input, so Lux's estimate matches the session's.
+const tokens = (cents: number) => cents * 5000;
+
+class FakeSession {
+  id = `sesn_${randomUUID()}`;
+  status = "running";
+  spent = 10;
+  events: Event[] = [];
+  budgets: number[] = [];
+  requests: string[] = [];
+  loseNext = false;
+  rejectMessages = false;
+  budget: number;
+  constructor(budget: number) {
+    this.budget = budget;
+    this.add("user.message", { content: [{ type: "text", text: "Test" }] });
+  }
+  add(type: string, fields: Record<string, unknown> = {}) {
+    this.events.push({
+      id: `evt_${this.events.length}`,
+      type,
+      // Whole seconds apart, so each turn has its own start time.
+      processed_at: new Date(
+        Date.now() - 600000 + this.events.length * 1000,
+      ).toISOString(),
+      ...fields,
+    });
+  }
+  idle(reason: string) {
+    this.status = "idle";
+    this.add("session.status_idle", { stop_reason: { type: reason } });
+  }
+  work(cents: number, text?: string) {
+    this.spent += cents;
+    if (text) this.add("agent.message", { content: [{ type: "text", text }] });
+    if (this.spent >= this.budget) this.idle("budget_reached");
+    else if (text) this.idle("end_turn");
+  }
+  view() {
+    return {
+      id: this.id,
+      agent: {
+        id: "agent_report",
+        model: { id: "claude-sonnet-5-5" },
+        system: null,
+      },
+      environment_id: "env_report",
+      status: this.status,
+      created_at: new Date().toISOString(),
+      metadata: {},
+      usage: {
+        input_tokens: tokens(this.spent),
+        output_tokens: 0,
+        active_seconds: 1,
+      },
+      budget: {
+        type: "limit",
+        max_list_cost: { amount: String(this.budget), currency: "USD" },
+      },
+    };
+  }
+  async handle(request: Request) {
+    const path = new URL(request.url).pathname;
+    const refuse = (message: string) =>
+      Response.json(
+        { type: "error", error: { type: "invalid_request_error", message } },
+        { status: 400 },
+      );
+    if (request.method === "GET" && path.endsWith("/events"))
+      return Response.json({ data: this.events, has_more: false });
+    if (request.method === "GET") return Response.json(this.view());
+    if (request.method === "DELETE")
+      return Response.json({ id: this.id, type: "session_deleted" });
+    if (path.endsWith("/archive")) return Response.json(this.view());
+    const body = await request.json();
+    if (path.endsWith("/events")) {
+      const message = body.events.find(
+        (event: Event) => event.type === "user.message",
+      );
+      if (message && (this.rejectMessages || this.spent >= this.budget))
+        return refuse("The session is at its budget.");
+      if (body.events.some((event: Event) => event.type === "user.interrupt")) {
+        this.add("user.interrupt");
+        this.idle("end_turn");
+      }
+      if (message) {
+        this.requests.push(message.content[0].text);
+        this.add("user.message", { content: message.content });
+        this.status = "running";
+      }
+      return Response.json({ data: [], has_more: false });
+    }
+    const amount = Number(body.budget.max_list_cost.amount);
+    if (amount <= this.spent)
+      return refuse(
+        "budget.max_list_cost must be greater than the session's consumed list cost",
+      );
+    this.budgets.push(amount);
+    this.budget = amount;
+    this.status = "running";
+    if (this.loseNext) {
+      this.loseNext = false;
+      return Response.json(
+        { type: "error", error: { type: "api_error", message: "Lost" } },
+        { status: 500 },
+      );
+    }
+    return Response.json(this.view());
+  }
+}
+
+test(
+  "a run reports the bugs it found before its spending or time limit",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    assert.match(url.pathname, /^\/lux_test_/);
+    const schema = `report_${randomUUID().replaceAll("-", "")}`;
+    const admin = new Pool({ connectionString: url.href });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    process.env.DATABASE_URL = url.href;
+    process.env.LUX_CSRF_SECRET = "synthetic-report-limit-secret";
+    const pool = new Pool({ connectionString: url.href });
+    const store = new PostgresStore(`report:${randomUUID()}`, pool);
+    const sessions = new Map<string, FakeSession>();
+    const realFetch = globalThis.fetch;
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const address = new URL(request.url);
+        if (address.hostname !== "api.anthropic.com")
+          return realFetch(input, init);
+        const session = sessions.get(address.pathname.split("/")[3]!);
+        if (session) return session.handle(request);
+        if (address.pathname === "/v1/files") {
+          const id = address.searchParams.get("scope_id")!;
+          return Response.json({
+            data: [
+              {
+                id: `file_${id}`,
+                type: "file",
+                filename: "files/notes.txt",
+                mime_type: "text/plain",
+                size_bytes: 5,
+                downloadable: true,
+                // Saved while testing, before Lux asked for the report.
+                created_at: sessions.get(id)!.events[0]!.processed_at,
+              },
+            ],
+            has_more: false,
+          });
+        }
+        if (address.pathname.endsWith("/content")) {
+          downloads.push(address.pathname.split("/")[3]!);
+          return new Response("notes");
+        }
+        return Response.json({ data: [], has_more: false });
+      },
+    );
+    const receipts: unknown[] = [];
+    const downloads: string[] = [];
+    const objects = new Map<string, Buffer>();
+    const storage = createServer(async (req, res) => {
+      const path = new URL(req.url!, "http://fixture").pathname;
+      if (req.method === "PUT") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        objects.set(path, Buffer.concat(chunks));
+        return res.writeHead(200, { ETag: '"fixture"' }).end();
+      }
+      const body = objects.get(path);
+      if (!body) return res.writeHead(404).end();
+      return res.writeHead(200, { "content-length": body.length }).end(body);
+    });
+    await new Promise<void>((done) => storage.listen(0, "127.0.0.1", done));
+    Object.assign(process.env, {
+      AWS_ENDPOINT_URL_S3: `http://127.0.0.1:${(storage.address() as { port: number }).port}`,
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "local-fixture",
+      AWS_SECRET_ACCESS_KEY: "local-fixture",
+      S3_BUCKET: "lux-test",
+    });
+
+    try {
+      await migrate(pool);
+      const project = await store.insert(
+        "project",
+        projectSchema.parse({ origin: "https://example.test" }),
+      );
+      const agent = await store.insert(
+        "agent",
+        agentSchema.parse({
+          projectId: project.id,
+          mode: "vanilla",
+          model: "claude-sonnet-5-5",
+          maxCostCents: 45,
+          maxMinutes: 15,
+        }),
+      );
+      // A 45-cent run gets a 40-cent session, and 6 of those cents are held
+      // back for the report.
+      const start = async (budget = 34, changes: Partial<Run> = {}) => {
+        const session = new FakeSession(budget);
+        sessions.set(session.id, session);
+        const run = await store.insert("run", {
+          agentId: agent.id,
+          snapshot: { project, agent },
+          model: "claude-sonnet-5-5",
+          execution: "openai_hosted",
+          state: "running",
+          phase: "explore",
+          actions: 8,
+          verifierSessionIds: [],
+          deadline: Date.now() + 14 * 60000,
+          cleanPasses: 0,
+          discoveryVersion: 1,
+          agentReportVersion: 2,
+          sessionId: session.id,
+          explorerSessionId: session.id,
+          sessionAttempt: randomUUID(),
+          ...changes,
+        });
+        await store.query(
+          "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase) VALUES($1,$2,$3,$4,'explore')",
+          [session.id, run.id, store.owner, run.sessionAttempt],
+        );
+        const evidence = await store.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          kind: "browser",
+          contextId: "browser",
+          action: { action: "observe" },
+          observation: { url: "https://example.test/", body: "two q2 states" },
+        });
+        const report = JSON.stringify({
+          findings: [
+            {
+              title: `Two states share one name ${run.id}`,
+              severity: "medium",
+              surface: null,
+              primaryEvidenceId: evidence.id,
+              expected: "Each new state gets its own name.",
+              actual: "Two states are named q2.",
+              impact: "Transitions attach to the wrong state.",
+              suggestedFix: "Use a counter that never repeats.",
+              steps: "Delete q1.\nAdd a state.",
+              evidence: "The canvas shows q2 twice.",
+              evidenceIds: [evidence.id],
+            },
+          ],
+          blockers: [],
+        });
+        const api = new AnthropicAgentsAPI("synthetic-report-key");
+        return {
+          session,
+          report,
+          check: async () => {
+            await reconcileVanillaRun(store, run.id, api);
+            return store.get("run", run.id);
+          },
+          run: () => store.get("run", run.id),
+          bugs: () => store.forRun("finding", run.id),
+        };
+      };
+      const record = async (
+        name: string,
+        test: Awaited<ReturnType<typeof start>>,
+      ) => {
+        const run = await test.run();
+        receipts.push({
+          name,
+          state: run.state,
+          stopReason: run.stopReason,
+          bugs: (await test.bugs()).length,
+          spentCents: test.session.spent,
+          capsSet: test.session.budgets,
+          timesAsked: test.session.requests.length,
+        });
+      };
+
+      await t.test("the spending limit", async () => {
+        const run = await start();
+        run.session.work(24);
+        let current = await run.check();
+        assert.equal(current.state, "running");
+        assert.deepEqual(run.session.budgets, [40]);
+        assert.equal(run.session.requests.length, 1);
+        assert.match(run.session.requests[0]!, /final report/i);
+        await run.check();
+        assert.equal(run.session.requests.length, 1, "Lux asks once");
+        // The report itself uses up the budget.
+        run.session.work(6, run.report);
+        current = await run.check();
+        assert.equal(current.stopReason, "Reported at the spending limit");
+        assert.equal(current.error, undefined);
+        assert.equal((await run.bugs()).length, 1);
+        assert(
+          downloads.includes(`file_${run.session.id}`),
+          "Files saved before the report request are kept",
+        );
+        assert(Math.max(...run.session.budgets) <= 40);
+        await record("spending limit", run);
+      });
+
+      await t.test(
+        "a finished report at the cap needs no request",
+        async () => {
+          const run = await start();
+          run.session.work(24, run.report);
+          await run.check();
+          assert.equal((await run.bugs()).length, 1);
+          assert.deepEqual(run.session.budgets, []);
+          assert.equal(run.session.requests.length, 0);
+          await record("finished at the cap", run);
+        },
+      );
+
+      await t.test("a finished report above Lux's own estimate", async () => {
+        const run = await start(60);
+        run.session.work(37, run.report);
+        await run.check();
+        assert.equal((await run.bugs()).length, 1);
+        await record("finished above the estimate", run);
+      });
+
+      await t.test("the time limit", async () => {
+        const run = await start(34, { deadline: Date.now() + 10 * 60000 });
+        await run.check();
+        assert.equal(run.session.requests.length, 0, "Testing has time left");
+        const soon = await start(34, { deadline: Date.now() + 2 * 60000 });
+        await soon.check();
+        assert.equal(soon.session.requests.length, 1);
+        assert.deepEqual(soon.session.budgets, [40]);
+        await soon.check();
+        assert.equal(soon.session.requests.length, 1, "Lux asks once");
+        soon.session.work(4, soon.report);
+        const current = await soon.check();
+        assert.equal(current.stopReason, "Reported at the time limit");
+        assert.equal((await soon.bugs()).length, 1);
+        await record("time limit", soon);
+      });
+
+      await t.test("a lost response is retried and asks once", async () => {
+        const run = await start();
+        run.session.work(24);
+        run.session.loseNext = true;
+        await assert.rejects(() => run.check());
+        assert.equal(run.session.requests.length, 0);
+        await run.check();
+        assert.deepEqual(run.session.budgets, [40]);
+        assert.equal(run.session.requests.length, 1);
+        run.session.work(3, run.report);
+        await run.check();
+        assert.equal((await run.bugs()).length, 1);
+        await record("lost response", run);
+      });
+
+      await t.test("the idle gap after the interrupt", async () => {
+        const run = await start();
+        run.session.work(24);
+        await run.check();
+        // The interrupt has applied, but the next turn has not started.
+        const message = run.session.events.pop()!;
+        run.session.status = "idle";
+        assert.equal((await run.check()).state, "running");
+        run.session.events.push(message);
+        run.session.status = "running";
+        run.session.work(3, run.report);
+        await run.check();
+        assert.equal((await run.bugs()).length, 1);
+        await record("idle gap", run);
+      });
+
+      await t.test("a refused request leaves a resumable pause", async () => {
+        const run = await start();
+        run.session.work(24);
+        run.session.rejectMessages = true;
+        await run.check();
+        run.session.work(10);
+        const current = await run.check();
+        assert.equal(current.state, "paused");
+        assert.equal(current.stopReason, "Budget reached");
+        await record("refused request", run);
+      });
+
+      await t.test(
+        "an ignored request pauses, and more budget works",
+        async () => {
+          const run = await start();
+          run.session.work(24);
+          await run.check();
+          run.session.work(7, "Still looking at one more thing.");
+          let current = await run.check();
+          assert.equal(current.state, "paused");
+          await changeRunBudget(store, current.id, {
+            requestId: randomUUID(),
+            expectedMaxCostCents: 45,
+            maxCostCents: 200,
+            resume: true,
+          });
+          current = await run.check();
+          assert.equal(current.state, "running");
+          // 195 cents for the session, with 29 held back for the next report.
+          assert.equal(run.session.budget, 166);
+          run.session.work(130);
+          await run.check();
+          assert.equal(run.session.budget, 195);
+          assert.equal(run.session.requests.length, 2);
+          run.session.work(5, run.report);
+          await run.check();
+          assert.equal((await run.bugs()).length, 1);
+          await record("ignored, then resumed", run);
+        },
+      );
+
+      await t.test(
+        "a session without held-back money still pauses",
+        async () => {
+          const run = await start(40);
+          run.session.work(31);
+          assert.equal((await run.check()).state, "paused");
+          assert.equal(run.session.requests.length, 0);
+          await record("no money held back", run);
+        },
+      );
+
+      await mkdir("test-results", { recursive: true });
+      await writeFile(
+        "test-results/report-before-limit.json",
+        JSON.stringify(
+          {
+            command:
+              "LUX_TEST_DATABASE_URL=<disposable database> node --import ./test/offline-openai.ts --test test/report-before-limit.test.ts",
+            runLimitCents: 45,
+            cases: receipts,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      storage.close();
+      storage.closeAllConnections();
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  },
+);

@@ -635,6 +635,13 @@ export interface Run extends RecordBase {
   budgetCents?: number;
   budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
   budgetResume?: { requestId: string; requestedAt: string };
+  // Lux asked the agent to stop testing and report before a limit. The rules
+  // are beside requestReport in vanilla.ts.
+  reportRequest?: {
+    state: "requested" | "sent" | "failed";
+    limit: "spending" | "time";
+    at: string;
+  };
   providerKeyId?: string;
   providerKeyRevision?: number;
   providerKeyName?: string;
