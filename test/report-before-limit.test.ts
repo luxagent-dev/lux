@@ -1,14 +1,16 @@
 // Real PostgreSQL and the real Anthropic adapter; only Anthropic is synthetic.
 // The fake session follows the documented budget rules: it rejects messages at
-// its cap, resumes paused work when the cap rises, and lets the request that
-// crosses the cap finish.
+// its cap, resumes paused work shortly after the cap rises, ignores an interrupt
+// until then, and lets the request that crosses the cap finish.
 //
 // Failures: a run that reaches its spending or time limit loses bugs it already
 // found; a finished report is dropped because the same request used up the
 // budget; asking for the report spends past the run's limit; a lost response or
-// a second check asks twice; the short idle gap after an interrupt ends the run;
-// a session that cannot be asked, or that ignores the request, stops being
-// resumable; a saved check is told to write a bug report.
+// a second check asks twice; the interrupt arrives before the paused agent wakes,
+// so it keeps testing and spends the money held for the report; the short idle
+// gap after an interrupt ends the run; a session that cannot be asked, or that
+// ignores the request, stops being resumable; a saved check is told to write a
+// bug report.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -37,6 +39,8 @@ class FakeSession {
   requests: string[] = [];
   loseNext = false;
   rejectMessages = false;
+  wakeAfterReads = 0;
+  missedInterrupts = 0;
   budget: number;
   constructor(budget: number) {
     this.budget = budget;
@@ -57,7 +61,13 @@ class FakeSession {
     this.status = "idle";
     this.add("session.status_idle", { stop_reason: { type: reason } });
   }
+  wake() {
+    if (!this.wakeAfterReads) return;
+    this.wakeAfterReads = 0;
+    this.add("session.status_running");
+  }
   work(cents: number, text?: string) {
+    this.wake();
     this.spent += cents;
     if (text) this.add("agent.message", { content: [{ type: "text", text }] });
     if (this.spent >= this.budget) this.idle("budget_reached");
@@ -93,8 +103,20 @@ class FakeSession {
         { type: "error", error: { type: "invalid_request_error", message } },
         { status: 400 },
       );
-    if (request.method === "GET" && path.endsWith("/events"))
-      return Response.json({ data: this.events, has_more: false });
+    if (request.method === "GET" && path.endsWith("/events")) {
+      if (this.wakeAfterReads === 1) this.wake();
+      else if (this.wakeAfterReads) this.wakeAfterReads--;
+      const query = new URL(request.url).searchParams;
+      const types = query.getAll("types[]");
+      const data = this.events.filter(
+        (event) => !types.length || types.includes(event.type),
+      );
+      if (query.get("order") === "desc") data.reverse();
+      return Response.json({
+        data: data.slice(0, Number(query.get("limit") || 100)),
+        has_more: false,
+      });
+    }
     if (request.method === "GET") return Response.json(this.view());
     if (request.method === "DELETE")
       return Response.json({ id: this.id, type: "session_deleted" });
@@ -106,6 +128,10 @@ class FakeSession {
       );
       if (message && (this.rejectMessages || this.spent >= this.budget))
         return refuse("The session is at its budget.");
+      if (this.wakeAfterReads) {
+        this.missedInterrupts++;
+        return Response.json({ data: [], has_more: false });
+      }
       if (body.events.some((event: Event) => event.type === "user.interrupt")) {
         this.add("user.interrupt");
         this.idle("end_turn");
@@ -124,6 +150,7 @@ class FakeSession {
       );
     this.budgets.push(amount);
     this.budget = amount;
+    if (this.status === "idle") this.wakeAfterReads = 2;
     this.status = "running";
     if (this.loseNext) {
       this.loseNext = false;
@@ -316,6 +343,7 @@ test(
         assert.deepEqual(run.session.budgets, [40]);
         assert.equal(run.session.requests.length, 1);
         assert.match(run.session.requests[0]!, /final report/i);
+        assert.equal(run.session.missedInterrupts, 0);
         await run.check();
         assert.equal(run.session.requests.length, 1, "Lux asks once");
         // The report itself uses up the budget.
