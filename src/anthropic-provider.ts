@@ -447,7 +447,29 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       }),
     );
   }
+  // A session paused at its budget wakes shortly after the budget rises. An
+  // interrupt sent before then is dropped, and the message waits behind the old
+  // work. A session that stays at its budget refuses the message.
+  private async waitUntilAwake(id: string) {
+    for (let i = 0; i < 40; i++) {
+      const page = await this.call(() =>
+        this.anthropic.beta.sessions.events.list(id, {
+          limit: 1,
+          order: "desc",
+          types: ["session.status_running", "session.status_idle"],
+        }),
+      );
+      const latest = page.data[0];
+      if (
+        latest?.type !== "session.status_idle" ||
+        latest.stop_reason.type !== "budget_reached"
+      )
+        return;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
   override async redirect(id: string, message: string) {
+    await this.waitUntilAwake(id);
     await this.call(() =>
       this.anthropic.beta.sessions.events.send(id, {
         events: [
