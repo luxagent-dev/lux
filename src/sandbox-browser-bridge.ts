@@ -4,6 +4,7 @@ import { shellToolText } from "./browser-observation.ts";
 import { browserMcpHTTP } from "./browser-mcp-http.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -27,6 +28,10 @@ async function main() {
         signal: AbortSignal.timeout(60000),
       },
     );
+    if (response.status === 504)
+      throw new Error(
+        "This command took longer than 55 seconds, so Lux stopped it. If it used the browser, Lux restarted the browser: navigate again to continue. Sign-in, saved browser data and any recording in progress are gone.",
+      );
     if (!response.ok)
       throw new Error(`Lux browser returned HTTP ${response.status}`);
     const result = await response.json();
@@ -91,9 +96,13 @@ async function main() {
       response
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify(result));
-    } catch {
+    } catch (error) {
       response
-        .writeHead(502)
+        .writeHead(
+          error instanceof McpError && error.code === ErrorCode.RequestTimeout
+            ? 504
+            : 502,
+        )
         .end(JSON.stringify({ error: "Lux browser request failed" }));
     }
   });
