@@ -18,6 +18,8 @@ import { projectSite, siteHost } from "../src/site.ts";
 import { organizeAgent } from "../src/agent-organization.ts";
 import { futureModelSettings } from "../src/agent-model-settings.ts";
 import { sortAgents } from "../src/agent-order.ts";
+import { runDetailSince } from "../src/run-detail-updates.ts";
+import { runDetailQuery } from "../src/customer-inputs.ts";
 import {
   historySelection,
   historyPage,
@@ -991,21 +993,36 @@ export async function createLux(
                 `attachment; filename="lux-${id}.json"`,
               );
             const evidence = store.forRun("evidence", id);
-            return send(response, 200, {
-              ...(runMatch[2] === "export" ? {} : { revision: revision() }),
-              run,
-              events: displayActivity(store.forRun("event", id), evidence),
-              evidence:
-                runMatch[2] === "export"
-                  ? evidence
-                  : evidence.map(evidenceSummary),
-              findings: findingResolutions(
-                store.list("finding"),
-                store.list("run"),
-              ).filter((f) => f.runId === id),
-              coverage: store.forRun("coverage", id),
-              resources: store.forRun("resource", id),
-            });
+            const after =
+              runMatch[2] === "export"
+                ? undefined
+                : runDetailQuery.parse(
+                    Object.fromEntries(
+                      new URL(request.url!, "http://local").searchParams,
+                    ),
+                  ).after;
+            return send(
+              response,
+              200,
+              await runDetailSince(
+                {
+                  ...(runMatch[2] === "export" ? {} : { revision: revision() }),
+                  run,
+                  events: displayActivity(store.forRun("event", id), evidence),
+                  evidence:
+                    runMatch[2] === "export"
+                      ? evidence
+                      : evidence.map(evidenceSummary),
+                  findings: findingResolutions(
+                    store.list("finding"),
+                    store.list("run"),
+                  ).filter((f) => f.runId === id),
+                  coverage: store.forRun("coverage", id),
+                  resources: store.forRun("resource", id),
+                },
+                after,
+              ),
+            );
           }
         }
         const entity = path.match(/^\/api\/(projects|agents)\/([a-f0-9-]+)$/);

@@ -154,6 +154,7 @@ import { repairStatus } from "./repair.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { runStartSchema, evidenceWithoutScreenshot } from "./domain.ts";
+import { runDetailSince } from "./run-detail-updates.ts";
 import {
   saveRegression,
   regressionDetail,
@@ -170,6 +171,7 @@ import {
   deploymentRuleChangeSchema,
   findingReadSchema,
   customerInputSchemas,
+  runDetailQuery,
 } from "./customer-inputs.ts";
 import {
   accountLimits,
@@ -2818,6 +2820,13 @@ async function handleHostedAPI(
       !runMatch[2] && method === "GET"
         ? (await runRevision(store, owner, id)).revision
         : undefined;
+    // Parse before reading, so a bad cursor costs no record reads.
+    const after =
+      !runMatch[2] && method === "GET"
+        ? runDetailQuery.parse(
+            Object.fromEntries(new URL(request.url).searchParams),
+          ).after
+        : undefined;
     const run = await store.get("run", id);
     if (runMatch[2] === "diagnostics" && method === "GET")
       return send(await readRunDiagnostics(store, run));
@@ -2955,22 +2964,26 @@ async function handleHostedAPI(
           },
         );
       }
-      const response = send({
-        revision: detailRevision,
-        worker,
-        sessionsStarted,
-        cost,
-        threadUrl,
-        diagnostics,
-        evidenceExpired: await evidenceExpired(store, id),
-        run,
-        events,
-        evidence: evidence.map(evidenceSummary),
-        findings: resolvedFindings,
-        coverage,
-        resources,
-      });
-      return response;
+      return send(
+        await runDetailSince(
+          {
+            revision: detailRevision,
+            worker,
+            sessionsStarted,
+            cost,
+            threadUrl,
+            diagnostics,
+            evidenceExpired: await evidenceExpired(store, id),
+            run,
+            events,
+            evidence: evidence.map(evidenceSummary),
+            findings: resolvedFindings,
+            coverage,
+            resources,
+          },
+          after,
+        ),
+      );
     }
   }
   throw new UserError("Route not found.", 404);
