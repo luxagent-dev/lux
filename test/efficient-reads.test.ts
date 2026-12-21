@@ -432,6 +432,94 @@ test(
         }
       },
     );
+    // Failures: a repeat view downloads the whole evidence object again; a
+    // cached copy skips the owner or expiry check; a PNG is labelled as JPEG;
+    // a changed or unknown validator returns 304 with nothing to show.
+    await t.test(
+      "repeat screenshot views revalidate without storage reads",
+      async () => {
+        const image = Buffer.concat([
+          Buffer.from("89504e470d0a1a0a0000000d", "hex"),
+          randomBytes(2048),
+        ]);
+        const shot = await store.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          kind: "browser",
+          contextId: run.id,
+          action: { action: "screenshot" },
+          observation: {
+            url: "https://example.test/checkout",
+            screenshot: {
+              mediaType: "image/png",
+              data: image.toString("base64"),
+            },
+          },
+        });
+        const path = `/evidence/${shot.id}/screenshot`;
+        downloads.length = 0;
+        const first = await api(path);
+        assert.equal(first.status, 200);
+        assert.equal(first.headers.get("content-type"), "image/png");
+        const cacheControl = first.headers.get("cache-control") || "";
+        assert.match(cacheControl, /^private, max-age=\d+$/);
+        const etag = first.headers.get("etag") || "";
+        assert.match(etag, /^"[^"]+"$/);
+        assert.deepEqual(Buffer.from(await first.arrayBuffer()), image);
+        assert.deepEqual(downloads, [`${shot.id}.json`]);
+
+        downloads.length = 0;
+        for (let view = 0; view < 4; view++) {
+          const repeat = await api(path, { "if-none-match": etag });
+          assert.equal(repeat.status, 304);
+          assert.equal(await repeat.text(), "");
+          assert.equal(repeat.headers.get("etag"), etag);
+          assert.equal(repeat.headers.get("cache-control"), cacheControl);
+        }
+        assert.equal(downloads.length, 0);
+
+        const changed = await api(path, { "if-none-match": '"other"' });
+        assert.equal(changed.status, 200);
+        assert.deepEqual(Buffer.from(await changed.arrayBuffer()), image);
+        assert.equal(downloads.length, 1);
+
+        await assert.rejects(
+          hostedAPI(
+            new Request(`https://lux.test/api/v1${path}`, {
+              headers: { "if-none-match": etag },
+            }),
+            "clerk:outsider",
+          ),
+          /not found/i,
+        );
+        const runData = await store.get("run", run.id);
+        await store.query(
+          "UPDATE lux_records SET data=$3 WHERE owner=$1 AND kind='run' AND id=$2",
+          [
+            owner,
+            run.id,
+            JSON.stringify({ ...runData, completedAt: "2000-01-01T00:00:00Z" }),
+          ],
+        );
+        try {
+          await assert.rejects(
+            api(path, { "if-none-match": etag }),
+            /expired/i,
+          );
+        } finally {
+          await store.query(
+            "UPDATE lux_records SET data=$3 WHERE owner=$1 AND kind='run' AND id=$2",
+            [owner, run.id, JSON.stringify(runData)],
+          );
+        }
+        receipt.screenshot = {
+          firstViewDownloads: 1,
+          repeatViewStatus: 304,
+          repeatViewDownloads: 0,
+          cacheControl,
+        };
+      },
+    );
     await t.test(
       "the inbox finds related findings through indexes in a large workspace",
       async () => {

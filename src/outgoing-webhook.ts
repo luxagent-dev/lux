@@ -15,6 +15,7 @@ import { renderDiscordFindingSummary } from "./discord-finding-presentation.ts";
 import { localRuntime } from "./runtime.ts";
 import { seal, unseal } from "./secrets.ts";
 import { terminalRun } from "./run-transitions.ts";
+import { DELIVERY_ATTEMPTS, deliveryRetrySeconds } from "./delivery-retry.ts";
 
 const endpoint = z.string().trim().url().max(2048);
 export const webhookInputSchema = z.discriminatedUnion("kind", [
@@ -1004,7 +1005,7 @@ export const sendableDeliveries = `lux_webhook_deliveries d
        AND NOT EXISTS (SELECT 1 FROM lux_run_data_deletions x WHERE x.owner=d.owner AND
          (x.run_id::text=d.event_payload#>>'{run,id}' OR EXISTS
            (SELECT 1 FROM lux_records f WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND f.data->>'runId'=x.run_id::text)))
-       WHERE (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<5`;
+       WHERE (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<${DELIVERY_ATTEMPTS}`;
 async function claimDelivery() {
   const result = await database().query(
     `WITH due AS (
@@ -1022,8 +1023,6 @@ async function claimDelivery() {
   return result.rows[0] as DeliveryRow | undefined;
 }
 
-const retrySeconds = [60, 300, 1800, 7200, 21600];
-
 export async function deliverPendingWebhooks(
   limit = 3,
   deadline = Date.now() + 40000,
@@ -1032,7 +1031,7 @@ export async function deliverPendingWebhooks(
   await database().query(
     `UPDATE lux_webhook_deliveries SET status='failed',locked_at=NULL,
        last_error='Delivery stopped after five attempts.',updated_at=now()
-     WHERE status='sending' AND attempts>=5 AND locked_at<now()-interval '2 minutes'`,
+     WHERE status='sending' AND attempts>=${DELIVERY_ATTEMPTS} AND locked_at<now()-interval '2 minutes'`,
   );
   let delivered = 0;
   for (let index = 0; index < limit && Date.now() < deadline - 1000; index++) {
@@ -1176,7 +1175,7 @@ export async function deliverPendingWebhooks(
     }
     const retry =
       !!error &&
-      delivery.attempts < 5 &&
+      delivery.attempts < DELIVERY_ATTEMPTS &&
       (status === undefined ||
         status === 408 ||
         status === 429 ||
@@ -1193,7 +1192,7 @@ export async function deliverPendingWebhooks(
         [
           delivery.id,
           finalStatus,
-          retry ? retrySeconds[delivery.attempts - 1] : 0,
+          retry ? deliveryRetrySeconds(delivery.attempts) : 0,
           status || null,
           error || null,
         ],
