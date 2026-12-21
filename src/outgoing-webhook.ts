@@ -491,7 +491,9 @@ export async function queueReportedFinding(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
        AND ($4::boolean OR (kind='discord' AND EXISTS(SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)))
-       AND (kind<>'recipient' OR $5::boolean)
+       AND (kind<>'recipient' OR $5::boolean AND EXISTS (
+         SELECT 1 FROM lux_alert_recipients r WHERE r.id=lux_webhooks.id AND r.owner=$1
+           AND (r.project_ids IS NULL OR $6::uuid=ANY(r.project_ids))))
        AND (kind='discord' OR NOT EXISTS (
          SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
        AND NOT EXISTS (
@@ -503,6 +505,7 @@ export async function queueReportedFinding(
       run.id,
       notify,
       held || finding.status !== "suspected",
+      saved.projectId,
     ],
   );
 }
