@@ -295,11 +295,14 @@ function ChatDestination({
 const recipientStates: Record<AlertRecipient["state"], string> = {
   pending: "Waiting for them to confirm",
   expired: "Link expired",
-  confirmed: "Gets confirmed bugs",
+  confirmed: "Gets emails",
   unsubscribed: "Unsubscribed",
 };
 
-// Other people who get confirmed bugs. Lux asks each one to confirm first.
+const recipientChoice = ({ includeSuspected, projects }: AlertRecipient) =>
+  `${includeSuspected ? "All reports" : "Confirmed bugs"} · ${projects?.map(({ name }) => name).join(", ") ?? "All projects"}`;
+
+// Other people who get bugs by email. Lux asks each one to confirm first.
 function EmailRecipients({
   recipients,
   request,
@@ -328,9 +331,14 @@ function EmailRecipients({
       setBusy(false);
     }
   };
-  const invite = (email: string) =>
+  // A new link keeps what the first one offered.
+  const resend = ({ email, projects, includeSuspected }: AlertRecipient) =>
     act(async () => {
-      await request("/api/account/webhook/recipients", "POST", { email });
+      await request("/api/account/webhook/recipients", "POST", {
+        email,
+        projectIds: projects?.map(({ id }) => id),
+        includeSuspected,
+      });
       notify(`Confirmation sent to ${email}.`);
     });
   return (
@@ -343,6 +351,9 @@ function EmailRecipients({
               <div className="email-recipient-text">
                 <span>{recipient.email}</span>
                 <span className="hint">{recipientStates[recipient.state]}</span>
+                {recipient.state === "unsubscribed" ? null : (
+                  <span className="hint">{recipientChoice(recipient)}</span>
+                )}
                 {recipient.lastError ? (
                   <span className="form-error">{recipient.lastError}</span>
                 ) : null}
@@ -354,7 +365,7 @@ function EmailRecipients({
                     variant="ghost"
                     disabled={busy}
                     aria-label={`Resend link to ${recipient.email}`}
-                    onClick={() => void invite(recipient.email)}
+                    onClick={() => void resend(recipient)}
                   >
                     Resend link
                   </Button>

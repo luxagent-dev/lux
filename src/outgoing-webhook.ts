@@ -491,7 +491,10 @@ export async function queueReportedFinding(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
        AND ($4::boolean OR (kind='discord' AND EXISTS(SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)))
-       AND (kind<>'recipient' OR $5::boolean)
+       AND (kind<>'recipient' OR EXISTS (
+         SELECT 1 FROM lux_alert_recipients r WHERE r.id=lux_webhooks.id AND r.owner=$1
+           AND ($5::boolean OR r.include_suspected)
+           AND (r.project_ids IS NULL OR $6::uuid=ANY(r.project_ids))))
        AND (kind='discord' OR NOT EXISTS (
          SELECT 1 FROM lux_discord_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id))
        AND NOT EXISTS (
@@ -503,6 +506,7 @@ export async function queueReportedFinding(
       run.id,
       notify,
       held || finding.status !== "suspected",
+      saved.projectId,
     ],
   );
 }
@@ -513,6 +517,15 @@ const wantsAlert = (
 ) =>
   !run.snapshot.agent.notificationEvents ||
   run.snapshot.agent.notificationEvents.includes(event);
+
+async function recipientWantsSuspected(store: PostgresStore, id: string) {
+  return !!(
+    await store.query(
+      "SELECT 1 FROM lux_alert_recipients WHERE owner=$1 AND id=$2 AND include_suspected",
+      [store.owner, id],
+    )
+  ).rowCount;
+}
 
 async function runThread(store: PostgresStore, webhook: string, run: string) {
   return !!(
@@ -765,13 +778,16 @@ function recipientAlert(
   return {
     to,
     subject: clip(
-      `${event.type === "finding.reopened" ? "Bug returned" : "Confirmed bug"}: ${finding.title}`,
+      `${event.type === "finding.reopened" ? "Bug returned" : event.type === "finding.suspected" ? "Reported bug" : "Confirmed bug"}: ${finding.title}`,
       200,
     ),
     text: [
       clip(finding.title, 300),
       `${finding.severity} · ${project.name}`,
       clip(finding.actual, 600),
+      ...(event.type === "finding.suspected"
+        ? ["Lux has not confirmed this bug."]
+        : []),
       `Stop these emails: ${recipientLink(token)}`,
     ].join("\n\n"),
     idempotencyKey: `alert/${event.id}`,
@@ -1159,8 +1175,9 @@ export async function deliverPendingWebhooks(
           if (
             next === "drop" ||
             (next === "suspected" &&
-              (row.kind === "recipient" ||
-                !wantsAlert(run, "finding.suspected")))
+              (!wantsAlert(run, "finding.suspected") ||
+                (row.kind === "recipient" &&
+                  !(await recipientWantsSuspected(store, row.id)))))
           ) {
             await store.query(
               "DELETE FROM lux_webhook_deliveries WHERE id=$1",
