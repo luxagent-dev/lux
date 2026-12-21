@@ -742,7 +742,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     ...args: Parameters<AgentsAPI["createVanilla"]>
   ) {
     const request = this.vanillaRequest(...args);
-    const runtime = managedSandbox(request);
+    const runtime = managedSandbox(request, false, this.openStartPage);
     const metadata = request.metadata;
     const uploads: string[] = [];
     let agentId: string | undefined;
