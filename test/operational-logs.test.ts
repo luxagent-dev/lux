@@ -210,11 +210,13 @@ test("direct log shipping uses bounded batches and never retries a failed export
 
 test("log search uses bounded generated queries and reports partial/upstream failures", async (t) => {
   const calls: any[] = [];
-  let unavailable = false;
+  let unavailable = false,
+    rejected = 0;
   process.env.LUX_LOG_PROJECT_ID = "prj_testLux";
   process.env.AXIOM_QUERY_TOKEN = "query-only-test-token";
   process.env.LUX_AXIOM_DATASET = "vercel";
   t.mock.method(globalThis, "fetch", async (url: string, options: any) => {
+    if (rejected) return new Response("private upstream", { status: rejected });
     if (unavailable) return new Response("private upstream", { status: 503 });
     calls.push({ url, body: JSON.parse(options.body) });
     return Response.json({
@@ -249,6 +251,13 @@ test("log search uses bounded generated queries and reports partial/upstream fai
       }),
       /24 hours/,
     );
+    // A rejected token names what the replacement must read and when it applies.
+    for (rejected of [401, 403])
+      await assert.rejects(
+        searchOperationalLogs({}),
+        /Advanced API token.*vercel and lux-synthetics.*release/,
+      );
+    rejected = 0;
     unavailable = true;
     await assert.rejects(searchOperationalLogs({}), /unavailable/);
   } finally {
