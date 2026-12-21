@@ -59,6 +59,7 @@ import {
 } from "./verification-settings.ts";
 import { changeRunBudget } from "./run-budget.ts";
 import {
+  newProjectVerification,
   verificationStatus,
   saveVerificationSettings,
 } from "./verification-settings.ts";
@@ -367,6 +368,19 @@ async function runRevision(store: PostgresStore, owner: string, id: string) {
     state: state as string,
     revision: JSON.stringify({ state, ...version }),
   };
+}
+
+// Saves a project that stays: it checks its findings by default. Temporary
+// customer tests keep their own limits and don't use this.
+function createProject(
+  store: PostgresStore,
+  input: Parameters<typeof prepareProject>[0],
+  existing: Parameters<typeof prepareProject>[1],
+) {
+  return store.insert("project", {
+    ...prepareProject(input, existing),
+    ...newProjectVerification(),
+  });
 }
 
 export function csrf(owner: string) {
@@ -1956,13 +1970,7 @@ async function handleHostedAPI(
   if (path === "/api/projects" && method === "POST") {
     const input = hostedProject(await jsonBody(request));
     return store.transaction(async () =>
-      send(
-        await store.insert(
-          "project",
-          prepareProject(input, await store.list("project")),
-        ),
-        201,
-      ),
+      send(await createProject(store, input, await store.list("project")), 201),
     );
   }
   if (path === "/api/models" && method === "GET") {
@@ -2127,10 +2135,7 @@ async function handleHostedAPI(
       );
       const project =
         existing ||
-        (await store.insert(
-          "project",
-          prepareProject(hostedProject(input.project), projects),
-        ));
+        (await createProject(store, hostedProject(input.project), projects));
       const agentInput = { ...input.agent, projectId: project.id };
       validateAgentProject(agentInput, project);
       requireHostedPolicy(agentInput);
@@ -2187,12 +2192,10 @@ async function handleHostedAPI(
       );
       const project =
         existing ||
-        (await store.insert(
-          "project",
-          prepareProject(
-            hostedProject(input.project),
-            await store.list("project"),
-          ),
+        (await createProject(
+          store,
+          hostedProject(input.project),
+          await store.list("project"),
         ));
       const agentInput = await withDefaultModel(store, {
         ...input.agent,
