@@ -131,6 +131,8 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
       result[attribute] = input[key];
   return result;
 }
+// Includes the wait for a pooled connection, which delays the request too.
+const SLOW_QUERY_MS = 1000;
 const bounded = (value: number | undefined, fallback: number, max: number) =>
   Number.isFinite(value) && value! >= 0 ? Math.min(value!, max) : fallback;
 
@@ -313,16 +315,18 @@ export class Telemetry {
           (result instanceof Response && result.status >= 500) ||
           (name === "run.state" &&
             ["failed", "blocked"].includes(attributes.state || ""));
+        const durationMs = Math.round(performance.now() - started);
         const level = failed
           ? "error"
-          : result instanceof Response && result.status >= 400
+          : (name === "db.query" && durationMs >= SLOW_QUERY_MS) ||
+              (result instanceof Response && result.status >= 400)
             ? "warn"
             : ["db.query", "worker.inspect", "run.cost"].includes(name) ||
                 (name === "worker.rpc" && attributes.operation === "heartbeat")
               ? "debug"
               : "info";
         write(level, {
-          durationMs: Math.round(performance.now() - started),
+          durationMs,
           ...(result instanceof Response ? { status: result.status } : {}),
         });
         return result;
