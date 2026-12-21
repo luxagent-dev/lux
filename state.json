@@ -18473,7 +18473,7 @@
       "number": 1187,
       "head": "7d9275a5a9669ded702cd6678eeb319eb2c3bc76",
       "devSha": "7d9275a5a9669ded702cd6678eeb319eb2c3bc76",
-      "phase": "releasing",
+      "phase": "verified",
       "queuedAt": "2026-12-21T15:12:32.904Z",
       "requestedAt": "2026-12-21T15:11:49.000Z",
       "separateRelease": true,
@@ -18489,10 +18489,113 @@
       "integrationRunId": 50831097637,
       "integrationConclusion": "success",
       "mainSha": "c3e6419efb51e28220160a4678dcbd9f4a2fc0f6",
-      "mergedAt": "2026-12-21T15:21:05.437Z"
+      "mergedAt": "2026-12-21T15:21:05.437Z",
+      "release": {
+        "requestedAt": "2026-12-21T15:11:49.000Z",
+        "requestTimeSource": "release-request",
+        "owner": "50832789190",
+        "sha": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
+        "mainSha": "c3e6419efb51e28220160a4678dcbd9f4a2fc0f6",
+        "tree": "fdc99ff48e41143a785302bcb7e2b6f78800979f",
+        "integrationRunId": 50831097637,
+        "liveAcceptance": false,
+        "devSha": "7d9275a5a9669ded702cd6678eeb319eb2c3bc76",
+        "acceptanceReservedMicros": 0,
+        "prs": [
+          1187
+        ],
+        "heads": [
+          "7d9275a5a9669ded702cd6678eeb319eb2c3bc76"
+        ],
+        "selectedAt": "2026-12-21T15:21:23.799Z",
+        "phase": "verified",
+        "receipt": {
+          "sha": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
+          "execution": "openai_hosted",
+          "url": "https://lux-gaziimde7-gholtzaps-projects.vercel.app",
+          "checkRunId": 50831097637,
+          "promoted": true,
+          "canonicalVerified": true,
+          "mainSha": "c3e6419efb51e28220160a4678dcbd9f4a2fc0f6",
+          "queueOwner": "50832789190",
+          "tree": "fdc99ff48e41143a785302bcb7e2b6f78800979f",
+          "buildArtifact": {
+            "sha": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
+            "tree": "fdc99ff48e41143a785302bcb7e2b6f78800979f",
+            "runId": "50831097637",
+            "runAttempt": "1",
+            "nodeMajor": 24,
+            "passed": true,
+            "buildId": "build-TfctsWXpff2fKS",
+            "publicConfiguration": {
+              "clerkPublishableKey": "pk_live_Y2xlcmsubHV4YWdlbnQuZGV2JA"
+            },
+            "projectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+            "orgId": "team_jU5U85eXdzKVCnRfWZ9U5qXl",
+            "environment": "production",
+            "outputSha256": "3a541bb2cab86359cf04ab910f2143508bec3cfd6b3c07b1b25c13c540b76c7b",
+            "publicEnvironmentSha256": "0def527ad89a8bb5140478e4e791bbe9f9e9351624d83204baae64f1ea8a22ad",
+            "archiveSha256": "480375af12ca445130e826f7ac54de006de4a1c5063cff545de9f00b79412c52"
+          },
+          "publishSeconds": 34.046,
+          "deploymentId": "dpl_3FsuP9hSdyDxRK7EPfMPamFpgBrp",
+          "restoreWindow": {
+            "checked": false
+          },
+          "migration": {
+            "passed": true,
+            "sha": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
+            "schemaVersion": 87,
+            "migration": {
+              "applied": [
+                85,
+                86,
+                87
+              ],
+              "restorePoint": {
+                "lsn": "0/BB29A110",
+                "capturedAt": "2026-12-21T15:22:34.855Z"
+              }
+            },
+            "storage": {
+              "passed": true
+            },
+            "runId": "50832789190",
+            "runAttempt": "1",
+            "completedAt": "2026-12-21T15:22:34.914Z"
+          },
+          "promotedAt": "2026-12-21T15:22:37.310Z",
+          "discord": {
+            "transport": "http",
+            "commit": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
+            "deploymentId": "dpl_3FsuP9hSdyDxRK7EPfMPamFpgBrp",
+            "url": "https://luxagent.dev/api/integrations/discord/interactions",
+            "status": 401,
+            "unsignedRejected": true,
+            "configured": true,
+            "applicationId": "1549092389191417868"
+          },
+          "canonicalURL": "https://luxagent.dev",
+          "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
+          "canonicalDeploymentId": "dpl_3FsuP9hSdyDxRK7EPfMPamFpgBrp",
+          "canonicalStatus": 200
+        },
+        "outcome": {
+          "owner": "50832789190",
+          "sha": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
+          "mainSha": "c3e6419efb51e28220160a4678dcbd9f4a2fc0f6",
+          "tree": "fdc99ff48e41143a785302bcb7e2b6f78800979f",
+          "attempt": 1,
+          "phase": "promoting",
+          "at": "2026-12-21T15:22:26.718Z"
+        },
+        "cleanupComplete": true,
+        "passed": true
+      }
     }
   ],
-  "release": {
+  "release": null,
+  "deployed": {
     "requestedAt": "2026-12-21T15:11:49.000Z",
     "requestTimeSource": "release-request",
     "owner": "50832789190",
@@ -18510,7 +18613,7 @@
       "7d9275a5a9669ded702cd6678eeb319eb2c3bc76"
     ],
     "selectedAt": "2026-12-21T15:21:23.799Z",
-    "phase": "selected",
+    "phase": "verified",
     "receipt": {
       "sha": "ebca212a62dde39f75940c4a9cd8578b2b7a01ff",
       "execution": "openai_hosted",
@@ -18590,104 +18693,6 @@
       "attempt": 1,
       "phase": "promoting",
       "at": "2026-12-21T15:22:26.718Z"
-    }
-  },
-  "deployed": {
-    "requestedAt": "2026-12-20T23:16:29.000Z",
-    "requestTimeSource": "release-request",
-    "owner": "50694379373",
-    "sha": "4823e81edf87c57fa9ca00130f8e02eb30877bc0",
-    "mainSha": "a0a7df9e2f81021ae5059a0f1c01431cea5c81ec",
-    "tree": "9b16668b1aafe3d038844e7cafd2fbfdd091e28f",
-    "integrationRunId": 50693632629,
-    "liveAcceptance": false,
-    "devSha": "f6a832d056520303fdd5111d056910e9ea7083f0",
-    "acceptanceReservedMicros": 0,
-    "prs": [
-      1157
-    ],
-    "heads": [
-      "f6a832d056520303fdd5111d056910e9ea7083f0"
-    ],
-    "selectedAt": "2026-12-20T23:24:20.415Z",
-    "phase": "verified",
-    "receipt": {
-      "sha": "4823e81edf87c57fa9ca00130f8e02eb30877bc0",
-      "execution": "openai_hosted",
-      "url": "https://lux-mie11f0bk-gholtzaps-projects.vercel.app",
-      "checkRunId": 50693632629,
-      "promoted": true,
-      "canonicalVerified": true,
-      "mainSha": "a0a7df9e2f81021ae5059a0f1c01431cea5c81ec",
-      "queueOwner": "50694379373",
-      "tree": "9b16668b1aafe3d038844e7cafd2fbfdd091e28f",
-      "buildArtifact": {
-        "sha": "4823e81edf87c57fa9ca00130f8e02eb30877bc0",
-        "tree": "9b16668b1aafe3d038844e7cafd2fbfdd091e28f",
-        "runId": "50693632629",
-        "runAttempt": "1",
-        "nodeMajor": 24,
-        "passed": true,
-        "buildId": "build-TfctsWXpff2fKS",
-        "publicConfiguration": {
-          "clerkPublishableKey": "pk_live_Y2xlcmsubHV4YWdlbnQuZGV2JA"
-        },
-        "projectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-        "orgId": "team_jU5U85eXdzKVCnRfWZ9U5qXl",
-        "environment": "production",
-        "outputSha256": "a970e47333a330c50bb33d29879c0a60db877121b5aae5138a29e8af83cfa184",
-        "publicEnvironmentSha256": "0def527ad89a8bb5140478e4e791bbe9f9e9351624d83204baae64f1ea8a22ad",
-        "archiveSha256": "47570ee1dd9211a0efe033e74815257118bb65204460fc13daa8ffcf88cb7821"
-      },
-      "publishSeconds": 33.302,
-      "deploymentId": "dpl_AQ1y4gxQ64sL95e4pCGnct71tAm4",
-      "restoreWindow": {
-        "checked": false
-      },
-      "migration": {
-        "passed": true,
-        "sha": "4823e81edf87c57fa9ca00130f8e02eb30877bc0",
-        "schemaVersion": 84,
-        "migration": {
-          "applied": [
-            84
-          ],
-          "restorePoint": {
-            "lsn": "0/BA0FF898",
-            "capturedAt": "2026-12-20T23:25:30.310Z"
-          }
-        },
-        "storage": {
-          "passed": true
-        },
-        "runId": "50694379373",
-        "runAttempt": "1",
-        "completedAt": "2026-12-20T23:25:30.377Z"
-      },
-      "promotedAt": "2026-12-20T23:25:32.653Z",
-      "discord": {
-        "transport": "http",
-        "commit": "4823e81edf87c57fa9ca00130f8e02eb30877bc0",
-        "deploymentId": "dpl_AQ1y4gxQ64sL95e4pCGnct71tAm4",
-        "url": "https://luxagent.dev/api/integrations/discord/interactions",
-        "status": 401,
-        "unsignedRejected": true,
-        "configured": true,
-        "applicationId": "1549092389191417868"
-      },
-      "canonicalURL": "https://luxagent.dev",
-      "canonicalProjectId": "prj_fOJTVwTri0uIRUFE7C4QaikQ42aT",
-      "canonicalDeploymentId": "dpl_AQ1y4gxQ64sL95e4pCGnct71tAm4",
-      "canonicalStatus": 200
-    },
-    "outcome": {
-      "owner": "50694379373",
-      "sha": "4823e81edf87c57fa9ca00130f8e02eb30877bc0",
-      "mainSha": "a0a7df9e2f81021ae5059a0f1c01431cea5c81ec",
-      "tree": "9b16668b1aafe3d038844e7cafd2fbfdd091e28f",
-      "attempt": 1,
-      "phase": "promoting",
-      "at": "2026-12-20T23:25:23.467Z"
     },
     "cleanupComplete": true,
     "passed": true
