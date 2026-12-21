@@ -147,6 +147,13 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       },
     };
   }
+  // retrieve() also reads the whole conversation once a session is idle.
+  override async working(id: string) {
+    const session = await this.call(() =>
+      this.anthropic.beta.sessions.retrieve(id),
+    );
+    return this.normalize(session).status === "in_progress";
+  }
   override async retrieve(id: string, observe = true) {
     const session = this.normalize(
       await this.call(() => this.anthropic.beta.sessions.retrieve(id)),

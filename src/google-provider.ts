@@ -288,6 +288,23 @@ export class GoogleAgentsAPI extends AgentsAPI {
     }
     return r;
   }
+  private watched?: { session: string; interaction: string };
+  // retrieve() also reads and saves the journal, and can start a queued turn.
+  // Read the journal once, then only the interaction that was running.
+  override async working(id: string) {
+    if (this.watched?.session !== id) {
+      const last = (await this.session(id)).turns.at(-1);
+      if (!last || !this.active(last)) return false;
+      this.watched = { session: id, interaction: last.id };
+    }
+    return this.active(
+      this.valid(
+        await this.request(
+          "/interactions/" + encodeURIComponent(this.watched.interaction),
+        ),
+      ),
+    );
+  }
   override async retrieve(id: string, observe = true) {
     let r = await this.refresh(await this.session(id));
     if (
