@@ -134,7 +134,7 @@ import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
-import { observe } from "./observability.ts";
+import { observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
@@ -435,7 +435,9 @@ export function requestDiagnostics(
 export function failure(error: unknown) {
   const { cause, status } = httpFailure(error);
   const serverFailure = status >= 500;
-  if (serverFailure) log.error("Hosted request failed", error);
+  // Inside a request, the error goes on that request's one log line.
+  if (serverFailure && !recordRequestFailure(error))
+    log.error("Hosted request failed", error);
   return Response.json(
     {
       ...(currentLogContext()?.requestId
