@@ -923,6 +923,7 @@ export async function continueRun(
       budgetCents: undefined,
       budgetPause: undefined,
       budgetResume: undefined,
+      reportRequest: undefined,
       state: "queued",
       deadline: Date.now() + data.additionalMinutes * 60000,
       phase: candidate?.status === "candidate" ? "verify" : "explore",

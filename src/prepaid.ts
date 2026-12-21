@@ -8,6 +8,7 @@ import { coverBudgetOverrun } from "./billing.ts";
 import { HOSTED_MARKUP_PERCENT } from "./pricing.ts";
 import { DELIVERY_ATTEMPTS, DELIVERY_RETRY_SECONDS } from "./delivery-retry.ts";
 import { log } from "./operational-logs.ts";
+import { runCostLimit } from "./run-limits.ts";
 
 // Lux credits run only on providers whose sessions stop at a spending limit
 // partway through a turn. OpenAI's session limit applies between turns, and
@@ -47,6 +48,11 @@ export function providerBudgetCents(maxCostCents: number) {
     Math.floor((maxCostCents * 100) / (100 + PREPAID_MARKUP_PERCENT)),
   );
 }
+// The part of a run's limit that the provider may charge.
+export const providerLimitCents = (run: Run) =>
+  runBillingMode(run) === "prepaid"
+    ? providerBudgetCents(runCostLimit(run))
+    : runCostLimit(run);
 export const runBillingMode = (run: Run) =>
   run.billing?.mode || (run.prepaidBudgetCents ? "prepaid" : "customer_key");
 export const runMarkupPercent = (run: Run) =>

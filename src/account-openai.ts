@@ -1,3 +1,4 @@
+import { reportReserveCents, reportsFindings } from "./run-limits.ts";
 import { memberId } from "./identity.ts";
 import {
   storedProviderKey,
@@ -232,6 +233,8 @@ export async function accountProvider(
       run?.snapshot.agent.maxCostCents ||
       100;
     api.budgetCents = prepaid ? providerBudgetCents(limit) : limit;
+    if (run && api.supportsBudgetResume && reportsFindings(run))
+      api.reportReserveCents = reportReserveCents(api.budgetCents);
     return traced(api);
   }
   // New credit runs use Anthropic. Earlier OpenAI credit runs keep Lux's

@@ -1,3 +1,4 @@
+import { sessionBudgetCents } from "./run-limits.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { artifactInventory } from "./artifact-inventory.ts";
 import type {
@@ -194,8 +195,8 @@ export class AnthropicAgentsAPI extends AgentsAPI {
   override get supportsBudgetResume() {
     return true;
   }
-  override async setBudget(id: string, maxCostCents: number) {
-    const amount = Math.max(1, maxCostCents - 5);
+  override async setBudget(id: string, maxCostCents: number, heldCents = 0) {
+    const amount = sessionBudgetCents(maxCostCents, heldCents);
     const current = await this.retrieve(id, false);
     // Setting the same ceiling again after a lost response must not restart work.
     if (current.budgetCents === amount) return current;
@@ -446,6 +447,26 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       }),
     );
   }
+  override async redirect(id: string, message: string) {
+    await this.call(() =>
+      this.anthropic.beta.sessions.events.send(id, {
+        events: [
+          { type: "user.interrupt" },
+          { type: "user.message", content: [{ type: "text", text: message }] },
+        ],
+      }),
+    );
+  }
+  override async lastMessage(id: string) {
+    const message = (await this.conversation(id)).findLast(
+      (event) => event.type === "agent.message",
+    );
+    return message?.type === "agent.message"
+      ? message.content
+          .flatMap((b) => (b.type === "text" ? [b.text] : []))
+          .join("\n")
+      : "";
+  }
   override async cancel(id: string) {
     await this.call(() =>
       this.anthropic.beta.sessions.events.send(id, {
@@ -534,17 +555,23 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       "Anthropic artifact inventory exceeds the read limit.",
       502,
     );
-    const turn = await this.latestTurn(id);
+    const session = await this.retrieve(id, false);
+    const turns = this.turnsFrom(session, await this.conversation(id));
+    const turn = turns.at(-1);
     ensure(
-      turn && ["completed", "cancelled", "failed"].includes(turn.status),
+      turn &&
+        (session.budgetReached ||
+          ["completed", "cancelled", "failed"].includes(turn.status)),
       "Anthropic artifacts require a stopped turn.",
       409,
     );
+    // A turn that replaced interrupted work also owns the files that work saved.
+    let first = turns.length - 1;
+    while (turns[first - 1]?.status === "cancelled") first--;
+    const since = turns[first]!.created_at;
     return {
       data: page.data
-        .filter(
-          (f) => f.downloadable && seconds(f.created_at) >= turn.created_at,
-        )
+        .filter((f) => f.downloadable && seconds(f.created_at) >= since)
         .sort((a, b) => seconds(b.created_at) - seconds(a.created_at))
         .map((f) => ({
           id: f.id,
@@ -650,7 +677,9 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           budget: {
             type: "limit",
             max_list_cost: {
-              amount: String(Math.max(1, this.budgetCents - 5)),
+              amount: String(
+                sessionBudgetCents(this.budgetCents, this.reportReserveCents),
+              ),
               currency: "USD",
             },
           },
@@ -819,7 +848,9 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           budget: {
             type: "limit",
             max_list_cost: {
-              amount: String(Math.max(1, this.budgetCents - 5)),
+              amount: String(
+                sessionBudgetCents(this.budgetCents, this.reportReserveCents),
+              ),
               currency: "USD",
             },
           },
