@@ -235,6 +235,13 @@ export async function accountProvider(
     api.budgetCents = prepaid ? providerBudgetCents(limit) : limit;
     if (run && api.supportsBudgetResume && reportsFindings(run))
       api.reportReserveCents = reportReserveCents(api.budgetCents);
+    // Software and MCP tests may have no web page to begin with.
+    api.openStartPage = Boolean(
+      run &&
+      reportsFindings(run) &&
+      !run.snapshot.agent.software &&
+      !run.snapshot.agent.mcpTools.length,
+    );
     return traced(api);
   }
   // New credit runs use Anthropic. Earlier OpenAI credit runs keep Lux's
