@@ -44,8 +44,9 @@ function redactEmailText(value: unknown, key = ""): unknown {
 export async function retainedEvidence(
   store: Store,
   evidence: Evidence,
+  privacy?: DataPrivacy,
 ): Promise<Evidence> {
-  const privacy = await dataPrivacy(store);
+  privacy ??= await dataPrivacy(store);
   const copy = privacy.redactEmails
     ? {
         ...evidence,

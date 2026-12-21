@@ -3,7 +3,7 @@ import type { PostgresStore } from "./postgres.ts";
 import type { Finding } from "./domain.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
-import { verificationLimits } from "./verification-settings.ts";
+import { automaticCheckCents } from "./automatic-check.ts";
 
 // Unattempted -> queued only after source cleanup, opt-in, and budget admission.
 // Queued -> terminal is the existing run lifecycle. No automatic retry or chain:
@@ -43,50 +43,19 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
       const queued = await store.transaction(async () => {
         const finding = await store.get("finding", candidate.id);
         const project = await store.get("project", finding.projectId);
-        const settings = project.verificationSettings;
-        if (
-          !settings?.enabled ||
-          !project.verificationEnabledAt ||
-          finding.createdAt < project.verificationEnabledAt ||
-          finding.verificationAutoAttemptedAt ||
-          (await activeRunCount(store)) > 0
-        )
-          return false;
-        const workflow = await getFindingWorkflow(store);
-        if (
-          workflow.states.some(
-            (state) =>
-              state.key === (finding.queueState || "triage") &&
-              state.category !== "open",
-          )
-        )
-          return false;
         const source = await store.get("run", finding.runId);
-        if (
-          source.state !== "completed" ||
-          source.nativeCheck ||
-          source.fixCheck ||
-          source.repair
-        )
-          return false;
-        if ((await store.get("agent", source.agentId)).archivedAt) return false;
-        // A previous manual check, including an inconclusive attempt, prevents
-        // unexpected automatic spending on the same finding.
-        const previous = await store.query(
-          `SELECT id FROM lux_records WHERE owner=$1 AND kind='run'
-           AND (data#>>'{nativeCheck,findingId}'=$2 OR data#>>'{fixCheck,findingId}'=$2) LIMIT 1`,
-          [store.owner, finding.id],
-        );
-        if (previous.rowCount) return false;
-        const reserved = project.verificationReservedCents || 0;
-        const limit = verificationLimits(
-          source.snapshot.agent,
+        const cents = await automaticCheckCents(
+          store,
+          finding,
           project,
-        ).maxCostCents;
-        if (reserved + limit > settings.totalBudgetCents) return false;
+          source,
+        );
+        if (cents === undefined || (await activeRunCount(store)) > 0)
+          return false;
         await enqueue(store, source.agentId, false, finding.id, "api");
         await store.update("project", project.id, {
-          verificationReservedCents: reserved + limit,
+          verificationReservedCents:
+            (project.verificationReservedCents || 0) + cents,
         });
         await store.update("finding", finding.id, {
           verificationAutoAttemptedAt: new Date().toISOString(),

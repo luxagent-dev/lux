@@ -15,6 +15,7 @@ import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { runLimits } from "./run-limits.ts";
 import { terminalRun } from "./run-transitions.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
+import { asBookkeeping } from "./dispatch-pacing.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
 export async function workspaceConnectorAPI(
@@ -167,17 +168,28 @@ export async function connectorAPI(request: Request) {
       "Another connector process holds the lease.",
       409,
     );
-    await store.query(
-      "UPDATE lux_connectors SET installation_id=$3,lease_id=$4,heartbeat_at=now(),reported_image=$5,protocol=$6 WHERE owner=$1 AND id=$2",
-      [
-        row.owner,
-        row.id,
-        input.installationId,
-        input.leaseId,
-        input.image,
-        input.protocol,
-      ],
-    );
+    // A heartbeat from the same healthy process only proves it is alive. Work
+    // never waits for that, so it leaves an idle dispatcher asleep. A new
+    // process, image, or protocol, or a return from offline, wakes it.
+    const liveness =
+      connectorHealthy(connector) &&
+      connector.installation_id === input.installationId &&
+      connector.lease_id === input.leaseId &&
+      connector.reported_image === input.image &&
+      connector.protocol === input.protocol;
+    const saveHeartbeat = () =>
+      store.query(
+        "UPDATE lux_connectors SET installation_id=$3,lease_id=$4,heartbeat_at=now(),reported_image=$5,protocol=$6 WHERE owner=$1 AND id=$2",
+        [
+          row.owner,
+          row.id,
+          input.installationId,
+          input.leaseId,
+          input.image,
+          input.protocol,
+        ],
+      );
+    await (liveness ? asBookkeeping(saveHeartbeat) : saveHeartbeat());
     Object.assign(connector, {
       heartbeat_at: new Date().toISOString(),
       reported_image: input.image,

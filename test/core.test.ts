@@ -43,7 +43,7 @@ test("activity summaries distinguish results and exclude raw tool data", () => {
     ["planned", "Added to test plan"],
     ["passed", "Test passed"],
     ["blocked", "Test blocked"],
-    ["bug", "Confirmed bug recorded"],
+    ["bug", "Bug recorded"],
   ]) {
     const event = toolActivity({ id: "run", phase: "explore" }, "coverage", {
       success: true,

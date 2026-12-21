@@ -32,6 +32,7 @@ import {
 } from "../src/agent-order.ts";
 
 import { runFinished } from "../src/run-transitions.ts";
+import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
@@ -43,7 +44,7 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
-import { FindingContent } from "./finding-content.tsx";
+import { FindingCheck, FindingContent } from "./finding-content.tsx";
 import { FindingFixStatus } from "./finding-fix-status.tsx";
 import { FindingTagsField } from "./finding-tags.tsx";
 import {
@@ -1076,7 +1077,21 @@ export function Dashboard({
         );
         if (cancelled || runRevision.current?.id !== route.id) return;
         if (version.revision !== runRevision.current.value) {
-          const updated = await request<Detail>(`/api/runs/${route.id}`);
+          // Ask only for records newer than the page holds; read the whole
+          // run again when the merged copy no longer matches it.
+          const held = detailRef.current;
+          const after =
+            held?.run.id === route.id ? newestRunRecord(held) : undefined;
+          const updated =
+            (after &&
+              held &&
+              (await mergeRunDetail(
+                held,
+                await request<Detail>(
+                  `/api/runs/${route.id}?after=${encodeURIComponent(after)}`,
+                ),
+              ))) ||
+            (await request<Detail>(`/api/runs/${route.id}`));
           if (cancelled) return;
           runRevision.current = {
             id: route.id,
@@ -4849,6 +4864,11 @@ function FindingView({
     : undefined;
   const transitionNotABug =
     !!transitionTarget && isNotABugState(transitionTarget);
+  // A closed suspected finding offers no new work.
+  const canSendToTracker =
+    !finding.duplicateOf &&
+    (finding.status === "confirmed" ||
+      (finding.status === "suspected" && canSnooze));
   const hasMoreActions =
     !finding.note || canSnooze || finding.status === "confirmed";
   const focusActions = () =>
@@ -4986,7 +5006,7 @@ function FindingView({
                       Not a bug
                     </Button>
                   ) : null}
-                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                  {canSendToTracker ? (
                     <Button
                       variant="ghost"
                       icon={<ServiceLogo service="github" />}
@@ -4998,7 +5018,7 @@ function FindingView({
                       GitHub issue
                     </Button>
                   ) : null}
-                  {finding.status === "confirmed" && !finding.duplicateOf ? (
+                  {canSendToTracker ? (
                     <Button
                       variant="ghost"
                       icon={<ServiceLogo service="jira" />}
@@ -5664,16 +5684,11 @@ function RunView(
         Date.parse(run.budgetPause.expiresAt) <= Date.now())) ||
     (!!run.budgetCents &&
       ["queued", "running", "verifying", "pausing"].includes(run.state));
-  const confirmedCount = detail.findings.filter(
-    (finding) => finding.status === "confirmed",
-  ).length;
-  const unconfirmedCount = detail.findings.filter((finding) =>
-    unconfirmedStatuses.includes(finding.status),
-  ).length;
   // Bugs seen again count as found: they still happen on the site.
-  const foundCount =
-    confirmedCount +
-    detail.findings.filter((finding) => finding.status === "duplicate").length;
+  const foundCount = detail.findings.filter(
+    (finding) => isBug(finding) || finding.status === "duplicate",
+  ).length;
+  const uncheckedCount = detail.findings.filter(isUnchecked).length;
   const outcome =
     run.fixCheck || run.nativeCheck
       ? run.snapshot.agent.regression
@@ -5691,25 +5706,23 @@ function RunView(
                   : terminalRun(run.state)
                     ? "Verification inconclusive"
                     : "Verifying the finding"
-      : foundCount > confirmedCount
-        ? `${foundCount} ${foundCount === 1 ? "bug" : "bugs"} found${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
-        : confirmedCount
-          ? `${confirmedCount} confirmed ${confirmedCount === 1 ? "bug" : "bugs"}${unconfirmedCount ? `, ${unconfirmedCount} reported` : ""}`
-          : run.state === "completed" && unconfirmedCount
-            ? `${unconfirmedCount} reported ${unconfirmedCount === 1 ? "bug" : "bugs"} to review`
-            : run.state === "completed"
-              ? "No confirmed bugs found"
-              : run.state === "failed"
-                ? "Testing failed"
-                : run.state === "blocked"
-                  ? "Testing blocked"
-                  : run.state === "stopped"
-                    ? "Testing stopped"
-                    : run.state === "queued"
-                      ? "Waiting to start"
-                      : run.state === "paused"
-                        ? "Testing paused"
-                        : "Testing in progress";
+      : foundCount
+        ? `${foundCount} ${foundCount === 1 ? "bug" : "bugs"} found${uncheckedCount ? `, ${uncheckedCount} not checked` : ""}`
+        : run.state === "completed" && uncheckedCount
+          ? `${uncheckedCount} ${uncheckedCount === 1 ? "report" : "reports"} not checked`
+          : run.state === "completed"
+            ? "No bugs found"
+            : run.state === "failed"
+              ? "Testing failed"
+              : run.state === "blocked"
+                ? "Testing blocked"
+                : run.state === "stopped"
+                  ? "Testing stopped"
+                  : run.state === "queued"
+                    ? "Waiting to start"
+                    : run.state === "paused"
+                      ? "Testing paused"
+                      : "Testing in progress";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -6475,21 +6488,18 @@ function RunOverview({
     );
   }
   const severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
-  const confirmed = findings
-    .filter((finding) => finding.status === "confirmed")
-    .toSorted(
-      (left, right) =>
-        severityOrder[left.severity] - severityOrder[right.severity],
-    );
+  // A local worker's bugs open beside their list. Hosted runs, which save no
+  // confirmed bugs, show each report in place.
+  const listed = findings.some((finding) => finding.status === "confirmed")
+    ? findings.filter(isBug)
+    : [];
+  const confirmed = listed.toSorted(
+    (left, right) =>
+      severityOrder[left.severity] - severityOrder[right.severity],
+  );
   const selected =
     confirmed.find((finding) => finding.id === selectedFindingId) ||
     confirmed[0];
-  const suspected = findings.filter(
-    (finding) => finding.status === "suspected",
-  );
-  const pending = findings.filter((finding) =>
-    ["candidate", "unresolved"].includes(finding.status),
-  );
   // Reopened bugs came back after a fix, so they lead.
   const repeats = findings
     .filter((finding) => finding.status === "duplicate")
@@ -6499,10 +6509,16 @@ function RunOverview({
         severityOrder[left.severity] - severityOrder[right.severity],
     );
   const reopened = repeats.filter((finding) => finding.regressionOf).length;
-  const reported = [...suspected, ...pending].toSorted(
-    (left, right) =>
-      severityOrder[left.severity] - severityOrder[right.severity],
-  );
+  const reported = findings
+    .filter((finding) =>
+      listed.length
+        ? isUnchecked(finding)
+        : isBug(finding) || isUnchecked(finding),
+    )
+    .toSorted(
+      (left, right) =>
+        severityOrder[left.severity] - severityOrder[right.severity],
+    );
   const reports = reported.map((finding) => (
     <FindingReport
       key={finding.id}
@@ -6551,8 +6567,7 @@ function RunOverview({
                 <span>{finding.title}</span>
                 <span className="hint">
                   {finding.severity.charAt(0).toUpperCase() +
-                    finding.severity.slice(1)}{" "}
-                  · Confirmed
+                    finding.severity.slice(1)}
                 </span>
               </Link>
             ))}
@@ -6588,8 +6603,8 @@ function RunOverview({
           </div>
         </div>
       ) : null}
-      {/* With confirmed bugs on screen, reported ones sit under their own
-          heading. Alone, the run heading already names them. */}
+      {/* Beside a list of bugs, unchecked reports sit under their own heading.
+          Alone, the run heading already names them. */}
       {reported.length && confirmed.length ? (
         <Collapsible.Root
           className="run-disclosure"
@@ -6597,11 +6612,11 @@ function RunOverview({
           open={disclosures.observations ?? true}
           onOpenChange={(open) => setDisclosure("observations", open)}
         >
-          <Collapsible.DefaultTrigger>Reported bugs</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultTrigger>Not checked</Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel>{reports}</Collapsible.DefaultPanel>
         </Collapsible.Root>
       ) : reported.length ? (
-        <section className="finding-reports" aria-label="Reported bugs">
+        <section className="finding-reports" aria-label="Bugs found">
           {reports}
         </section>
       ) : null}
@@ -6873,7 +6888,12 @@ function FindingAttachments({
   );
 }
 
-const unconfirmedStatuses = ["suspected", "candidate", "unresolved"];
+// Older runs and local workers save some bugs as confirmed. Both are bugs.
+const isBug = (finding: Pick<Finding, "status">) =>
+  ["confirmed", "suspected"].includes(finding.status);
+// A local worker's report that its verifier hasn't settled.
+const isUnchecked = (finding: Pick<Finding, "status">) =>
+  ["candidate", "unresolved"].includes(finding.status);
 
 // A bug this run saw again. Reopened means it returned after a fix.
 function RepeatBugCard({
@@ -6933,11 +6953,7 @@ function FindingReport({
             {finding.severity.charAt(0).toUpperCase() +
               finding.severity.slice(1)}
           </span>
-          <span>
-            {finding.status === "suspected"
-              ? "Reported"
-              : "Awaiting verification"}
-          </span>
+          <FindingCheck finding={finding} />
         </p>
         <h3>
           <Link href={`#finding/${finding.id}`}>{finding.title}</Link>
@@ -6988,11 +7004,7 @@ function FindingSummaryCard({
         </h3>
         <span className="finding-summary-badges">
           <StatusBadge value={finding.severity} />
-          {finding.status === "suspected" ? (
-            <StatusBadge value="suspected" />
-          ) : finding.status !== "confirmed" ? (
-            <StatusBadge value="awaiting_verification" />
-          ) : null}
+          <FindingCheck finding={finding} />
         </span>
       </div>
       <p>{finding.impact || finding.actual}</p>

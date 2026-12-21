@@ -9203,10 +9203,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   overflow-wrap: anywhere;
 }
 
-.linear-verification {
-  margin-bottom: var(--space-4);
-}
-
 .linear-search {
   display: flex;
   gap: var(--space-2);

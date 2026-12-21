@@ -117,7 +117,7 @@ try {
       .waitFor();
     await page
       .getByRole("heading", {
-        name: "No confirmed bugs found",
+        name: "No bugs found",
         exact: true,
       })
       .waitFor();

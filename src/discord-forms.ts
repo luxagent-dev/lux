@@ -22,6 +22,7 @@ import {
 import * as z from "zod";
 import { ensure, ruleSchema, scheduleWindowSchema } from "./domain.ts";
 import type { Agent } from "./domain.ts";
+import { bugAlertEvents, savedAlerts, shownAlerts } from "./bug-alerts.ts";
 import { HTTP_METHODS } from "./scope.ts";
 
 import { formSections, formVersion } from "./agent-settings.ts";
@@ -497,7 +498,7 @@ export function agentForm(
       ),
       select(
         "stopOnFinding",
-        "Stop after a confirmed bug",
+        "Stop after a bug is found",
         [
           ["false", "No"],
           ["true", "Yes"],
@@ -556,7 +557,6 @@ export function agentForm(
       ...(
         [
           "finding.confirmed",
-          "finding.suspected",
           "run.failed",
           "schedule.completed",
           "run.thread",
@@ -565,26 +565,21 @@ export function agentForm(
         select(
           event,
           event === "finding.confirmed"
-            ? "Confirmed bugs"
-            : event === "finding.suspected"
-              ? "Suspected issues"
-              : event === "run.failed"
-                ? "Failed runs"
-                : event === "run.thread"
-                  ? "Run threads"
-                  : "Schedule completion",
+            ? "Bugs found"
+            : event === "run.failed"
+              ? "Failed runs"
+              : event === "run.thread"
+                ? "Run threads"
+                : "Schedule completion",
           [
             ["true", "Send"],
             ["false", "Do not send"],
           ],
           [
             String(
-              (
-                agent.notificationEvents ?? [
-                  "finding.confirmed",
-                  "finding.suspected",
-                ]
-              ).includes(event),
+              shownAlerts(agent.notificationEvents ?? bugAlertEvents).includes(
+                event,
+              ),
             ),
           ],
         ),
@@ -763,15 +758,14 @@ export function agentFormCommand(
                       }
                     : section === "notifications"
                       ? {
-                          notificationEvents: (
+                          notificationEvents: savedAlerts(
                             [
                               "finding.confirmed",
-                              "finding.suspected",
                               "run.failed",
                               "schedule.completed",
                               "run.thread",
-                            ] as const
-                          ).filter((event) => one(event) === "true"),
+                            ].filter((event) => one(event) === "true"),
+                          ),
                         }
                       : section === "model"
                         ? {

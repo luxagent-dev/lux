@@ -556,7 +556,7 @@ export async function createLinearIssue(
   const safe = findingReportFields(finding);
   const description = [
     `Lux finding: ${marker}`,
-    `Verification: ${finding.status === "suspected" ? "Not independently verified" : safe.verification || "Reproduced during testing"}`,
+    `Verification: ${safe.verification || "Reproduced during testing"}`,
     ...(finding.impact ? [`Impact: ${safe.impact}`] : []),
     `Surface: ${safe.surface}`,
     `Expected: ${safe.expected}`,

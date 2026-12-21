@@ -174,7 +174,11 @@ try {
       await audit("agent-default");
       await page.goto(`${app.origin}/#finding/${finding.id}`);
       await page.locator(".queue-detail-card").waitFor();
-      await page.getByText("Reported", { exact: true }).waitFor();
+      // A bug nobody has checked again carries no label about it.
+      assert.equal(
+        await page.getByText(/^(Reported|Suspected|Verified)$/).count(),
+        0,
+      );
       await audit("reported");
       const countBefore = app.store.list("run").length;
       await page
@@ -329,6 +333,16 @@ try {
         .getByText("Verified", { exact: true })
         .waitFor();
       await audit("verified-outcome");
+      // The same check, made by Lux on its own, is the second agent's.
+      app.store.update("finding", finding.id, {
+        verificationAutoAttemptedAt: check.createdAt,
+      });
+      await page.reload();
+      await page
+        .locator(".queue-facts")
+        .getByText("Reproduced by a second agent", { exact: true })
+        .waitFor();
+      await audit("second-agent-reproduced");
       const resolved = await app.runner.startRun(
         agent.id,
         false,
@@ -353,6 +367,18 @@ try {
         .getByRole("heading", { name: "Not reproduced", exact: true })
         .waitFor();
       await audit("not-reproduced-outcome");
+      app.store.update("finding", finding.id, {
+        verificationAutoAttemptedAt: resolved.createdAt,
+      });
+      await page.goto(`${app.origin}/#finding/${finding.id}`);
+      await page
+        .locator(".queue-facts")
+        .getByText("A second agent couldn't reproduce this", { exact: true })
+        .waitFor();
+      await audit("second-agent-not-reproduced");
+      app.store.update("finding", finding.id, {
+        verificationAutoAttemptedAt: undefined,
+      });
       const inconclusive = await app.runner.startRun(
         agent.id,
         false,

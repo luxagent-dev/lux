@@ -6,7 +6,7 @@ import type {
 } from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
 import { RepairWorkspace } from "./repair-workspace.ts";
-import { testingInstructions } from "./agent-instructions.ts";
+import { testDataRule, testingInstructions } from "./agent-instructions.ts";
 import { repairTools, repairArgs, repairInstructions } from "./repair-plan.ts";
 import type { RepairPayload, RepairResult } from "./repair-plan.ts";
 import type { RepairPreparation } from "./repair.ts";
@@ -413,8 +413,8 @@ export class Runner {
     return `${testingInstructions(run.snapshot.agent.systemPrompt)}
 Use the supplied tools for target access and saved evidence. Test meaningful user journeys; choose your own investigation strategy.
 Before reporting a candidate, establish the expected behavior and save an observation that violates it. Reproduce it with a fresh identity in this session, read known_findings, and call verdict. A duplicate is not a new finding. Do not report behavior that a known finding marks notABug; the team accepts it. Do not claim independent review by another agent.
-Report up to ${run.snapshot.agent.maxFindings} distinct worthwhile reproduced findings with meaningful user impact. When no useful testing remains, use finish with an honest summary of what was tested and its limits. Use report_blocker for missing access; never invent a finding.
-Use {{login:username}}, {{login:password}} and {{login:totp}} (the current authenticator code) only as complete browser fill or JSON/form field values. Approved software commands and target scope are enforced by the supplied tools. Use disposable data and verify cleanup.
+Report up to ${run.snapshot.agent.maxFindings} distinct worthwhile reproduced findings with meaningful user impact. When the limits are reached, or nothing reachable is left to test, use finish with an honest summary of what was tested and its limits. Use report_blocker for missing access; never invent a finding.
+Use {{login:username}}, {{login:password}} and {{login:totp}} (the current authenticator code) only as complete browser fill or JSON/form field values. Approved software commands and target scope are enforced by the supplied tools. ${testDataRule(run.snapshot.project, run.snapshot.agent)}
 Project: ${JSON.stringify(this.executor.redact(run.snapshot.project))}
 Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
   }

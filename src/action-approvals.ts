@@ -18,7 +18,7 @@ import {
   type ApprovalAction,
   type ApprovalFact,
 } from "./action-approval-policy.ts";
-import { alertRecipientSchema } from "./alert-recipients.ts";
+import { alertRecipientSchema, recipientProjects } from "./alert-recipients.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { requiredScope, tokenSchema } from "./customer-access.ts";
@@ -201,9 +201,20 @@ const routes: Route[] = [
     method: "POST",
     pattern: /^\/account\/webhook\/recipients$/,
     action: "alert.recipient",
-    async prepare({ body }) {
-      const { email } = alertRecipientSchema.parse(body);
-      return { facts: [{ label: "Email", value: email }], scope: {} };
+    async prepare({ store, body }) {
+      const { email, projectIds } = alertRecipientSchema.parse(body);
+      return {
+        facts: [
+          { label: "Email", value: email },
+          {
+            label: "Projects",
+            value: projectIds
+              ? (await recipientProjects(store, projectIds)).join(", ")
+              : "All projects",
+          },
+        ],
+        scope: {},
+      };
     },
   },
   {

@@ -727,7 +727,7 @@ function advance(db: Db, run: Run, hooks: RunHooks) {
       hooks,
       confirmed
         ? "Testing finished. Cleanup will be verified."
-        : "Testing finished with no confirmed bugs.",
+        : "Testing finished with no bugs found.",
     );
     hooks.changed();
     return;

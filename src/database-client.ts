@@ -1,6 +1,6 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
 import { log } from "./operational-logs.ts";
-import { noteChangedRows } from "./dispatch-pacing.ts";
+import { bookkeeping, noteChangedRows } from "./dispatch-pacing.ts";
 
 // Read-only CTEs and SELECT ... FOR UPDATE are not mutations. Ignore SQL
 // literals/comments so polling cannot turn string values into audit events.
@@ -58,8 +58,10 @@ export async function withDatabaseClient<T>(
 ): Promise<T> {
   const client = await pool.connect();
   let changed = 0;
+  // A transaction reports its rows when it ends, so leave out bookkeeping
+  // statements as they finish.
   client.query = countingQuery(client.query.bind(client), (rows) => {
-    changed += rows;
+    if (!bookkeeping()) changed += rows;
   });
   let disconnected: Error | undefined;
   let failed = false;

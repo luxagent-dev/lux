@@ -41,18 +41,20 @@ export const customerGuide = {
   openaiKey:
     "Save a dedicated OpenAI project key with PUT /account/openai-key and {apiKey}. The credentials scope is required. GET returns only configured, validated, updatedAt, and model. Keys stay encrypted on the server. Only OpenAI runs using this customer key and their cleanup block replacement or deletion. First saves, same-key validation, and runs using other providers do not block it. Model usage and OpenAI-hosted sandboxes are billed to this key. Local workers use Podman without a hosted sandbox charge. Lux credits are an alternative for Claude models: start or check a run with paymentMethod set to prepaid, and Lux uses its own Anthropic key, holds the run's maxCostCents from the credit balance, and charges provider usage plus the published markup. Unused credit returns when the run settles. Buy credits in a signed-in browser.",
   outgoingWebhook:
-    "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all of them. Other people who get confirmed bugs by email are managed separately under /account/webhook/recipients. Lux queues selected suspected reports (finding.suspected), confirmed findings (finding.confirmed), and verified recurrences after a fix (finding.reopened) in the same database transaction as the finding change. Suspected reports have not been independently confirmed. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
+    "Configure one webhook per destination type with PUT /account/webhook. GET /account/webhooks lists safe statuses. DELETE /account/webhook?kind=slack removes only Slack; omitting kind removes all of them. Other people who get bugs by email, for all or chosen projects, are managed separately under /account/webhook/recipients. Lux alerts on every new bug as soon as the run that found it has cleaned up. finding.suspected and finding.confirmed are two older names for a new bug: choosing either in an agent's notificationEvents sends every new bug, and the event keeps the name that matches the finding's stored status, so handle both. A bug that returns after a fix sends finding.reopened. When the project checks findings automatically, the second check never delays an alert. If it can't reproduce the bug, everyone who got the alert also gets finding.not_reproduced. A finding's secondCheck says what that check saw: reproduced or not_reproduced. Runs started from a Discord thread report there at once. Delivery runs after worker cleanup. Temporary failures retry up to five times. User automation receives X-Lux-Delivery, X-Lux-Event, and X-Lux-Timestamp. X-Lux-Signature is sha256= followed by the hex HMAC-SHA256 of timestamp, a period, and the exact request body. A stable delivery ID lets receivers remove duplicates after an uncertain response. Targets and secrets stay encrypted. Replacing or deleting a destination cancels only its pending deliveries. GET returns status and a safe target label, never a secret or URL query.",
+  writingTasks:
+    "Write what is specific to this app and leave the rest to Lux. Say how to sign in, which flows matter most, where to start, and what must not be touched. Don't limit the agent to one area, tell it to stop once an area is covered, or stop it from creating test data: Lux already keeps testing until it reaches its finding count or its time or cost limit, looks for other routes before calling something missing, and leaves the account's billing and keys alone. If the test account is only for testing, set the project's testAccount to dedicated so agents keep and reuse the data they create. Put intended behavior that looks like a bug in the project's notes, or mark the finding as not a bug with a reason; later runs read both.",
   copyAgent:
     "POST /agents/{id}/copy with optional assignment overrides. The copy retains the saved assignment, model, execution and limits; schedules are disabled unless explicitly supplied. Add start:true to create and queue the copy atomically with run permission. Reuse Idempotency-Key after a lost response. Regression checks must be saved from a finding. Destination projects must belong to your account and support the selected MCP tools.",
   scheduledAgents:
-    "Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a confirmed finding or suspected issue report. Overlapping and missed times are skipped, never queued for catch-up. notificationEvents selects finding.confirmed, finding.suspected, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.",
+    "Choose intervalMinutes or a five-field cronExpression, not both. Cron uses scheduleTimeZone (IANA name, UTC by default); append x4 to a cron expression or set maxScheduledRuns:4 to stop after four admitted attempts. scheduleStartAt and scheduleEndAt are ISO times. Interval schedules use UTC scheduleWindow.days (0 is Sunday), start and end (HH:MM), and maxRunsPerMonth (1–1000, default 30). Cron schedules also use the monthly cap. Monthly counts reset in a new UTC month; total scheduled counts do not. Failed and stopped attempts count. Manual runs do not use scheduled counts. maxScheduledMinutes and maxScheduledCostCents limit reserved schedule capacity; the cost budget requires a per-run maxCostCents. stopOnFinding stops future scheduled runs after a run finds a bug. Overlapping and missed times are skipped, never queued for catch-up. notificationEvents selects finding.confirmed, finding.suspected, run.failed, and schedule.completed deliveries to connected destinations. run.thread sends queued, blocked, and final run updates to connected Slack and Discord threads. Slack connections made before run threads need a reconnect. Creating or changing a scheduled agent requires both write and run permissions. A schedule can also be disabled by account or platform allowance. Check scheduleDisabledReason and nextRunAt.",
   idempotency:
     "POST projects, setup, agents, tests, agents/{id}/runs, and findings/{id}/verify-fix, findings/{id}/regression, and findings/{id}/repair require Idempotency-Key (16-100 letters, digits, underscores, hyphens). POST runs/{id}/control also deduplicates requests when this header is supplied. Reuse the key and body after a lost response. A different body with the same key returns 409. Lux keeps each key for 30 days, then the key can be used again.",
   continuation:
     "POST /runs/{id}/continue with {requestId: UUID, expectedContinuation: run.continuation?.number or 0, additionalMinutes:1-1440, maxCostCents?:1-100000}. maxCostCents is the approved total projected cost limit, including recorded spending, not an additional budget. Omit it to keep the current limit. It cannot decrease and must exceed recorded cost. Reuse the same requestId and exact body after a lost response. The request is atomic and holds the raised cost limit, less recorded cost, against the monthly spending limits. Only stopped or blocked runs with known cost, confirmed worker, session, and resource cleanup, unexpired evidence, and no uncertain writes can continue. Fixed prepaid budgets cannot continue. Scope, assignment, counters, findings, evidence and recorded spending stay unchanged. The response contains continuation.maxCostCents; GET /runs/{id}/cost returns the effective budgetMicros and budgetKind=projected. Browser identities and target sign-in are fresh. A new request must use the current continuation number. No schedule is enabled.",
   cost: "GET /runs/{id}/cost reports model tokens, sandbox estimates, missing data and maxCostCents. The limit is a projected stop threshold, not a guaranteed spending cap. OpenAI bills model and sandbox usage to your key. Lux reconciles usage and requests cancellation when the threshold or time limit is reached. Delayed usage can exceed the threshold. Provider account/project spending controls remain important. Historical worker and prepaid charges keep their saved terms.",
   repairs:
-    "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new confirmed bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
+    "Enable draft fixes with PUT /projects/{id}/repairs. This permits bounded fix runs for new bugs after source cleanup. The GitHub app needs Contents and Pull requests write permission. No automatic merge is available. Request changes on a Lux PR sends commit-bound feedback to another bounded run; at most three versions are permitted. GET the project repair status for run IDs and PR links.",
   reviewQueue:
     "Connect GitHub in the browser, then GET /reviews for account installations. POST /reviews/repositories with {installationId,page} lists permitted repositories. POST /reviews/search with {installationId,repository,page,number?} returns open PRs and exact-commit visual evidence. The optional number includes that PR when it is outside the selected page. Fetch private media URLs from that feed with the same API token; video GET requests support Range headers. POST /reviews/decision requires the review scope and {installationId,repository,number,sha,action,requestId,feedback?}. Actions are merge, deny, or changes. Reuse the same requestId UUID after an uncertain response. Merges require a ready PR, matching evidence, successful checks, and GitHub branch rules. Required merge queues remain on GitHub.",
   launchDefaults:
@@ -60,7 +62,7 @@ export const customerGuide = {
   modelSelection:
     'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
   verification:
-    "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. Verification is on demand by default. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls optional automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
+    "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. New projects check each new finding once automatically, within the project's lifetime check budget; other projects check on demand. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   approvals:
     "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
@@ -557,7 +559,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/linear",
       "write",
-      "Create with {teamId?} or link with {issueId}. An omitted team uses the project default. Supports confirmed and unverified reported findings. Repeated creation returns the existing link; an uncertain mutation reconciles before another create. No paid verification is started.",
+      "Create with {teamId?} or link with {issueId}. An omitted team uses the project default. Supports every reported finding. Repeated creation returns the existing link; an uncertain mutation reconciles before another create. No paid verification is started.",
     ],
     [
       "GET",
@@ -599,13 +601,13 @@ export const customerGuide = {
       "PUT",
       "/projects/{id}/verification",
       "run",
-      "Set enabled (false by default), maxCostCents (1–500, default 25) and totalBudgetCents (1–100000, default 100). Applies to new findings after opt-in. No budget reset. Time follows the account and agent verification defaults; checks use at most 50 actions within source limits. Projected cost limits can be exceeded by delayed provider metering.",
+      "Set enabled (true for new projects; off for projects that never chose), maxCostCents (1–500, default 25) and totalBudgetCents (1–100000, default 100). Applies to new findings after opt-in. No budget reset. Time follows the account and agent verification defaults; checks use at most 50 actions within source limits. Projected cost limits can be exceeded by delayed provider metering.",
     ],
     [
       "GET",
       "/findings/{id}/github-issue",
       "read",
-      "Read the sanitized GitHub issue report for an original confirmed finding, with a repository suggestion from project fix settings or references. This does not publish an issue or grant access to private Lux evidence.",
+      "Read the sanitized GitHub issue report for an original finding, with a repository suggestion from project fix settings or references. This does not publish an issue or grant access to private Lux evidence.",
     ],
     [
       "POST",
@@ -779,7 +781,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/repair",
       "run",
-      "Start a bounded draft fix for a confirmed bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt with no uncertain publication; {feedback,sha} to update the same PR. No merge is performed.",
+      "Start a bounded draft fix for a bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt with no uncertain publication; {feedback,sha} to update the same PR. No merge is performed.",
     ],
     [
       "POST",
@@ -1016,7 +1018,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/jira",
       "write",
-      "Create a Jira issue for an original confirmed finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
+      "Create a Jira issue for an original finding in the workspace's connected project, or return the issue already linked to it. Body: {}.",
     ],
     [
       "GET",
@@ -1028,13 +1030,13 @@ export const customerGuide = {
       "GET",
       "/account/webhook/recipients",
       "read",
-      "List other people who get confirmed bugs by email: {limit, recipients:[{id,email,state,lastDeliveryStatus}]}. State is pending, expired, confirmed or unsubscribed.",
+      "List other people who get bugs by email: {limit, recipients:[{id,email,state,projects,lastDeliveryStatus}]}. No projects means every project. State is pending, expired, confirmed or unsubscribed.",
     ],
     [
       "POST",
       "/account/webhook/recipients",
       "credentials",
-      "Email confirmed bugs to another person. Supply {email}, one address per call, up to 10 people. Lux asks them to confirm first; repeat the call to send a new link. Suspected bugs, run failures and cost alerts are not sent to them.",
+      "Email bugs to another person. Supply {email,projectIds?}, one address per call, up to 10 people. projectIds limits them to those projects; omit it for every project. They get every bug found, and a follow-up when a second check can't reproduce one. Lux asks them to confirm first; repeat the call with the same projects to send a new link. To change the projects after they confirm, remove and add them again. Run failures and cost alerts are not sent to them.",
     ],
     [
       "DELETE",
@@ -1070,7 +1072,7 @@ export const customerGuide = {
       "GET",
       "/summary",
       "read",
-      "The last 30 days in numbers. Query: {timeZone?} (IANA, UTC by default). Returns openBugs and openHigh for now, and days: one entry per calendar day, oldest first, with bugs found, bugs fixed, bugs open at the end of the day, and test runs started. A bug is a confirmed finding or a report in the suggested fix feed. It stays open until a fix check passes or its finding is closed.",
+      "The last 30 days in numbers. Query: {timeZone?} (IANA, UTC by default). Returns openBugs and openHigh for now, and days: one entry per calendar day, oldest first, with bugs found, bugs fixed, bugs open at the end of the day, and test runs started. A bug is any finding a run reported with its impact, a suggested fix, and evidence. It stays open until a fix check passes or its finding is closed.",
     ],
     [
       "POST",
@@ -1090,7 +1092,7 @@ export const customerGuide = {
       "PATCH",
       "/projects/{id}",
       "write",
-      "Change only the supplied project fields: name, notes, references, origin, allowLocal or mcps. Runs keep the project they started with; edits apply to later runs. Changing origin, allowLocal or mcps requires no active runs and must keep every agent's selected MCP tools available. Send the GET ETag in If-Match to reject changed settings.",
+      "Change only the supplied project fields: name, notes, references, origin, allowLocal, testAccount or mcps. Runs keep the project they started with; edits apply to later runs. Changing origin, allowLocal or mcps requires no active runs and must keep every agent's selected MCP tools available. Send the GET ETag in If-Match to reject changed settings.",
     ],
     [
       "POST",
@@ -1176,7 +1178,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}",
       "read",
-      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries",
+      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it.",
     ],
     [
       "GET",
@@ -1214,12 +1216,17 @@ export const customerGuide = {
       "run",
       "{command:pause|resume|stop|message|close,message?}. Close acknowledges unverified cleanup; it does not certify it.",
     ],
-    ["GET", "/evidence/{id}", "read", "Read private evidence"],
+    [
+      "GET",
+      "/evidence/{id}",
+      "read",
+      "Read private evidence. Screenshot bytes are left out; when observation.hasScreenshot is true, read the image from /evidence/{id}/screenshot.",
+    ],
     [
       "GET",
       "/evidence/{id}/screenshot",
       "read",
-      "Read a private JPEG screenshot",
+      "Read a private JPEG or PNG screenshot",
     ],
     [
       "PUT",
