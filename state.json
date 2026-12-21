@@ -18452,7 +18452,7 @@
       "number": 1183,
       "head": "c35ad2ea4aaf7d87149360d8c7e3a8c06cb11541",
       "devSha": "c35ad2ea4aaf7d87149360d8c7e3a8c06cb11541",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-21T13:12:16.154Z",
       "requestedAt": "2026-12-21T13:11:54.000Z",
       "separateRelease": true,
@@ -18464,7 +18464,10 @@
         "base": "a0a7df9e2f81021ae5059a0f1c01431cea5c81ec",
         "head": "c35ad2ea4aaf7d87149360d8c7e3a8c06cb11541",
         "branch": "lux-queue/candidate/1183-c35ad2ea4aaf-a0a7df9e2f81"
-      }
+      },
+      "integrationRunId": 50808323202,
+      "integrationConclusion": "failure",
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/50808323202 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
