@@ -44,6 +44,17 @@ const storage = createServer(async (req, res) => {
     );
 }).listen(0, "127.0.0.1");
 await once(storage, "listening");
+// Metronome accepts usage events whose body has "deliver-ok" and fails others.
+const metronomeCalls: { ok: boolean }[] = [];
+const metronome = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const ok = body.includes("deliver-ok");
+  metronomeCalls.push({ ok });
+  res.writeHead(ok ? 200 : 500, { "content-type": "application/json" });
+  res.end(ok ? "{}" : '{"error":"fixture failure"}');
+}).listen(0, "127.0.0.1");
+await once(metronome, "listening");
 const idleKey = "evidence/__operations__/dispatch-idle.json",
   markerKey = "evidence/__operations__/database-writes.json";
 
@@ -54,6 +65,8 @@ const app = await createHostedHTTPFixture({
   AWS_ACCESS_KEY_ID: "fixture",
   AWS_SECRET_ACCESS_KEY: "fixture",
   AWS_EC2_METADATA_DISABLED: "true",
+  METRONOME_API_TOKEN: "fixture-not-real",
+  LUX_TEST_METRONOME_ORIGIN: `http://127.0.0.1:${(metronome.address() as { port: number }).port}`,
 });
 const database = (await app.pool.query("SELECT current_database() AS name"))
   .rows[0].name as string;
@@ -373,6 +386,101 @@ try {
     );
   });
 
+  await step("a failing usage event backs off and then stops", async () => {
+    await app.pool.query(
+      "INSERT INTO lux_prepaid_accounts(owner) VALUES($1) ON CONFLICT DO NOTHING",
+      [owner],
+    );
+    const insert = async (note: string, age: string) => {
+      const id = randomUUID();
+      await app.pool.query(
+        `INSERT INTO lux_metronome_usage_events(transaction_id,owner,run_id,session_id,event,created_at)
+         VALUES($1,$2,gen_random_uuid(),$5,$3,now()-$4::interval)`,
+        [
+          id,
+          owner,
+          { transaction_id: id, properties: { note } },
+          age,
+          `usage:${id}`,
+        ],
+      );
+      return id;
+    };
+    const event = (id: string) =>
+      app.pool
+        .query(
+          "SELECT * FROM lux_metronome_usage_events WHERE transaction_id=$1",
+          [id],
+        )
+        .then((result) => result.rows[0]);
+    // The failing event is older, so it is read first.
+    const failing = await insert("deliver-fail", "1 minute");
+    const valid = await insert("deliver-ok", "0 seconds");
+    expire();
+    await cron();
+    assert(
+      (await event(valid)).delivered_at,
+      "A failure blocks a later event.",
+    );
+    assert.equal((await event(failing)).delivered_at, null);
+    assert.equal(metronomeCalls.length, 2);
+    // Ticks before the retry time do not send it again.
+    await settle();
+    await cron();
+    assert.equal(metronomeCalls.length, 2, "A failed event is resent at once.");
+    // The retry fails again, and the cron sleeps until the longer wait ends.
+    await app.pool.query(
+      "UPDATE lux_metronome_usage_events SET next_attempt_at=now()-interval '1 second' WHERE transaction_id=$1",
+      [failing],
+    );
+    expire();
+    await cron();
+    const sent = metronomeCalls.length;
+    assert.equal(sent, 3);
+    await settle();
+    assert.equal((await cron()).body.idle, true, "A failed event spins.");
+    const retry = (await event(failing)).next_attempt_at as Date;
+    assert(retry.getTime() > Date.now() + 240_000, "The retry waits longer.");
+    near(idle()?.until, retry, "usage retry");
+    assert.equal(metronomeCalls.length, sent, "Idle ticks call Metronome.");
+    // The last allowed attempt fails, so delivery stops.
+    await app.pool.query(
+      "UPDATE lux_metronome_usage_events SET attempts=4,next_attempt_at=now()-interval '1 second' WHERE transaction_id=$1",
+      [failing],
+    );
+    expire();
+    await cron();
+    const stopped = await event(failing);
+    assert.equal(stopped.status, "failed");
+    assert.equal(stopped.attempts, 5);
+    assert.match(stopped.last_error, /500/);
+    await settle();
+    assert.equal((await cron()).body.idle, true);
+    const saved = idle()!;
+    near(saved.until, new Date(saved.since + 6 * 3600_000), "failed event");
+    assert.equal(metronomeCalls.length, sent + 1);
+    // Operators see the failed delivery.
+    const health = await (
+      await fetch(app.origin + "/api/operator/health", {
+        headers: app.headers(),
+      })
+    ).json();
+    const backlog = health.backlogs.find(
+      (item: { stage: string }) => item.stage === "usage_delivery",
+    );
+    assert.equal(backlog?.overdue, 1);
+    assert.equal(backlog.samples[0].id, failing);
+    await app.pool.query(
+      "DELETE FROM lux_metronome_usage_events WHERE owner=$1",
+      [owner],
+    );
+    return {
+      metronomeCalls: metronomeCalls.length,
+      retryAt: retry.toISOString(),
+      failedAfterAttempts: stopped.attempts,
+    };
+  });
+
   await step("unreadable storage runs a full tick", async () => {
     storageDown = true;
     const tick = await cron();
@@ -400,4 +508,5 @@ try {
 } finally {
   await app.close();
   storage.close();
+  metronome.close();
 }
