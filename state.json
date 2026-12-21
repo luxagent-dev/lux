@@ -18078,7 +18078,7 @@
       "number": 1180,
       "head": "c6d2a5f6bf926cb3a6b4e21039c43a188cac3a69",
       "devSha": "c6d2a5f6bf926cb3a6b4e21039c43a188cac3a69",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-21T12:10:45.181Z",
       "requestedAt": "2026-12-21T12:10:22.000Z",
       "separateRelease": true,
@@ -18090,7 +18090,68 @@
         "base": "a0a7df9e2f81021ae5059a0f1c01431cea5c81ec",
         "head": "c6d2a5f6bf926cb3a6b4e21039c43a188cac3a69",
         "branch": "lux-queue/candidate/1180-c6d2a5f6bf92-a0a7df9e2f81"
-      }
+      },
+      "integrationRunId": 50797664363,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "de4c53fe7baf1f42f69fa024238433d87a62cfdb",
+        "runId": "50797664363",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "prepare",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/50797664363 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
