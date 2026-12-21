@@ -12,7 +12,10 @@ test("a URL is enough to save a standard agent with conservative limits", async 
     project: { origin: "https://example.test" },
   });
   assert.equal(input.agent.name, "Find any bug");
-  assert.equal(input.agent.task, "Find any bug.");
+  assert.equal(
+    input.agent.task,
+    "Find a bug that matters to customers. Start with the most-used flows.",
+  );
   assert.equal(input.agent.maxCostCents, 250);
   assert.equal(input.agent.maxMinutes, 120);
   assert.equal(input.agent.mode, "coverage");

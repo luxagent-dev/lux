@@ -78,7 +78,7 @@ export function LinearConnection({
     <div className="connection-panel-body">
       <p>
         {!status?.connected
-          ? "Create or link Linear issues from confirmed findings, and keep their status in sync."
+          ? "Create or link Linear issues from findings, and keep their status in sync."
           : status.syncsStatus
             ? `Lux keeps linked issues in ${status.workspace} in sync. Moving an issue to Done marks its finding fixed, and Lux posts the fix check result back to the issue.`
             : `Lux can create and link issues in ${status.workspace}. Reconnect to keep their status in sync.`}
@@ -569,11 +569,6 @@ export function LinearFindingDialog({
                   ) : null}
                   <div className="linear-issue-preview">
                     <h3>{finding.title}</h3>
-                    {finding.status === "suspected" ? (
-                      <p className="linear-verification">
-                        Not independently verified
-                      </p>
-                    ) : null}
                     <dl>
                       <dt>Expected</dt>
                       <dd>{finding.expected}</dd>

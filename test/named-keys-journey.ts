@@ -179,10 +179,10 @@ export async function verifyNamedKeys({
   await audit("create-agent");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
-  const connection = page.getByRole("button", {
-    name: "Close Connections",
-    exact: true,
-  });
+  // The loading dialog has the same close button and is replaced mid-click.
+  const connection = page
+    .locator("#connections-dialog")
+    .getByRole("button", { name: "Close Connections", exact: true });
   await connection.waitFor();
   await connection.click();
   await page

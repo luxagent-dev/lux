@@ -26,6 +26,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope-rules.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
+import { bugAlertEvents, savedAlerts, shownAlerts } from "../src/bug-alerts.ts";
 import type {
   Agent,
   ContractExpectation,
@@ -107,6 +108,7 @@ type Draft = {
   apiCredentials: string[];
   inputFiles: string[];
   allowLocal: boolean;
+  keepTestData: boolean;
   mcps: string;
   agentName: string;
   task: string;
@@ -200,6 +202,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     apiCredentials: source?.apiCredentials ?? [],
     inputFiles: source?.inputFiles ?? [],
     allowLocal: project?.allowLocal ?? false,
+    keepTestData: project?.testAccount === "dedicated",
     mcps: project?.mcps.length ? JSON.stringify(project.mcps, null, 2) : "",
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
@@ -244,10 +247,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       : (source?.scheduledCostCapacityCents ??
         (source?.scheduledRunsTotal ?? 0) * (source?.maxCostCents ?? 0)),
     stopOnFinding: source?.stopOnFinding ?? false,
-    notificationEvents: source?.notificationEvents ?? [
-      "finding.confirmed",
-      "finding.suspected",
-    ],
+    notificationEvents: source?.notificationEvents ?? [...bugAlertEvents],
     scheduleDays: source?.scheduleWindow?.days ?? [0, 1, 2, 3, 4, 5, 6],
     scheduleStart: source?.scheduleWindow?.start ?? "00:00",
     scheduleEnd:
@@ -514,6 +514,7 @@ export function EditorDialog({
           notes: draft.projectNotes,
           references: [],
           allowLocal: draft.allowLocal,
+          testAccount: draft.keepTestData ? "dedicated" : "shared",
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
         const saved = editor.id
@@ -694,6 +695,7 @@ export function EditorDialog({
             origin: draft.projectOrigin,
             notes: draft.projectNotes,
             allowLocal: draft.allowLocal,
+            testAccount: draft.keepTestData ? "dedicated" : "shared",
             mcps: [],
           },
           agent,
@@ -1412,18 +1414,14 @@ export function EditorDialog({
                   <section className="setup-section">
                     <Checkbox.Group
                       legend="Send notifications for"
-                      value={draft.notificationEvents}
+                      value={shownAlerts(draft.notificationEvents)}
                       onValueChange={(values) =>
-                        update("notificationEvents", values)
+                        update("notificationEvents", savedAlerts(values))
                       }
                     >
                       <Checkbox.Item
                         value="finding.confirmed"
-                        label="Reproduced during testing"
-                      />
-                      <Checkbox.Item
-                        value="finding.suspected"
-                        label="Reported bugs"
+                        label="Bugs found"
                       />
                       <Checkbox.Item value="run.failed" label="Failed runs" />
                       <Checkbox.Item value="run.thread" label="Run threads" />
@@ -1451,7 +1449,12 @@ export function EditorDialog({
             </>
           )}
           {error ? (
-            <p id="form-error" className="form-error" role="alert">
+            <p
+              id="form-error"
+              className="form-error"
+              role="alert"
+              ref={showError}
+            >
               {error}
             </p>
           ) : null}
@@ -1460,6 +1463,11 @@ export function EditorDialog({
     </Dialog.Root>
   );
 }
+
+// A long form scrolls under its buttons, so a failed save must bring its reason
+// into view. Each save clears the error first, so a repeat shows it again.
+const showError = (error: HTMLElement | null) =>
+  error?.scrollIntoView({ block: "nearest" });
 
 function CredentialFields({
   bounded,
@@ -1682,6 +1690,11 @@ function ProjectOptions({
             onCheckedChange={(value) => update("allowLocal", value)}
           />
         ) : null}
+        <Checkbox
+          label="Agents may keep the test data they create"
+          checked={draft.keepTestData}
+          onCheckedChange={(value) => update("keepTestData", value)}
+        />
         {!setup ? (
           <InputArea
             label={marker("MCP connections", false)}

@@ -43,6 +43,13 @@ export const verificationSettingsSchema = z
   })
   .strict();
 export type VerificationSettings = z.infer<typeof verificationSettingsSchema>;
+// A new project checks its findings, within the default lifetime budget. The
+// schema default stays off, so projects saved without a choice never start
+// spending.
+export const newProjectVerification = () => ({
+  verificationSettings: verificationSettingsSchema.parse({ enabled: true }),
+  verificationEnabledAt: new Date().toISOString(),
+});
 
 export async function verificationStatus(store: Storage, projectId: string) {
   const project = await store.get("project", projectId);

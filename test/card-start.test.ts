@@ -11,6 +11,7 @@ import { enqueue, continueRun } from "../src/hosted-runs.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
 import { savedPrepaidRun } from "./saved-prepaid-run.ts";
 import { MODEL } from "../src/domain.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 // Failure cases: missing or removed card, empty wallet, retry after lost response,
 // 24-hour allowance too small, markup above the advertised budget, unknown usage,
@@ -99,7 +100,7 @@ test(
           hostedAPI(r, owner, access, s),
         );
       const saved = await (await call()).json();
-      assert.equal(saved.agent.task, "Find any bug.");
+      assert.equal(saved.agent.task, DEFAULT_TEST.task);
       assert.equal(saved.agent.maxMinutes, 120);
       assert.equal((await (await call()).json()).agent.id, saved.agent.id);
       assert.equal(saved.agent.mode, "coverage");

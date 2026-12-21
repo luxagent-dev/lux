@@ -912,6 +912,7 @@ export function WorkspaceDialog({
             <PagedHistory<State["projects"][number]>
               kind="project"
               request={request}
+              revision={state.revision}
               empty={<p>No projects.</p>}
             >
               {(items) =>

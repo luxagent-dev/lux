@@ -54,7 +54,7 @@ try {
   const linked = await (await api("GET", `/findings/${base.id}/linear`)).json();
   assert(linked.identifier);
   assert.equal(linear.created.length, 1);
-  assert(linear.created[0]!.description.includes("Not independently verified"));
+  assert(!linear.created[0]!.description.includes("Not independently"));
   assert.equal(
     (
       await api("POST", `/findings/${base.id}/linear`, {

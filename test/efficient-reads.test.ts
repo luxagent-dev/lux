@@ -10,6 +10,7 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { saveAutonomousFindings } from "../src/autonomous-findings.ts";
 import { listFindingQueue, updateFindingQueue } from "../src/finding-queue.ts";
@@ -33,6 +34,7 @@ test(
       AWS_ACCESS_KEY_ID: "local-test",
       AWS_SECRET_ACCESS_KEY: "local-test",
       S3_BUCKET: "lux-test",
+      APP_ORIGIN: "https://lux.test",
     });
     const blobs = new Map<string, Buffer>();
     const downloads: string[] = [];
@@ -235,6 +237,92 @@ test(
       },
     );
 
+    // Failures: reading one evidence record sends its screenshot bytes again;
+    // a client cannot tell that a screenshot exists; the API or MCP tool loses
+    // the image; finding report attachments lose their screenshot.
+    await t.test(
+      "evidence records leave screenshot bytes to the image endpoint",
+      async () => {
+        const image = Buffer.concat([
+          Buffer.from("ffd8ffe0", "hex"),
+          randomBytes(30_000),
+        ]);
+        const shot = await store.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          kind: "browser",
+          contextId: run.id,
+          action: { action: "screenshot" },
+          observation: {
+            url: "https://example.test/checkout",
+            caption: "Checkout error",
+            screenshot: {
+              mediaType: "image/jpeg",
+              data: image.toString("base64"),
+            },
+          },
+        });
+        const response = await api(`/evidence/${shot.id}`);
+        assert.equal(response.status, 200);
+        const text = await response.text();
+        const record = JSON.parse(text);
+        assert.equal(record.id, shot.id);
+        assert.equal(record.observation.screenshot, undefined);
+        assert.equal(record.observation.hasScreenshot, true);
+        assert.equal(record.observation.screenshotBytes, image.length);
+        assert.equal(record.observation.caption, "Checkout error");
+        assert(text.length < 2_000, `Evidence JSON has ${text.length} bytes`);
+
+        const tool = await callCustomerTool(
+          "lux_get_evidence_by_id",
+          { id: shot.id },
+          { id: "test", owner, scopes: ["read"] },
+        );
+        assert.equal(tool.isError, false, JSON.stringify(tool.content));
+        const toolText = (tool.content[0] as { text: string }).text;
+        assert(!toolText.includes(image.toString("base64").slice(0, 100)));
+        assert.equal(
+          JSON.parse(toolText).result.observation.hasScreenshot,
+          true,
+        );
+        const picture = await callCustomerTool(
+          "lux_get_evidence_by_id_screenshot",
+          { id: shot.id },
+          { id: "test", owner, scopes: ["read"] },
+        );
+        assert.deepEqual(picture.content[0], {
+          type: "image",
+          mimeType: "image/jpeg",
+          data: image.toString("base64"),
+        });
+
+        const attachments = await hostedAPI(
+          new Request(
+            `https://lux.test/api/v1/findings/${finding.id}/attachments`,
+            {
+              method: "PUT",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                attachments: [{ evidenceId: shot.id, kind: "screenshot" }],
+              }),
+            },
+          ),
+          owner,
+          { id: "test", owner, scopes: ["write"] },
+          store,
+        );
+        assert.equal(attachments.status, 200);
+        const report = await (
+          await api(`/findings/${finding.id}/report`)
+        ).json();
+        assert.equal(report.attachments[0].data, image.toString("base64"));
+        receipt.evidenceRecord = {
+          imageBytes: image.length,
+          recordBytes: text.length,
+        };
+      },
+    );
+
     await t.test("one finding edit resolves only its family", async () => {
       const mock = t.mock.method(store, "list", () => {
         throw new Error("Unbounded history read");
@@ -430,6 +518,141 @@ test(
         } finally {
           delay = false;
         }
+      },
+    );
+    // Failures: a repeat view downloads the whole evidence object again; a
+    // cached copy skips the owner or expiry check; a PNG is labelled as JPEG;
+    // a changed or unknown validator returns 304 with nothing to show.
+    await t.test(
+      "repeat screenshot views revalidate without storage reads",
+      async () => {
+        const image = Buffer.concat([
+          Buffer.from("89504e470d0a1a0a0000000d", "hex"),
+          randomBytes(2048),
+        ]);
+        const shot = await store.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          kind: "browser",
+          contextId: run.id,
+          action: { action: "screenshot" },
+          observation: {
+            url: "https://example.test/checkout",
+            screenshot: {
+              mediaType: "image/png",
+              data: image.toString("base64"),
+            },
+          },
+        });
+        const path = `/evidence/${shot.id}/screenshot`;
+        downloads.length = 0;
+        const first = await api(path);
+        assert.equal(first.status, 200);
+        assert.equal(first.headers.get("content-type"), "image/png");
+        const cacheControl = first.headers.get("cache-control") || "";
+        assert.match(cacheControl, /^private, max-age=\d+$/);
+        const etag = first.headers.get("etag") || "";
+        assert.match(etag, /^"[^"]+"$/);
+        assert.deepEqual(Buffer.from(await first.arrayBuffer()), image);
+        assert.deepEqual(downloads, [`${shot.id}.json`]);
+
+        downloads.length = 0;
+        for (let view = 0; view < 4; view++) {
+          const repeat = await api(path, { "if-none-match": etag });
+          assert.equal(repeat.status, 304);
+          assert.equal(await repeat.text(), "");
+          assert.equal(repeat.headers.get("etag"), etag);
+          assert.equal(repeat.headers.get("cache-control"), cacheControl);
+        }
+        assert.equal(downloads.length, 0);
+
+        const changed = await api(path, { "if-none-match": '"other"' });
+        assert.equal(changed.status, 200);
+        assert.deepEqual(Buffer.from(await changed.arrayBuffer()), image);
+        assert.equal(downloads.length, 1);
+
+        await assert.rejects(
+          hostedAPI(
+            new Request(`https://lux.test/api/v1${path}`, {
+              headers: { "if-none-match": etag },
+            }),
+            "clerk:outsider",
+          ),
+          /not found/i,
+        );
+        const runData = await store.get("run", run.id);
+        await store.query(
+          "UPDATE lux_records SET data=$3 WHERE owner=$1 AND kind='run' AND id=$2",
+          [
+            owner,
+            run.id,
+            JSON.stringify({ ...runData, completedAt: "2000-01-01T00:00:00Z" }),
+          ],
+        );
+        try {
+          await assert.rejects(
+            api(path, { "if-none-match": etag }),
+            /expired/i,
+          );
+        } finally {
+          await store.query(
+            "UPDATE lux_records SET data=$3 WHERE owner=$1 AND kind='run' AND id=$2",
+            [owner, run.id, JSON.stringify(runData)],
+          );
+        }
+        receipt.screenshot = {
+          firstViewDownloads: 1,
+          repeatViewStatus: 304,
+          repeatViewDownloads: 0,
+          cacheControl,
+        };
+      },
+    );
+    await t.test(
+      "the inbox finds related findings through indexes in a large workspace",
+      async () => {
+        // Unrelated duplicates the inbox page skips; enough rows that a full
+        // scan of the workspace is the planner's alternative to the indexes.
+        await pool.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           SELECT $1,'finding',gen_random_uuid(),jsonb_build_object('projectId',$2::text,'runId',$3::text,
+             'title','Seeded '||g,'status','duplicate','duplicateOf',gen_random_uuid()::text)
+           FROM generate_series(1,20000) g`,
+          [owner, project.id, run.id],
+        );
+        await pool.query("ANALYZE lux_records");
+        const original = store.query.bind(store);
+        const related: [string, unknown[]][] = [];
+        const mock = t.mock.method(
+          store,
+          "query",
+          (sql: string, values: unknown[] = []) => {
+            if (/kind='finding'[\s\S]*data->>'duplicateOf'=ANY/.test(sql))
+              related.push([sql, values]);
+            return original(sql, values);
+          },
+        );
+        let queue;
+        try {
+          queue = await listFindingQueue(store);
+        } finally {
+          mock.mock.restore();
+        }
+        assert.equal(
+          queue.items.find((item) => item.id === finding.id)?.observationCount,
+          2,
+        );
+        assert.equal(related.length, 1);
+        const [sql, values] = related[0]!;
+        const plan = (
+          await pool.query(`EXPLAIN (ANALYZE, COSTS OFF) ${sql}`, values)
+        ).rows
+          .map((row) => row["QUERY PLAN"])
+          .join("\n");
+        receipt.relatedFindingsPlan = plan;
+        assert.doesNotMatch(plan, /Seq Scan/, plan);
+        assert.match(plan, /lux_records_pkey/, plan);
+        assert.match(plan, /lux_findings_original/, plan);
       },
     );
     await mkdir("test-results/efficient-reads", { recursive: true });

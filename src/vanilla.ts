@@ -10,6 +10,7 @@ import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
 import { afterResponse } from "./after-response.ts";
+import { withExecutionSignal } from "./execution-scope.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
   nativeTask,
@@ -1031,6 +1032,52 @@ export function reconcileSoon(owner: string, id: string) {
       log.error("An immediate hosted run check failed.", id, error);
     }
   });
+}
+
+// Between scheduler ticks, notice a finished agent within seconds.
+//
+// | Run in this watch | Event                       | Next     | Effect          |
+// | watching          | agent still at work         | watching | none            |
+// | watching          | status request fails        | watching | none            |
+// | watching          | agent stopped working       | checked  | one full check  |
+// | watching          | time is up                  | released | next tick owns  |
+// | checked, released | (final)                     |          | next tick owns  |
+//
+// Costs stay fixed: a few database queries at the start, then only one status
+// request per run every WATCH_INTERVAL_MS, until a deadline that nothing
+// extends. A run gets one full check, so an agent that stays idle
+// cannot cause a loop. Paused runs can wait for hours, so they are left out.
+// The full check may overlap a tick; see reconcileSoon.
+const WATCH_INTERVAL_MS = 5000;
+const WATCH_LIMIT = 50;
+export async function watchRunningRuns(deadline: number) {
+  if (Date.now() + WATCH_INTERVAL_MS >= deadline) return;
+  const runs = await database().query(
+    `SELECT owner,id FROM lux_records WHERE kind='run'
+     AND ${NATIVE_RUN_SQL}
+     AND data->>'state'='running' AND data->>'sessionId' IS NOT NULL
+     ORDER BY sequence LIMIT $1`,
+    [WATCH_LIMIT],
+  );
+  await Promise.all(
+    runs.rows.map(async (row) => {
+      const store = new PostgresStore(row.owner);
+      try {
+        const run = await store.get("run", row.id);
+        const api = await accountProvider(store, true, run);
+        while (Date.now() + WATCH_INTERVAL_MS < deadline) {
+          await new Promise((done) => setTimeout(done, WATCH_INTERVAL_MS));
+          const working = await withExecutionSignal(
+            AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+            () => api.working(run.sessionId!),
+          ).catch(() => true);
+          if (!working) return await reconcileVanillaRun(store, run.id);
+        }
+      } catch (error) {
+        log.error("A hosted run check between ticks failed.", row.id, error);
+      }
+    }),
+  );
 }
 
 // Check runs in batches until every active run was checked once, the batch

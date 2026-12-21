@@ -83,12 +83,11 @@ export function AgentLatestResult({
       detail.run.snapshot.agent.nativeRegression)
       ? regressionOutcome(detail.run)
       : undefined;
-  // Bugs the latest test run confirmed or saw again, minus any marked fixed.
+  // Bugs the latest test run found or saw again, minus any marked fixed.
   const bugs = detail
     ? detail.findings
-        .filter(
-          (finding) =>
-            finding.status === "confirmed" || finding.status === "duplicate",
+        .filter((finding) =>
+          ["confirmed", "suspected", "duplicate"].includes(finding.status),
         )
         .map((finding) =>
           openBug(finding, detail.run.createdAt, findings, runs),

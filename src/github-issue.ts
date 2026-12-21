@@ -13,8 +13,8 @@ export async function githubIssueReport(
 ): Promise<GithubIssueReport> {
   const finding = await store.get("finding", id);
   ensure(
-    finding.status === "confirmed" && !finding.duplicateOf,
-    "Only an original confirmed finding can be sent to GitHub.",
+    ["confirmed", "suspected"].includes(finding.status) && !finding.duplicateOf,
+    "Only an original finding can be sent to GitHub.",
     409,
   );
   let project: Project | undefined;

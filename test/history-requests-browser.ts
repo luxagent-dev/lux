@@ -149,9 +149,7 @@ try {
         colorScheme,
         queries: calls.filter((c) => c.kind === "agent").map((c) => c.search),
       });
-      assert(
-        await page.getByText("Checkout", { exact: true }).first().isVisible(),
-      );
+      await page.getByText("Checkout", { exact: true }).first().waitFor();
       const report = await checkPage(page, policy);
       await writeFile(
         `${output}/${width}-${colorScheme}.json`,

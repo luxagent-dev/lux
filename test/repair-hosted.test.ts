@@ -275,7 +275,7 @@ test(
       assert.equal(repair.snapshot.agent.inputFiles, undefined);
       assert.deepEqual(repair.snapshot.project.mcps, []);
       assert.equal(repair.model, "gpt-6.2-sol");
-      assert(repair.prompts!.explore.includes("fix one confirmed bug"));
+      assert(repair.prompts!.explore.includes("fix one reported bug"));
       assert.equal(
         (await request(`/findings/${finding.id}/repair`, "POST", {})).status,
         409,

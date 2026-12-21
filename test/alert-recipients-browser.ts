@@ -17,6 +17,9 @@
 // - A company member who is not an admin reads or changes the list. The list of
 //   one workspace appears in another.
 // - Account deletion keeps addresses.
+// - Someone limited to one project gets another project's bugs, or gets every
+//   project's after theirs is deleted. Resending a link widens the choice. An
+//   agent's approval hides which projects it covers.
 // - The screens break at phone or desktop width, or in light or dark.
 // Uses the production Next server and PostgreSQL. Clerk and the email provider
 // are local fixtures; nothing leaves the machine.
@@ -148,13 +151,13 @@ try {
         (action ? `&action=${action}` : ""),
       { method: "POST", redirect: "manual" },
     );
-  const seed = async (owner: string) => {
+  const seed = async (owner: string, name = "Fieldwork") => {
     const store = new PostgresStore(owner);
     const project = await store.insert(
       "project",
       projectSchema.parse({
-        name: "Fieldwork",
-        origin: "https://fieldwork.example",
+        name,
+        origin: `https://${name.toLowerCase()}.example`,
       }),
     );
     const agent = await store.insert(
@@ -317,7 +320,7 @@ try {
   await audit(visitor.page, "confirm-1440");
   await visitor.page.getByRole("button", { name: "Get alerts" }).click();
   await visitor.page
-    .getByRole("heading", { name: "You get confirmed bugs by email" })
+    .getByRole("heading", { name: "You get bugs by email" })
     .waitFor();
   await audit(visitor.page, "confirmed-1440");
   assert.equal((await act(linkFor(dan), "confirm")).status, 303);
@@ -331,10 +334,9 @@ try {
     "A signed-out person confirms from the email; settings shows it.",
   );
 
-  // Each person gets their own copy, and only confirmed bugs.
+  // Each person gets their own copy, for bugs found and nothing else.
   refused.add(dan);
   await report("Checkout rejects saved addresses");
-  await report("Only a suspicion", "suspected");
   await queueCostAlert(
     new PostgresStore(alice.owner),
     "2026-12",
@@ -355,7 +357,7 @@ try {
   assert.deepEqual(alert.message.to, [carol]);
   assert.equal(
     alert.message.subject,
-    "Confirmed bug: Checkout rejects saved addresses",
+    "Bug found: Checkout rejects saved addresses",
   );
   assert.match(alert.message.text, /high · Fieldwork/);
   assert.match(alert.message.text, /Checkout rejects the saved address\./);
@@ -367,7 +369,7 @@ try {
     "List-Unsubscribe=One-Click",
   );
   checks.push(
-    "Separate copies; a refused address retries alone; suspected bugs and cost alerts stay out; no Lux link or steps.",
+    "Separate copies; a refused address retries alone; cost alerts stay out; no Lux link or steps.",
   );
 
   // Unsubscribing in one step from a mail app.
@@ -557,6 +559,74 @@ try {
   );
   checks.push("Lux stops confirmation emails at its total daily limit.");
 
+  // One person per project, and one for every project.
+  const nina = person();
+  const store = new PostgresStore(nina.owner);
+  const reportLux = await seed(nina.owner, "Lux");
+  const reportDocs = await seed(nina.owner, "Docs");
+  const projectNamed = async (name: string) =>
+    (await store.list("project")).find((item) => item.name === name)!.id;
+  const luxId = await projectNamed("Lux"),
+    docsId = await projectNamed("Docs");
+  const luxInbox = address("lux"),
+    docsInbox = address("docs"),
+    everyInbox = address("every");
+  const scoped = (email: string, options: object) =>
+    call(nina, "/account/webhook/recipients", "POST", { email, ...options });
+  assert.equal(
+    (await scoped(luxInbox, { projectIds: [randomUUID()] })).status,
+    404,
+  );
+  assert.equal((await scoped(luxInbox, { projectIds: [] })).status, 400);
+  await scoped(luxInbox, { projectIds: [luxId] });
+  await scoped(docsInbox, { projectIds: [docsId] });
+  await scoped(everyInbox, {});
+  for (const theme of ["light", "dark"] as const)
+    for (const width of [1440, 390]) {
+      const view = await open(nina, width, theme);
+      const panel = await openEmail(view.page, width);
+      await panel.getByText("Docs", { exact: true }).waitFor();
+      await panel.getByText("Lux", { exact: true }).waitFor();
+      await panel
+        .getByRole("heading", { name: "Other people" })
+        .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+      await audit(view.page, `projects-${width}-${theme}`);
+      if (width === 1440 && theme === "light") {
+        await panel
+          .getByRole("button", { name: `Resend link to ${docsInbox}` })
+          .click();
+        await view.page
+          .getByText(`Confirmation sent to ${docsInbox}.`)
+          .waitFor();
+      }
+      await view.context.close();
+    }
+  for (const email of [luxInbox, docsInbox, everyInbox])
+    await act(linkFor(email), "confirm");
+  const subjects = (email: string) =>
+    sentTo(email)
+      .map(({ message }) => message.subject)
+      .filter((subject) => !subject.startsWith("Confirm "));
+  await reportLux("Lux confirmed");
+  await reportDocs("Docs suspected", "suspected");
+  assert.equal(await deliver(), 4);
+  assert.deepEqual(subjects(luxInbox), ["Bug found: Lux confirmed"]);
+  assert.deepEqual(subjects(docsInbox), ["Bug found: Docs suspected"]);
+  assert.deepEqual(subjects(everyInbox).sort(), [
+    "Bug found: Docs suspected",
+    "Bug found: Lux confirmed",
+  ]);
+  await pool.query("DELETE FROM lux_records WHERE owner=$1 AND id=$2", [
+    nina.owner,
+    luxId,
+  ]);
+  await reportDocs("After Lux was deleted");
+  assert.equal(await deliver(), 2);
+  assert.equal(subjects(luxInbox).length, 1);
+  checks.push(
+    "People get only their projects' bugs, and resending keeps the choice.",
+  );
+
   // An agent needs the owner's approval; it cannot approve itself.
   const bearer = `lux_${randomBytes(32).toString("base64url")}`;
   const heidi = person();
@@ -570,6 +640,10 @@ try {
     ],
   );
   const agentTarget = address("agent-target");
+  await seed(heidi.owner, "Storefront");
+  const heidiProject = (
+    await new PostgresStore(heidi.owner).list("project")
+  )[0]!.id;
   const agentCall = async (path: string, method = "GET", body?: unknown) => {
     const response = await fetch(`${origin}/api/v1${path}`, {
       method,
@@ -582,7 +656,10 @@ try {
     return { status: response.status, data: await response.json() };
   };
   const agentAdd = () =>
-    agentCall("/account/webhook/recipients", "POST", { email: agentTarget });
+    agentCall("/account/webhook/recipients", "POST", {
+      email: agentTarget,
+      projectIds: [heidiProject],
+    });
   const asked = await agentAdd();
   assert.equal(asked.status, 403);
   assert.equal(asked.data.approval.action, "alert.recipient");
@@ -590,6 +667,7 @@ try {
   const approver = await open(heidi, 1440, "dark");
   await approver.page.goto(asked.data.approval.url);
   await approver.page.getByText(agentTarget).waitFor();
+  await approver.page.getByText("Storefront").waitFor();
   await approver.page.getByRole("button", { name: "Approve" }).click();
   await approver.page.getByRole("status").waitFor();
   await approver.context.close();
@@ -671,10 +749,7 @@ try {
     await seed(workspace)
   )("Company bug");
   assert.equal(await deliver(), 1);
-  assert.equal(
-    sentTo(ivan).at(-1)!.message.subject,
-    "Confirmed bug: Company bug",
-  );
+  assert.equal(sentTo(ivan).at(-1)!.message.subject, "Bug found: Company bug");
   for (const width of [1440, 390]) {
     const adminView = await open(admin, width, "light", workspace);
     const panel = await openEmail(adminView.page, width);

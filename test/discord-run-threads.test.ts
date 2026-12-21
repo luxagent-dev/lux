@@ -167,7 +167,7 @@ test(
           if (body.flags === 1 << 15) {
             assert.match(
               JSON.stringify(body.components),
-              /activity|issue found|Couldn’t test|Blocked|Worker could not recover/,
+              /activity|bug found|Couldn’t test|Blocked|Worker could not recover/,
             );
           } else {
             assert.equal(body.components[0].components[0].label, "View run");
@@ -195,7 +195,7 @@ test(
           if (
             key !== channel &&
             ((body.content || "").includes("Run result:") ||
-              JSON.stringify(body.components).includes("1 issue found")) &&
+              JSON.stringify(body.components).includes("1 bug found")) &&
             lostFinal
           ) {
             lostFinal = false;
@@ -371,8 +371,8 @@ test(
       assert(
         thread.some((m) => JSON.stringify(m.components).includes("activity")),
       );
-      assert.match(JSON.stringify(thread[0]!.components), /1 issue found/);
-      assert.match(JSON.stringify(thread[0]!.components), /1 issue found/);
+      assert.match(JSON.stringify(thread[0]!.components), /1 bug found/);
+      assert.match(JSON.stringify(thread[0]!.components), /1 bug found/);
       assert(
         !JSON.stringify(thread[0]!.components).includes(
           "<@222222222222222222>",
