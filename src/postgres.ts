@@ -299,6 +299,15 @@ export class PostgresStore implements Storage {
     return result.rows.map((r) => r.data as Records[K]);
   }
   async get<K extends keyof Records>(kind: K, id: string): Promise<Records[K]> {
+    const saved: Records[keyof Records] = await this.stored(kind, id);
+    return this.hydrate(saved) as Promise<Records[K]>;
+  }
+  // The saved row without its storage object. Evidence rows hold a summary
+  // and the stored object's key and hash; expired evidence is refused.
+  async stored<K extends keyof Records>(
+    kind: K,
+    id: string,
+  ): Promise<Records[K] & { blob?: { key: string; hash: string } }> {
     ensure(validId(id), `${kind} not found.`, 404);
     const result = await this.query(
       kind === "evidence"
@@ -317,7 +326,7 @@ export class PostgresStore implements Storage {
         "Evidence has expired. Finding summaries remain saved.",
         410,
       );
-    return this.hydrate(result.rows[0].data) as Promise<Records[K]>;
+    return result.rows[0].data;
   }
   async listRuns(selection: RunSelection): Promise<Run[]> {
     const result = await this.query(
@@ -648,7 +657,7 @@ export class PostgresStore implements Storage {
   }
   async release(_owner: string) {}
   async close() {}
-  private async hydrate(
+  async hydrate(
     data: Records[keyof Records] & { blob?: { key: string; hash: string } },
   ) {
     if (data.blob && "runId" in data) {
