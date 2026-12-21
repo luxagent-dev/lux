@@ -1449,7 +1449,12 @@ export function EditorDialog({
             </>
           )}
           {error ? (
-            <p id="form-error" className="form-error" role="alert">
+            <p
+              id="form-error"
+              className="form-error"
+              role="alert"
+              ref={showError}
+            >
               {error}
             </p>
           ) : null}
@@ -1458,6 +1463,11 @@ export function EditorDialog({
     </Dialog.Root>
   );
 }
+
+// A long form scrolls under its buttons, so a failed save must bring its reason
+// into view. Each save clears the error first, so a repeat shows it again.
+const showError = (error: HTMLElement | null) =>
+  error?.scrollIntoView({ block: "nearest" });
 
 function CredentialFields({
   bounded,
