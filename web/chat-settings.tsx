@@ -295,12 +295,12 @@ function ChatDestination({
 const recipientStates: Record<AlertRecipient["state"], string> = {
   pending: "Waiting for them to confirm",
   expired: "Link expired",
-  confirmed: "Gets emails",
+  confirmed: "Gets confirmed bugs",
   unsubscribed: "Unsubscribed",
 };
 
-const recipientChoice = ({ includeSuspected, projects }: AlertRecipient) =>
-  `${includeSuspected ? "All reports" : "Confirmed bugs"} · ${projects?.map(({ name }) => name).join(", ") ?? "All projects"}`;
+const recipientProjects = ({ projects }: AlertRecipient) =>
+  projects?.map(({ name }) => name).join(", ") ?? "All projects";
 
 // Other people who get bugs by email. Lux asks each one to confirm first.
 function EmailRecipients({
@@ -332,12 +332,11 @@ function EmailRecipients({
     }
   };
   // A new link keeps what the first one offered.
-  const resend = ({ email, projects, includeSuspected }: AlertRecipient) =>
+  const resend = ({ email, projects }: AlertRecipient) =>
     act(async () => {
       await request("/api/account/webhook/recipients", "POST", {
         email,
         projectIds: projects?.map(({ id }) => id),
-        includeSuspected,
       });
       notify(`Confirmation sent to ${email}.`);
     });
@@ -352,7 +351,7 @@ function EmailRecipients({
                 <span>{recipient.email}</span>
                 <span className="hint">{recipientStates[recipient.state]}</span>
                 {recipient.state === "unsubscribed" ? null : (
-                  <span className="hint">{recipientChoice(recipient)}</span>
+                  <span className="hint">{recipientProjects(recipient)}</span>
                 )}
                 {recipient.lastError ? (
                   <span className="form-error">{recipient.lastError}</span>

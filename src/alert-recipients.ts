@@ -22,10 +22,6 @@ export const alertRecipientSchema = z
       .max(100)
       .optional()
       .describe("Send only these projects' bugs. Omit for every project."),
-    includeSuspected: z
-      .boolean()
-      .default(false)
-      .describe("Also send reports that Lux has not confirmed."),
   })
   .strict();
 
@@ -39,7 +35,6 @@ type RecipientRow = {
   owner: string;
   email: string;
   project_ids: string[] | null;
-  include_suspected: boolean;
   created_at: Date | string;
   expires_at: Date | string;
   confirmed_at: Date | string | null;
@@ -99,7 +94,6 @@ export async function listAlertRecipients(store: PostgresStore) {
             })),
           }
         : {}),
-      includeSuspected: row.include_suspected,
       createdAt: new Date(row.created_at).toISOString(),
       ...(row.last_delivery_at
         ? { lastDeliveryAt: new Date(row.last_delivery_at).toISOString() }
@@ -188,8 +182,7 @@ export async function addAlertRecipient(
   actor: string,
   inviter?: string,
 ) {
-  const { email, includeSuspected, ...rest } =
-    alertRecipientSchema.parse(input);
+  const { email, ...rest } = alertRecipientSchema.parse(input);
   const projectIds = rest.projectIds && [...new Set(rest.projectIds)];
   ensure(emailAvailable(), "Email is not set up on this Lux instance.", 503);
   const id = randomUUID(),
@@ -235,18 +228,9 @@ export async function addAlertRecipient(
     );
     await requireEmailAllowance(store, email, payer);
     await store.query(
-      `INSERT INTO lux_alert_recipients(id,owner,email,token_hash,created_by,emailed_for,expires_at,project_ids,include_suspected)
-       VALUES($1,$2,$3,$4,$5,$6,now()+interval '7 days',$7,$8)`,
-      [
-        id,
-        store.owner,
-        email,
-        digest(token),
-        actor,
-        payer,
-        projectIds ?? null,
-        includeSuspected,
-      ],
+      `INSERT INTO lux_alert_recipients(id,owner,email,token_hash,created_by,emailed_for,expires_at,project_ids)
+       VALUES($1,$2,$3,$4,$5,$6,now()+interval '7 days',$7)`,
+      [id, store.owner, email, digest(token), actor, payer, projectIds ?? null],
     );
     store.noteAuditResource("alert-recipient", id, "create");
   });
@@ -257,7 +241,7 @@ export async function addAlertRecipient(
       to: email,
       subject: "Confirm bug alerts from Lux",
       text: [
-        `${inviter || "A Lux user"} wants to email you when Lux ${includeSuspected ? "reports a bug in their software, including unconfirmed ones" : "confirms a bug in their software"}.`,
+        `${inviter || "A Lux user"} wants to email you when Lux confirms a bug in their software.`,
         `Confirm or decline: ${recipientLink(token)}`,
         "This link works for 7 days. If you don't confirm, you won't get any alerts.",
       ].join("\n\n"),
@@ -323,13 +307,7 @@ async function rowForToken(token: string) {
 // anything, because mail scanners open links.
 export async function readRecipientLink(token: string) {
   const row = await rowForToken(token);
-  return row
-    ? {
-        email: row.email,
-        state: recipientState(row),
-        includeSuspected: row.include_suspected,
-      }
-    : undefined;
+  return row ? { email: row.email, state: recipientState(row) } : undefined;
 }
 
 // The recipient's own choice. Their link is the proof that they own the inbox.

@@ -351,7 +351,6 @@ export interface AlertRecipient {
   email: string;
   state: "pending" | "expired" | "confirmed" | "unsubscribed";
   projects?: { id: string; name: string }[];
-  includeSuspected: boolean;
   createdAt: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";

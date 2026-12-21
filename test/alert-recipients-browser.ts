@@ -18,9 +18,8 @@
 //   one workspace appears in another.
 // - Account deletion keeps addresses.
 // - Someone limited to one project gets another project's bugs, or gets every
-//   project's after theirs is deleted. Unconfirmed reports reach someone who
-//   didn't ask for them, or are called confirmed. Resending a link widens the
-//   choice. An agent's approval hides which projects and reports it covers.
+//   project's after theirs is deleted. Resending a link widens the choice. An
+//   agent's approval hides which projects it covers.
 // - The screens break at phone or desktop width, or in light or dark.
 // Uses the production Next server and PostgreSQL. Clerk and the email provider
 // are local fixtures; nothing leaves the machine.
@@ -561,7 +560,7 @@ try {
   );
   checks.push("Lux stops confirmation emails at its total daily limit.");
 
-  // One person per project, and every report for those who agree to that.
+  // One person per project, and one for every project.
   const nina = person();
   const store = new PostgresStore(nina.owner);
   const reportLux = await seed(nina.owner, "Lux");
@@ -581,16 +580,14 @@ try {
   );
   assert.equal((await scoped(luxInbox, { projectIds: [] })).status, 400);
   await scoped(luxInbox, { projectIds: [luxId] });
-  await scoped(docsInbox, { projectIds: [docsId], includeSuspected: true });
+  await scoped(docsInbox, { projectIds: [docsId] });
   await scoped(everyInbox, {});
-  assert.match(sentTo(docsInbox)[0]!.message.text, /unconfirmed/);
-  assert.doesNotMatch(sentTo(luxInbox)[0]!.message.text, /unconfirmed/);
   for (const theme of ["light", "dark"] as const)
     for (const width of [1440, 390]) {
       const view = await open(nina, width, theme);
       const panel = await openEmail(view.page, width);
-      await panel.getByText("All reports · Docs").waitFor();
-      await panel.getByText("Confirmed bugs · Lux").waitFor();
+      await panel.getByText("Docs", { exact: true }).waitFor();
+      await panel.getByText("Lux", { exact: true }).waitFor();
       await panel
         .getByRole("heading", { name: "Other people" })
         .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
@@ -602,17 +599,9 @@ try {
         await view.page
           .getByText(`Confirmation sent to ${docsInbox}.`)
           .waitFor();
-        assert.match(sentTo(docsInbox)[1]!.message.text, /unconfirmed/);
       }
       await view.context.close();
     }
-  const docsPage = await open(undefined, 390, "light");
-  await docsPage.page.goto(linkFor(docsInbox));
-  await docsPage.page
-    .getByRole("heading", { name: "Get bug reports by email?" })
-    .waitFor();
-  await audit(docsPage.page, "confirm-reports-390");
-  await docsPage.context.close();
   for (const email of [luxInbox, docsInbox, everyInbox])
     await act(linkFor(email), "confirm");
   const subjects = (email: string) =>
@@ -620,15 +609,10 @@ try {
       .map(({ message }) => message.subject)
       .filter((subject) => !subject.startsWith("Confirm "));
   await reportLux("Lux confirmed");
-  await reportLux("Lux suspected", "suspected");
   await reportDocs("Docs confirmed");
-  await reportDocs("Docs suspected", "suspected");
-  assert.equal(await deliver(), 5);
+  assert.equal(await deliver(), 4);
   assert.deepEqual(subjects(luxInbox), ["Confirmed bug: Lux confirmed"]);
-  assert.deepEqual(subjects(docsInbox).sort(), [
-    "Confirmed bug: Docs confirmed",
-    "Reported bug: Docs suspected",
-  ]);
+  assert.deepEqual(subjects(docsInbox), ["Confirmed bug: Docs confirmed"]);
   assert.deepEqual(subjects(everyInbox).sort(), [
     "Confirmed bug: Docs confirmed",
     "Confirmed bug: Lux confirmed",
@@ -641,7 +625,7 @@ try {
   assert.equal(await deliver(), 2);
   assert.equal(subjects(luxInbox).length, 1);
   checks.push(
-    "People get only their projects' bugs, and unconfirmed reports only when they agreed to them; resending keeps the choice.",
+    "People get only their projects' bugs, and resending keeps the choice.",
   );
 
   // An agent needs the owner's approval; it cannot approve itself.
@@ -676,7 +660,6 @@ try {
     agentCall("/account/webhook/recipients", "POST", {
       email: agentTarget,
       projectIds: [heidiProject],
-      includeSuspected: true,
     });
   const asked = await agentAdd();
   assert.equal(asked.status, 403);
@@ -686,7 +669,6 @@ try {
   await approver.page.goto(asked.data.approval.url);
   await approver.page.getByText(agentTarget).waitFor();
   await approver.page.getByText("Storefront").waitFor();
-  await approver.page.getByText("All reports, including unconfirmed").waitFor();
   await approver.page.getByRole("button", { name: "Approve" }).click();
   await approver.page.getByRole("status").waitFor();
   await approver.context.close();

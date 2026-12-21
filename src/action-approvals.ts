@@ -202,8 +202,7 @@ const routes: Route[] = [
     pattern: /^\/account\/webhook\/recipients$/,
     action: "alert.recipient",
     async prepare({ store, body }) {
-      const { email, projectIds, includeSuspected } =
-        alertRecipientSchema.parse(body);
+      const { email, projectIds } = alertRecipientSchema.parse(body);
       return {
         facts: [
           { label: "Email", value: email },
@@ -212,12 +211,6 @@ const routes: Route[] = [
             value: projectIds
               ? (await recipientProjects(store, projectIds)).join(", ")
               : "All projects",
-          },
-          {
-            label: "Sends",
-            value: includeSuspected
-              ? "All reports, including unconfirmed"
-              : "Confirmed bugs",
           },
         ],
         scope: {},

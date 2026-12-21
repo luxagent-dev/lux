@@ -48,13 +48,12 @@ export default async function Page({
   const { token: value, full } = await searchParams;
   const token = typeof value === "string" ? value : "";
   const link = await readRecipientLink(token);
-  const bugs = link?.includeSuspected ? "bug reports" : "confirmed bugs";
   const title = !link
     ? "This link no longer works"
     : {
-        pending: `Get ${bugs} by email?`,
+        pending: "Get confirmed bugs by email?",
         expired: "This link expired",
-        confirmed: `You get ${bugs} by email`,
+        confirmed: "You get confirmed bugs by email",
         unsubscribed: "You won’t get bug alerts",
       }[link.state];
   return (

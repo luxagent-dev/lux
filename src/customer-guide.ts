@@ -1030,13 +1030,13 @@ export const customerGuide = {
       "GET",
       "/account/webhook/recipients",
       "read",
-      "List other people who get bugs by email: {limit, recipients:[{id,email,state,projects,includeSuspected,lastDeliveryStatus}]}. No projects means every project. State is pending, expired, confirmed or unsubscribed.",
+      "List other people who get bugs by email: {limit, recipients:[{id,email,state,projects,lastDeliveryStatus}]}. No projects means every project. State is pending, expired, confirmed or unsubscribed.",
     ],
     [
       "POST",
       "/account/webhook/recipients",
       "credentials",
-      "Email bugs to another person. Supply {email,projectIds?,includeSuspected?}, one address per call, up to 10 people. projectIds limits them to those projects; omit it for every project. They get confirmed bugs; includeSuspected:true adds reports that are not confirmed. The agent that found the bug must also alert on that kind (notificationEvents). Lux asks them to confirm first; repeat the call with the same choices to send a new link. To change the choices after they confirm, remove and add them again. Run failures and cost alerts are not sent to them.",
+      "Email bugs to another person. Supply {email,projectIds?}, one address per call, up to 10 people. projectIds limits them to those projects; omit it for every project. They get confirmed bugs. Lux asks them to confirm first; repeat the call with the same projects to send a new link. To change the projects after they confirm, remove and add them again. Run failures and cost alerts are not sent to them.",
     ],
     [
       "DELETE",
