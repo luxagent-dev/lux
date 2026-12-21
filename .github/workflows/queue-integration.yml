@@ -79,8 +79,9 @@ jobs:
             assert.equal(process.env.CANDIDATE,process.env.GITHUB_SHA,'Manual validation requires the dispatched main commit');
             process.exit(0);
           }
-          const file=JSON.parse(execFileSync('gh',['api','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8'}));
-          const state=JSON.parse(Buffer.from(file.content,'base64').toString());
+          // The queue keeps every release, so its file outgrows both the default 1 MiB
+          // output buffer and the encoded form of this API. Read it raw.
+          const state=JSON.parse(execFileSync('gh',['api','-H','Accept: application/vnd.github.raw+json','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8',maxBuffer:64*1024*1024}));
           assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE && (e.attempts||1)===Number(process.env.QUEUE_ATTEMPT)),'The candidate is not admitted to the queue');
           JS
       - &a2

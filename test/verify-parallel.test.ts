@@ -432,11 +432,13 @@ test("manual main validation cannot check another branch or bypass queued candid
     workflow.jobs.services.steps[0].run,
   )![1];
   assert(snippet, "The candidate admission script is required.");
+  // The queue history is past 1 MiB, where GitHub sends only the raw file and
+  // Node's default output limit is too small.
   const root = await mkdtemp(join(tmpdir(), "lux-validation-identity-"));
   const hook = join(root, "transport.mjs");
   await writeFile(
     hook,
-    `import {createRequire,syncBuiltinESMExports} from 'node:module';const child=createRequire(import.meta.url)('node:child_process');child.execFileSync=()=>{if(process.env.VALIDATE_MAIN==='true')throw Error('Diagnostic validation must not need queue admission');return JSON.stringify({content:Buffer.from(JSON.stringify({entries:process.env.DENY_QUEUE?[]:[{phase:'testing',candidate:{sha:process.env.CANDIDATE},attempts:1}]})).toString('base64')});};syncBuiltinESMExports();`,
+    `import {createRequire,syncBuiltinESMExports} from 'node:module';const child=createRequire(import.meta.url)('node:child_process');child.execFileSync=(_file,args,options)=>{if(process.env.VALIDATE_MAIN==='true')throw Error('Diagnostic validation must not need queue admission');const state=JSON.stringify({history:'x'.repeat(2*1024*1024),entries:process.env.DENY_QUEUE?[]:[{phase:'testing',candidate:{sha:process.env.CANDIDATE},attempts:1}]});const output=args.some((arg)=>arg.includes('raw+json'))?state:JSON.stringify({encoding:'none',content:''});if(output.length>(options.maxBuffer??1024*1024))throw Error('ENOBUFS');return output;};syncBuiltinESMExports();`,
   );
   const env = {
     ...process.env,
