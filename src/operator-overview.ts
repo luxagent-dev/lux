@@ -6,6 +6,7 @@ import {
   configuration,
   logConsoleUrl,
   queryAxiom,
+  synthetics,
 } from "./operator-logs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import {
@@ -33,15 +34,6 @@ interface Check {
   durationMs?: number;
 }
 
-function synthetics() {
-  const dataset = process.env.LUX_SYNTHETICS_DATASET || "lux-synthetics";
-  ensure(
-    /^[A-Za-z0-9_-]{1,128}$/.test(dataset),
-    "Synthetic check dataset configuration is invalid.",
-    503,
-  );
-  return dataset;
-}
 const number = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
 const optional = (value: unknown) =>

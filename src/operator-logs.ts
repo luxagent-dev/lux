@@ -77,6 +77,15 @@ export function configuration() {
   );
   return { dataset, origin, projectId };
 }
+export function synthetics() {
+  const dataset = process.env.LUX_SYNTHETICS_DATASET || "lux-synthetics";
+  ensure(
+    /^[A-Za-z0-9_-]{1,128}$/.test(dataset),
+    "Synthetic check dataset configuration is invalid.",
+    503,
+  );
+  return dataset;
+}
 export function operatorLogsStatus() {
   const dataset = process.env.LUX_AXIOM_DATASET || "vercel";
   return {
@@ -105,7 +114,7 @@ export async function queryAxiom(
   end: number,
   maxRows: number,
 ) {
-  const { origin } = configuration();
+  const { origin, dataset } = configuration();
   if (!process.env.AXIOM_QUERY_TOKEN)
     throw new OperatorLogsError(
       "Log search is not configured. Set AXIOM_QUERY_TOKEN in the deployment, or open Axiom.",
@@ -131,7 +140,7 @@ export async function queryAxiom(
     await response.body?.cancel();
     if (response.status === 401 || response.status === 403)
       throw new OperatorLogsError(
-        "Axiom rejected AXIOM_QUERY_TOKEN. Replace it with a token that can query Lux's datasets.",
+        `Axiom rejected AXIOM_QUERY_TOKEN. Set an Advanced API token that can query ${dataset} and ${synthetics()}, then release Lux to apply it.`,
       );
     throw Error(`Axiom returned ${response.status}.`);
   }
