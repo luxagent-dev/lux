@@ -165,7 +165,7 @@ if (
           "-H",
           "Accept: application/vnd.github.raw+json",
         ],
-        { encoding: "utf8" },
+        { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
       ),
     );
     assert.equal(file.version, 1);

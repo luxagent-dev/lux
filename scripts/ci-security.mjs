@@ -78,16 +78,20 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const api = (path) =>
+  // The raw form also returns files too large for the encoded one.
+  const api = (path, accept = "application/vnd.github+json") =>
     JSON.parse(
-      execFileSync("gh", ["api", `repos/gholtzap/lux/${path}`], {
-        encoding: "utf8",
-        timeout: 15000,
-      }),
+      execFileSync(
+        "gh",
+        ["api", "-H", `Accept: ${accept}`, `repos/gholtzap/lux/${path}`],
+        { encoding: "utf8", timeout: 15000, maxBuffer: 64 * 1024 * 1024 },
+      ),
     );
   const identity = productionBuildIdentity();
-  const file = api("contents/state.json?ref=lux-queue-state");
-  const state = JSON.parse(Buffer.from(file.content, "base64").toString());
+  const state = api(
+    "contents/state.json?ref=lux-queue-state",
+    "application/vnd.github.raw+json",
+  );
   const entry =
     state.entries.find((entry) => entry.candidate?.sha === identity.sha) ||
     (process.env.VALIDATE_MAIN === "true"
