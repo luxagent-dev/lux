@@ -135,6 +135,8 @@ const bounded = (value: number | undefined, fallback: number, max: number) =>
   Number.isFinite(value) && value! >= 0 ? Math.min(value!, max) : fallback;
 
 // Export sampling happens after completion so failures survive routine sampling.
+// Successful spans share their trace's decision, in every process: a request
+// keeps its queries, and a run is kept or dropped as a whole.
 // The hard admission limit applies to failures too: telemetry cannot grow without bound.
 class LimitedProcessor implements SpanProcessor {
   accepted = 0;
@@ -156,7 +158,7 @@ class LimitedProcessor implements SpanProcessor {
       this.used = 0;
     }
     const sample =
-      parseInt(span.spanContext().spanId.slice(0, 8), 16) / 0x100000000;
+      parseInt(span.spanContext().traceId.slice(0, 8), 16) / 0x100000000;
     if (
       (span.status.code !== SpanStatusCode.ERROR && sample >= this.rate) ||
       this.used >= this.limit
@@ -202,7 +204,8 @@ export class Telemetry {
       const exporter = new OTLPTraceExporter({
         url: url.toString(),
         timeoutMillis: 1000,
-        concurrencyLimit: 1,
+        // A flush sends all queued batches at once, and the exporter discards
+        // any above its concurrency limit. Keep its default of 30.
         headers: {
           ...(options.token
             ? { Authorization: `Bearer ${options.token}` }
