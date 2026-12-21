@@ -34,6 +34,33 @@ export function hasCompleteRunCost(cost?: {
   );
 }
 
+// The provider lets the request that crosses its limit finish, so a session's
+// budget stays a little under the run's limit.
+export function sessionBudgetCents(limitCents: number, heldCents = 0) {
+  return Math.max(1, limitCents - 5 - heldCents);
+}
+
+// Findings are saved from the agent's final report. Part of each limit is held
+// back so a run that reaches it can still write that report.
+export const reportsFindings = (run: Run) =>
+  !run.nativeCheck && !run.fixCheck && !run.repair;
+
+export function reportReserveCents(limitCents: number) {
+  const budget = sessionBudgetCents(limitCents);
+  return Math.min(
+    50,
+    Math.floor(budget / 2),
+    Math.max(4, Math.round(budget * 0.15)),
+  );
+}
+
+// Runs are checked about once a minute, so hold back more than one check.
+export function reportReserveMs(run: Run) {
+  const total = runLimits(run).minutes * 60000;
+  const held = Math.min(180000, Math.max(100000, total * 0.15));
+  return total > held * 3 ? held : 0;
+}
+
 export function runLimits(run: Run) {
   return {
     minutes: run.continuation?.minutes ?? run.snapshot.agent.maxMinutes,

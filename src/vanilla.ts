@@ -30,6 +30,10 @@ import {
   nativeRunExpiresAt,
   IDLE_RUN_MS,
   budgetSessionAvailable,
+  reportReserveCents,
+  reportReserveMs,
+  reportsFindings,
+  sessionBudgetCents,
 } from "./run-limits.ts";
 import { observe } from "./observability.ts";
 import { randomUUID } from "node:crypto";
@@ -45,7 +49,8 @@ import { previewTask, readPreviewContext } from "./preview-report.ts";
 import { ZodError } from "zod";
 import { providerRejectedKey, providerTurnError } from "./provider.ts";
 import { modelProvider, PROVIDERS } from "./models.ts";
-import { runBillingMode } from "./prepaid.ts";
+import { providerLimitCents, runBillingMode } from "./prepaid.ts";
+import { agentReportJSON } from "./agent-report.ts";
 import {
   CLEANUP_CONFIRM_MS,
   CLEANUP_GIVE_UP_MS,
@@ -570,6 +575,112 @@ async function finish(
   await store.event(run.id, "Hosted sandbox was removed.");
 }
 
+// Findings are saved from the final report, so a run near a limit is asked for
+// it while it can still answer. The request is stored on the run.
+//
+// | Request   | Event                                 | Next      | Effect             |
+// | none      | held-back budget or time is reached   | requested | none               |
+// | requested | provider raises the budget and accepts| sent      | agent starts report|
+// | requested | response lost                         | requested | next check retries |
+// | requested | provider refuses                      | failed    | none               |
+// | sent      | report finished                       | sent      | save, then clean up|
+// | sent, failed | full budget reached without report | (same)    | pause or stop      |
+// | any       | customer raises the budget            | none      | money is held again|
+//
+// A retry can ask twice, but the session's own budget still limits the cost.
+const REPORT_REQUEST =
+  "This run is almost at its limit. Stop testing now. Return your final report JSON immediately, in the format you were given. Include every bug you have already reproduced, with its saved evidence IDs. Do not start new checks.";
+
+function reportLimit(
+  run: Run,
+  session: { status: string; budgetReached?: boolean; budgetCents?: number },
+  api: AgentsAPI,
+) {
+  if (run.reportRequest || !reportsFindings(run)) return;
+  const limit = session.budgetReached
+    ? (session.budgetCents ?? Infinity) <
+        sessionBudgetCents(providerLimitCents(run)) && ("spending" as const)
+    : session.status === "in_progress" &&
+      run.deadline - Date.now() <= reportReserveMs(run) &&
+      ("time" as const);
+  return limit && api.supportsBudgetResume ? limit : undefined;
+}
+
+async function requestReport(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  limit?: "spending" | "time",
+) {
+  if (limit)
+    await store.transaction(async () => {
+      const current = await store.get("run", run.id);
+      if (
+        current.state !== "running" ||
+        current.sessionId !== run.sessionId ||
+        current.reportRequest
+      )
+        return;
+      await store.update("run", run.id, {
+        reportRequest: {
+          state: "requested",
+          limit,
+          at: new Date().toISOString(),
+        },
+      });
+    });
+  await store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    const request = current.reportRequest;
+    if (
+      current.state !== "running" ||
+      current.sessionId !== run.sessionId ||
+      request?.state !== "requested"
+    )
+      return;
+    try {
+      // A session at its budget rejects messages, so raise the budget first.
+      await api.setBudget(current.sessionId!, providerLimitCents(current));
+      await api.redirect(current.sessionId!, REPORT_REQUEST);
+    } catch (error) {
+      const refused =
+        error instanceof UserError ||
+        (error instanceof APIError &&
+          error.status &&
+          error.status < 500 &&
+          ![408, 429].includes(error.status));
+      if (!refused) throw error;
+      await store.update("run", run.id, {
+        reportRequest: { ...request, state: "failed" },
+      });
+      log.warn("The agent could not be asked for its report.", run.id, error);
+      return;
+    }
+    await store.update("run", run.id, {
+      reportRequest: { ...request, state: "sent" },
+    });
+    await store.event(
+      run.id,
+      `Almost at the ${request.limit} limit. Asked the agent for its final report.`,
+    );
+  });
+}
+
+// The request that writes the report can also use up the budget. The provider
+// then says only that the budget was reached.
+async function reportAtBudget(run: Run, api: AgentsAPI) {
+  if (run.repair) return;
+  const answer = await api.lastMessage(run.sessionId!);
+  try {
+    if (reportsFindings(run))
+      parseAutonomousReport(answer, run.agentReportVersion, !!run.pullRequest);
+    else nativeCheckReportSchema.parse(JSON.parse(agentReportJSON(answer)));
+    return answer;
+  } catch {
+    return undefined;
+  }
+}
+
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   const preparingBrowser = Boolean(
     run.nativeBrowserStartedAt && !run.nativeBrowserReadyAt,
@@ -619,8 +730,15 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     return store.transaction(async () => {
       const current = await store.get("run", run.id);
       if (!current.budgetResume || !budgetSessionAvailable(current)) return;
+      // Hold back money for the report again, unless the raise is too small to
+      // test further. Then the whole raise goes to the report.
+      const limit = providerLimitCents(current);
+      const held = reportsFindings(current) ? reportReserveCents(limit) : 0;
+      const spent = (await runCost(store, current)).totalEstimatedMicros;
+      const canTest =
+        sessionBudgetCents(limit, held) * 10000 > spent + 2 * 10000;
       try {
-        await api.setBudget(current.sessionId!, runCostLimit(current));
+        await api.setBudget(current.sessionId!, limit, canTest ? held : 0);
       } catch (error) {
         if (
           !(error instanceof APIError) ||
@@ -654,6 +772,14 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         state: "running",
         budgetResume: undefined,
         budgetPause: undefined,
+        reportRequest:
+          canTest || !reportsFindings(current)
+            ? undefined
+            : {
+                state: "requested",
+                limit: "spending",
+                at: new Date().toISOString(),
+              },
         deadline: Math.min(
           Date.now() + current.remainingMs!,
           nativeRunExpiresAt(current),
@@ -713,9 +839,20 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       }),
       api,
     );
+  const atBudget = "budgetReached" in session && !!session.budgetReached;
+  const reportText = atBudget ? await reportAtBudget(run, api) : undefined;
+  if (!reportText) {
+    const limit = reportLimit(run, session, api);
+    if (
+      limit ||
+      (run.reportRequest?.state === "requested" &&
+        (atBudget || session.status === "in_progress"))
+    )
+      return requestReport(store, run, api, limit);
+  }
   if (
-    "budgetReached" in session &&
-    session.budgetReached &&
+    atBudget &&
+    !reportText &&
     api.supportsBudgetResume &&
     !hasFixedRunBudget(run) &&
     !run.fixCheck &&
@@ -743,7 +880,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   }
   // A fixed budget, such as a credit-funded run, cannot be raised. The
   // provider stopped at its limit, so end the run like Lux's own cost stop.
-  if ("budgetReached" in session && session.budgetReached)
+  if (atBudget && !reportText)
     return finish(
       store,
       await store.update("run", run.id, {
@@ -778,12 +915,17 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     await store.event(run.id, error);
     return finish(store, stopping, api, turn);
   }
+  // A finished report is already paid for, so save it whatever it cost. While
+  // the agent writes a requested report, the session's own budget is the limit.
+  const finished =
+    !!reportText || (session.status === "idle" && turn?.status === "completed");
   const cost = await runCost(store, run);
   const budget = runCostLimit(run);
-  if (
+  const overLimit =
     cost.meteringUnknown ||
-    cost.totalEstimatedMicros + 10000 >= budget * 10000
-  ) {
+    (run.reportRequest?.state !== "sent" &&
+      cost.totalEstimatedMicros + 10000 >= budget * 10000);
+  if (overLimit && !finished) {
     return finish(
       store,
       await store.update("run", run.id, {
@@ -808,11 +950,14 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     );
     return;
   }
-  const pending = await store.query(
-    "UPDATE lux_commands SET state='sending' WHERE owner=$1 AND run_id=$2 AND command='message' AND state='pending' RETURNING id,message",
-    [store.owner, run.id],
-  );
-  if (pending.rowCount) {
+  const pending =
+    overLimit || atBudget
+      ? undefined
+      : await store.query(
+          "UPDATE lux_commands SET state='sending' WHERE owner=$1 AND run_id=$2 AND command='message' AND state='pending' RETURNING id,message",
+          [store.owner, run.id],
+        );
+  if (pending?.rowCount) {
     try {
       await api.message(
         run.sessionId,
@@ -840,10 +985,17 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   }
   if (session.status !== "idle") return;
   if (!turn) return;
+  // Between the interrupt and the report turn, the session is briefly idle.
+  if (run.reportRequest && !finished) {
+    if (run.reportRequest.state === "requested")
+      return requestReport(store, run, api);
+    if (run.reportRequest.state === "sent") return;
+  }
   const answer =
-    turn?.status === "completed"
+    reportText ??
+    (turn?.status === "completed"
       ? (turn.finalAnswer ?? (await api.finalAnswer(run.sessionId, turn.id)))
-      : "";
+      : "");
   const secrets = await modelTraceSecrets(store, run, api.apiKey);
   const safeAnswer = redact(answer, secrets);
   let resultText = safeAnswer;
@@ -928,7 +1080,9 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       : blockers.length
         ? "Testing blocked"
         : answer
-          ? "Agent finished task"
+          ? run.reportRequest?.state === "sent"
+            ? `Reported at the ${run.reportRequest.limit} limit`
+            : "Agent finished task"
           : "Agent ended without a final answer",
   });
   await store.event(
