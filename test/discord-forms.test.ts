@@ -128,7 +128,7 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
     );
     const created = await s.execute(command);
     assert.equal(s.agent.name, "target.test");
-    assert.equal(s.agent.task, instructions.trim() || "Find any bug.");
+    assert.equal(s.agent.task, instructions.trim() || DEFAULT_TEST.task);
     assert.equal(s.agent.intervalMinutes, 0);
     assert.equal(s.agent.cronExpression, undefined);
     assert.equal(s.agent.maxCostCents, DEFAULT_TEST.maxCostCents);
@@ -199,7 +199,7 @@ test("Simple creation saves manual agents and advanced settings reuse every deta
       },
     );
     assert.equal(s.agent.name, "Sign-in");
-    assert.equal(s.agent.task, instructions.trim() || "Find any bug.");
+    assert.equal(s.agent.task, instructions.trim() || DEFAULT_TEST.task);
     assert.equal(s.agent.rules[0]!.path, "/login");
     assert.deepEqual(s.agent.rules[0]!.methods, ["GET", "HEAD"]);
     assert.equal(s.agent.maxCostCents, DEFAULT_TEST.maxCostCents);
