@@ -107,6 +107,7 @@ type Draft = {
   apiCredentials: string[];
   inputFiles: string[];
   allowLocal: boolean;
+  keepTestData: boolean;
   mcps: string;
   agentName: string;
   task: string;
@@ -200,6 +201,7 @@ function draftFor(editor: EditorState, state: State): Draft {
     apiCredentials: source?.apiCredentials ?? [],
     inputFiles: source?.inputFiles ?? [],
     allowLocal: project?.allowLocal ?? false,
+    keepTestData: project?.testAccount === "dedicated",
     mcps: project?.mcps.length ? JSON.stringify(project.mcps, null, 2) : "",
     agentName: editor.copy
       ? `${source?.name.slice(0, 193) ?? "Agent"} (copy)`
@@ -514,6 +516,7 @@ export function EditorDialog({
           notes: draft.projectNotes,
           references: [],
           allowLocal: draft.allowLocal,
+          testAccount: draft.keepTestData ? "dedicated" : "shared",
           mcps: draft.mcps ? JSON.parse(draft.mcps) : [],
         };
         const saved = editor.id
@@ -694,6 +697,7 @@ export function EditorDialog({
             origin: draft.projectOrigin,
             notes: draft.projectNotes,
             allowLocal: draft.allowLocal,
+            testAccount: draft.keepTestData ? "dedicated" : "shared",
             mcps: [],
           },
           agent,
@@ -1682,6 +1686,11 @@ function ProjectOptions({
             onCheckedChange={(value) => update("allowLocal", value)}
           />
         ) : null}
+        <Checkbox
+          label="Agents may keep the test data they create"
+          checked={draft.keepTestData}
+          onCheckedChange={(value) => update("keepTestData", value)}
+        />
         {!setup ? (
           <InputArea
             label={marker("MCP connections", false)}

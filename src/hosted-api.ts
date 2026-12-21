@@ -2121,7 +2121,8 @@ async function handleHostedAPI(
             !input.project.notes &&
             !input.project.mcps.length &&
             !input.project.references.length &&
-            !input.project.allowLocal),
+            !input.project.allowLocal &&
+            input.project.testAccount !== "dedicated"),
         "When reusing a project, supply only its origin. Change project settings separately.",
       );
       const project =
