@@ -590,7 +590,7 @@ async function finish(
 // A retry can ask twice, but the session's own budget still limits the cost.
 const REPORT_REQUEST = [
   "This run is almost at its limit. Stop exploring.",
-  "If one quick call to a Lux tool would confirm or rule out a bug you are checking right now, make that one call first. Do nothing else.",
+  "If one quick call to a Lux tool would confirm or rule out a bug you are checking right now, make that one call first. Do nothing else. If its result shows the failure, the bug is confirmed: report it.",
   "Then return your final report JSON, in the format you were given. Include every bug you have reproduced, with its saved evidence IDs.",
   "Use blockers only for access or setup problems that kept you from testing. Reaching the limit is not a blocker. Leave out unconfirmed bugs and checks that passed.",
 ].join(" ");
