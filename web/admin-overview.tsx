@@ -58,6 +58,7 @@ const STAGES: Record<string, string> = {
   stop_cleanup: "Stop and cleanup",
   schedule: "Scheduled starts",
   notification: "Notifications",
+  usage_delivery: "Usage billing",
   retention: "Evidence retention",
   evidence_sweep: "Evidence cleanup",
   deleted_account: "Deleted accounts",

@@ -91,6 +91,17 @@ globalThis.fetch = async (input, init) => {
         : { data: [], models: [], next_page: null },
     );
   }
+  if (
+    url.hostname === "api.metronome.com" &&
+    process.env.LUX_TEST_METRONOME_ORIGIN
+  ) {
+    const origin = new URL(process.env.LUX_TEST_METRONOME_ORIGIN);
+    if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1")
+      throw Error("Use the local Metronome fixture.");
+    return originalFetch(
+      new Request(new URL(url.pathname + url.search, origin), request),
+    );
+  }
   if (request.url.startsWith("https://api.openai.com/")) {
     if (
       process.env.LUX_TEST_PROVIDER_ORIGIN &&

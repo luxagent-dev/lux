@@ -472,6 +472,33 @@ export function failure(error: unknown) {
     },
   );
 }
+// Saved evidence never changes, so the hash of its stored object names the
+// image. A repeat view costs one database read and no storage download; the
+// owner and retention checks still run first. The shortest retention is one
+// day, so a private copy kept for five minutes adds little to it.
+const SCREENSHOT_CACHE = "private, max-age=300";
+async function screenshotResponse(
+  store: PostgresStore,
+  id: string,
+  request: Request,
+) {
+  const saved = await store.stored("evidence", id);
+  const etag = `"${saved.blob?.hash || digest(JSON.stringify(saved))}"`;
+  const headers = { ETag: etag, "Cache-Control": SCREENSHOT_CACHE };
+  const known = (request.headers.get("if-none-match") || "")
+    .split(",")
+    .map((tag) => tag.trim().replace(/^W\//, ""));
+  if (saved.observation.hasScreenshot && known.includes(etag))
+    return new Response(null, { status: 304, headers });
+  const evidence = (await store.hydrate(saved)) as typeof saved;
+  return new Response(new Uint8Array(evidenceScreenshot(evidence)), {
+    headers: {
+      ...headers,
+      "Content-Type": evidence.observation.screenshot!.mediaType,
+    },
+  });
+}
+
 export async function hostedAPI(
   request: Request,
   owner: string,
@@ -2766,14 +2793,7 @@ async function handleHostedAPI(
     /^\/api\/evidence\/([a-f0-9-]+)\/screenshot$/,
   );
   if (screenshotMatch && method === "GET")
-    return new Response(
-      new Uint8Array(
-        evidenceScreenshot(await store.get("evidence", screenshotMatch[1]!)),
-      ),
-      {
-        headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
-      },
-    );
+    return screenshotResponse(store, screenshotMatch[1]!, request);
   const generatedFile = path.match(/^\/api\/evidence\/([a-f0-9-]{36})\/file$/);
   if (generatedFile && method === "GET")
     return send(await readGeneratedFile(store, generatedFile[1]!));
