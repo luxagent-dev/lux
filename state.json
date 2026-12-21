@@ -18597,10 +18597,12 @@
       "number": 1189,
       "head": "1fa01d156db8193a931b89a95766209491e60aa2",
       "devSha": "1fa01d156db8193a931b89a95766209491e60aa2",
-      "phase": "queued",
+      "phase": "failed",
       "queuedAt": "2026-12-21T17:57:38.903Z",
       "requestedAt": "2026-12-21T17:57:23.000Z",
-      "separateRelease": false
+      "separateRelease": false,
+      "base": "c3e6419efb51e28220160a4678dcbd9f4a2fc0f6",
+      "error": "GitHub POST /merges failed (404)."
     }
   ],
   "release": null,
