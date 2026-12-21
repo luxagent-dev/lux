@@ -1,7 +1,8 @@
 // Failure modes: one request writes several lines for the same request ID and
 // spends the per-minute log budget twice; the single line loses the run or
 // status that only the inner layer knew; worker heartbeats log at info on
-// every beat; a failing request loses its error or logs it more than once.
+// every beat; a failing request loses its error or logs it more than once;
+// a slow query that succeeds leaves no line, or its line exposes the SQL.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -16,7 +17,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { digest } from "../src/secrets.ts";
 
 test(
-  "each request writes one log line, and heartbeats write none at info",
+  "each request writes one log line, heartbeats none, and slow queries their own",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
   async (t) => {
     const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
@@ -164,6 +165,28 @@ test(
     assert.equal(toolLines.length, 1, JSON.stringify(toolLines));
     assert.equal(toolLines[0]!.level, "warn");
     assert.equal(toolLines[0]!.detail.status, 404);
+
+    // Only the slow query earns its own line, tied to the request it delayed.
+    const slow = await requestDiagnostics(
+      new Request("https://lux.test/api/v1/projects"),
+      async () => {
+        await store.query("SELECT 1 AS quick_marker");
+        await store.query("SELECT pg_sleep(1.1) AS private_marker");
+        return Response.json({});
+      },
+    );
+    const slowLines = logged(slow);
+    receipt.slowQuery = slowLines;
+    assert.deepEqual(
+      slowLines.map((line) => [line.message, line.level]),
+      [
+        ["db.query", "warn"],
+        ["http.request", "info"],
+      ],
+    );
+    assert.equal(slowLines[0]!.detail["lux.operation"], "SELECT");
+    assert(slowLines[0]!.detail.durationMs >= 1000);
+    assert(!JSON.stringify(slowLines).includes("private_marker"));
 
     const broken = new PostgresStore(owner);
     t.mock.method(broken, "query", () => {
