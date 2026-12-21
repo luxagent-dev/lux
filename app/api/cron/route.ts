@@ -9,6 +9,7 @@ import { after } from "next/server";
 import { flushTelemetry } from "../../../src/observability";
 import { timingSafeEqual } from "node:crypto";
 import { dispatchTick, nextDispatchDue } from "../../../src/dispatch";
+import { watchRunningRuns } from "../../../src/vanilla";
 import {
   asDispatcher,
   dispatchPace,
@@ -22,6 +23,8 @@ import { useAfterResponse } from "../../../src/after-response";
 useAfterResponse(after);
 export const runtime = "nodejs";
 export const maxDuration = 60;
+// Stop watching runs in time to close one before maxDuration.
+const WATCH_MS = 45_000;
 export function GET(request: Request) {
   return requestDiagnostics(request, () => execute(request));
 }
@@ -86,6 +89,14 @@ async function tick(reason: string, writtenAt: number | undefined) {
     ),
   });
   after(() => heartbeat(health));
+  after(async () => {
+    try {
+      await watchRunningRuns(since + WATCH_MS);
+    } catch (error) {
+      log.error("Running agents could not be watched between ticks.", error);
+    }
+    await flushTelemetry();
+  });
   return Response.json({
     ...result,
     quiet,

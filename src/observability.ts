@@ -1,4 +1,11 @@
-import { log, withLogContext, flushLogs } from "./operational-logs.ts";
+import {
+  countDeferredError,
+  currentLogContext,
+  log,
+  withLogContext,
+  flushLogs,
+} from "./operational-logs.ts";
+import type { LogContext, LogLevel } from "./operational-logs.ts";
 import { httpFailure } from "./http-errors.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -124,10 +131,14 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
       result[attribute] = input[key];
   return result;
 }
+// Includes the wait for a pooled connection, which delays the request too.
+const SLOW_QUERY_MS = 1000;
 const bounded = (value: number | undefined, fallback: number, max: number) =>
   Number.isFinite(value) && value! >= 0 ? Math.min(value!, max) : fallback;
 
 // Export sampling happens after completion so failures survive routine sampling.
+// Successful spans share their trace's decision, in every process: a request
+// keeps its queries, and a run is kept or dropped as a whole.
 // The hard admission limit applies to failures too: telemetry cannot grow without bound.
 class LimitedProcessor implements SpanProcessor {
   accepted = 0;
@@ -149,7 +160,7 @@ class LimitedProcessor implements SpanProcessor {
       this.used = 0;
     }
     const sample =
-      parseInt(span.spanContext().spanId.slice(0, 8), 16) / 0x100000000;
+      parseInt(span.spanContext().traceId.slice(0, 8), 16) / 0x100000000;
     if (
       (span.status.code !== SpanStatusCode.ERROR && sample >= this.rate) ||
       this.used >= this.limit
@@ -195,7 +206,8 @@ export class Telemetry {
       const exporter = new OTLPTraceExporter({
         url: url.toString(),
         timeoutMillis: 1000,
-        concurrencyLimit: 1,
+        // A flush sends all queued batches at once, and the exporter discards
+        // any above its concurrency limit. Keep its default of 30.
         headers: {
           ...(options.token
             ? { Authorization: `Bearer ${options.token}` }
@@ -262,31 +274,68 @@ export class Telemetry {
       "mcp.tool",
       "worker.rpc",
     ].includes(name);
-    const execute = async () => {
+    // A request writes one log line. Request layers inside it (an API call
+    // inside the HTTP route, a worker RPC) add what they know to that line
+    // instead of writing their own; their spans still go to tracing.
+    const enclosing = requestOperation ? requestLog.getStore() : undefined;
+    const own: RequestLog | undefined =
+      requestOperation && !enclosing ? { attributes: {} } : undefined;
+    const write = (level: LogLevel, detail: Record<string, unknown>) => {
+      if (enclosing) {
+        Object.assign(enclosing.attributes, defined(attributes));
+        enclosing.context = { ...enclosing.context, ...loggedContext() };
+        if (detail.error !== undefined) enclosing.error ??= detail.error;
+        if (level === "error") countDeferredError();
+        // MCP answers HTTP 200 even when the tool failed: keep the worst outcome.
+        if (severity[level] > severity[enclosing.level || "debug"]) {
+          enclosing.level = level;
+          enclosing.status = detail.status;
+        }
+        return;
+      }
+      const merged = own ? { ...attributes, ...own.attributes } : attributes;
+      if (own?.level && severity[own.level] > severity[level]) {
+        level = own.level;
+        if (own.status !== undefined)
+          detail = { ...detail, status: own.status };
+      }
+      if (level === "info" && merged.operation === "heartbeat") level = "debug";
+      const line = () =>
+        log[level](name, {
+          ...safeAttributes(merged),
+          ...detail,
+          ...(own?.error !== undefined && detail.error === undefined
+            ? { error: own.error }
+            : {}),
+        });
+      if (own?.context) withLogContext(own.context, line);
+      else line();
+    };
+    const run = async () => {
       try {
         const result = await work();
         const failed =
           (result instanceof Response && result.status >= 500) ||
           (name === "run.state" &&
             ["failed", "blocked"].includes(attributes.state || ""));
+        const durationMs = Math.round(performance.now() - started);
         const level = failed
           ? "error"
-          : result instanceof Response && result.status >= 400
+          : (name === "db.query" && durationMs >= SLOW_QUERY_MS) ||
+              (result instanceof Response && result.status >= 400)
             ? "warn"
             : ["db.query", "worker.inspect", "run.cost"].includes(name) ||
                 (name === "worker.rpc" && attributes.operation === "heartbeat")
               ? "debug"
               : "info";
-        log[level](name, {
-          ...safeAttributes(attributes),
-          durationMs: Math.round(performance.now() - started),
+        write(level, {
+          durationMs,
           ...(result instanceof Response ? { status: result.status } : {}),
         });
         return result;
       } catch (error) {
         const status = requestOperation ? httpFailure(error).status : undefined;
-        log[status !== undefined && status < 500 ? "warn" : "error"](name, {
-          ...safeAttributes(attributes),
+        write(status !== undefined && status < 500 ? "warn" : "error", {
           durationMs: Math.round(performance.now() - started),
           ...(status === undefined ? {} : { status }),
           error,
@@ -294,6 +343,7 @@ export class Telemetry {
         throw error;
       }
     };
+    const execute = () => (own ? requestLog.run(own, run) : run());
     const fields = Object.fromEntries(
       Object.entries(attributes).filter(([key]) =>
         [
@@ -378,6 +428,37 @@ export class Telemetry {
       // Telemetry export must never fail the request it describes.
     }
   }
+}
+const severity = { debug: 0, info: 1, warn: 2, error: 3 };
+interface RequestLog {
+  attributes: TelemetryAttributes;
+  context?: LogContext;
+  error?: unknown;
+  level?: LogLevel;
+  status?: unknown;
+}
+const requestLog = new AsyncLocalStorage<RequestLog>();
+const defined = (attributes: TelemetryAttributes) =>
+  Object.fromEntries(
+    Object.entries(attributes).filter(([, value]) => value !== undefined),
+  );
+// Who and what an inner layer learned, so the request's one line carries it.
+const loggedContext = (): LogContext => {
+  const current = currentLogContext();
+  return Object.fromEntries(
+    (
+      ["owner", "runId", "attemptId", "machineId", "sessionId"] as const
+    ).flatMap((key) => (current?.[key] ? [[key, current[key]]] : [])),
+  );
+};
+// A failure handled inside a request still belongs on that request's line.
+// Returns false outside a request, so the caller logs it itself.
+export function recordRequestFailure(error: unknown) {
+  const current = requestLog.getStore();
+  if (!current) return false;
+  current.error ??= error;
+  countDeferredError();
+  return true;
 }
 let telemetry: Telemetry | undefined;
 export function operationalTelemetry() {

@@ -1,5 +1,6 @@
 import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { normalizeTotpSecret } from "./totp.ts";
+import { bugAlertEvents } from "./bug-alerts.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 export { httpUrl } from "./http-url.ts";
@@ -91,12 +92,21 @@ export const loginUpdateSchema = loginCredentialsSchema
 // provider's placeholder as value; the provider substitutes the secret.
 export type RunApiToken = { name: string; hosts: string[]; value: string };
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
+// Whether agents may keep what they create. shared (the default): clean up.
+// dedicated: the account exists for testing, so keep and reuse test data.
+export const testAccountSchema = z
+  .enum(["shared", "dedicated"])
+  .describe(
+    "shared (default): agents clean up what they create. dedicated: the account is only for testing, so agents create what they need and keep it for later runs.",
+  );
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: originUrl,
   notes: z.string().max(20000).default(""),
   references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
+  // Absent means shared, including projects saved before this setting.
+  testAccount: testAccountSchema.optional(),
   mcps: z
     .array(
       z.object({
@@ -126,6 +136,7 @@ export const projectPatchSchema = z
     notes: z.string().max(20000),
     references: z.array(httpUrl).max(5),
     allowLocal: z.boolean(),
+    testAccount: testAccountSchema,
     mcps: projectSchema.shape.mcps.unwrap(),
   })
   .partial()
@@ -377,15 +388,14 @@ const agentFields = {
   notificationEvents: z
     .array(
       z.enum([
-        "finding.confirmed",
-        "finding.suspected",
+        ...bugAlertEvents,
         "run.failed",
         "schedule.completed",
         "run.thread",
       ]),
     )
     .max(5)
-    .default(["finding.confirmed", "finding.suspected"]),
+    .default([...bugAlertEvents]),
 };
 const hasTestSurface = (agent: {
   mode: "first" | "coverage" | "vanilla";
@@ -865,6 +875,20 @@ export function evidenceText(e: Evidence): Evidence {
     },
   };
 }
+// One full record without its image bytes. Clients read the picture from its
+// own endpoint when hasScreenshot is true, so the bytes are sent only once.
+export function evidenceWithoutScreenshot(e: Evidence): Evidence {
+  const { screenshot, ...observation } = e.observation;
+  if (!screenshot) return e;
+  return {
+    ...e,
+    observation: {
+      ...observation,
+      hasScreenshot: true,
+      screenshotBytes: base64Bytes(screenshot.data),
+    },
+  };
+}
 // Keep list responses small. Full saved inputs and results load on demand.
 export function evidenceSummary(e: Evidence): Evidence {
   return {
@@ -963,6 +987,8 @@ export interface Finding extends RecordBase {
   readBy?: Record<string, string>;
   verificationAutoAttemptedAt?: string;
   verificationRunId?: string;
+  // What the automatic second check found. Derived from its run, never stored.
+  secondCheck?: { runId: string; result: "reproduced" | "not_reproduced" };
   repairAutoAttemptedAt?: string;
   reportAttachments?: AttachmentSelection;
   runId: string;

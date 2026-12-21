@@ -115,7 +115,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Review a result",
-        "A suspected report has not been independently confirmed. Use its evidence to reproduce the issue before accepting a fix. A finished test does not establish complete coverage.",
+        "The agent reproduces a bug before it reports it. If a second agent has checked the bug too, the finding says what it saw. Use the evidence to reproduce the issue before accepting a fix. A finished test does not establish complete coverage.",
       ],
       [
         "Draft fixes",

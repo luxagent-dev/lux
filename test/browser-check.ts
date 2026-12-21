@@ -8,6 +8,7 @@ import { openManualAgentEditor } from "./agent-actions.ts";
 import { checkPage } from "./ui-audit.ts";
 import { assertSteadyHover, launchWithScrollbars } from "./steady-hover.ts";
 import { modelRates } from "../src/models.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 // The core workspace journey owns browser wiring and client state. Domain/API
 // suites own model catalogs, schedule permutations, ownership and billing rules.
@@ -31,7 +32,7 @@ try {
   // The default assignment is a suggestion, not text to delete first.
   const newTask = page.locator("#editor").getByLabel("What should Lux test?");
   assert.equal(await newTask.inputValue(), "");
-  assert.equal(await newTask.getAttribute("placeholder"), "Find any bug.");
+  assert.equal(await newTask.getAttribute("placeholder"), DEFAULT_TEST.task);
   await page.getByRole("button", { name: "More options", exact: true }).click();
   await page.getByLabel("Application URL").fill("https://example.test");
   await page.getByLabel("Agent name").fill("Checkout journey");

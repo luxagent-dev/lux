@@ -1,5 +1,5 @@
 export const DEFAULT_TEST = {
-  task: "Find any bug.",
+  task: "Find a bug that matters to customers. Start with the most-used flows.",
   maxMinutes: 120,
   maxCostCents: 250,
   maxFindings: 10,

@@ -387,9 +387,7 @@ if (process.argv.includes("--serve")) {
         await ticket
           .getByRole("link", { name: "Open ENG-125", exact: true })
           .waitFor();
-        assert(
-          linear.created[1]!.description.includes("Not independently verified"),
-        );
+        assert(!linear.created[1]!.description.includes("Not independently"));
         await ticket.screenshot({
           path: `${output}/${suffix}-linear-one-click.png`,
         });

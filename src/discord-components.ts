@@ -705,7 +705,7 @@ export function renderDiscord(
     if (finding) {
       card.addTextDisplayComponents(
         text(
-          `### ${clean(finding.title, 200)}\n${clean(finding.severity)} · ${finding.status === "confirmed" ? "Confirmed bug" : finding.status === "duplicate" ? "Recurrence" : "Suggested fix"}`,
+          `### ${clean(finding.title, 200)}\n${clean(finding.severity)} · ${finding.status === "duplicate" ? "Recurrence" : "Bug found"}`,
         ),
       );
       card.addTextDisplayComponents(
@@ -820,9 +820,10 @@ export function renderDiscord(
   } else {
     const { run, report } = view;
     const ended = finishedRun(run);
-    const bugs = report?.findings.filter((f) => f.status === "confirmed") || [];
-    const suspected =
-      report?.findings.filter((f) => f.status === "suspected") || [];
+    const bugs =
+      report?.findings.filter((f) =>
+        ["confirmed", "suspected"].includes(f.status),
+      ) || [];
     card.addTextDisplayComponents(
       text(
         `${view.mention ? `<@${view.mention}>\n` : ""}### ${clean(run.snapshot?.agent.name || "Run", 150)}\n**${run.fixCheck || run.nativeCheck ? run.state.charAt(0).toUpperCase() + run.state.slice(1) : discordRunOutcome(run, report?.findings)}**${!ended || run.snapshot.agent.mode === "vanilla" ? "" : ` · ${run.actions || 0} actions`}`,
@@ -923,13 +924,6 @@ export function renderDiscord(
       if (closable)
         card.addTextDisplayComponents(text("Closing does not verify cleanup."));
     } else if (compactComplete) {
-      const actionable = report.findings.filter(
-        (f) =>
-          f.status === "suspected" &&
-          f.impact &&
-          f.suggestedFix &&
-          f.evidenceIds?.length,
-      );
       const untested = report.coverage.filter(
         (c) => c.status === "planned",
       ).length;
@@ -937,11 +931,6 @@ export function renderDiscord(
         (r) => r.state !== "complete",
       ).length;
       const resultContext = [
-        bugs.length
-          ? `${bugs.length} confirmed ${bugs.length === 1 ? "bug" : "bugs"}.`
-          : actionable.length
-            ? `${actionable.length} suggested ${actionable.length === 1 ? "fix" : "fixes"}.`
-            : "",
         ...(untested ? [`${untested} untested.`] : []),
         ...(outstanding ? [`${outstanding} resources outstanding.`] : []),
         ...(run.stopReason && run.stopReason !== "Agent finished task"
@@ -991,13 +980,11 @@ export function renderDiscord(
             run.fixCheck || run.nativeCheck
               ? `**Fix check:** ${run.fixResult?.status === "fixed" ? "Fixed. The saved expectation passed." : run.fixResult?.status === "still_failing" ? "The recorded bug is still present." : "No final verdict yet."}`
               : bugs.length
-                ? `**${bugs.length} confirmed bug${bugs.length === 1 ? "" : "s"}**`
-                : suspected.length
-                  ? `**${suspected.length} reported bug${suspected.length === 1 ? "" : "s"}**\n${suspected
-                      .slice(0, 5)
-                      .map((f) => clean(f.title, 150))
-                      .join("\n")}`
-                  : "No issues found in this run",
+                ? `**${bugs.length} bug${bugs.length === 1 ? "" : "s"} found**\n${bugs
+                    .slice(0, 5)
+                    .map((f) => clean(f.title, 150))
+                    .join("\n")}`
+                : "No bugs found in this run",
             `${coverage.filter((c) => c.status === "passed").length} checks passed · ${coverage.filter((c) => c.status === "bug").length} bug · ${coverage.filter((c) => c.status === "blocked").length} blocked · ${coverage.filter((c) => c.status === "planned").length} untested`,
             `${report.findings.filter((f) => ["candidate", "unresolved"].includes(f.status)).length} findings still need verification.`,
             `**Cleanup:** ${resources.filter((r) => r.state !== "complete").length} resources outstanding · Worker ${worker?.state || "unknown"}`,

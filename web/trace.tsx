@@ -422,7 +422,7 @@ export function TraceView({
               {loaded.observation.bodyTruncated ? (
                 <p>The saved text reached the 30,000-character limit.</p>
               ) : null}
-              {loaded.observation.screenshot ? (
+              {loaded.observation.hasScreenshot ? (
                 <Link
                   href={`/api/evidence/${loaded.id}/screenshot`}
                   target="_blank"

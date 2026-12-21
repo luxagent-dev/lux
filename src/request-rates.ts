@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { UserError } from "./domain.ts";
+import { asBookkeeping } from "./dispatch-pacing.ts";
 
 // Per-account API request limits for hosted mode. Each window is one minute.
 // Reads and writes have separate budgets so polling cannot block changes.
@@ -61,19 +62,23 @@ export async function enforceRate(
   let count: number;
   try {
     const pool = typeof connection === "function" ? connection() : connection;
-    const result = await pool.query(
-      `INSERT INTO lux_request_rates(owner,bucket,window_start,count) VALUES($1,$2,$3,1)
-       ON CONFLICT (owner,bucket,window_start) DO UPDATE SET count=lux_request_rates.count+1
-       RETURNING count`,
-      [rule.key, rule.bucket, window],
-    );
-    count = Number(result.rows[0]?.count) || 0;
-    // The first request in a window removes this key's expired windows.
-    if (count === 1)
-      await pool.query(
-        "DELETE FROM lux_request_rates WHERE owner=$1 AND window_start < $2",
-        [rule.key, new Date(window.getTime() - 3600000)],
+    // Counting a request is not work for the dispatcher, so a read stays a read.
+    count = await asBookkeeping(async () => {
+      const result = await pool.query(
+        `INSERT INTO lux_request_rates(owner,bucket,window_start,count) VALUES($1,$2,$3,1)
+         ON CONFLICT (owner,bucket,window_start) DO UPDATE SET count=lux_request_rates.count+1
+         RETURNING count`,
+        [rule.key, rule.bucket, window],
       );
+      const count = Number(result.rows[0]?.count) || 0;
+      // The first request in a window removes this key's expired windows.
+      if (count === 1)
+        await pool.query(
+          "DELETE FROM lux_request_rates WHERE owner=$1 AND window_start < $2",
+          [rule.key, new Date(window.getTime() - 3600000)],
+        );
+      return count;
+    });
   } catch (error) {
     if (rule.storage === "allow") return;
     throw error;

@@ -392,7 +392,7 @@ try {
   await connections
     .getByRole("button", { name: "Turn on email alerts", exact: true })
     .click();
-  await connections.getByText("Sending new confirmed bugs to").waitFor();
+  await connections.getByText("Sending new bugs to").waitFor();
   await connections
     .getByRole("button", { name: "Send test email", exact: true })
     .click();
@@ -532,7 +532,7 @@ try {
   );
   assert.equal(await deliverPendingWebhooks(5, Date.now() + 10000), 1);
   const alert = emails.at(-1)!;
-  assert.equal(alert.body.subject, `Suggested fix: ${finding.title}`);
+  assert.equal(alert.body.subject, `Bug found: ${finding.title}`);
   assert.match(String(alert.body.text), new RegExp(`#finding/${finding.id}`));
   assert(!JSON.stringify(alert.body).includes("email-test-key"));
   emailStatus = 500;

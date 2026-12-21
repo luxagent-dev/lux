@@ -54,8 +54,8 @@ export async function startChatFix(
       findingId,
     );
     ensure(
-      finding.status === "confirmed",
-      "Only confirmed findings can be checked.",
+      ["confirmed", "suspected"].includes(finding.status),
+      "This finding can't be checked.",
       409,
     );
     return `${appOrigin()}/#finding/${findingId}`;

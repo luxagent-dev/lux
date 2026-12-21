@@ -444,6 +444,12 @@ export class AgentsAPI {
     if (observe) await this.observe?.(session, false);
     return session;
   }
+  // Whether the agent is still at work, from one small read that saves nothing.
+  // Anything else, such as a finished turn or a question, needs a full check.
+  async working(id: string) {
+    const { status } = await this.retrieve(id, false);
+    return !["idle", "failed", "requires_action"].includes(status);
+  }
   async latestTurn(id: string): Promise<ManagedTurn | null> {
     const started = Date.now();
     const page = await this.read((options) =>

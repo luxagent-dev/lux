@@ -88,7 +88,7 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
   assert.match(slack.text, /<@U123>/);
   assert.equal(
     slack.blocks[0].text.text,
-    `*<https://luxagent.dev/#finding/${findingId}|Confirmed bug>*`,
+    `*<https://luxagent.dev/#finding/${findingId}|Bug found>*`,
   );
   assert.equal(slack.unfurl_links, false);
   assert.equal(slack.unfurl_media, false);

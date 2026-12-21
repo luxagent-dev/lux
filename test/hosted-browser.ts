@@ -849,7 +849,7 @@ async function verify() {
   await page.locator("#editor").waitFor({ state: "hidden" });
   await page
     .getByText(
-      "Your agent is ready. Choose where new confirmed bugs from your agents go.",
+      "Your agent is ready. Choose where new bugs from your agents go.",
     )
     .waitFor();
   assert.match(new URL(page.url()).hash, /^#agent\/[0-9a-f-]{36}$/);

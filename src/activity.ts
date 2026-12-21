@@ -47,7 +47,7 @@ export function toolActivity(
         planned: "Added to test plan",
         passed: "Test passed",
         blocked: "Test blocked",
-        bug: "Confirmed bug recorded",
+        bug: "Bug recorded",
       };
       message = `${status[output.status] || "Test plan updated"}: ${output.description}`;
     } else if (tool === "verdict" && output?.reviewRequired) {

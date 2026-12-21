@@ -350,6 +350,7 @@ export interface AlertRecipient {
   id: string;
   email: string;
   state: "pending" | "expired" | "confirmed" | "unsubscribed";
+  projects?: { id: string; name: string }[];
   createdAt: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";

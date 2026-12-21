@@ -72,6 +72,7 @@ export type DemoClock = {
   limits: { monthly_cents: number; concurrent_runs: number };
 };
 import type { RepairSettings } from "../../src/repair-plan.ts";
+import { DEFAULT_TEST } from "../../src/test-defaults.ts";
 
 // The homepage demo's stand-in for the hosted API. It answers the same routes
 // with the same shapes, from memory. Nothing here reaches a network.
@@ -1273,7 +1274,7 @@ export function createServer(db: Db, onChange: () => void) {
         ...(fields as Partial<Agent>),
         projectId,
         name: String(input.name || current?.name || "Find any bug"),
-        task: String(input.task || current?.task || "Find any bug."),
+        task: String(input.task || current?.task || DEFAULT_TEST.task),
         model:
           (input.model as Agent["model"]) ||
           current?.model ||
@@ -2552,7 +2553,7 @@ export function createServer(db: Db, onChange: () => void) {
       } = agentRecord({
         projectId: "",
         name: new URL(origin).host,
-        task: prompt === references[0] ? "Find any bug." : prompt,
+        task: prompt === references[0] ? DEFAULT_TEST.task : prompt,
         maxFindings: 1,
       });
       return json({
