@@ -99,7 +99,7 @@ export function EvidenceBody({ loaded }: { loaded: Evidence }) {
           <JsonCodeBlock label="Result" value={observation} />
         </Collapsible.DefaultPanel>
       </Collapsible.Root>
-      {loaded.observation.screenshot ? (
+      {loaded.observation.hasScreenshot ? (
         <Link
           href={`/api/evidence/${loaded.id}/screenshot`}
           target="_blank"

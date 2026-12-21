@@ -10,6 +10,7 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { saveAutonomousFindings } from "../src/autonomous-findings.ts";
 import { listFindingQueue, updateFindingQueue } from "../src/finding-queue.ts";
@@ -33,6 +34,7 @@ test(
       AWS_ACCESS_KEY_ID: "local-test",
       AWS_SECRET_ACCESS_KEY: "local-test",
       S3_BUCKET: "lux-test",
+      APP_ORIGIN: "https://lux.test",
     });
     const blobs = new Map<string, Buffer>();
     const downloads: string[] = [];
@@ -232,6 +234,92 @@ test(
           ),
           /not found/i,
         );
+      },
+    );
+
+    // Failures: reading one evidence record sends its screenshot bytes again;
+    // a client cannot tell that a screenshot exists; the API or MCP tool loses
+    // the image; finding report attachments lose their screenshot.
+    await t.test(
+      "evidence records leave screenshot bytes to the image endpoint",
+      async () => {
+        const image = Buffer.concat([
+          Buffer.from("ffd8ffe0", "hex"),
+          randomBytes(30_000),
+        ]);
+        const shot = await store.insert("evidence", {
+          runId: run.id,
+          phase: "explore",
+          kind: "browser",
+          contextId: run.id,
+          action: { action: "screenshot" },
+          observation: {
+            url: "https://example.test/checkout",
+            caption: "Checkout error",
+            screenshot: {
+              mediaType: "image/jpeg",
+              data: image.toString("base64"),
+            },
+          },
+        });
+        const response = await api(`/evidence/${shot.id}`);
+        assert.equal(response.status, 200);
+        const text = await response.text();
+        const record = JSON.parse(text);
+        assert.equal(record.id, shot.id);
+        assert.equal(record.observation.screenshot, undefined);
+        assert.equal(record.observation.hasScreenshot, true);
+        assert.equal(record.observation.screenshotBytes, image.length);
+        assert.equal(record.observation.caption, "Checkout error");
+        assert(text.length < 2_000, `Evidence JSON has ${text.length} bytes`);
+
+        const tool = await callCustomerTool(
+          "lux_get_evidence_by_id",
+          { id: shot.id },
+          { id: "test", owner, scopes: ["read"] },
+        );
+        assert.equal(tool.isError, false, JSON.stringify(tool.content));
+        const toolText = (tool.content[0] as { text: string }).text;
+        assert(!toolText.includes(image.toString("base64").slice(0, 100)));
+        assert.equal(
+          JSON.parse(toolText).result.observation.hasScreenshot,
+          true,
+        );
+        const picture = await callCustomerTool(
+          "lux_get_evidence_by_id_screenshot",
+          { id: shot.id },
+          { id: "test", owner, scopes: ["read"] },
+        );
+        assert.deepEqual(picture.content[0], {
+          type: "image",
+          mimeType: "image/jpeg",
+          data: image.toString("base64"),
+        });
+
+        const attachments = await hostedAPI(
+          new Request(
+            `https://lux.test/api/v1/findings/${finding.id}/attachments`,
+            {
+              method: "PUT",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                attachments: [{ evidenceId: shot.id, kind: "screenshot" }],
+              }),
+            },
+          ),
+          owner,
+          { id: "test", owner, scopes: ["write"] },
+          store,
+        );
+        assert.equal(attachments.status, 200);
+        const report = await (
+          await api(`/findings/${finding.id}/report`)
+        ).json();
+        assert.equal(report.attachments[0].data, image.toString("base64"));
+        receipt.evidenceRecord = {
+          imageBytes: image.length,
+          recordBytes: text.length,
+        };
       },
     );
 

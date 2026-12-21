@@ -75,6 +75,7 @@ import {
   redact,
   MODEL,
   evidenceSummary,
+  evidenceWithoutScreenshot,
   setupSchema,
   prepareProject,
   validateAgentProject,
@@ -915,7 +916,11 @@ export async function createLux(
         }
         const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
         if (evidenceMatch && request.method === "GET")
-          return send(response, 200, store.get("evidence", evidenceMatch[1]!));
+          return send(
+            response,
+            200,
+            evidenceWithoutScreenshot(store.get("evidence", evidenceMatch[1]!)),
+          );
         const runMatch = path.match(
           /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|revision|trace|logs))?$/,
         );
