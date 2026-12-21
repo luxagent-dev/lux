@@ -1,5 +1,6 @@
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
+import { checkedAlert, checksFinding } from "./automatic-check.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
@@ -472,13 +473,20 @@ export async function queueReportedFinding(
   const saved = await store.get("finding", finding.id);
   if (await findingSnoozedUntil(store, saved)) return;
   const run = await store.get("run", saved.runId);
+  // With automatic checks on, an unchecked report waits in the queue. Delivery
+  // decides what it is and who asked for it.
+  const held =
+    saved.status === "suspected" &&
+    !saved.regressionOf &&
+    checksFinding(await store.get("project", saved.projectId), saved);
   const notify =
-    !run.snapshot.agent.notificationEvents ||
-    run.snapshot.agent.notificationEvents.includes(
+    wantsAlert(
+      run,
       finding.status === "suspected"
         ? "finding.suspected"
         : "finding.confirmed",
-    );
+    ) ||
+    (held && wantsAlert(run, "finding.confirmed"));
   await store.query(
     `INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id)
      SELECT gen_random_uuid(),$1,id,$2 FROM lux_webhooks WHERE owner=$1
@@ -489,7 +497,37 @@ export async function queueReportedFinding(
        AND NOT EXISTS (
          SELECT 1 FROM lux_slack_run_threads WHERE run_id=$3 AND webhook_id=lux_webhooks.id)
      ON CONFLICT(webhook_id,finding_id) DO NOTHING`,
-    [store.owner, finding.id, run.id, notify, finding.status !== "suspected"],
+    [
+      store.owner,
+      finding.id,
+      run.id,
+      notify,
+      held || finding.status !== "suspected",
+    ],
+  );
+}
+
+const wantsAlert = (
+  run: Run,
+  event: "finding.confirmed" | "finding.suspected",
+) =>
+  !run.snapshot.agent.notificationEvents ||
+  run.snapshot.agent.notificationEvents.includes(event);
+
+async function runThread(store: PostgresStore, webhook: string, run: string) {
+  return !!(
+    await store.query(
+      "SELECT 1 FROM lux_discord_run_threads WHERE run_id=$1 AND webhook_id=$2",
+      [run, webhook],
+    )
+  ).rowCount;
+}
+
+const HELD_ALERT_RETRY_MS = 5 * 60_000;
+async function waitDelivery(store: PostgresStore, id: string, until: string) {
+  await store.query(
+    "UPDATE lux_webhook_deliveries SET status='pending',attempts=greatest(0,attempts-1),next_attempt_at=$2,locked_at=NULL,updated_at=now() WHERE id=$1",
+    [id, until],
   );
 }
 
@@ -1039,6 +1077,7 @@ export async function deliverPendingWebhooks(
     if (!delivery) break;
     const store = new PostgresStore(delivery.owner);
     let status: number | undefined, error: string | undefined;
+    let finding: Finding | undefined;
     try {
       const row = (
         await store.query(
@@ -1085,13 +1124,10 @@ export async function deliverPendingWebhooks(
           };
       let summary: string;
       if (delivery.finding_id) {
-        const finding = await store.get("finding", delivery.finding_id);
+        finding = await store.get("finding", delivery.finding_id);
         const snoozedUntil = await findingSnoozedUntil(store, finding);
         if (snoozedUntil) {
-          await store.query(
-            "UPDATE lux_webhook_deliveries SET status='pending',attempts=greatest(0,attempts-1),next_attempt_at=$2,locked_at=NULL,updated_at=now() WHERE id=$1",
-            [delivery.id, snoozedUntil],
-          );
+          await waitDelivery(store, delivery.id, snoozedUntil);
           continue;
         }
         ensure(
@@ -1099,12 +1135,41 @@ export async function deliverPendingWebhooks(
             (finding.status === "duplicate" && finding.regressionOf),
           "Finding has no reportable status.",
         );
-        ensure(
-          row.kind !== "recipient" || finding.status !== "suspected",
-          "This bug is no longer confirmed.",
-          409,
-        );
         const run = await store.get("run", finding.runId);
+        // A run started from a chat thread reports there at once.
+        if (
+          finding.status === "suspected" &&
+          !finding.regressionOf &&
+          !(await runThread(store, row.id, run.id))
+        ) {
+          const next = await checkedAlert(
+            store,
+            finding,
+            run,
+            new Date(delivery.created_at).getTime(),
+          );
+          if (next === "wait") {
+            await waitDelivery(
+              store,
+              delivery.id,
+              new Date(Date.now() + HELD_ALERT_RETRY_MS).toISOString(),
+            );
+            continue;
+          }
+          if (
+            next === "drop" ||
+            (next === "suspected" &&
+              (row.kind === "recipient" ||
+                !wantsAlert(run, "finding.suspected")))
+          ) {
+            await store.query(
+              "DELETE FROM lux_webhook_deliveries WHERE id=$1",
+              [delivery.id],
+            );
+            continue;
+          }
+          finding = { ...finding, status: next };
+        }
         event = eventPayload(delivery, finding, run);
         summary = `${finding.regressionOf ? "Bug returned: " : ""}${finding.title}\n${event.finding.url}`;
       } else {
@@ -1133,9 +1198,8 @@ export async function deliverPendingWebhooks(
         process.env.DISCORD_APPLICATION_ID &&
         row.discord_channel_id &&
         row.discord_guild_id &&
-        delivery.finding_id
+        finding
       ) {
-        const finding = await store.get("finding", delivery.finding_id);
         const run = await store.get("run", finding.runId);
         await deliverDiscordFinding(
           store,
