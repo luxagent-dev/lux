@@ -9,6 +9,11 @@
 // 6. An audit stream with nothing to send writes every minute and blocks idling.
 // 7. Unreadable storage skips the tick instead of running it.
 // 8. Health reports the cron as stalled while it is correctly idle.
+// 9. A private connector's liveness heartbeat, which changes nothing the
+//    dispatcher acts on, wakes every tick; or a heartbeat that does change
+//    something (new process, image, or a return from offline) does not.
+// 10. Reading data wakes the dispatcher, because authentication and rate
+//    limits record each request.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -16,6 +21,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { digest } from "../src/secrets.ts";
+import { evidenceSummary } from "../src/domain.ts";
+import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 
 const objects = new Map<string, string>();
 const storageCalls: { method: string; key: string }[] = [];
@@ -35,7 +42,10 @@ const storage = createServer(async (req, res) => {
   }
   if (req.method === "GET" && objects.has(key))
     return res
-      .writeHead(200, { "content-type": "application/json" })
+      .writeHead(200, {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(objects.get(key)!),
+      })
       .end(objects.get(key));
   res
     .writeHead(404, { "content-type": "application/xml" })
@@ -79,6 +89,9 @@ const cron = async () => {
   assert.equal(response.status, 200);
   return { started, body: await response.json() };
 };
+const markerPuts = () =>
+  storageCalls.filter((call) => call.method === "PUT" && call.key === markerKey)
+    .length;
 const idle = () => {
   const saved = objects.get(idleKey);
   return saved
@@ -184,9 +197,7 @@ try {
       "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at) VALUES($1,$2,'Idle drill',$3,$4,now()+interval '1 hour')",
       [randomUUID(), owner, digest(token), ["read", "write"]],
     );
-    // Health requests above saved request records, which woke this tick.
-    // The direct insert is setup, not an app write, so the next tick sleeps.
-    await settle();
+    // The health reads above and this direct setup insert leave it asleep.
     assert.equal((await cron()).body.idle, true);
     const created = await fetch(app.origin + "/api/v1/projects", {
       method: "POST",
@@ -205,6 +216,131 @@ try {
     assert.equal(woken.body.idle, undefined, "The write wakes the tick.");
     await settle();
     assert.equal((await cron()).body.idle, true, "Then it sleeps again.");
+  });
+
+  await step("reading data leaves the dispatcher asleep", async () => {
+    // A fresh token, so the first read also records when it was first used.
+    const token = `lux_${randomBytes(32).toString("base64url")}`;
+    await app.pool.query(
+      "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at) VALUES($1,$2,'Idle reads',$3,$4,now()+interval '1 hour')",
+      [randomUUID(), owner, digest(token), ["read"]],
+    );
+    const run = randomUUID(),
+      evidence = randomUUID(),
+      key = `evidence/${digest(owner)}/${run}/${evidence}.json`,
+      image = Buffer.concat([
+        Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"),
+        randomBytes(64),
+      ]);
+    const saved = {
+      id: evidence,
+      runId: run,
+      createdAt: new Date().toISOString(),
+      contextId: randomUUID(),
+      phase: "explore",
+      kind: "browser",
+      action: { action: "screenshot" },
+      observation: {
+        url: "https://idle.example.test/",
+        screenshot: { mediaType: "image/png", data: image.toString("base64") },
+      },
+    };
+    objects.set(key, JSON.stringify(saved));
+    await app.pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'evidence',$2,$3)",
+      [
+        owner,
+        evidence,
+        {
+          ...evidenceSummary(saved as never),
+          blob: { key, hash: digest(JSON.stringify(saved)) },
+        },
+      ],
+    );
+    assert.equal((await cron()).body.idle, true, "Setup leaves it asleep.");
+    const puts = markerPuts();
+    const reads: Record<string, number> = {};
+    const read = async (path: string, headers: Record<string, string>) => {
+      const response = await fetch(app.origin + path, { headers });
+      assert.equal(response.status, 200, `${path}: ${await response.text()}`);
+      reads[path] = (reads[path] || 0) + 1;
+    };
+    const bearer = { authorization: `Bearer ${token}` };
+    for (let i = 0; i < 2; i++) {
+      await read(`/api/v1/evidence/${evidence}/screenshot`, bearer);
+      await read(`/api/v1/evidence/${evidence}`, bearer);
+      await read("/api/v1/projects", bearer);
+      await read("/api/state", app.headers());
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const marked = markerPuts() - puts;
+    const tick = await cron();
+    assert.equal(marked, 0, "Reads save no write marker.");
+    assert.equal(tick.body.idle, true, "Reads leave the next tick asleep.");
+    await app.pool.query("DELETE FROM lux_records WHERE id=$1", [evidence]);
+    return { reads, markerWrites: marked };
+  });
+
+  await step("a connector heartbeat wakes a tick only on change", async () => {
+    await app.pool.query(
+      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Idle drill',$1) ON CONFLICT DO NOTHING",
+      [owner],
+    );
+    const token = randomBytes(48).toString("base64url"),
+      connector = randomUUID();
+    await app.pool.query(
+      "INSERT INTO lux_connectors(id,owner,name,origins,image,capacity,token_hash) VALUES($1,$2,'Idle drill',$3,'fixture-image',1,$4)",
+      [connector, owner, ["https://idle.example.test"], digest(token)],
+    );
+    const beat = { installationId: randomUUID(), leaseId: randomUUID() };
+    const heartbeat = async (changes: Record<string, string> = {}) => {
+      const puts = markerPuts();
+      const response = await fetch(app.origin + "/api/connector", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          ...beat,
+          image: "fixture-image",
+          protocol: WORKER_PROTOCOL,
+          acceptWork: true,
+          machines: [],
+          ...changes,
+        }),
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+      assert.equal((await response.json()).healthy, !changes.image);
+      return markerPuts() - puts;
+    };
+    const wakes = async (changes?: Record<string, string>) => {
+      const marked = await heartbeat(changes);
+      const woken = (await cron()).body.idle === undefined;
+      assert.equal(marked > 0, woken, "A marker and a full tick agree.");
+      if (woken) await settle();
+      assert.equal((await cron()).body.idle, true, "Then it sleeps again.");
+      return woken;
+    };
+    assert.equal(await wakes(), true, "A new connector process wakes it.");
+    const unchanged = [];
+    for (let i = 0; i < 3; i++) unchanged.push(await wakes());
+    assert.deepEqual(unchanged, [false, false, false], "Liveness only.");
+    assert.equal(await wakes({ image: "other-image" }), true, "New image.");
+    assert.equal(await wakes(), true, "The expected image again.");
+    await app.pool.query(
+      "UPDATE lux_connectors SET heartbeat_at=now()-interval '3 minutes' WHERE id=$1",
+      [connector],
+    );
+    assert.equal(await wakes(), true, "An offline connector returns.");
+    beat.leaseId = randomUUID();
+    await app.pool.query(
+      "UPDATE lux_connectors SET heartbeat_at=now()-interval '3 minutes' WHERE id=$1",
+      [connector],
+    );
+    assert.equal(await wakes(), true, "A new process takes the lease.");
+    await app.pool.query("DELETE FROM lux_connectors WHERE id=$1", [connector]);
+    return { unchangedHeartbeatsThatWoke: unchanged.filter(Boolean).length };
   });
 
   // Each timed source alone must set the idle time to its own deadline.
@@ -480,6 +616,54 @@ try {
       failedAfterAttempts: stopped.attempts,
     };
   });
+
+  await step(
+    "a deleted account with blocked cleanup lets the cron sleep",
+    async () => {
+      // A resource whose cleanup never completes blocks erasing this account.
+      const blocked = `clerk:user_token_journey_${randomUUID()}`;
+      await app.pool.query(
+        "INSERT INTO lux_openai_keys(owner,value,deleted_at) VALUES($1,'sealed',now())",
+        [blocked],
+      );
+      await app.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'resource',$2,$3)",
+        [blocked, randomUUID(), { state: "deleting" }],
+      );
+      const updated = async () =>
+        (
+          await app.pool.query(
+            "SELECT updated_at FROM lux_openai_keys WHERE owner=$1",
+            [blocked],
+          )
+        ).rows[0].updated_at.getTime() as number;
+      const before = await updated();
+      expire();
+      await cron();
+      await settle();
+      assert.equal((await cron()).body.idle, true, "Blocked cleanup spins.");
+      assert.equal(await updated(), before, "Each tick rewrites the account.");
+      // An account with nothing left open is still erased.
+      const erasable = `clerk:user_token_journey_${randomUUID()}`;
+      await app.pool.query(
+        "INSERT INTO lux_openai_keys(owner,value,deleted_at) VALUES($1,'sealed',now())",
+        [erasable],
+      );
+      expire();
+      await cron();
+      const erased = await app.pool.query(
+        "SELECT value FROM lux_openai_keys WHERE owner=$1",
+        [erasable],
+      );
+      assert.equal(erased.rows[0].value, null, "The account is not erased.");
+      await settle();
+      assert.equal((await cron()).body.idle, true);
+      await app.pool.query("DELETE FROM lux_records WHERE owner=$1", [blocked]);
+      await app.pool.query("DELETE FROM lux_openai_keys WHERE owner=ANY($1)", [
+        [blocked, erasable],
+      ]);
+    },
+  );
 
   await step("unreadable storage runs a full tick", async () => {
     storageDown = true;

@@ -35,6 +35,7 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
+import type { StagedEvidence } from "./postgres.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";
@@ -100,12 +101,143 @@ async function ownedRecord(
   );
   return row;
 }
+// Validates and redacts a worker insert. It only reads, so it can run once
+// before the store transaction to stage evidence and again inside it.
+async function workerInsert(
+  store: PostgresStore,
+  run: Run,
+  args: unknown[],
+  secrets: string[],
+) {
+  const id = run.id;
+  const kind = relatedSchema.parse(args[0]),
+    data = z.record(z.string(), z.unknown()).parse(args[1]);
+  ensure(
+    data.runId === id && !("id" in data) && !("blob" in data),
+    "Invalid run record.",
+    403,
+  );
+  for (const key of Object.keys(data)) if (data[key] === null) delete data[key];
+  workerRecords[kind].parse(data);
+  if (kind === "event") {
+    const event = workerRecords.event.parse(data);
+    const evidenceIds = [...new Set(event.details?.evidenceIds || [])];
+    if (evidenceIds.length) {
+      const linked = await store.query(
+        "SELECT id FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 AND id=ANY($3::uuid[])",
+        [store.owner, id, evidenceIds],
+      );
+      // Activity links are optional metadata. Keep the run ownership boundary,
+      // but never stop testing because an activity link cannot be resolved.
+      const owned = new Set(linked.rows.map((row) => row.id as string));
+      data.details = {
+        ...event.details,
+        evidenceIds: evidenceIds.filter((evidenceId) => owned.has(evidenceId)),
+      };
+    }
+  }
+  if (
+    kind === "evidence" &&
+    (data.observation as Records["evidence"]["observation"]).screenshot
+  )
+    ensure(
+      (await store.screenshotBytes(id)) < RUN_SCREENSHOT_BUDGET_BYTES,
+      SCREENSHOT_BUDGET_MESSAGE,
+    );
+  if (kind === "finding")
+    ensure(
+      data.status === "candidate" &&
+        Boolean(data.assertion) &&
+        ![
+          "duplicateOf",
+          "duplicateReason",
+          "verifiedAt",
+          "observedAt",
+          "regressionOf",
+          "comparisonRetries",
+          "verification",
+        ].some((key) => key in data),
+      "New findings require an assertion and independent verification.",
+    );
+  if (kind === "finding") {
+    ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
+    for (const evidenceId of data.evidenceIds as string[]) {
+      const evidence = await ownedRecord(store, id, "evidence", evidenceId);
+      ensure(
+        "kind" in evidence && evidence.kind !== "trace",
+        "Model trace text is not test evidence.",
+      );
+    }
+  }
+  if (kind === "evidence" && data.trace) {
+    const trace = data.trace as Records["evidence"]["trace"];
+    ensure(
+      trace?.traceId === id.replaceAll("-", ""),
+      "Trace is outside this run.",
+      403,
+    );
+    if (trace.sessionId)
+      ensure(
+        (
+          await store.query(
+            "SELECT 1 FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
+            [store.owner, id, trace.sessionId],
+          )
+        ).rowCount,
+        "Trace session is outside this run.",
+        403,
+      );
+    for (const partId of trace.parts || []) {
+      const part = (await ownedRecord(
+        store,
+        id,
+        "evidence",
+        partId,
+      )) as Records["evidence"];
+      ensure(
+        part.trace?.fragmentOf === trace.spanId && !part.trace.parts,
+        "Invalid trace content reference.",
+        403,
+      );
+    }
+  }
+  return {
+    kind,
+    data: (kind === "evidence"
+      ? // SAFETY: kind is "evidence" here; narrows generic record data to the evidence shape
+        redactEvidence(data as unknown as Records["evidence"], secrets)
+      : redactRecord(data, secrets)) as Omit<
+      Records[typeof kind],
+      keyof RecordBase
+    >,
+  };
+}
+// Uploads worker evidence before the store transaction takes the account lock.
+async function stageWorkerEvidence(
+  store: PostgresStore,
+  run: Run,
+  args: unknown[],
+) {
+  if (args[0] !== "evidence") return undefined;
+  const { data } = await workerInsert(
+    store,
+    run,
+    args,
+    await writeSecrets(store, run),
+  );
+  return store.stageEvidence(
+    data as Omit<Records["evidence"], keyof RecordBase>,
+  );
+}
+const writeSecrets = async (store: PostgresStore, run: Run) =>
+  Object.values((await readLogin(store, run.snapshot.project.id)) || {});
 async function storeOperation(
   store: PostgresStore,
   run: Run,
   method: string,
   args: unknown[],
   secrets: string[] = [],
+  staged?: StagedEvidence,
 ) {
   const id = run.id;
   if (method === "knownFindings" || method === "finalizeFinding") {
@@ -166,110 +298,8 @@ async function storeOperation(
     );
   }
   if (method === "insert") {
-    const kind = relatedSchema.parse(args[0]),
-      data = z.record(z.string(), z.unknown()).parse(args[1]);
-    ensure(
-      data.runId === id && !("id" in data) && !("blob" in data),
-      "Invalid run record.",
-      403,
-    );
-    for (const key of Object.keys(data))
-      if (data[key] === null) delete data[key];
-    workerRecords[kind].parse(data);
-    if (kind === "event") {
-      const event = workerRecords.event.parse(data);
-      const evidenceIds = [...new Set(event.details?.evidenceIds || [])];
-      if (evidenceIds.length) {
-        const linked = await store.query(
-          "SELECT id FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2 AND id=ANY($3::uuid[])",
-          [store.owner, id, evidenceIds],
-        );
-        // Activity links are optional metadata. Keep the run ownership boundary,
-        // but never stop testing because an activity link cannot be resolved.
-        const owned = new Set(linked.rows.map((row) => row.id as string));
-        data.details = {
-          ...event.details,
-          evidenceIds: evidenceIds.filter((evidenceId) =>
-            owned.has(evidenceId),
-          ),
-        };
-      }
-    }
-    if (
-      kind === "evidence" &&
-      (data.observation as Records["evidence"]["observation"]).screenshot
-    )
-      ensure(
-        (await store.screenshotBytes(id)) < RUN_SCREENSHOT_BUDGET_BYTES,
-        SCREENSHOT_BUDGET_MESSAGE,
-      );
-    if (kind === "finding")
-      ensure(
-        data.status === "candidate" &&
-          Boolean(data.assertion) &&
-          ![
-            "duplicateOf",
-            "duplicateReason",
-            "verifiedAt",
-            "observedAt",
-            "regressionOf",
-            "comparisonRetries",
-            "verification",
-          ].some((key) => key in data),
-        "New findings require an assertion and independent verification.",
-      );
-    if (kind === "finding") {
-      ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
-      for (const evidenceId of data.evidenceIds as string[]) {
-        const evidence = await ownedRecord(store, id, "evidence", evidenceId);
-        ensure(
-          "kind" in evidence && evidence.kind !== "trace",
-          "Model trace text is not test evidence.",
-        );
-      }
-    }
-    if (kind === "evidence" && data.trace) {
-      const trace = data.trace as Records["evidence"]["trace"];
-      ensure(
-        trace?.traceId === id.replaceAll("-", ""),
-        "Trace is outside this run.",
-        403,
-      );
-      if (trace.sessionId)
-        ensure(
-          (
-            await store.query(
-              "SELECT 1 FROM lux_sessions WHERE owner=$1 AND run_id=$2 AND session_id=$3",
-              [store.owner, id, trace.sessionId],
-            )
-          ).rowCount,
-          "Trace session is outside this run.",
-          403,
-        );
-      for (const partId of trace.parts || []) {
-        const part = (await ownedRecord(
-          store,
-          id,
-          "evidence",
-          partId,
-        )) as Records["evidence"];
-        ensure(
-          part.trace?.fragmentOf === trace.spanId && !part.trace.parts,
-          "Invalid trace content reference.",
-          403,
-        );
-      }
-    }
-    return store.insert(
-      kind,
-      (kind === "evidence"
-        ? // SAFETY: kind is "evidence" here; narrows generic record data to the evidence shape
-          redactEvidence(data as unknown as Records["evidence"], secrets)
-        : redactRecord(data, secrets)) as Omit<
-        Records[typeof kind],
-        keyof RecordBase
-      >,
-    );
+    const { kind, data } = await workerInsert(store, run, args, secrets);
+    return store.insert(kind, data, staged);
   }
   if (method === "update") {
     const kind = z
@@ -1235,8 +1265,12 @@ async function handleWorkerOperation(
             );
           })()
         : operation === "store"
-          ? await store
-              .transaction(async () =>
+          ? await (async () => {
+              const staged =
+                input.method === "insert"
+                  ? await stageWorkerEvidence(store, run, input.args)
+                  : undefined;
+              return store.transaction(async () =>
                 storeOperation(
                   store,
                   await store.get("run", run.id),
@@ -1249,23 +1283,22 @@ async function handleWorkerOperation(
                     "finishCall",
                     "finalizeFinding",
                   ].includes(input.method)
-                    ? Object.values(
-                        (await readLogin(store, run.snapshot.project.id)) || {},
-                      )
+                    ? await writeSecrets(store, run)
                     : [],
+                  staged,
                 ),
-              )
-              .catch(async (error) => {
-                // Validation failures rolled back the store transaction; their outcome is known.
-                if (error instanceof UserError || error instanceof z.ZodError)
-                  await recordRejectedRequest(
-                    store,
-                    run.id,
-                    input.requestId,
-                    error,
-                  );
-                throw error;
-              })
+              );
+            })().catch(async (error) => {
+              // Validation failures rolled back the store transaction; their outcome is known.
+              if (error instanceof UserError || error instanceof z.ZodError)
+                await recordRejectedRequest(
+                  store,
+                  run.id,
+                  input.requestId,
+                  error,
+                );
+              throw error;
+            })
           : await providerOperation(
               store,
               run,

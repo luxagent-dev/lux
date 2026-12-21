@@ -1,9 +1,0 @@
-{
-  "passed": true,
-  "journeys": 23,
-  "elapsedMs": 47983.253459,
-  "concurrency": 2,
-  "providerBoundaries": "Offline fixtures",
-  "source": "Enterprise feature stack; separate final checks cover subsequent health-query and session-dialog simplifications",
-  "hostedCI": "Not executed; registered in existing complete hosted inventory"
-}

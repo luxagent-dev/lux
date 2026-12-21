@@ -1,0 +1,190 @@
+// Failure modes: one request writes several lines for the same request ID and
+// spends the per-minute log budget twice; the single line loses the run or
+// status that only the inner layer knew; worker heartbeats log at info on
+// every beat; a failing request loses its error or logs it more than once.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { failure, hostedAPI, requestDiagnostics } from "../src/hosted-api.ts";
+import { workerAPI } from "../src/worker-api.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { digest } from "../src/secrets.ts";
+
+test(
+  "each request writes one log line, and heartbeats write none at info",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    assert.match(url.pathname, /^\/lux_test_[a-z0-9_]+$/);
+    const admin = new Pool({ connectionString: url.href });
+    const schema = `logs_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    Object.assign(process.env, {
+      DATABASE_URL: url.href,
+      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      APP_ORIGIN: "https://lux.test",
+    });
+    delete process.env.LUX_LOG_LEVEL;
+    const pool = database();
+    t.after(async () => {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    });
+    await migrate(pool);
+    const owner = `clerk:user_${randomUUID().replaceAll("-", "")}`;
+    const store = new PostgresStore(owner);
+    const project = await store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.test" }),
+    );
+    const agent = await store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+    );
+    const run = await store.insert("run", {
+      agentId: agent.id,
+      snapshot: { project, agent },
+      state: "running",
+      phase: "explore",
+      actions: 0,
+      verifierSessionIds: [],
+      deadline: Date.now() + 600000,
+      cleanPasses: 0,
+      discoveryVersion: 1,
+    });
+    const token = randomBytes(32).toString("hex");
+    await store.query(
+      "INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,state,expires_at) VALUES($1,$2,$3,'unused',$4,'active',now()+interval '10 minutes')",
+      [run.id, owner, digest(token), randomUUID()],
+    );
+
+    const lines: Record<string, any>[] = [];
+    for (const method of ["log", "warn", "error"] as const)
+      t.mock.method(console, method, (line: string) => {
+        try {
+          lines.push(JSON.parse(line));
+        } catch {
+          // Not a structured log line.
+        }
+      });
+    // The same composition as the production route handlers.
+    const customer = (path: string, apiStore = store) => {
+      const request = new Request(`https://lux.test/api/v1${path}`);
+      return requestDiagnostics(request, async () => {
+        try {
+          return await hostedAPI(
+            request,
+            owner,
+            { id: "test", owner, scopes: ["read"] },
+            apiStore,
+          );
+        } catch (error) {
+          return failure(error);
+        }
+      });
+    };
+    const worker = (operation: string, auth = token) => {
+      const request = new Request(`https://lux.test/api/worker/${operation}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${auth}`,
+        },
+        body: JSON.stringify({
+          runId: run.id,
+          requestId: randomUUID(),
+          method: "get",
+          args: [],
+        }),
+      });
+      return requestDiagnostics(request, async () => {
+        try {
+          return await workerAPI(request, operation);
+        } catch (error) {
+          return failure(error);
+        }
+      });
+    };
+    const logged = (response: Response) => {
+      const id = response.headers.get("X-Lux-Request-Id");
+      assert.match(id || "", /^[a-f0-9-]{36}$/);
+      return lines.filter((line) => line.requestId === id);
+    };
+    const receipt: Record<string, unknown> = {};
+
+    const list = await customer("/projects");
+    assert.equal(list.status, 200);
+    const listLines = logged(list);
+    receipt.customerRead = listLines;
+    assert.equal(listLines.length, 1, JSON.stringify(listLines));
+    assert.equal(listLines[0]!.level, "info");
+    assert.equal(listLines[0]!.detail.status, 200);
+
+    const runRead = await customer(`/runs/${run.id}`);
+    assert.equal(runRead.status, 200);
+    const runLines = logged(runRead);
+    receipt.runRead = runLines;
+    assert.equal(runLines.length, 1, JSON.stringify(runLines));
+    assert(JSON.stringify(runLines[0]).includes(run.id));
+
+    const beat = await worker("heartbeat");
+    assert.equal(beat.status, 200, await beat.clone().text());
+    const beatLines = logged(beat);
+    receipt.heartbeat = beatLines;
+    assert.deepEqual(beatLines, []);
+
+    const denied = await worker("heartbeat", "wrong");
+    assert.equal(denied.status, 401);
+    const deniedLines = logged(denied);
+    receipt.deniedHeartbeat = deniedLines;
+    assert.equal(deniedLines.length, 1, JSON.stringify(deniedLines));
+    assert.equal(deniedLines[0]!.level, "warn");
+
+    // MCP answers HTTP 200 for a failed tool; the line keeps the tool's status.
+    const toolRequest = new Request("https://lux.test/mcp", { method: "POST" });
+    const tool = await requestDiagnostics(toolRequest, async () =>
+      Response.json(
+        await callCustomerTool(
+          "lux_get_projects_by_id",
+          { id: randomUUID() },
+          { id: "test", owner, scopes: ["read"] },
+        ),
+      ),
+    );
+    assert.equal(tool.status, 200);
+    const toolLines = logged(tool);
+    receipt.missingProjectTool = toolLines;
+    assert.equal(toolLines.length, 1, JSON.stringify(toolLines));
+    assert.equal(toolLines[0]!.level, "warn");
+    assert.equal(toolLines[0]!.detail.status, 404);
+
+    const broken = new PostgresStore(owner);
+    t.mock.method(broken, "query", () => {
+      throw new Error("synthetic database failure");
+    });
+    const failed = await customer("/projects", broken);
+    assert.equal(failed.status, 500);
+    const failedLines = logged(failed);
+    receipt.serverFailure = failedLines;
+    assert.equal(failedLines.length, 1, JSON.stringify(failedLines));
+    assert.equal(failedLines[0]!.level, "error");
+    assert.equal(failedLines[0]!.error.message, "synthetic database failure");
+
+    await mkdir("test-results/observability", { recursive: true });
+    await writeFile(
+      "test-results/observability/request-logs.json",
+      JSON.stringify(
+        { command: "node --test test/request-logs.test.ts", ...receipt },
+        null,
+        2,
+      ),
+    );
+  },
+);

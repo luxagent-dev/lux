@@ -17,10 +17,7 @@ import { PostgresStore } from "./postgres.ts";
 import { AgentsAPI } from "./provider.ts";
 import { FundedAPI } from "./funded-provider.ts";
 import { unseal } from "./secrets.ts";
-import {
-  isAccountDeleted,
-  requireAccountNotDeleted,
-} from "./account-status.ts";
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { MODEL, UserError, ensure } from "./domain.ts";
 import type { Run, PaymentMethod } from "./domain.ts";
 import {
@@ -339,30 +336,39 @@ export async function deleteOpenAIKey(store: PostgresStore) {
     return openaiKeyStatus(store);
   });
 }
+// A deleted account k can be erased once nothing that might still use its
+// credentials is open.
+const erasable = `k.deleted_at IS NOT NULL AND NOT (
+  EXISTS(SELECT 1 FROM lux_jobs WHERE owner=k.owner AND state<>'retired')
+  OR EXISTS(SELECT 1 FROM lux_provider_resources WHERE owner=k.owner AND NOT closed)
+  OR EXISTS(SELECT 1 FROM lux_sessions WHERE owner=k.owner AND NOT closed)
+  OR EXISTS(SELECT 1 FROM lux_records WHERE owner=k.owner AND kind='run' AND data->'apiVault' IS NOT NULL AND data#>>'{apiVault,state}'<>'deleted')
+  OR EXISTS(SELECT 1 FROM lux_records WHERE owner=k.owner AND kind='resource' AND data->>'state' IS DISTINCT FROM 'complete')
+  OR EXISTS(SELECT 1 FROM lux_records WHERE owner=k.owner AND kind='run' AND data->>'uncertainWrite'='true')
+  OR EXISTS(SELECT 1 FROM lux_records WHERE owner=k.owner AND kind='run' AND (
+    data->>'sessionCreating'='true'
+    OR (${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))
+    OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(data->>'sessionId',data->>'explorerSessionId') || COALESCE(data->'verifierSessionIds','[]'::jsonb)) s(id) WHERE s.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lux_sessions tracked WHERE tracked.owner=k.owner AND tracked.run_id=lux_records.id AND tracked.session_id=s.id AND tracked.closed))
+  )))`;
+// Deleted accounts k that still hold credentials and can be erased now. The
+// dispatcher's due check and its selection use this, so an account whose
+// cleanup is blocked is not retried every minute. What unblocks one is a
+// customer write, which wakes the dispatcher, or dispatcher work, which keeps
+// it awake.
+export const ERASABLE_DELETED_ACCOUNT = `${erasable} AND (k.value IS NOT NULL
+  OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))`;
 export async function eraseDeletedAccountKey(store: PostgresStore) {
   return store.transaction(async () => {
-    if (!(await isAccountDeleted(store))) return;
-    // Record retry progress even while a remote cleanup remains uncertain.
-    await store.query(
-      "UPDATE lux_openai_keys SET updated_at=now() WHERE owner=$1",
+    // Locks the account so a concurrent eraser waits for this one.
+    const ready = await store.query(
+      `SELECT 1 FROM lux_openai_keys k WHERE k.owner=$1 AND ${erasable} FOR UPDATE OF k`,
       [store.owner],
     );
-    const pending = await store.query(
-      `SELECT 1 WHERE
-      EXISTS(SELECT 1 FROM lux_jobs WHERE owner=$1 AND state<>'retired')
-      OR EXISTS(SELECT 1 FROM lux_provider_resources WHERE owner=$1 AND NOT closed)
-      OR EXISTS(SELECT 1 FROM lux_sessions WHERE owner=$1 AND NOT closed)
-      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND data->'apiVault' IS NOT NULL AND data#>>'{apiVault,state}'<>'deleted')
-      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'state' IS DISTINCT FROM 'complete')
-      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'uncertainWrite'='true')
-      OR EXISTS(SELECT 1 FROM lux_records WHERE owner=$1 AND kind='run' AND (
-        data->>'sessionCreating'='true'
-        OR (${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))
-        OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(data->>'sessionId',data->>'explorerSessionId') || COALESCE(data->'verifierSessionIds','[]'::jsonb)) s(id) WHERE s.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lux_sessions tracked WHERE tracked.owner=$1 AND tracked.run_id=lux_records.id AND tracked.session_id=s.id AND tracked.closed))
-      ))`,
-      [store.owner],
-    );
-    if (pending.rowCount) return;
+    if (!ready.rowCount) return;
     await store.query(
       "UPDATE lux_openai_keys SET value=NULL,validated=false WHERE owner=$1",
       [store.owner],

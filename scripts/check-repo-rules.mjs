@@ -4,10 +4,12 @@
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
 // - the dashboard calls an API path that agents cannot reach through MCP;
 // - an operation has no recorded decision for company workspaces, or the
-//   server enforces something other than that decision.
+//   server enforces something other than that decision;
+// - a change commits PR evidence or a large screenshot or video.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { repositoryMediaProblems } from "./repo-media.mjs";
 import { customerGuide } from "../src/customer-guide.ts";
 import {
   workspaceAccess,
@@ -68,6 +70,8 @@ for (const file of listed)
     problems.push(
       `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
     );
+
+problems.push(...repositoryMediaProblems(root));
 
 // Agent parity: every API path the dashboard calls is an MCP operation, or is
 // listed here with the reason agents should not have it.
