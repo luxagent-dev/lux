@@ -1,4 +1,5 @@
 import {
+  countDeferredError,
   currentLogContext,
   log,
   withLogContext,
@@ -279,6 +280,7 @@ export class Telemetry {
         Object.assign(enclosing.attributes, defined(attributes));
         enclosing.context = { ...enclosing.context, ...loggedContext() };
         if (detail.error !== undefined) enclosing.error ??= detail.error;
+        if (level === "error") countDeferredError();
         // MCP answers HTTP 200 even when the tool failed: keep the worst outcome.
         if (severity[level] > severity[enclosing.level || "debug"]) {
           enclosing.level = level;
@@ -448,6 +450,7 @@ export function recordRequestFailure(error: unknown) {
   const current = requestLog.getStore();
   if (!current) return false;
   current.error ??= error;
+  countDeferredError();
   return true;
 }
 let telemetry: Telemetry | undefined;
