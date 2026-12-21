@@ -1270,22 +1270,24 @@ async function handleWorkerOperation(
                 input.method === "insert"
                   ? await stageWorkerEvidence(store, run, input.args)
                   : undefined;
-              return store.transaction(async () =>
-                storeOperation(
-                  store,
-                  await store.get("run", run.id),
-                  input.method,
-                  input.args,
-                  [
-                    "event",
-                    "insert",
-                    "update",
-                    "finishCall",
-                    "finalizeFinding",
-                  ].includes(input.method)
-                    ? await writeSecrets(store, run)
-                    : [],
-                  staged,
+              return store.withStagedEvidence(staged, () =>
+                store.transaction(async () =>
+                  storeOperation(
+                    store,
+                    await store.get("run", run.id),
+                    input.method,
+                    input.args,
+                    [
+                      "event",
+                      "insert",
+                      "update",
+                      "finishCall",
+                      "finalizeFinding",
+                    ].includes(input.method)
+                      ? await writeSecrets(store, run)
+                      : [],
+                    staged,
+                  ),
                 ),
               );
             })().catch(async (error) => {
