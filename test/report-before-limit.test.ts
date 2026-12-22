@@ -16,7 +16,13 @@
 // looks is missed; Lux asks twice; a run that pauses keeps being polled. While a
 // run closes: every step reads the ended session's whole history again; a shared
 // read hides an event that arrived later, survives a failed read, carries over to
-// the next check, or keeps a history that does not show the end yet.
+// the next check, or keeps a history that does not show the end yet. A hunt that
+// stops early: it ends with money, time and untested areas left; it is sent back
+// after finding a bug, when nothing is left, when it is blocked, or without the
+// money to test; it is sent back forever; the moment before it restarts ends the
+// run; a lost response loses the request; a refusal loses the report; its first
+// empty report is saved at the limit in place of its later work; files that it
+// saved before it was sent back are lost.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -51,6 +57,7 @@ class FakeSession {
   onRequest?: () => void;
   loseNext = false;
   rejectMessages = false;
+  failNextMessage = false;
   wakeAfterReads = 0;
   missedInterrupts = 0;
   budget: number;
@@ -151,6 +158,13 @@ class FakeSession {
       const message = body.events.find(
         (event: Event) => event.type === "user.message",
       );
+      if (message && this.failNextMessage) {
+        this.failNextMessage = false;
+        return Response.json(
+          { type: "error", error: { type: "api_error", message: "Lost" } },
+          { status: 500 },
+        );
+      }
       if (message && (this.rejectMessages || this.spent >= this.budget))
         return refuse("The session is at its budget.");
       if (this.wakeAfterReads) {
@@ -339,10 +353,17 @@ test(
           blockers: [],
           coverage: { tested: ["Editing states"], notTested: ["Phone size"] },
         });
+        const nothing = (notTested = ["Phone size"], blockers: string[] = []) =>
+          JSON.stringify({
+            findings: [],
+            blockers,
+            coverage: { tested: ["Editing states"], notTested },
+          });
         const api = new AnthropicAgentsAPI("synthetic-report-key");
         return {
           session,
           report,
+          nothing,
           check: async () => {
             await reconcileVanillaRun(store, run.id, api);
             return store.get("run", run.id);
@@ -542,6 +563,122 @@ test(
           await record("no money held back", run);
         },
       );
+
+      await t.test("a hunt that stops early is sent back", async () => {
+        const run = await start();
+        run.session.work(2, run.nothing());
+        let current = await run.check();
+        assert.equal(current.state, "running");
+        assert.equal(run.session.requests.length, 1);
+        assert.match(run.session.requests[0]!, /keep testing/i);
+        // The message was accepted, but its turn has not started or shown yet.
+        run.session.status = "idle";
+        assert.equal((await run.check()).state, "running");
+        const message = run.session.events.pop()!;
+        assert.equal((await run.check()).state, "running");
+        assert.equal(run.session.requests.length, 1, "Lux asks once");
+        run.session.events.push(message);
+        run.session.status = "running";
+        run.session.work(3, run.report);
+        current = await run.check();
+        assert.equal(current.state, "completed");
+        assert.equal(current.stopReason, "Agent finished task");
+        assert.equal((await run.bugs()).length, 1);
+        assert(
+          downloads.includes(`file_${run.session.id}`),
+          "Files saved before Lux sent it back are kept",
+        );
+        await record("sent back, then found a bug", run);
+      });
+
+      await t.test("finding only known bugs is not enough", async () => {
+        const run = await start();
+        const known = JSON.parse(run.report);
+        known.findings[0].duplicateOf = randomUUID();
+        run.session.work(2, JSON.stringify(known));
+        assert.equal((await run.check()).state, "running");
+        assert.equal(run.session.requests.length, 1);
+        run.session.work(2, run.report);
+        assert.equal((await run.check()).state, "completed");
+        assert.equal((await run.bugs()).length, 1);
+        await record("only known bugs, then a new one", run);
+      });
+
+      await t.test("a hunt is sent back at most three times", async () => {
+        const run = await start();
+        for (let i = 1; i <= 3; i++) {
+          run.session.work(1, run.nothing());
+          assert.equal((await run.check()).state, "running");
+          assert.equal(run.session.requests.length, i);
+        }
+        run.session.work(1, run.nothing());
+        const current = await run.check();
+        assert.equal(current.state, "completed");
+        assert.equal(run.session.requests.length, 3);
+        assert.match(current.vanillaResult!, /Not tested: Phone size/);
+        await record("sent back three times", run);
+      });
+
+      await t.test("a hunt with good reason to stop is not", async () => {
+        for (const [name, budget, spend, text] of [
+          ["found a bug", 34, 2, "report"],
+          ["nothing left to test", 34, 2, []],
+          ["too little money left", 34, 21, ["Phone size"]],
+        ] as const) {
+          const run = await start(budget);
+          run.session.work(
+            spend,
+            text === "report" ? run.report : run.nothing([...text]),
+          );
+          assert.equal((await run.check()).state, "completed", name);
+          assert.equal(run.session.requests.length, 0, name);
+          await record(name, run);
+        }
+        const late = await start(34, { deadline: Date.now() + 3 * 60000 });
+        late.session.work(2, late.nothing());
+        assert.equal((await late.check()).state, "completed");
+        assert.equal(late.session.requests.length, 0);
+        await record("too little time left", late);
+        const blocked = await start();
+        blocked.session.work(2, blocked.nothing(["Phone size"], ["No login"]));
+        assert.equal((await blocked.check()).state, "blocked");
+        assert.equal(blocked.session.requests.length, 0);
+        await record("blocked", blocked);
+      });
+
+      await t.test("the first empty report is not the last word", async () => {
+        const run = await start();
+        run.session.work(2, run.nothing());
+        await run.check();
+        run.session.work(22);
+        assert.equal((await run.check()).state, "running");
+        assert.equal(run.session.requests.length, 2);
+        assert.match(run.session.requests[1]!, /final report/i);
+        run.session.work(4, run.report);
+        const current = await run.check();
+        assert.equal(current.stopReason, "Reported at the spending limit");
+        assert.equal((await run.bugs()).length, 1);
+        await record("sent back, then reached the limit", run);
+      });
+
+      await t.test("sending a hunt back can fail", async () => {
+        const refused = await start();
+        refused.session.work(2, refused.nothing());
+        refused.session.rejectMessages = true;
+        assert.equal((await refused.check()).state, "completed");
+        assert.equal(refused.session.requests.length, 0);
+        await record("refused to continue", refused);
+        const lost = await start();
+        lost.session.work(2, lost.nothing());
+        lost.session.failNextMessage = true;
+        await assert.rejects(() => lost.check());
+        assert.equal((await lost.check()).state, "running");
+        assert.equal(lost.session.requests.length, 1);
+        lost.session.work(2, lost.report);
+        await lost.check();
+        assert.equal((await lost.bugs()).length, 1);
+        await record("lost request to continue", lost);
+      });
 
       await t.test("closing reads the ended session once", async () => {
         await store.query(

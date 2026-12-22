@@ -652,6 +652,14 @@ export interface Run extends RecordBase {
     limit: "spending" | "time";
     at: string;
   };
+  // Lux sent a bug hunt back to what it had not tested. turnId is the turn that
+  // stopped early. The rules are beside keepTesting in vanilla.ts.
+  keepTesting?: {
+    state: "requested" | "sent" | "refused";
+    turnId: string;
+    times: number;
+    at: string;
+  };
   providerKeyId?: string;
   providerKeyRevision?: number;
   providerKeyName?: string;
