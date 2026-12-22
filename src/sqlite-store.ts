@@ -150,6 +150,12 @@ export class Store {
     }
     return record;
   }
+  insertTraces(
+    _runId: string,
+    steps: Omit<Records["evidence"], keyof RecordBase>[],
+  ) {
+    for (const step of steps) this.insert("evidence", step);
+  }
   insert<K extends keyof Records>(
     kind: K,
     data: Omit<Records[K], keyof RecordBase>,

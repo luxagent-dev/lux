@@ -4,7 +4,7 @@
 // Failures: every click repeats the whole control list; a changed, added or
 // removed control is missing, so the agent acts on a stale page; the changes
 // cannot be combined into the full list; saved evidence is shortened; an
-// explicit inspect or a new page shows only part of the list.
+// repeated inspect or a new page shows only part of the list.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -20,13 +20,18 @@ import { compactBrowserEvidence } from "../src/browser-observation.ts";
 
 type Table = { columns: string[]; rows: unknown[][] };
 type Rows = Map<string, Record<string, unknown>>;
+// A full table leaves out columns that say nothing, so these mean "not listed".
+const says = (key: string, value: unknown) =>
+  value !== null &&
+  !(key === "id" && value === "") &&
+  !(["focused", "disabled"].includes(key) && value === false);
 const rows = (table: Table): Rows =>
   new Map(
     table.rows.map((row) => {
       const control = Object.fromEntries(
         table.columns
           .map((key, index) => [key, row[index]] as const)
-          .filter(([, value]) => value !== null),
+          .filter(([key, value]) => says(key, value)),
       );
       return [String(control.selector), control];
     }),
@@ -126,6 +131,8 @@ test(
       const cleared = await act("click", { selector: "#clear" });
       assert.deepEqual(cleared.controlChanges.removed, ["#saved"]);
 
+      const looked = await act("inspect");
+      assert.equal(looked.controls, undefined, "The agent has this page");
       const inspected = await act("inspect");
       assert.equal(inspected.controls.rows.length, 84);
       const opened2 = await act("click", { selector: "#link-1" });
