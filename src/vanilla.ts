@@ -58,7 +58,7 @@ import { ZodError } from "zod";
 import { providerRejectedKey, providerTurnError } from "./provider.ts";
 import { modelProvider, PROVIDERS } from "./models.ts";
 import { providerLimitCents, runBillingMode } from "./prepaid.ts";
-import { agentReportJSON } from "./agent-report.ts";
+import { agentReportJSON, agentReportProblem } from "./agent-report.ts";
 import {
   CLEANUP_CONFIRM_MS,
   CLEANUP_GIVE_UP_MS,
@@ -1239,18 +1239,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       )
         throw error;
       const reason = redact(
-        error instanceof UserError
-          ? error.message
-          : error instanceof ZodError
-            ? error.issues
-                .map(
-                  (issue) =>
-                    `${issue.path.join(".") || "report"}: ${issue.message}`,
-                )
-                .join("; ")
-            : run.repair
-              ? "The fix or its report is not valid JSON."
-              : "The final report is not valid JSON.",
+        error instanceof UserError ? error.message : agentReportProblem(error),
         secrets,
       ).slice(0, 1000);
       reportError = run.repair
