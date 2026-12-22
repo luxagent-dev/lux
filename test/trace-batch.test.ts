@@ -42,16 +42,18 @@ test(
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      const key = decodeURIComponent(url.pathname).slice("/lux-test/".length);
+      // With CRON_SECRET set, as in CI, Lux also saves scheduling records here.
+      // They are not evidence: they are not compressed or counted.
+      if (key.startsWith("evidence/__operations__/"))
+        return res.writeHead(req.method === "PUT" ? 200 : 404).end();
       if (req.method === "PUT") {
         await new Promise((r) => setTimeout(r, UPLOAD_DELAY_MS));
         if (refuse && gunzipSync(body).includes(refuse))
           return res
             .writeHead(403, { "Content-Type": "application/xml" })
             .end("<Error><Code>AccessDenied</Code></Error>");
-        const key = decodeURIComponent(url.pathname).slice("/lux-test/".length);
-        // With CRON_SECRET set, as in CI, Lux also saves scheduling records
-        // here. They are not evidence, so the counts below leave them out.
-        if (!key.startsWith("evidence/__operations__/")) objects.set(key, body);
+        objects.set(key, body);
         return res.writeHead(200, { ETag: '"fixture"' }).end();
       }
       if (req.method === "POST" && url.searchParams.has("delete")) {
