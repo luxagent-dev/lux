@@ -9,6 +9,9 @@
 // 6. The message repeats text that the agent typed.
 // 7. An action that was carried out, but then stalled, is called blocked.
 // 8. The message names a dialog that the page marks as private.
+// 9. An element inside a frame is called missing, so the agent waits for it
+//    again and again. A frame of another site must stay closed.
+// 10. A failed wait can't be told apart: missing, hidden or still there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -20,7 +23,7 @@ import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
 const style = `class="${"flex items-center rounded-lg px-3 text-base ".repeat(12)}"`;
-const page = `<!doctype html><title>Shop</title>
+const page = (other: string) => `<!doctype html><title>Shop</title>
   <button id="off" disabled ${style}>Save</button>
   <input id="locked" aria-label="Code" disabled ${style}>
   <button id="ghost" style="display:none">Ghost</button>
@@ -37,6 +40,8 @@ const page = `<!doctype html><title>Shop</title>
     <div role="dialog" aria-labelledby="heading" style="position:fixed;left:400px;top:300px;background:#fff">
       <h2 id="heading">Project settings</h2><button onclick="portal.hidden = true">Close</button></div>
   </div>
+  <iframe srcdoc="<button id=start>Start</button><iframe id=inner srcdoc='<b id=deep>Deep</b>'></iframe>"></iframe>
+  <iframe id="ad" src="${other}"></iframe>
   <button id="soon" disabled onclick="done.textContent='Sent'">Send</button><p id="done"></p>
   <script>
     setTimeout(() => { soon.disabled = false; }, 3000);
@@ -50,8 +55,15 @@ const page = `<!doctype html><title>Shop</title>
 
 test("an action that can't be done says why, after one wait", async () => {
   const site = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "text/html" }).end(page);
+    res.writeHead(200, { "content-type": "text/html" }).end(page(other));
   });
+  const ad = createServer((_req, res) => {
+    res
+      .writeHead(200, { "content-type": "text/html" })
+      .end("<button id=promo>Promo</button>");
+  });
+  await new Promise<void>((resolve) => ad.listen(0, "127.0.0.1", resolve));
+  const other = `http://127.0.0.1:${(ad.address() as { port: number }).port}/`;
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
   const store = new Store(await mkdtemp(join(tmpdir(), "lux-blocked-")));
@@ -83,10 +95,15 @@ test("an action that can't be done says why, after one wait", async () => {
         })
       ).observation;
     const results: { case: string; ms: number; message: string }[] = [];
-    const refused = async (name: string, action: string, args: object) => {
+    const refused = async (
+      name: string,
+      action: string,
+      args: object,
+      identity = name,
+    ) => {
       const from = Date.now();
       let message = "";
-      await assert.rejects(browser(action, args, name), (error: Error) => {
+      await assert.rejects(browser(action, args, identity), (error: Error) => {
         message = error.message;
         return true;
       });
@@ -134,6 +151,22 @@ test("an action that can't be done says why, after one wait", async () => {
         messages[name] = await refused(name, action, args);
       }),
     );
+    await browser("navigate", { url: origin + "/" });
+    for (const [name, action, args] of [
+      ["framed", "click", { selector: "#start" }],
+      ["framedWait", "wait", { selector: "#start" }],
+      ["deepWait", "wait", { selector: "#deep" }],
+      ["otherSite", "wait", { selector: "#promo" }],
+      ["missingWait", "wait", { selector: "#gone" }],
+      ["hiddenWait", "wait", { selector: "#ghost" }],
+      ["stillThere", "wait", { selector: "#open", state: "hidden" }],
+    ] as const)
+      messages[name] = await refused(
+        name,
+        action,
+        action === "wait" ? { ...args, timeoutMs: 1000 } : args,
+        "browser",
+      );
     await mkdir("test-results", { recursive: true });
     await writeFile(
       "test-results/browser-blocked-actions.json",
@@ -155,6 +188,15 @@ test("an action that can't be done says why, after one wait", async () => {
     assert.match(messages.hidden!, /#ghost.*not visible/i);
     assert.match(messages.typed!, /#locked.*disabled/i);
     assert.doesNotMatch(messages.typed!, /typed-text-1234/);
+    const first = ":nth-match(iframe, 1) >>> ";
+    assert(messages.framed!.includes(first + "#start"), messages.framed);
+    assert(messages.framedWait!.includes(first + "#start"));
+    assert(messages.deepWait!.includes(first + "#inner >>> #deep"));
+    assert.match(messages.otherSite!, /#promo.*nothing on the page matches/i);
+    assert.doesNotMatch(messages.otherSite!, />>>/);
+    assert.match(messages.missingWait!, /#gone.*nothing on the page matches/i);
+    assert.match(messages.hiddenWait!, /#ghost.*not visible/i);
+    assert.match(messages.stillThere!, /#open.*still visible/i);
     assert.match(messages.noTab!, /popup/);
     assert.doesNotMatch(messages.noTab!, /not found|disabled|covered|visible/);
     assert.match(
@@ -170,5 +212,7 @@ test("an action that can't be done says why, after one wait", async () => {
     await runner.executor.browser?.close();
     site.closeAllConnections();
     site.close();
+    ad.closeAllConnections();
+    ad.close();
   }
 });
