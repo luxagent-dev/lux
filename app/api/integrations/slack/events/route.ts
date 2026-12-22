@@ -13,7 +13,12 @@ import { verifySlackRequest } from "../../../../../src/slack-interaction";
 import { database } from "../../../../../src/postgres";
 import { unseal } from "../../../../../src/secrets";
 import { safeRequest } from "../../../../../src/network";
-import { failure } from "../../../../../src/hosted-api";
+import {
+  failure,
+  logFailure,
+  refusal,
+  requestDiagnostics,
+} from "../../../../../src/hosted-api";
 import { secretInput } from "../../../../../src/chat-secret-input";
 import { UserError } from "../../../../../src/domain";
 import { useAfterResponse } from "../../../../../src/after-response";
@@ -84,11 +89,11 @@ async function reply(
     throw new Error("Slack reply failed.");
 }
 
-export async function POST(request: Request) {
+async function execute(request: Request) {
   try {
     const body = await request.text();
     if (Buffer.byteLength(body) > 131072)
-      return new Response("Request too large.", { status: 413 });
+      return refusal("Request too large.", 413);
     verifySlackRequest(
       body,
       request.headers.get("x-slack-request-timestamp"),
@@ -148,6 +153,7 @@ export async function POST(request: Request) {
               : slackChatChoices(preview.agents, mention.ts, preview.more);
         }
       } catch (error) {
+        logFailure("Slack mention failed.", error);
         message = {
           text:
             error instanceof UserError
@@ -175,4 +181,8 @@ export async function POST(request: Request) {
   } catch (error) {
     return failure(error);
   }
+}
+
+export function POST(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
 }

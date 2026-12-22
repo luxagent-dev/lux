@@ -5,12 +5,13 @@ import { directoryNotification } from "./workspace-directory.ts";
 import { revokeActorWorkspaces } from "./workspaces.ts";
 import { requestAccountDeletion } from "./account-openai.ts";
 import { PostgresStore } from "./postgres.ts";
+import { refusal } from "./hosted-api.ts";
 export async function clerkWebhook(request: Request) {
   let event;
   try {
     event = await verifyWebhook(request);
   } catch {
-    return new Response("Invalid webhook signature.", { status: 400 });
+    return refusal("Invalid webhook signature.", 400);
   }
   const id = z.string().min(1).max(200).parse(request.headers.get("svix-id"));
   await directoryNotification(event.type, event.data, id);

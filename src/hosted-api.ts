@@ -489,6 +489,16 @@ export function failure(error: unknown) {
     },
   );
 }
+// For work that continues after its request was answered. The person sees a
+// short reply, so the cause is kept here.
+export function logFailure(message: string, error: unknown) {
+  log[httpFailure(error).status >= 500 ? "error" : "warn"](message, error);
+}
+// A plain-text refusal for providers, with its reason on the request's log line.
+export function refusal(message: string, status: number) {
+  recordRequestFailure(new UserError(message, status));
+  return new Response(message, { status });
+}
 // Saved evidence never changes, so the hash of its stored object names the
 // image. A repeat view costs one database read and no storage download; the
 // owner and retention checks still run first. The shortest retention is one
