@@ -1223,13 +1223,27 @@ export class Executor {
       return signal?.aborted ? await stopped : result;
     } catch (error) {
       if (signal?.aborted) await stopped;
-      throw TARGET_ACTIONS.includes(args.action)
-        ? await blockedAction(
-            error,
-            args.selector,
-            this.identity(run, args.identity).page,
-          )
-        : error;
+      const waited = args.action === "wait";
+      if (!waited && !TARGET_ACTIONS.includes(args.action)) throw error;
+      const { page } = this.identity(run, args.identity);
+      const selector = args.selector ?? "";
+      throw await blockedAction(error, selector, page, {
+        wanted: waited ? (args.state ?? "visible") : undefined,
+        present: async () =>
+          Boolean(
+            page &&
+            (await within(
+              1000,
+              this.matches(run, page, selector, 1000).then((found) =>
+                found.count(),
+              ),
+            )),
+          ),
+        inFrame: async () =>
+          page && !selector.includes(FRAME_STEP)
+            ? within(3000, this.findInFrames(run, page.mainFrame(), selector))
+            : undefined,
+      });
     } finally {
       signal?.removeEventListener("abort", abort);
     }
@@ -1443,6 +1457,56 @@ export class Executor {
       limit: PAGE_CONTROLS,
     });
   }
+  // The frames a person can see in a section, with the selector of each.
+  private async *shownFrames(frame: Frame, section: Locator) {
+    const root = await section.elementHandle().catch(() => null);
+    const elements = (await frame
+      .locator("iframe")
+      .elementHandles()) as ElementHandle<HTMLIFrameElement>[];
+    for (const [index, element] of elements.entries()) {
+      const embedded = await element.evaluate(
+        (el, within) => ({
+          shown:
+            Boolean(within?.contains(el)) &&
+            el.checkVisibility({ visibilityProperty: true }) &&
+            el.clientWidth > 1 &&
+            el.clientHeight > 1,
+          focused: el === document.activeElement,
+          id:
+            el.id &&
+            document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
+              ? `#${CSS.escape(el.id)}`
+              : "",
+        }),
+        root,
+      );
+      const child = embedded.shown ? await element.contentFrame() : null;
+      if (child)
+        yield {
+          child,
+          step: embedded.id || `:nth-match(iframe, ${index + 1})`,
+          focused: embedded.focused,
+        };
+    }
+  }
+  // An agent often drops the frame part of a selector. Give it back.
+  private async findInFrames(
+    run: Run,
+    frame: Frame,
+    selector: string,
+  ): Promise<string | undefined> {
+    if (!frame.childFrames().length) return;
+    for await (const { child, step } of this.shownFrames(
+      frame,
+      frame.locator("body"),
+    )) {
+      if (!this.frameInScope(run, child)) continue;
+      const inner = (await child.locator(selector).count())
+        ? selector
+        : await this.findInFrames(run, child, selector);
+      if (inner) return step + FRAME_STEP + inner;
+    }
+  }
   // Accessible structure includes input labels but never input values.
   private async readFrame(
     run: Run,
@@ -1513,31 +1577,9 @@ export class Executor {
       total: found.total,
     };
     if (!frame.childFrames().length) return result;
-    const root = await section.elementHandle().catch(() => null);
-    const elements = (await frame
-      .locator("iframe")
-      .elementHandles()) as ElementHandle<HTMLIFrameElement>[];
-    for (const [index, element] of elements.entries()) {
-      const embedded = await element.evaluate(
-        (el, within) => ({
-          shown:
-            Boolean(within?.contains(el)) &&
-            el.checkVisibility({ visibilityProperty: true }) &&
-            el.clientWidth > 1 &&
-            el.clientHeight > 1,
-          focused: el === document.activeElement,
-          id:
-            el.id &&
-            document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
-              ? `#${CSS.escape(el.id)}`
-              : "",
-        }),
-        root,
-      );
-      const child = embedded.shown ? await element.contentFrame() : null;
-      if (!child) continue;
-      const selector =
-        path + (embedded.id || `:nth-match(iframe, ${index + 1})`);
+    for await (const embedded of this.shownFrames(frame, section)) {
+      const { child } = embedded;
+      const selector = path + embedded.step;
       if (!this.frameInScope(run, child)) {
         result.body += `\n\n[Frame ${selector} shows ${child.url().slice(0, 100)}, which is outside this test's scope.]`;
         continue;
