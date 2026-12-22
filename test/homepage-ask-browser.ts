@@ -26,7 +26,7 @@ const browser = await chromium.launch(
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const checks: string[] = [];
 const PROMPT =
-  "Lux (luxagent.dev) finds bugs in web apps, APIs, MCP tools, and CLIs. See if it would be a good fit for anything I’m working on. If it is, what do you recommend setting up?";
+  "See if luxagent.dev would be a good fit for anything I’m working on. If it is, what do you recommend setting up?";
 
 async function homepage(options: BrowserContextOptions) {
   const context = await browser.newContext(options);
