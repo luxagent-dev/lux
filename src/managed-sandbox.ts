@@ -22,6 +22,13 @@ export function managedSandbox(
               "base64",
             ),
           },
+          {
+            type: "inline" as const,
+            path: "/workspace/lux-browser/bridge-server.cjs",
+            data: readFileSync(
+              "dist/sandbox-browser-bridge-server.cjs",
+            ).toString("base64"),
+          },
         ]
       : []),
   ];

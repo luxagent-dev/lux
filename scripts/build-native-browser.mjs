@@ -32,13 +32,29 @@ await build({
   logLevel: "warning",
 });
 
-await build({
-  entryPoints: ["src/sandbox-browser-bridge.ts"],
-  outfile: "dist/sandbox-browser-bridge.cjs",
-  bundle: true,
-  platform: "node",
-  target: "node22",
-  format: "cjs",
-  minify: true,
-  logLevel: "warning",
-});
+// The command and the server it talks to are separate files, so that a command
+// does not read the server's libraries.
+for (const name of ["sandbox-browser-bridge", "sandbox-browser-bridge-server"])
+  await build({
+    entryPoints: [`src/${name}.ts`],
+    outfile: `dist/${name}.cjs`,
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    format: "cjs",
+    minify: true,
+    logLevel: "warning",
+    plugins: [
+      {
+        name: "bridge-server-file",
+        setup: (bundle) =>
+          bundle.onResolve(
+            { filter: /sandbox-browser-bridge-server\.ts$/ },
+            (args) =>
+              args.kind === "dynamic-import"
+                ? { path: "./bridge-server.cjs", external: true }
+                : undefined,
+          ),
+      },
+    ],
+  });
