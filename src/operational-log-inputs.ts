@@ -73,3 +73,19 @@ export const operatorRunsQuery = z
       .optional(),
   })
   .strict();
+
+export const operatorAccountsQuery = z
+  .object({
+    step: z
+      .enum([
+        "needs_provider_key",
+        "provider_key_rejected",
+        "needs_project",
+        "needs_run",
+        "no_completed_run",
+        "active",
+      ])
+      .optional(),
+    limit: z.coerce.number().int().min(1).max(500).default(100),
+  })
+  .strict();

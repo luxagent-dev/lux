@@ -701,6 +701,12 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/operator/accounts",
+      "observe",
+      "List accounts that have used Lux, most recently active first, with the first setup step each has not finished: needs_provider_key, provider_key_rejected, needs_project, needs_run, no_completed_run, or active. Includes connected agents, providers with a saved key, run counts and the last run's state and reason. Filter by step; limit is 100, up to 500. People who only signed up are not included. Requires a platform operator and observe scope.",
+    ],
+    [
+      "GET",
       "/operator/shared-runs",
       "observe",
       "List runs whose owners currently allow Lux support to read them, with the time access ends. Requires a platform operator and observe scope.",

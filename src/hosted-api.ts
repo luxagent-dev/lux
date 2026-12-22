@@ -18,6 +18,7 @@ import {
   readSharedRun,
   supportAccess,
 } from "./support-access.ts";
+import { listOperatorAccounts } from "./operator-accounts.ts";
 import { listOperatorRuns } from "./operator-runs.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
@@ -780,6 +781,14 @@ async function handleHostedAPI(
   if (path === "/api/operator/runs" && method === "GET")
     return send(
       await listOperatorRuns(
+        store,
+        Object.fromEntries(new URL(request.url).searchParams),
+        access,
+      ),
+    );
+  if (path === "/api/operator/accounts" && method === "GET")
+    return send(
+      await listOperatorAccounts(
         store,
         Object.fromEntries(new URL(request.url).searchParams),
         access,
