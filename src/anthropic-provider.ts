@@ -12,12 +12,20 @@ import type {
   BetaManagedAgentsSession,
   BetaManagedAgentsSessionUsage,
 } from "@anthropic-ai/sdk/resources/beta/sessions/sessions";
-import type { BetaManagedAgentsSessionEvent } from "@anthropic-ai/sdk/resources/beta/sessions/events";
+import type {
+  BetaManagedAgentsEventParams,
+  BetaManagedAgentsSessionEvent,
+} from "@anthropic-ai/sdk/resources/beta/sessions/events";
 import { APIError } from "openai";
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { ensure, redact } from "./domain.ts";
 import { executionSignal } from "./execution-scope.ts";
+import {
+  endedSessionRead,
+  sessionChanged,
+  sessionEnded,
+} from "./ended-session.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
 
@@ -156,9 +164,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     return this.normalize(session).status === "in_progress";
   }
   override async retrieve(id: string, observe = true) {
-    const session = this.normalize(
-      await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
+    const raw = await this.call(() =>
+      this.anthropic.beta.sessions.retrieve(id),
     );
+    const session = this.normalize(raw);
+    if (session.status === "in_progress") sessionChanged(this, id);
+    else {
+      sessionEnded(this, id, raw.updated_at);
+      void endedSessionRead(this, id, "session", async () => session);
+    }
     if (session.status === "idle") {
       const events = await this.conversation(id);
       const idle = events.findLast((e) => e.type === "session.status_idle");
@@ -205,6 +219,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       "The session budget can only increase.",
       409,
     );
+    sessionChanged(this, id);
     return this.normalize(
       await this.call(() =>
         this.anthropic.beta.sessions.update(id, {
@@ -214,6 +229,16 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           },
         }),
       ),
+    );
+  }
+  // The session as this check last saw it if it has ended. Otherwise read it.
+  private lastSeen(id: string, read: () => Promise<ManagedSession>) {
+    return endedSessionRead(this, id, "session", read) ?? read();
+  }
+  private async send(id: string, events: BetaManagedAgentsEventParams[]) {
+    sessionChanged(this, id);
+    await this.call(() =>
+      this.anthropic.beta.sessions.events.send(id, { events }),
     );
   }
   private async events(id: string, after?: string, limit = 100) {
@@ -236,6 +261,23 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     }
   }
   private async timeline(id: string) {
+    const ended = endedSessionRead(this, id, "timeline", () =>
+      this.readTimeline(id),
+    );
+    if (ended) {
+      const { events, truncated } = await ended;
+      const last = events.findLast((event) =>
+        event.type.startsWith("session.status_"),
+      );
+      // The history can trail the status. Read it again until it shows the end.
+      if (
+        !truncated &&
+        last?.type !== "session.status_idle" &&
+        last?.type !== "session.status_terminated"
+      )
+        sessionChanged(this, id);
+      return ended;
+    }
     const snapshot = traceSnapshots.getStore()?.current;
     if (snapshot?.api !== this || snapshot.sessionId !== id)
       return this.readTimeline(id);
@@ -399,8 +441,10 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     _options: { timeout: number },
   ) {
     const turns = this.turnsFrom(
-      this.normalize(
-        await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
+      await this.lastSeen(id, async () =>
+        this.normalize(
+          await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
+        ),
       ),
       await this.conversation(id),
     );
@@ -439,13 +483,9 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     return answer;
   }
   override async message(id: string, message: string) {
-    await this.call(() =>
-      this.anthropic.beta.sessions.events.send(id, {
-        events: [
-          { type: "user.message", content: [{ type: "text", text: message }] },
-        ],
-      }),
-    );
+    await this.send(id, [
+      { type: "user.message", content: [{ type: "text", text: message }] },
+    ]);
   }
   // A session paused at its budget wakes shortly after the budget rises. An
   // interrupt sent before then is dropped, and the message waits behind the old
@@ -470,14 +510,10 @@ export class AnthropicAgentsAPI extends AgentsAPI {
   }
   override async redirect(id: string, message: string) {
     await this.waitUntilAwake(id);
-    await this.call(() =>
-      this.anthropic.beta.sessions.events.send(id, {
-        events: [
-          { type: "user.interrupt" },
-          { type: "user.message", content: [{ type: "text", text: message }] },
-        ],
-      }),
-    );
+    await this.send(id, [
+      { type: "user.interrupt" },
+      { type: "user.message", content: [{ type: "text", text: message }] },
+    ]);
   }
   override async lastMessage(id: string) {
     const message = (await this.conversation(id)).findLast(
@@ -490,11 +526,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       : "";
   }
   override async cancel(id: string) {
-    await this.call(() =>
-      this.anthropic.beta.sessions.events.send(id, {
-        events: [{ type: "user.interrupt" }],
-      }),
-    );
+    await this.send(id, [{ type: "user.interrupt" }]);
   }
   override async browserAccess() {
     return false;
@@ -518,8 +550,8 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     );
   }
   override async listDiagnostics(id: string) {
-    const page = await this.events(id);
-    return { data: page.data as unknown[], has_more: page.hasNextPage() };
+    const { events } = await this.timeline(id);
+    return { data: events.slice(0, 100), has_more: events.length > 100 };
   }
   override async vaultCreate(input: Parameters<AgentsAPI["vaultCreate"]>[0]) {
     const v = await this.call(() =>
@@ -577,7 +609,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       "Anthropic artifact inventory exceeds the read limit.",
       502,
     );
-    const session = await this.retrieve(id, false);
+    const session = await this.lastSeen(id, () => this.retrieve(id, false));
     const turns = this.turnsFrom(session, await this.conversation(id));
     const turn = turns.at(-1);
     ensure(
@@ -725,18 +757,14 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         },
       });
     }
-    await this.call(() =>
-      this.anthropic.beta.sessions.events.send(id, {
-        events: [
-          {
-            type: "user.custom_tool_result",
-            custom_tool_use_id: action.call_id,
-            is_error: !result.success,
-            content,
-          },
-        ],
-      }),
-    );
+    await this.send(id, [
+      {
+        type: "user.custom_tool_result",
+        custom_tool_use_id: action.call_id,
+        is_error: !result.success,
+        content,
+      },
+    ]);
   }
   override async createVanilla(
     ...args: Parameters<AgentsAPI["createVanilla"]>
