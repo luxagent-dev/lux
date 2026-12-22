@@ -1486,7 +1486,7 @@ export class Executor {
                 type: "jpeg",
                 quality: 80,
                 fullPage: false,
-                timeout: 5000,
+                timeout: 15000,
                 animations: "disabled",
                 mask: [
                   ...secretVariants(this.traceSecrets(run)).map((value) =>
@@ -1898,7 +1898,16 @@ export class Executor {
     this.network.delete(runId);
     for (const [key, identity] of this.identities)
       if (key.startsWith(runId + ":")) {
-        await identity.context?.close();
+        const { context } = identity;
+        let closed = !context;
+        await settledWithin(10000, [
+          context?.close().then(() => {
+            closed = true;
+          }),
+        ]);
+        // The session may already be gone or its browser frozen. Ending the
+        // browser ends every session in it, so the run can still finish.
+        if (!closed) await this.discardBrowser();
         if (identity.recordingDirectory)
           await rm(identity.recordingDirectory, {
             recursive: true,

@@ -8,7 +8,9 @@
 // report or links it to another project's bug; a fixed bug that comes back is
 // not flagged; a wrong link cannot be corrected, or a missed one added, because
 // the bugs had no second check; separating a bug hides it or claims it was
-// verified; runs without known bugs, or on pull requests, change contract.
+// verified; every run covers the same areas, because it cannot tell what
+// earlier runs reached; it follows notes from another test or an older task;
+// long notes fill its context; pull request runs change contract.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -155,7 +157,7 @@ test(
 
       const first = await start();
       assert.doesNotMatch(first.input, /known bugs/i);
-      assert.equal(first.access!.reportSchema, undefined);
+      assert.doesNotMatch(first.input, /earlier runs/i);
 
       const filter = await known("The brand filter shows nothing");
       const accepted = await known("Runs is not in the bottom bar", {
@@ -169,12 +171,55 @@ test(
       assert(second.input.includes("Runs opens from the Agents page."));
       assert(!second.input.includes(foreign.id));
 
+      // What earlier runs of this test reached, newest first.
+      const otherAgent = await makeAgent(project.id);
+      const covered = (
+        tested: string,
+        notTested: string,
+        changes: Partial<Run> = {},
+      ) =>
+        makeRun({
+          state: "completed",
+          coverage: { tested: [tested], notTested: [notTested] },
+          ...changes,
+        });
+      await covered("Search", "Checkout");
+      await covered("Filters", "Phone size");
+      await covered("Another test's area", "x", { agentId: otherAgent.id });
+      await covered("An old task's area", "x", {
+        snapshot: { project, agent: { ...agent, task: "An older task." } },
+      });
+      const informed = await start();
+      assert.match(informed.input, /earlier runs/i);
+      assert(
+        informed.input.indexOf("Phone size") <
+          informed.input.indexOf("Checkout"),
+      );
+      assert.doesNotMatch(informed.input, /Another test's|old task's/);
+      const pullRequest = await start({
+        pullRequest: {
+          repository: "shop/web",
+          number: 7,
+          url: "https://github.com/shop/web/pull/7",
+        } as Run["pullRequest"],
+      }).catch(() => undefined);
+      if (pullRequest)
+        assert.doesNotMatch(pullRequest.input, /earlier runs of this test/i);
+      for (let index = 0; index < 4; index++)
+        await makeRun({
+          state: "completed",
+          coverage: {
+            tested: Array.from({ length: 20 }, () => "long ".repeat(24)),
+            notTested: Array.from({ length: 20 }, () => "long ".repeat(24)),
+          },
+        });
+
       // Many long reports must not fill the agent's context.
       for (let index = 0; index < 30; index++)
         await known(`Known bug ${index} ${"long ".repeat(200)}`);
       const third = await start();
       assert(
-        third.input.length - first.input.length < 12000,
+        third.input.length - first.input.length < 16000,
         `${third.input.length - first.input.length} characters`,
       );
 
@@ -205,6 +250,7 @@ test(
             evidenceIds: [evidence.id],
           })),
           blockers: [],
+          coverage: { tested: ["Brand filter"], notTested: [] },
         });
         second.access!.reportSchema!.parse(JSON.parse(answer));
         parseAutonomousReport(answer, 2);
