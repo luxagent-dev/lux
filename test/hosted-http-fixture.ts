@@ -7,6 +7,7 @@ import {
   sign,
 } from "node:crypto";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
@@ -17,6 +18,8 @@ export async function createHostedHTTPFixture(
   settings:
     | Record<string, string>
     | ((databaseURL: string) => Record<string, string>) = {},
+  // Receives the server's warning and error log lines.
+  onLogLine?: (line: string) => void,
 ) {
   const clerk = clerkBuildFixture();
   const input = process.env.LUX_TEST_DATABASE_URL;
@@ -136,9 +139,11 @@ export async function createHostedHTTPFixture(
             ? settings(url.toString())
             : settings),
         },
-        stdio: ["ignore", "ignore", "inherit"],
+        stdio: ["ignore", "ignore", onLogLine ? "pipe" : "inherit"],
       },
     );
+    if (onLogLine && child.stderr)
+      createInterface({ input: child.stderr }).on("line", onLogLine);
     let ready = false;
     for (let index = 0; index < 100; index++) {
       try {

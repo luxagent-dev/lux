@@ -104,6 +104,7 @@ async function problems(start: number, end: number, n: number) {
     | extend j = parse_json(tostring(message))
     | extend t = coalesce(tostring(j.message), tostring(message))
     | extend t = iff(isnotempty(tostring(j.detail.status)), strcat(t, " ", tostring(j.method), " ", tostring(j.detail.status)), t)
+    | extend t = iff(tostring(j.message) == "run.state" and isnotempty(tostring(j.detail.reason)), strcat("Run ended: ", tostring(j.detail.reason)), t)
     | extend t = replace_regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "{id}", t)
     | extend t = replace_regex("[?][^ ]*", "", t)
     | extend severity = iff(level == "error" or toint(['request.statusCode']) >= 500, "error", "warning")

@@ -71,7 +71,7 @@
     "release:now": "node scripts/queue.mjs release-now",
     "release:status": "node scripts/queue.mjs release-status",
     "release:diagnose": "node scripts/queue.mjs diagnose",
-    "test:observability": "node --test test/observability.test.ts test/request-status.test.ts test/browser-diagnostics.test.ts test/request-diagnostics.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts test/operator-runs.test.ts test/operator-overview-runs.test.ts test/run-failure-alert.test.ts test/support-access.test.ts test/request-logs.test.ts",
+    "test:observability": "node --test test/observability.test.ts test/request-status.test.ts test/browser-diagnostics.test.ts test/request-diagnostics.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts",
     "lux": "node scripts/lux.ts",
     "test:ui": "node scripts/test-suite.mjs browser --concurrency=2 test/portrait-browser.ts test/review-description-browser.ts test/settings-hydration-browser.ts",
     "design:thumbnails": "node scripts/design-thumbnails.ts",

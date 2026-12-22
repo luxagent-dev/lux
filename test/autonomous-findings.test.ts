@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { findingResolutions } from "../src/fix-check.ts";
 import { Store } from "./sqlite-store.ts";
 import { Runner } from "../src/runner.ts";
+import { agentReportProblem } from "../src/agent-report.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
   autonomousReportSchema,
@@ -608,4 +609,58 @@ test("harmless content is omitted before the finding limit and severity is asses
     store.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+// A rejected report must say what is wrong. It can fail by naming no field,
+// by naming fields of a report shape the agent did not write, by calling a
+// report without a JSON block "invalid JSON", or by repeating report text,
+// which reaches the platform logs.
+test("a rejected report names the field or the place that is wrong", () => {
+  const problem = (answer: string, version?: 2) => {
+    try {
+      parseAutonomousReport(answer, version);
+    } catch (error) {
+      assert(error instanceof Error);
+      return agentReportProblem(error);
+    }
+    assert.fail("The report was accepted.");
+  };
+  const found = {
+    ...bug,
+    evidenceIds: [randomUUID()],
+  };
+  // Version 2 reports name saved evidence instead of a page address.
+  const evidence = { surface: null, primaryEvidenceId: found.evidenceIds[0] };
+  for (const version of [undefined, 2] as const) {
+    const report = (change: Record<string, unknown>) =>
+      JSON.stringify({
+        findings: [{ ...found, ...(version ? evidence : {}), ...change }],
+        blockers: [],
+      });
+    assert.equal(
+      problem(report({ severity: "minor-private" }), version),
+      'findings.0.severity: Invalid option: expected one of "none"|"low"|"medium"|"high"|"critical"',
+    );
+    assert.match(
+      problem(report({ steps: undefined }), version),
+      /^findings\.0\.steps: Invalid input: expected string/,
+    );
+  }
+  assert.equal(
+    problem("I found no bugs.\n```json\n{}\n```\n```json\n{}\n```"),
+    "The report must contain one JSON block.",
+  );
+  assert.equal(
+    problem('```json\n{"findings": [],\n "blockers": private-text}\n```'),
+    "The JSON has an error.",
+  );
+  assert.match(
+    problem('{"findings": [],\n "blockers": ["private-text" "x"]}'),
+    /^The JSON has an error at line 2, column \d+\.$/,
+  );
+  assert.equal(problem('{"findings": ['), "The JSON ends too early.");
+  assert.equal(
+    problem("I could not finish the test of private-text."),
+    "The answer has no JSON report.",
+  );
 });
