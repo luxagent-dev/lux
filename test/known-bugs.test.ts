@@ -6,7 +6,9 @@
 // repeat uses up the run's bug limit and pushes out a new bug; behavior the
 // team marked as not a bug is reported again; a wrong or foreign ID loses the
 // report or links it to another project's bug; a fixed bug that comes back is
-// not flagged; runs without known bugs, or on pull requests, change contract.
+// not flagged; a wrong link cannot be corrected, or a missed one added, because
+// the bugs had no second check; separating a bug hides it or claims it was
+// verified; runs without known bugs, or on pull requests, change contract.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -24,6 +26,7 @@ import {
   saveAutonomousFindings,
 } from "../src/autonomous-findings.ts";
 import { reportableFinding } from "../src/bug-suggestions.ts";
+import { groupFinding } from "../src/finding-history.ts";
 
 class CapturingAPI extends AgentsAPI {
   input = "";
@@ -225,6 +228,27 @@ test(
         "The limit counts only new bugs",
       );
       assert(reportableFinding(fresh[0]!));
+
+      const separate = await groupFinding(store, repeat.id, {
+        duplicateOf: null,
+        reason: "A different filter.",
+      });
+      assert.equal(separate.duplicateOf, undefined);
+      assert.equal(separate.status, "suspected");
+      assert(reportableFinding(separate), "It is an open bug again");
+      const linked = await groupFinding(store, repeat.id, {
+        duplicateOf: filter.id,
+        reason: "The same filter after all.",
+      });
+      assert.equal(linked.status, "duplicate");
+      assert.equal(linked.duplicateOf, filter.id);
+      await assert.rejects(
+        groupFinding(store, repeat.id, {
+          duplicateOf: foreign.id,
+          reason: "Another project",
+        }),
+        /same project/,
+      );
 
       assert.deepEqual(
         await save([
