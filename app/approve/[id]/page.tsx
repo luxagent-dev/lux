@@ -4,7 +4,7 @@ import AuthProvider from "../../auth-provider";
 import { requireIdentity } from "../../identity";
 import { readActionApproval } from "../../../src/action-approvals";
 import { requireActiveAccount } from "../../../src/customer-account";
-import { csrf } from "../../../src/hosted-api";
+import { csrf, logFailure } from "../../../src/hosted-api";
 import { PostgresStore } from "../../../src/postgres";
 import { ActionApproval, MissingApproval } from "../../../web/action-approval";
 export const dynamic = "force-dynamic";
@@ -19,7 +19,8 @@ export default async function Page({
   let approval;
   try {
     approval = await readActionApproval(new PostgresStore(owner), id);
-  } catch {
+  } catch (error) {
+    logFailure("An approval page could not open", error, { owner });
     return (
       <AuthProvider>
         <MissingApproval />
