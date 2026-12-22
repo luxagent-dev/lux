@@ -246,6 +246,32 @@ test(
         );
       }
 
+      // A completed fix check marked this bug as fixed. Now it is back.
+      const settled = await known("Checkout charges twice");
+      await makeRun({
+        state: "completed",
+        fixCheck: { findingId: settled.id } as Run["fixCheck"],
+        fixResult: {
+          status: "fixed",
+          evidenceId: randomUUID(),
+          observedAt: new Date().toISOString(),
+        },
+      });
+      const fourth = await start();
+      assert.match(
+        fourth.input,
+        new RegExp(`${settled.id}[^}]*"resolution":"fixed"`),
+      );
+      const [returned] = await save([
+        { title: "Customers are billed two times", duplicateOf: settled.id },
+      ]);
+      assert.equal(returned!.duplicateOf, settled.id);
+      assert.equal(returned!.regressionOf, settled.id);
+      assert(
+        reportableFinding(returned!),
+        "A bug that came back sends an alert",
+      );
+
       const oldFormat = JSON.parse(
         JSON.stringify({ findings: [], blockers: [] }),
       );
