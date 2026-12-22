@@ -48,6 +48,28 @@ for (let index = 0; index < 14; index++)
       },
     ],
   );
+// Older runs that are not doing work: one ended blocked, one blocked run waits
+// for input, one is paused. Only the running one is in progress.
+const old = new Date(Date.now() - 2 * 86400000).toISOString();
+for (const data of [
+  { state: "running" },
+  { state: "blocked", completedAt: old },
+  { state: "blocked" },
+  { state: "paused" },
+])
+  await pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+    [
+      `clerk:${userId}`,
+      randomUUID(),
+      {
+        ...data,
+        createdAt: old,
+        // Reconciled this minute, as the cron does for live runs.
+        nativeLastReconciledAt: new Date().toISOString(),
+      },
+    ],
+  );
 // A fresh reconciliation pass, as the minute cron records in production.
 const reconciled = () =>
   pool.query(`INSERT INTO lux_reconciliation_health(id,started_at,completed_at,failures)
@@ -245,6 +267,8 @@ try {
     ),
     14,
   );
+  assert.equal(overview.work.data.runs.active, 1);
+  assert.equal(overview.work.data.runs.waiting, 2);
   const again = await (
     await fetch(`${origin}/api/operator/overview?window=1h`, {
       headers: cookies(adminId),

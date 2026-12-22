@@ -159,9 +159,10 @@ async function checks(start: number, end: number, bucket: number, n: number) {
       end,
       n * 2 + 4,
     ),
-    // The latest result per tier and the failures in this window.
+    // The latest result per tier and the failures in this window. Axiom
+    // rejects a where clause that ORs a _time comparison, so name it first.
     queryAxiom(
-      `${dataset} | where tier in ("quick", "full") and (passed == false or _time > ago(${Math.ceil(FULL_STALE_MS / 60000)}m))
+      `${dataset} | where tier in ("quick", "full") | extend recent = _time > ago(${Math.ceil(FULL_STALE_MS / 60000)}m) | where passed == false or recent
         | project _time, tier, passed, failed, reason, durationMs | order by _time desc | take 80`,
       Math.min(start, end - FULL_STALE_MS),
       end,
@@ -254,8 +255,13 @@ async function work(
       GROUP BY 1`,
       [bucket, start],
     ),
+    // Paused runs and unfinished blocked runs do no work until someone
+    // resumes or answers them. A blocked run with completedAt has ended.
     store.query(
-      "SELECT count(*)::int active FROM lux_records WHERE kind='run' AND data->>'state'=ANY($1)",
+      `SELECT count(*) FILTER(WHERE data->>'state' NOT IN ('paused','blocked'))::int active,
+        count(*) FILTER(WHERE data->>'state' IN ('paused','blocked'))::int waiting
+      FROM lux_records WHERE kind='run' AND data->>'state'=ANY($1)
+        AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)`,
       [ACTIVE],
     ),
   ]);
@@ -278,7 +284,11 @@ async function work(
         overdue,
         oldestAgeSeconds,
       })),
-    runs: { active: current.rows[0]?.active || 0, buckets: started },
+    runs: {
+      active: current.rows[0]?.active || 0,
+      waiting: current.rows[0]?.waiting || 0,
+      buckets: started,
+    },
   };
 }
 
