@@ -82,7 +82,14 @@ test("an action that can't be done says why, after one wait", async () => {
           ...args,
         })
       ).observation;
-    const results: { case: string; ms: number; message: string }[] = [];
+    // How long the browser waits for an element. Lux sets 8 seconds.
+    let wait = 8000;
+    const results: {
+      case: string;
+      ms: number;
+      wait: number;
+      message: string;
+    }[] = [];
     const refused = async (name: string, action: string, args: object) => {
       const from = Date.now();
       let message = "";
@@ -90,7 +97,7 @@ test("an action that can't be done says why, after one wait", async () => {
         message = error.message;
         return true;
       });
-      results.push({ case: name, ms: Date.now() - from, message });
+      results.push({ case: name, ms: Date.now() - from, wait, message });
       return message;
     };
 
@@ -101,6 +108,10 @@ test("an action that can't be done says why, after one wait", async () => {
     assert.match(String(late.body), /Late worked/, "waits until it appears");
 
     const missing = await refused("missing", "click", { selector: "#gone" });
+    // One case at full length proves the real limit. A shorter wait in the
+    // others keeps the whole test inside the suite's 60 seconds.
+    wait = 3000;
+    runner.executor.browser!.contexts()[0]!.pages()[0]!.setDefaultTimeout(wait);
     const disabled = await refused("disabled", "click", { selector: "#off" });
     const covered = await refused("covered", "click", { selector: "#under" });
     const hidden = await refused("hidden", "hover", { selector: "#ghost" });
@@ -149,8 +160,9 @@ test("an action that can't be done says why, after one wait", async () => {
     assert.match(noTab, /popup/);
     assert.doesNotMatch(noTab, /not found|disabled|covered|visible/);
     assert.match(unclear, /strict mode violation[\s\S]*One[\s\S]*Two/);
-    for (const { case: name, ms, message } of results) {
-      assert(ms < 11000, `${name} took ${ms} ms`);
+    for (const { case: name, ms, wait, message } of results) {
+      // Waiting twice would take at least 3 seconds more than one wait.
+      assert(ms < wait + 3000, `${name} took ${ms} ms`);
       if (name !== "unclear")
         assert(message.length < 400, `${name}: ${message.length} characters`);
     }
