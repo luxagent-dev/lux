@@ -40,7 +40,12 @@ import {
   databaseTimeouts,
   requireRestrictedDatabase,
 } from "./database-permissions.ts";
-import type { Storage, TraceCursor, RunSelection } from "./storage.ts";
+import type {
+  RunCheck,
+  Storage,
+  TraceCursor,
+  RunSelection,
+} from "./storage.ts";
 import { ACTIVE, ensure, evidenceSummary, traceStepSchema } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import {
@@ -916,16 +921,15 @@ export class PostgresStore implements Storage {
   }
   async reserveAction(runId: string, cleanup: boolean) {
     if (cleanup) {
-      ensure(
-        (await this.get("run", runId)).state === "cleaning",
-        "Run is not cleaning.",
-      );
-      return;
+      const { state, deadline } = await this.get("run", runId);
+      ensure(state === "cleaning", "Run is not cleaning.");
+      return { state, deadline };
     }
     const result = await this.query(
-      `UPDATE lux_records SET data=jsonb_set(data,'{actions}',to_jsonb((data->>'actions')::int+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND data->>'state' IN ('running','verifying') AND (data->>'deadline')::bigint>$3 RETURNING id`,
+      `UPDATE lux_records SET data=jsonb_set(data,'{actions}',to_jsonb((data->>'actions')::int+1)) WHERE owner=$1 AND kind='run' AND id=$2 AND data->>'state' IN ('running','verifying') AND (data->>'deadline')::bigint>$3 RETURNING data->>'state' AS state,(data->>'deadline')::float8 AS deadline`,
       [this.owner, runId, Date.now()],
     );
     ensure(result.rowCount === 1, "Run limit reached or run is paused.");
+    return result.rows[0] as RunCheck;
   }
 }

@@ -399,5 +399,6 @@ export class Store {
       ensure(Date.now() < run.deadline, "Run limit reached.");
       this.update("run", runId, { actions: run.actions + 1 });
     }
+    return { state: run.state, deadline: run.deadline };
   }
 }

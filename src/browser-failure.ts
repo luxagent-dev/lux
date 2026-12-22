@@ -58,14 +58,37 @@ async function openDialog(page: Page) {
   return short ? `the open dialog "${short}"` : "an open dialog";
 }
 
+const MISSING = "was not found: nothing on the page matches it";
+
 export async function blockedAction(
   error: unknown,
-  selector?: string,
-  page?: Page,
+  selector: string | undefined,
+  page: Page | undefined,
+  // What to look at once the time is up. A wait names the state it wanted.
+  look: {
+    wanted?: string;
+    present: () => Promise<boolean>;
+    inFrame: () => Promise<string | undefined>;
+  },
 ): Promise<unknown> {
   if (!isTimeout(error) || !selector) return error;
   const log = error.message;
   const waited = log.match(/Timeout (\d+)ms/)?.[1];
+  const failure = async (reason: string) => {
+    const framed = reason === MISSING && (await look.inFrame());
+    const why = framed ? `is inside a frame. Use ${framed}` : reason;
+    const seconds = Math.round(Number(waited) / 100) / 10;
+    return new Error(
+      `${selector} ${why}.${waited ? ` Lux waited ${seconds} second${seconds === 1 ? "" : "s"}.` : ""}`,
+      { cause: error },
+    );
+  };
+  if (look.wanted === "hidden") return failure("is still visible");
+  if (look.wanted === "detached") return failure("is still on the page");
+  if (look.wanted)
+    return failure(
+      (await look.present()) ? "is on the page but not visible" : MISSING,
+    );
   const last = reasons
     .flatMap(([pattern, say]) => {
       const match = [...log.matchAll(pattern)].at(-1);
@@ -79,13 +102,9 @@ export async function blockedAction(
   const reason =
     (dialog ? `${COVERED} ${dialog}` : last?.reason) ??
     (/waiting for locator/.test(log) && !/resolved to/.test(log)
-      ? "was not found: nothing on the page matches it"
+      ? MISSING
       : undefined);
-  if (!reason) return error;
-  return new Error(
-    `${selector} ${reason}.${waited ? ` Lux waited ${Number(waited) / 1000} seconds.` : ""}`,
-    { cause: error },
-  );
+  return reason ? failure(reason) : error;
 }
 
 // A label is optional, so a page that changes while Lux reads it is fine. An
