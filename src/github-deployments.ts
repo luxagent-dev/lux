@@ -9,6 +9,7 @@ import {
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError } from "./domain.ts";
+import { logFailure } from "./observability.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { checkFixesAfterDeploy } from "./fix-request.ts";
 import { PostgresStore } from "./postgres.ts";
@@ -319,8 +320,8 @@ export async function userAccessToken(
         },
         signal,
       );
-    } catch {
-      throw new UserError("Reconnect GitHub in Settings.", 409);
+    } catch (cause) {
+      throw new UserError("Reconnect GitHub in Settings.", 409, { cause });
     }
     await store.query(
       "UPDATE lux_github_installations SET access_box=$3,refresh_box=$4,expires_at=$5 WHERE owner=$1 AND installation_id=$2",
@@ -828,6 +829,9 @@ export async function receiveGithubWebhook(
         );
       } catch (error) {
         await account.query("ROLLBACK TO SAVEPOINT deployment_admission");
+        logFailure("A deployment could not start its run", error, {
+          owner: account.owner,
+        });
         const reason =
           error instanceof UserError
             ? error.message

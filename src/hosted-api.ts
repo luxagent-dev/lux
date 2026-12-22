@@ -11,6 +11,15 @@ import {
   requireClerkOrganizations,
 } from "./identity.ts";
 import { centsText } from "./pricing.ts";
+import {
+  allowSupportAccess,
+  endSupportAccess,
+  listSharedRuns,
+  readSharedRun,
+  supportAccess,
+} from "./support-access.ts";
+import { listOperatorAccounts } from "./operator-accounts.ts";
+import { listOperatorRuns } from "./operator-runs.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -135,7 +144,7 @@ import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
-import { observe, recordRequestFailure } from "./observability.ts";
+import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
@@ -489,6 +498,12 @@ export function failure(error: unknown) {
     },
   );
 }
+export { logFailure } from "./observability.ts";
+// A plain-text refusal for providers, with its reason on the request's log line.
+export function refusal(message: string, status: number) {
+  recordRequestFailure(new UserError(message, status));
+  return new Response(message, { status });
+}
 // Saved evidence never changes, so the hash of its stored object names the
 // image. A repeat view costs one database read and no storage download; the
 // owner and retention checks still run first. The shortest retention is one
@@ -759,6 +774,59 @@ async function handleHostedAPI(
     );
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
+  if (path === "/api/operator/runs" && method === "GET")
+    return send(
+      await listOperatorRuns(
+        store,
+        Object.fromEntries(new URL(request.url).searchParams),
+        access,
+      ),
+    );
+  if (path === "/api/operator/accounts" && method === "GET")
+    return send(
+      await listOperatorAccounts(
+        store,
+        Object.fromEntries(new URL(request.url).searchParams),
+        access,
+      ),
+    );
+  if (path === "/api/operator/shared-runs" && method === "GET")
+    return send(await listSharedRuns(store, access));
+  const sharedRun = path.match(
+    /^\/api\/operator\/shared-runs\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (sharedRun && method === "GET")
+    return readSharedRun(
+      store,
+      sharedRun,
+      Object.fromEntries(new URL(request.url).searchParams),
+      access,
+      (target, readPath) =>
+        handleHostedAPI(
+          new Request(new URL(readPath, request.url)),
+          target.owner,
+          undefined,
+          target,
+        ),
+    );
+  const supportRun = path.match(
+    /^\/api\/runs\/([a-f0-9-]{36})\/support-access$/,
+  )?.[1];
+  if (supportRun) {
+    if (method === "GET") return send(await supportAccess(store, supportRun));
+    if (method === "POST")
+      return send(
+        await allowSupportAccess(
+          store,
+          supportRun,
+          await jsonBody(request),
+          currentWorkspaceRequest()?.actor || owner,
+        ),
+      );
+    if (method === "DELETE")
+      return send(await endSupportAccess(store, supportRun));
+    ensure(false, "Method not allowed.", 405);
+  }
   if (path === "/api/operator/overview" && method === "GET")
     return send(
       await readOperatorOverview(
@@ -2620,7 +2688,8 @@ async function handleHostedAPI(
           result.project.id,
           result.agent.inputFiles,
         );
-      } catch {
+      } catch (error) {
+        logFailure("A launch check could not read the selected files", error);
         fileError =
           "A selected file was removed. Update the agent's selection.";
       }

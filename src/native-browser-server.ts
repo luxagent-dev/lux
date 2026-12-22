@@ -1,4 +1,5 @@
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import { startBrowser } from "./browser-network.ts";
 import type { Storage } from "./storage.ts";
 import { Store } from "./sqlite-store.ts";
 import { nativeApiTokens } from "./native-api-tokens.ts";
@@ -43,11 +44,7 @@ async function main() {
     await mkdir(outputDirectory, { recursive: true });
     let browser;
     try {
-      const { chromium } = await import("playwright");
-      browser = await chromium.launch({
-        headless: true,
-        chromiumSandbox: process.platform === "linux",
-      });
+      browser = await startBrowser();
       const page = await browser.newPage();
       await page.setContent("<h1>Lux browser ready</h1>");
       ensure(
@@ -113,7 +110,9 @@ async function main() {
         };
       }
     }
-    const initial = localDirectory
+    // Read once: a run keeps its scope and phase while it lasts. Reserving an
+    // action checks that the run still accepts it and brings the new deadline.
+    let run = localDirectory
       ? await store.get("run", runId)
       : await rpc<Run>(
           "store",
@@ -124,7 +123,7 @@ async function main() {
             ? []
             : ["run", runId],
         );
-    executor.useRunAccess(initial.snapshot.project.id, {
+    executor.useRunAccess(run.snapshot.project.id, {
       ...(process.env.LUX_TEST_USERNAME && process.env.LUX_TEST_PASSWORD
         ? {
             login: {
@@ -155,7 +154,7 @@ async function main() {
         JSON.stringify({
           operation: "browser_setup",
           exitCode: startup.exitCode,
-          requestedUrl: initial.snapshot.project.origin,
+          requestedUrl: run.snapshot.project.origin,
           error: executor.redact(startup.error || "Browser startup failed."),
           timestamp: new Date().toISOString(),
         }),
@@ -216,7 +215,7 @@ async function main() {
         );
         const operation = pendingActions.then(async () => {
           if (!browserStarted && connection) {
-            await rpc("store", "bootstrap", []);
+            run = await rpc<Run>("store", "bootstrap", []);
             browserStarted = true;
           }
           return Effect.runPromise(executionTask(task), {
@@ -328,11 +327,7 @@ async function main() {
         inputSchema: schemas.browser,
       },
       (args, extra) =>
-        perform(
-          async () =>
-            executor.browserAction(await store.get("run", runId), args),
-          extra.signal,
-        ),
+        perform(async () => executor.browserAction(run, args), extra.signal),
     );
     server.registerTool(
       "read_evidence",
@@ -362,13 +357,10 @@ async function main() {
         inputSchema: schemas.http_request,
       },
       (args, extra) =>
-        perform(
-          async () => executor.http(await store.get("run", runId), args),
-          extra.signal,
-        ),
+        perform(async () => executor.http(run, args), extra.signal),
     );
     if (localDirectory) {
-      if (initial.snapshot.agent.software)
+      if (run.snapshot.agent.software)
         server.registerTool(
           "computer",
           {
@@ -377,13 +369,9 @@ async function main() {
             inputSchema: schemas.computer,
           },
           (args, extra) =>
-            perform(
-              async () =>
-                executor.computer(await store.get("run", runId), args),
-              extra.signal,
-            ),
+            perform(async () => executor.computer(run, args), extra.signal),
         );
-      if (initial.snapshot.agent.mcpTools.length)
+      if (run.snapshot.agent.mcpTools.length)
         server.registerTool(
           "mcp",
           {
@@ -392,10 +380,7 @@ async function main() {
             inputSchema: schemas.mcp,
           },
           (args, extra) =>
-            perform(
-              async () => executor.mcp(await store.get("run", runId), args),
-              extra.signal,
-            ),
+            perform(async () => executor.mcp(run, args), extra.signal),
         );
     }
     server.registerTool(
@@ -406,11 +391,7 @@ async function main() {
         inputSchema: cleanupSchema,
       },
       (args, extra) =>
-        perform(
-          async () =>
-            executor.registerCleanup(await store.get("run", runId), args),
-          extra.signal,
-        ),
+        perform(async () => executor.registerCleanup(run, args), extra.signal),
     );
     server.registerTool(
       "verify_cleanup",
@@ -421,7 +402,6 @@ async function main() {
       },
       (args, extra) =>
         perform(async () => {
-          const run = await store.get("run", runId);
           const resource = await store.get("resource", args.resourceId);
           ensure(
             resource.runId === runId,

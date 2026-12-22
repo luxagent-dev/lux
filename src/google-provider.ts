@@ -21,7 +21,7 @@ import type {
 } from "./managed-session.ts";
 import { ensure, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
-import { executionSignal } from "./execution-scope.ts";
+import { providerFetch } from "./provider-request.ts";
 import { modelPrice, type ModelId } from "./models.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
@@ -67,6 +67,9 @@ const interactionSchema = z.looseObject({
   error: z.unknown().optional(),
 });
 type Interaction = z.infer<typeof interactionSchema>;
+const failureBody = z.object({
+  error: z.object({ status: z.string().regex(/^[A-Z_]{3,64}$/) }),
+});
 const environmentSchema = z.object({ id: z.string() });
 const outputFilesSchema = z.object({
   next_page_token: z.string().optional(),
@@ -144,7 +147,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
     method = "GET",
     body?: unknown,
   ): Promise<Response> {
-    const response = await fetch(
+    const response = await providerFetch(
+      "google",
       "https://generativelanguage.googleapis.com" + path,
       {
         method,
@@ -154,20 +158,22 @@ export class GoogleAgentsAPI extends AgentsAPI {
           "content-type": "application/json",
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.any([
-          AbortSignal.timeout(this.timeout),
-          ...(executionSignal() ? [executionSignal()!] : []),
-        ]),
+        signal: AbortSignal.timeout(this.timeout),
       },
     );
     if (!response.ok) {
-      await response.body?.cancel();
+      // Its own message can repeat the request, so only name the error.
+      const detail = failureBody.safeParse(
+        await response.json().catch(() => undefined),
+      );
       throw APIError.generate(
         response.status,
         {
-          message: `Google request failed (${response.status}).`,
-          type: "provider_error",
-          code: "google_provider_error",
+          error: {
+            message: `Google request failed (${[response.status, detail.data?.error.status].filter(Boolean).join(", ")}).`,
+            type: "provider_error",
+            code: "google_provider_error",
+          },
         },
         undefined,
         response.headers,
@@ -788,7 +794,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
       "/files/mnt/session/uploads/" +
       name +
       "?overwrite=true";
-    const begin = await fetch(
+    const begin = await providerFetch(
+      "google",
       "https://generativelanguage.googleapis.com" + path,
       {
         method: "PUT",
@@ -815,7 +822,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
       "Google returned an invalid upload destination.",
       502,
     );
-    const end = await fetch(url, {
+    const end = await providerFetch("google", url, {
       method: "POST",
       redirect: "error",
       headers: {
@@ -968,11 +975,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
           "/files/workspace/outputs?recursive=true&page_size=1000",
       ),
     );
-    ensure(
-      !page.next_page_token,
-      "Google artifact inventory exceeds the read limit.",
-      502,
-    );
     const start = turn.created ? Date.parse(turn.created) / 1000 : r.created;
     return {
       data: [
@@ -1005,7 +1007,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
             size_bytes: Number(f.size_bytes),
           })),
       ],
-      has_more: false,
+      has_more: !!page.next_page_token,
     };
   }
   override async artifactFile(

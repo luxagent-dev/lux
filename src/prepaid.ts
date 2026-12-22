@@ -364,6 +364,7 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
     const row = claimed.rows[0];
     if (!row) return;
     let error: string | undefined;
+    let cause: unknown;
     if (!process.env.METRONOME_API_TOKEN)
       error = "Metronome is not configured.";
     else
@@ -378,8 +379,9 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
           signal: AbortSignal.timeout(5000),
         });
         if (!response.ok) error = `Metronome returned HTTP ${response.status}.`;
-      } catch {
+      } catch (failure) {
         error = "Metronome could not be reached.";
+        cause = failure;
       }
     if (!error) {
       await store.query(
@@ -403,6 +405,7 @@ export async function deliverPrepaidUsage(store: PostgresStore, limit = 3) {
         : "Metronome usage delivery needs another attempt.",
       row.transaction_id,
       error,
+      ...(cause ? [cause] : []),
     );
   }
 }

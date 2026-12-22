@@ -1,10 +1,13 @@
 import { readCheckPicture } from "../../../../../../src/check-pictures.ts";
-import { failure } from "../../../../../../src/hosted-api.ts";
+import {
+  failure,
+  requestDiagnostics,
+} from "../../../../../../src/hosted-api.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // Public by signature. GitHub keeps its own copy, so reads stay few.
-export async function GET(
+async function execute(
   _request: Request,
   {
     params,
@@ -23,4 +26,13 @@ export async function GET(
   } catch (error) {
     return failure(error);
   }
+}
+
+export function GET(
+  request: Request,
+  options: {
+    params: Promise<{ run: string; evidence: string; signature: string }>;
+  },
+) {
+  return requestDiagnostics(request, () => execute(request, options));
 }

@@ -101,7 +101,7 @@ async function jiraRequest(
     });
   } catch (cause) {
     if (cause instanceof UserError) throw cause;
-    throw new UserError("Jira is unavailable. Try again.", 502);
+    throw new UserError("Jira is unavailable. Try again.", 502, { cause });
   }
   if (response.status === 401 || response.status === 403)
     throw new UserError(

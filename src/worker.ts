@@ -43,6 +43,9 @@ await withLogContext({ runId, service: "lux-worker" }, async () => {
         runner: new Runner(remoteStore(rpc), new RemoteAgentsAPI(rpc)),
       }),
     );
+  } catch (error) {
+    log.error("Worker crashed", error);
+    throw error;
   } finally {
     log.info("Worker stopped");
     await flushLogs();

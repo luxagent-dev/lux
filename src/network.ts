@@ -59,17 +59,62 @@ export interface HttpResult {
   bytes: Buffer;
   cookies: string[];
 }
+interface RequestOptions {
+  method?: string;
+  body?: string | Buffer;
+  headers?: Record<string, string>;
+  allowLocal: boolean;
+  signal?: AbortSignal;
+  maxBytes?: number;
+  timeoutMs?: number;
+  // Keeps connections open for the next read, until its owner closes them.
+  connections?: Connections;
+}
+type Send = (dispatcher: EnvHttpProxyAgent) => Promise<HttpResult>;
+
+// Open connections by site. Each one stays on the address that was checked when
+// it opened, so a later DNS answer cannot move it to a private address.
+export class Connections {
+  private kept = new Map<string, Promise<EnvHttpProxyAgent>>();
+  async read(
+    site: string,
+    open: () => Promise<EnvHttpProxyAgent>,
+    send: Send,
+    retry = true,
+  ): Promise<HttpResult> {
+    const known = this.kept.get(site);
+    const connection = known ?? open();
+    if (!known) this.kept.set(site, connection);
+    try {
+      return await send(await connection);
+    } catch (error) {
+      if (this.kept.get(site) === connection) {
+        this.kept.delete(site);
+        void connection
+          .then((dispatcher) => dispatcher.close())
+          .catch(() => {});
+      }
+      // The site may have closed a kept connection before this request arrived.
+      if (!known || !retry || !noResponse(error)) throw error;
+      return this.read(site, open, send, false);
+    }
+  }
+  async close() {
+    const kept = [...this.kept.values()];
+    this.kept.clear();
+    await Promise.allSettled(
+      kept.map(async (connection) => (await connection).destroy()),
+    );
+  }
+}
+// Fetch reports a connection that failed before any response this way. Time
+// limits, cancellation and a response that breaks off are different errors.
+const noResponse = (error: unknown) =>
+  error instanceof TypeError && error.message === "fetch failed";
+
 export async function safeRequest(
   url: string,
-  options: {
-    method?: string;
-    body?: string | Buffer;
-    headers?: Record<string, string>;
-    allowLocal: boolean;
-    signal?: AbortSignal;
-    maxBytes?: number;
-    timeoutMs?: number;
-  },
+  options: RequestOptions,
 ): Promise<HttpResult> {
   const signal = options.signal || executionSignal();
   signal?.throwIfAborted();
@@ -78,8 +123,26 @@ export async function safeRequest(
     ["http:", "https:"].includes(u.protocol) && !u.username && !u.password,
     "Unsupported request URL.",
   );
-  const originalHostname = u.hostname.replace(/^\[|\]$/g, "");
-  const selected = await checkedAddress(originalHostname, options.allowLocal);
+  const open = () =>
+    openConnection(u.hostname.replace(/^\[|\]$/g, ""), options.allowLocal);
+  const send: Send = (dispatcher) => exchange(url, options, dispatcher, signal);
+  // A write always gets its own connection. If a kept one closes, nobody can
+  // tell whether the site received the write.
+  if (options.connections && ["GET", "HEAD"].includes(options.method || "GET"))
+    return options.connections.read(
+      `${u.origin} ${options.allowLocal}`,
+      open,
+      send,
+    );
+  const dispatcher = await open();
+  try {
+    return await send(dispatcher);
+  } finally {
+    await dispatcher.close();
+  }
+}
+async function openConnection(originalHostname: string, allowLocal: boolean) {
+  const selected = await checkedAddress(originalHostname, allowLocal);
   // Pin the checked address even for an IP-literal URL. TLS still verifies the original host.
   const tls = {
     servername: isIP(originalHostname) ? undefined : originalHostname,
@@ -88,7 +151,7 @@ export async function safeRequest(
       certificate: Parameters<typeof checkServerIdentity>[1],
     ) => checkServerIdentity(originalHostname, certificate),
   };
-  const dispatcher = new EnvHttpProxyAgent({
+  return new EnvHttpProxyAgent({
     connect: buildConnector(tls),
     requestTls: tls,
     factory(origin, options) {
@@ -113,42 +176,45 @@ export async function safeRequest(
       });
     },
   });
-  try {
-    const response = await undiciFetch(url, {
-      method: options.method || "GET",
-      body: options.body,
-      headers: options.headers,
-      redirect: "manual",
-      dispatcher,
-      signal: AbortSignal.any([
-        AbortSignal.timeout(options.timeoutMs ?? 15000),
-        ...(signal ? [signal] : []),
-      ]),
-    });
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    if (response.body && options.maxBytes === 0) await response.body.cancel();
-    else if (response.body)
-      for await (const chunk of response.body) {
-        size += chunk.length;
-        ensure(
-          size <= (options.maxBytes ?? 20_000_000),
-          "Response exceeds the transfer limit.",
-        );
-        chunks.push(chunk);
-      }
-    const headers = Object.fromEntries(response.headers.entries());
-    // Fetch decoded the response. Do not forward its old encoding or length to a browser.
-    delete headers["content-encoding"];
-    delete headers["content-length"];
-    delete headers["transfer-encoding"];
-    return {
-      status: response.status,
-      headers,
-      bytes: Buffer.concat(chunks),
-      cookies: response.headers.getSetCookie(),
-    };
-  } finally {
-    await dispatcher.close();
-  }
+}
+async function exchange(
+  url: string,
+  options: RequestOptions,
+  dispatcher: EnvHttpProxyAgent,
+  signal: AbortSignal | undefined,
+): Promise<HttpResult> {
+  const response = await undiciFetch(url, {
+    method: options.method || "GET",
+    body: options.body,
+    headers: options.headers,
+    redirect: "manual",
+    dispatcher,
+    signal: AbortSignal.any([
+      AbortSignal.timeout(options.timeoutMs ?? 15000),
+      ...(signal ? [signal] : []),
+    ]),
+  });
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (response.body && options.maxBytes === 0) await response.body.cancel();
+  else if (response.body)
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      ensure(
+        size <= (options.maxBytes ?? 20_000_000),
+        "Response exceeds the transfer limit.",
+      );
+      chunks.push(chunk);
+    }
+  const headers = Object.fromEntries(response.headers.entries());
+  // Fetch decoded the response. Do not forward its old encoding or length to a browser.
+  delete headers["content-encoding"];
+  delete headers["content-length"];
+  delete headers["transfer-encoding"];
+  return {
+    status: response.status,
+    headers,
+    bytes: Buffer.concat(chunks),
+    cookies: response.headers.getSetCookie(),
+  };
 }

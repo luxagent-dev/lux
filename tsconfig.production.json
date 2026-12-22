@@ -2,6 +2,7 @@
   "extends": "./tsconfig.json",
   "include": [
     "instrumentation-client.ts",
+    "instrumentation.ts",
     "src/**/*.ts",
     "web/**/*.ts",
     "web/**/*.tsx",

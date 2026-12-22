@@ -1,3 +1,4 @@
+import { log } from "./operational-logs.ts";
 import { hostedPolicyError, nativePolicyError } from "./native-execution.ts";
 import type { Storage } from "./storage.ts";
 import { scopeOverlap } from "./domain.ts";
@@ -177,7 +178,11 @@ export async function preflight(
         status: "pass",
         detail: `The target answered with HTTP ${response.status}. Browser controls have not been tested.`,
       });
-    } catch {
+    } catch (error) {
+      log.warn("A launch check could not reach the target", {
+        agentId: agent.id,
+        error,
+      });
       checks.push({
         label: "Target access",
         status: "warning",

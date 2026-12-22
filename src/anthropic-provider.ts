@@ -17,10 +17,10 @@ import type {
   BetaManagedAgentsSessionEvent,
 } from "@anthropic-ai/sdk/resources/beta/sessions/events";
 import { APIError } from "openai";
-import { AgentsAPI } from "./provider.ts";
+import { AgentsAPI, MAX_ARTIFACT_PAGES } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { ensure, redact } from "./domain.ts";
-import { executionSignal } from "./execution-scope.ts";
+import { providerFetch } from "./provider-request.ts";
 import {
   endedSessionRead,
   sessionChanged,
@@ -76,20 +76,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       apiKey: key,
       maxRetries: 0,
       timeout,
-      fetch: (input, init) => {
-        const signal = executionSignal();
-        return fetch(input, {
-          ...init,
-          ...(signal
-            ? {
-                signal: AbortSignal.any([
-                  signal,
-                  ...(init?.signal ? [init.signal] : []),
-                ]),
-              }
-            : {}),
-        });
-      },
+      fetch: (input, init) => providerFetch("anthropic", input, init),
       defaultHeaders: { "anthropic-beta": "managed-agents-2026-04-01" },
     });
   }
@@ -104,11 +91,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         throw APIError.generate(
           error.status,
           {
-            message: redact(`Anthropic request failed (${error.status}).`, [
-              this.apiKey,
-            ]),
-            type: "provider_error",
-            code: "anthropic_provider_error",
+            error: {
+              // Its own message can repeat the request, so only name the error.
+              message: redact(
+                `Anthropic request failed (${[error.status, error.type, error.requestID].filter(Boolean).join(", ")}).`,
+                [this.apiKey],
+              ),
+              type: "provider_error",
+              code: "anthropic_provider_error",
+            },
           },
           undefined,
           error.headers,
@@ -601,14 +592,19 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     return { deleted: true };
   }
   override async listArtifacts(id: string) {
-    const page = await this.call(() =>
+    let page = await this.call(() =>
       this.anthropic.beta.files.list({ scope_id: id, limit: 100 }),
     );
-    ensure(
-      !page.hasNextPage(),
-      "Anthropic artifact inventory exceeds the read limit.",
-      502,
-    );
+    const files = [...page.data];
+    for (
+      let read = 1;
+      page.hasNextPage() && read < MAX_ARTIFACT_PAGES;
+      read++
+    ) {
+      const current = page;
+      page = await this.call(() => current.getNextPage());
+      files.push(...page.data);
+    }
     const session = await this.lastSeen(id, () => this.retrieve(id, false));
     const turns = this.turnsFrom(session, await this.conversation(id));
     const turn = turns.at(-1);
@@ -626,7 +622,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       first--;
     const since = turns[first]!.created_at;
     return {
-      data: page.data
+      data: files
         .filter((f) => f.downloadable && seconds(f.created_at) >= since)
         .sort((a, b) => seconds(b.created_at) - seconds(a.created_at))
         .map((f) => ({
@@ -640,7 +636,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           turn_id: turn.id,
           size_bytes: f.size_bytes,
         })),
-      has_more: false,
+      has_more: page.hasNextPage(),
     };
   }
   override async artifactFile(

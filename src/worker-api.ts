@@ -10,7 +10,7 @@ import { nativeExecution } from "./native-execution.ts";
 import { nativeBrowserAuthorization } from "./native-browser-access.ts";
 import { receiveOperationalLogs } from "./operational-log-ingest.ts";
 import { withLogContext, currentLogContext } from "./operational-logs.ts";
-import { observe } from "./observability.ts";
+import { describeRequest, observe } from "./observability.ts";
 import { repairGithub, publishRepair } from "./repair-github.ts";
 import { knownFindingsSchema, verdictSchema } from "./finding-history.ts";
 import { MAX_RUN_SESSIONS, runLimits, runCostLimit } from "./run-limits.ts";
@@ -846,6 +846,11 @@ async function nativeBrowserOperation(
   token: string,
 ) {
   const auth = nativeBrowserAuthorization(token, input.runId);
+  describeRequest({
+    owner: auth.owner,
+    runId: auth.runId,
+    routine: input.method !== "bootstrap",
+  });
   const store = new PostgresStore(auth.owner);
   const run = await store.get("run", input.runId);
   ensure(

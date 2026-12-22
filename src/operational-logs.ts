@@ -98,6 +98,11 @@ const ceiling = (value: number | undefined, fallback: number, max: number) =>
   Number.isFinite(value) && value! >= 0
     ? Math.min(Math.floor(value!), max)
     : fallback;
+// Inside the total budget, the last 10% is for errors and the 10% before it is
+// for warnings too, including at very small limits. Routine traffic cannot
+// consume either reserve.
+const share = (level: LogLevel) =>
+  level === "error" ? 1 : level === "warn" ? 0.9 : 0.8;
 export class OperationalLogger {
   private options: Options;
   private now: () => number;
@@ -107,7 +112,7 @@ export class OperationalLogger {
   private window: number;
   private used = 0;
   private bytes = 0;
-  private lost = 0;
+  private lost: Partial<Record<LogLevel, number>> = {};
   private accepted = 0;
   private dropped = 0;
   private exportFailed = 0;
@@ -170,7 +175,7 @@ export class OperationalLogger {
     // Logging is best effort and must never change the application result.
     try {
       if (this.lifecycle !== "active") {
-        this.drop(1);
+        this.drop(level);
         return;
       }
       const levels = { debug: 0, info: 1, warn: 2, error: 3 };
@@ -182,11 +187,16 @@ export class OperationalLogger {
         this.window = now;
         this.used = 0;
         this.bytes = 0;
-        if (this.lost) {
-          const dropped = this.lost;
-          const summary = this.record("warn", "logs.dropped", { dropped });
+        const lost = this.lost;
+        const dropped = Object.values(lost).reduce((sum, n) => sum + n, 0);
+        if (dropped) {
+          // Say what was lost: routine lines alone hide nothing important.
+          const summary = this.record("warn", "logs.dropped", {
+            dropped,
+            levels: lost,
+          });
           if (this.admits(summary)) {
-            this.lost = 0;
+            this.lost = {};
             this.output(summary, dropped);
           }
         }
@@ -215,18 +225,16 @@ export class OperationalLogger {
         event.message = Buffer.from(event.message).subarray(0, 512).toString();
       }
       if (!this.admits(event)) {
-        this.drop(1);
+        this.drop(level);
         return;
       }
       this.output(event);
     } catch {
-      this.drop(1);
+      this.drop(level);
     }
   }
   private admits(event: LogEvent) {
-    // Reserve 20% for errors inside the existing total budget, including at
-    // very small limits. Routine traffic cannot consume this reserve.
-    const fraction = event.level === "error" ? 1 : 0.8;
+    const fraction = share(event.level);
     const size = Buffer.byteLength(JSON.stringify(event));
     return (
       size <= 3500 &&
@@ -284,9 +292,9 @@ export class OperationalLogger {
       ...(detail === undefined ? {} : { detail: logDetail(detail) }),
     };
   }
-  private drop(count: number) {
-    this.dropped += count;
-    this.lost += count;
+  private drop(level: LogLevel) {
+    this.dropped++;
+    this.lost[level] = (this.lost[level] || 0) + 1;
   }
   private output(event: LogEvent, dropped?: number) {
     if (dropped !== undefined) event.dropped = dropped;
@@ -297,12 +305,11 @@ export class OperationalLogger {
     this.write(line, event.level);
     if (this.state !== "direct" && !this.forwarding) return;
     if (
-      this.queue.length >=
-        Math.floor(256 * (event.level === "error" ? 1 : 0.8)) ||
+      this.queue.length >= Math.floor(256 * share(event.level)) ||
       this.queuedBytes + Buffer.byteLength(line) >
-        Math.floor(262144 * (event.level === "error" ? 1 : 0.8))
+        Math.floor(262144 * share(event.level))
     ) {
-      this.drop(1);
+      this.drop(event.level);
       return;
     }
     this.queue.push(event);
@@ -367,7 +374,7 @@ export class OperationalLogger {
         }
       } catch {
         this.exportFailed += batch.length;
-        this.drop(batch.length);
+        for (const event of batch) this.drop(event.level);
       }
     }
   }

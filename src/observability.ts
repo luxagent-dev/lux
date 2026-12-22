@@ -7,6 +7,7 @@ import {
 } from "./operational-logs.ts";
 import type { LogContext, LogLevel } from "./operational-logs.ts";
 import { httpFailure } from "./http-errors.ts";
+import type { ProviderId } from "./models.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
@@ -46,6 +47,7 @@ export interface TelemetryAttributes {
   attemptId?: string;
   sessionId?: string;
   requestId?: string;
+  provider?: ProviderId;
   evidenceId?: string;
   machineId?: string;
   state?: string;
@@ -59,8 +61,11 @@ export interface TelemetryAttributes {
   outputTokens?: number;
   costStatus?: "pending" | "incomplete" | "estimated";
   missingUsageCount?: number;
-  // Why a run ended badly. It goes on the log line, never into a trace.
+  // Why a run ended badly, or what a query touched. It goes on the log line,
+  // never into a trace.
   outcome?: {
+    tables?: string;
+    waitedForConnection?: boolean;
     reason?: string;
     failure?: string;
     agentId?: string;
@@ -109,6 +114,7 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
     ["pending", "incomplete", "estimated"].includes(input.costStatus)
   )
     result["lux.cost.status"] = input.costStatus;
+  if (input.provider) result["gen_ai.system"] = input.provider;
   // Operations are fixed names, never SQL, paths, URLs, or customer tool names.
   if (
     input.operation &&
@@ -140,6 +146,7 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
 }
 // Includes the wait for a pooled connection, which delays the request too.
 const SLOW_QUERY_MS = 1000;
+const SLOW_REQUEST_MS = 1000;
 const bounded = (value: number | undefined, fallback: number, max: number) =>
   Number.isFinite(value) && value! >= 0 ? Math.min(value!, max) : fallback;
 
@@ -188,6 +195,7 @@ class LimitedProcessor implements SpanProcessor {
 }
 
 export class Telemetry {
+  private exportFailed = 0;
   private context = new AsyncLocalStorage<{ span: Span; runId?: string }>();
   private provider?: BasicTracerProvider;
   private processor?: LimitedProcessor;
@@ -222,6 +230,12 @@ export class Telemetry {
           ...(options.dataset ? { "X-Axiom-Dataset": options.dataset } : {}),
         },
       });
+      const send = exporter.export.bind(exporter);
+      exporter.export = (spans, done) =>
+        send(spans, (result) => {
+          if (result.code !== 0) this.exportFailed += spans.length;
+          done(result);
+        });
       this.processor = new LimitedProcessor(
         new BatchSpanProcessor(exporter, {
           maxQueueSize: 256,
@@ -264,6 +278,7 @@ export class Telemetry {
       state: this.configuration,
       accepted: this.processor?.accepted || 0,
       dropped: this.processor?.dropped || 0,
+      exportFailed: this.exportFailed,
     };
   }
   annotate(attributes: TelemetryAttributes) {
@@ -306,7 +321,12 @@ export class Telemetry {
         if (own.status !== undefined)
           detail = { ...detail, status: own.status };
       }
-      if (level === "info" && merged.operation === "heartbeat") level = "debug";
+      if (
+        level === "info" &&
+        (merged.operation === "heartbeat" ||
+          (own?.routine && Number(detail.durationMs) < SLOW_REQUEST_MS))
+      )
+        level = "debug";
       const line = () =>
         log[level](name, {
           ...safeAttributes(merged),
@@ -446,6 +466,7 @@ interface RequestLog {
   level?: LogLevel;
   status?: unknown;
   tool?: string;
+  routine?: boolean;
 }
 const requestLog = new AsyncLocalStorage<RequestLog>();
 const defined = (attributes: TelemetryAttributes) =>
@@ -473,12 +494,22 @@ export function recordRequestFailure(error: unknown) {
   return true;
 }
 // Adds what one step knows to its request's line, such as the MCP tool name.
-export function describeRequest(fields: { owner?: string; tool?: string }) {
+// A routine request comes several times a second, so it leaves a line only when
+// it fails or is slow.
+export function describeRequest(fields: {
+  owner?: string;
+  runId?: string;
+  tool?: string;
+  routine?: boolean;
+}) {
   const current = requestLog.getStore();
   if (!current) return;
   if (fields.owner)
     current.context = { ...current.context, owner: fields.owner };
+  if (fields.runId)
+    current.context = { ...current.context, runId: fields.runId };
   if (fields.tool) current.tool = fields.tool;
+  if (fields.routine) current.routine = true;
 }
 let telemetry: Telemetry | undefined;
 export function operationalTelemetry() {
@@ -506,3 +537,20 @@ export const annotateTelemetry = (attributes: TelemetryAttributes) =>
 export const flushTelemetry = async () => {
   await Promise.allSettled([operationalTelemetry().flush(), flushLogs()]);
 };
+// For work with no request to answer, or that continues after its answer. The
+// person sees a short message, so the cause is kept here. A refusal the account
+// can fix is a warning; anything else is a Lux problem.
+export function logFailure(
+  message: string,
+  error: unknown,
+  about?: Pick<LogContext, "owner" | "runId"> & { agentId?: string },
+) {
+  const { agentId, ...run } = about ?? {};
+  const write = () =>
+    log[httpFailure(error).status >= 500 ? "error" : "warn"](
+      message,
+      agentId ? { agentId, error } : error,
+    );
+  if (about) withLogContext(run, write);
+  else write();
+}

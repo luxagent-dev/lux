@@ -2,7 +2,8 @@
 // evidence; credentials in output; stale/forged tokens;
 // cross-run access; paused/stopped actions; repeated writes after cancellation;
 // startup consuming the execution window; unfinished cleanup reported complete;
-// a check or page load reads the run again after the reservation checked it.
+// a check, page load or click reads the run although reserving the action checks
+// it; a wait uses the deadline the run had when the browser started.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -312,22 +313,28 @@ test(
           assert(!result.isError, JSON.stringify(result));
         }),
         page: await during(() => call({ action: "navigate", url: origin })),
+        reload: await during(() => call({ action: "reload" })),
       };
       await mkdir("test-results", { recursive: true });
       await writeFile(
         "test-results/control-requests.json",
         JSON.stringify(controlRequests, null, 2) + "\n",
       );
-      assert.deepEqual(controlRequests.check, [
-        "get",
-        "reserveAction",
-        "insert",
-      ]);
-      assert.equal(
-        controlRequests.page.filter((method) => method === "get").length,
-        1,
-        controlRequests.page.join(),
-      );
+      assert.deepEqual(controlRequests.check, ["reserveAction", "insert"]);
+      for (const methods of Object.values(controlRequests))
+        assert(!methods.includes("get"), methods.join());
+      // The browser keeps the run it read first, so it must learn a new deadline.
+      const { deadline } = await store.get("run", run.id);
+      await store.update("run", run.id, { deadline: Date.now() + 1500 });
+      const waited = Date.now();
+      const late = await client.callTool({
+        name: "browser",
+        arguments: { action: "wait", selector: "#missing" },
+      });
+      assert(late.isError);
+      assert(Date.now() - waited < 5000, "The wait must end at the deadline.");
+      await store.update("run", run.id, { deadline });
+      await call({ action: "wait", selector: "#apartment" });
       const unregistered = await client.callTool({
         name: "browser",
         arguments: { action: "click", selector: "button" },

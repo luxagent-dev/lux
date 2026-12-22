@@ -7,7 +7,7 @@ import {
   UnsupportedExecutionPolicy,
 } from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
-import { observe } from "./observability.ts";
+import { providerFetch } from "./provider-request.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
 import * as z from "zod";
@@ -78,6 +78,9 @@ export const providerRejectedKey = (
 ): error is APIError & { status: 401 | 403; headers: Headers } =>
   error instanceof APIError && (error.status === 401 || error.status === 403);
 
+// 100 files a page. A run's saved evidence has its own, smaller size limit.
+export const MAX_ARTIFACT_PAGES = 10;
+
 export class AgentsAPI {
   client: OpenAI;
   resources?: {
@@ -121,27 +124,7 @@ export class AgentsAPI {
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
-      fetch: (input, init) => {
-        const url = input instanceof Request ? input.url : String(input);
-        const method =
-          init?.method || (input instanceof Request ? input.method : "GET");
-        const sessionId = new URL(url).pathname.match(
-          /\/sessions\/([a-zA-Z0-9_-]+)(?:\/|$)/,
-        )?.[1];
-        return observe("provider.request", { sessionId, method }, () =>
-          fetch(input, {
-            ...init,
-            signal: AbortSignal.any([
-              ...(init?.signal
-                ? [init.signal]
-                : input instanceof Request
-                  ? [input.signal]
-                  : []),
-              ...(executionSignal() ? [executionSignal()!] : []),
-            ]),
-          }),
-        );
-      },
+      fetch: (input, init) => providerFetch("openai", input, init),
       maxRetries: 0,
       timeout,
       baseURL: "https://api.openai.com/v1",
@@ -240,7 +223,7 @@ export class AgentsAPI {
     return {
       agent: {
         model,
-        instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Put access and setup failures in blockers, not findings. Use an empty findings array when no bug meets the standard.`,
+        instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
         tools: [
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {
@@ -349,10 +332,20 @@ export class AgentsAPI {
     return this.client.beta.agents.vaults.delete(id);
   }
   async listArtifacts(id: string) {
-    const page = await this.client.beta.agents.sessions.artifacts.list(id, {
+    let page = await this.client.beta.agents.sessions.artifacts.list(id, {
       limit: 100,
     });
-    return { data: page.data, has_more: page.has_more };
+    const data = [...page.data];
+    for (let read = 1; page.has_more && read < MAX_ARTIFACT_PAGES; read++) {
+      const last = page.data.at(-1);
+      if (!last) break;
+      page = await this.client.beta.agents.sessions.artifacts.list(id, {
+        limit: 100,
+        after: last.id,
+      });
+      data.push(...page.data);
+    }
+    return { data, has_more: page.has_more };
   }
   async withTraceSnapshot<T>(_sessionId: string, capture: () => Promise<T>) {
     return capture();
