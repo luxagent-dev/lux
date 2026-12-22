@@ -2,6 +2,7 @@ import { withIntegrationWorkspace } from "../../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
+import { logFailure } from "../../../../../../src/hosted-api";
 import { appOrigin } from "../../../../../../src/agent-oauth";
 import {
   chatAuthorization,
@@ -40,7 +41,8 @@ async function execute(
       maxAge: 600,
     });
     return response;
-  } catch {
+  } catch (error) {
+    logFailure("Chat connection could not start", error);
     return NextResponse.redirect(`${appOrigin()}/?notification=failed#agents`);
   }
 }

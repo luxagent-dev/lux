@@ -526,8 +526,31 @@ export function validateAgentProject(
     "Select only MCP tools configured for this project.",
   );
 }
+// A value that fits none of several shapes is reported only as "Invalid input".
+// Use the problems of the shape it came closest to, so the field is named.
+export function specificIssues(error: {
+  issues: z.core.$ZodIssue[];
+}): z.core.$ZodIssue[] {
+  return error.issues.flatMap((issue) => {
+    if (issue.code !== "invalid_union" || !issue.errors.length) return [issue];
+    const shapes = issue.errors.map((issues) => specificIssues({ issues }));
+    // A value of another type altogether is further away than one bad field.
+    const distance = (issues: z.core.$ZodIssue[]) =>
+      issues.length +
+      (issues.some((item) => !item.path.length && item.code === "invalid_type")
+        ? 1000
+        : 0);
+    const closest = shapes.reduce((best, shape) =>
+      distance(shape) < distance(best) ? shape : best,
+    );
+    return closest.map((item) => ({
+      ...item,
+      path: [...issue.path, ...item.path],
+    }));
+  });
+}
 export function validationError(error: z.ZodError): string {
-  return error.issues
+  return specificIssues(error)
     .map((issue) =>
       issue.path.length
         ? `${issue.path.join(".")}: ${issue.message}`
