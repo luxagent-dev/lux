@@ -5,6 +5,7 @@
 // - the dashboard calls an API path that agents cannot reach through MCP;
 // - an operation has no recorded decision for company workspaces, or the
 //   server enforces something other than that decision;
+// - a route answers without a log line that explains a failure;
 // - a change commits PR evidence or a large screenshot or video.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -48,6 +49,32 @@ for (const file of [
       `${file}:${lineOf(source, match.index)} use podman, not docker.`,
     );
 }
+
+// Every route writes one log line that says why a request failed, or is listed
+// here with the reason it does not need to.
+const ROUTES_WITHOUT_REQUEST_LOGS = {
+  "app/llms.txt/route.ts": "Static text.",
+  "app/api/route.ts": "Reuses a route that logs.",
+  "app/api/health/route.ts": "Fixed liveness answer.",
+  "app/design/screens.json/route.ts": "Static design data.",
+  "app/.well-known/oauth-authorization-server/route.ts": "Static metadata.",
+  "app/.well-known/oauth-protected-resource/[[...path]]/route.ts":
+    "Static metadata.",
+  "app/api/release/discord/route.ts": "Called only by the release workflow.",
+  "app/api/release/migrate/route.ts": "Called only by the release workflow.",
+  "app/sso/start/route.ts": "Logs its own failures.",
+  "app/sso/callback/route.ts": "Logs its own failures.",
+};
+for (const file of files("app", /^route\.ts$/))
+  if (
+    !(file in ROUTES_WITHOUT_REQUEST_LOGS) &&
+    !/\b(requestDiagnostics|withIntegrationWorkspace)\(/.test(
+      readFileSync(join(root, file), "utf8"),
+    )
+  )
+    problems.push(
+      `${file} hides its failures. Wrap its handler in requestDiagnostics.`,
+    );
 
 // Markdown is written by people. Agents report in their reply or in a PR.
 const MARKDOWN = new Set([
