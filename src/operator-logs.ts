@@ -3,6 +3,7 @@ export { logSearchSchema } from "./operational-log-inputs.ts";
 import { ensure, UserError } from "./domain.ts";
 import { OperatorLogsError } from "./http-errors.ts";
 import { operationalLogs, logDetail } from "./operational-logs.ts";
+import { operationalTelemetry } from "./observability.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 // Atomic, deployment-wide admission. Repeated calls consume quota; no retries.
@@ -97,6 +98,7 @@ export function operatorLogsStatus() {
       !!process.env.AXIOM_QUERY_TOKEN &&
       !!(process.env.VERCEL_PROJECT_ID || process.env.LUX_LOG_PROJECT_ID),
     collection: operationalLogs().status(),
+    traces: operationalTelemetry().status(),
     limits: {
       maxQueryHours: MAX_SEARCH_DAYS * 24,
       maxResults: 200,

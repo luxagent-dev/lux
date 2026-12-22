@@ -721,7 +721,7 @@ export const customerGuide = {
       "GET",
       "/operator/logs",
       "observe",
-      "Read platform log access, Axiom console link, collection counters and query limits. Requires a platform operator and observe scope.",
+      "Read platform log access, Axiom console link, log and trace delivery counters, and query limits. A growing exportFailed count means Axiom is refusing data. Requires a platform operator and observe scope.",
     ],
     [
       "POST",

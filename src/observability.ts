@@ -181,6 +181,7 @@ class LimitedProcessor implements SpanProcessor {
 }
 
 export class Telemetry {
+  private exportFailed = 0;
   private context = new AsyncLocalStorage<{ span: Span; runId?: string }>();
   private provider?: BasicTracerProvider;
   private processor?: LimitedProcessor;
@@ -215,6 +216,12 @@ export class Telemetry {
           ...(options.dataset ? { "X-Axiom-Dataset": options.dataset } : {}),
         },
       });
+      const send = exporter.export.bind(exporter);
+      exporter.export = (spans, done) =>
+        send(spans, (result) => {
+          if (result.code !== 0) this.exportFailed += spans.length;
+          done(result);
+        });
       this.processor = new LimitedProcessor(
         new BatchSpanProcessor(exporter, {
           maxQueueSize: 256,
@@ -257,6 +264,7 @@ export class Telemetry {
       state: this.configuration,
       accepted: this.processor?.accepted || 0,
       dropped: this.processor?.dropped || 0,
+      exportFailed: this.exportFailed,
     };
   }
   annotate(attributes: TelemetryAttributes) {
