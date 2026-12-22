@@ -53,6 +53,11 @@ test("report parsing accepts one JSON fence and preserves strict validation", ()
     `${json}\n\nI found one bug.\n\n- **Checked:** \`/addresses\` and \`{{ID}}\` samples.`,
     `I found one bug.\n\n${JSON.stringify(JSON.parse(json), null, 2)}\n\nDone. {"findings":[]}`,
     `${json}\n\nThen run:\n\`\`\`bash\nnpm test\n\`\`\``,
+    // Some models close the block on the last line of the JSON.
+    `\`\`\`json\n${json}\`\`\``,
+    `\`\`\`json\n${json} \`\`\`\n\nDone.`,
+    `I found one bug.\n\n\`\`\`json\n${JSON.stringify(JSON.parse(json), null, 2)}\`\`\``,
+    `The output:\n\`\`\`json5\n{"exit":0}\`\`\`\n\`\`\`json\n${json}\`\`\``,
   ])
     assert.deepEqual(parseAutonomousReport(answer), expected);
   for (const answer of [
@@ -64,6 +69,8 @@ test("report parsing accepts one JSON fence and preserves strict validation", ()
     `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
     `\`\`\`\nexit 0\n\`\`\`\n\`\`\`\n${json}\n\`\`\``,
     `\`\`\`json\n${json}`,
+    `\`\`\`json\n${json}\`\`\`\n\`\`\`json\n${json}\`\`\``,
+    `\`\`\`json\n${json.slice(0, -1)}\`\`\``,
     `\`\`\`javascript\n${json}\n\`\`\``,
     `\`\`\`json\n{"findings":[],"blockers":[],"extra":true}\n\`\`\``,
     `\`\`\`json\n{broken}\n\`\`\``,
