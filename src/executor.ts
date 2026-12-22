@@ -270,6 +270,18 @@ export class Executor {
     this.runChecks.set(runId, { until: Date.now() + 1000, value });
     return value;
   }
+  // The caller can hold a run it read earlier. A continued run has a later
+  // deadline than that one.
+  private async reserve(run: Run, cleanup = false) {
+    const current = await this.currentRun(
+      run.id,
+      async () =>
+        (await this.store.reserveAction(run.id, cleanup)) ??
+        this.store.get("run", run.id),
+    );
+    run.deadline = current.deadline;
+    return current;
+  }
   private loginSecrets() {
     return secretVariants([
       ...(this.login
@@ -412,14 +424,9 @@ export class Executor {
     body = "",
   ) {
     executionSignal()?.throwIfAborted();
-    const current = await this.currentRun(
-      run.id,
-      countAction
-        ? async () =>
-            (await this.store.reserveAction(run.id, cleanup)) ??
-            this.store.get("run", run.id)
-        : undefined,
-    );
+    const current = countAction
+      ? await this.reserve(run, cleanup)
+      : await this.currentRun(run.id);
     ensure(
       cleanup
         ? current.state === "cleaning"
@@ -1798,7 +1805,7 @@ export class Executor {
       );
     } else {
       // UI inspection and tab recovery do not send a request. Routes enforce network scope.
-      await this.store.reserveAction(run.id, false);
+      await this.reserve(run);
       if (["accept_dialog", "dismiss_dialog"].includes(args.action)) {
         const dialog = identity.dialogs.get(page);
         ensure(dialog, "No browser dialog is open.");
@@ -2144,7 +2151,7 @@ export class Executor {
         Date.now() < current.deadline,
       "Run limit reached or run is paused.",
     );
-    await this.store.reserveAction(run.id, false);
+    await this.reserve(run);
     const endpoint = new URL(connection.url);
     const client = new Client({ name: "lux", version: "0.1.0" });
     const transport = new StreamableHTTPClientTransport(endpoint, {
@@ -2238,7 +2245,7 @@ export class Executor {
     const fullArgs = [...command.prefix, ...args.args];
     const surface = softwareSurface(plan, command.program, fullArgs);
     ensure(surface, "Command is outside the approved software plan.", 403);
-    await this.store.reserveAction(run.id, false);
+    await this.reserve(run);
     const identity = this.identity(run, args.identity);
     const result = await this.software.run(
       run.id,
