@@ -208,14 +208,19 @@ test("direct log shipping uses bounded batches and never retries a failed export
   }
 });
 
+// Failure modes: a period with no saved logs is reported as an outage; a real
+// failure hides whether the search was too slow, too large or refused; one run
+// cannot be followed across a week; an unbounded window runs a costly query.
 test("log search uses bounded generated queries and reports partial/upstream failures", async (t) => {
   const calls: any[] = [];
   let unavailable = false,
-    rejected = 0;
+    rejected = 0,
+    answer: (() => Response) | undefined;
   process.env.LUX_LOG_PROJECT_ID = "prj_testLux";
   process.env.AXIOM_QUERY_TOKEN = "query-only-test-token";
   process.env.LUX_AXIOM_DATASET = "vercel";
   t.mock.method(globalThis, "fetch", async (url: string, options: any) => {
+    if (answer) return answer();
     if (rejected) return new Response("private upstream", { status: rejected });
     if (unavailable) return new Response("private upstream", { status: 503 });
     calls.push({ url, body: JSON.parse(options.body) });
@@ -240,8 +245,30 @@ test("log search uses bounded generated queries and reports partial/upstream fai
     assert(calls[0].body.apl.includes(JSON.stringify("x' | delete")));
     assert(
       Date.parse(calls[0].body.endTime) - Date.parse(calls[0].body.startTime) <=
-        86400000,
+        7 * 86400000,
     );
+    const week = await searchOperationalLogs({
+      start: "2026-01-01T00:00:00Z",
+      end: "2026-01-08T00:00:00Z",
+    });
+    assert.equal(week.events.length, 1);
+    // Axiom sends no tables for a period without logs.
+    for (const tables of [undefined, null]) {
+      answer = () => Response.json({ status: { isPartial: false }, tables });
+      const empty = await searchOperationalLogs({});
+      assert.deepEqual(empty.events, []);
+      assert.equal(empty.partial, false);
+    }
+    // An answer that is not a query result is still a failure.
+    answer = () => Response.json({ message: "private upstream" });
+    await assert.rejects(searchOperationalLogs({}), /Lux could not read/);
+    answer = () => new Response("x".repeat(2097153));
+    await assert.rejects(searchOperationalLogs({}), /too large.*lower limit/);
+    answer = () => {
+      throw new DOMException("Timed out", "TimeoutError");
+    };
+    await assert.rejects(searchOperationalLogs({}), /15 seconds.*shorter/);
+    answer = undefined;
     assert.throws(() => logSearchSchema.parse({ apl: "anything" }));
     assert.throws(() => logSearchSchema.parse({ limit: 10001 }));
     await assert.rejects(
@@ -249,7 +276,7 @@ test("log search uses bounded generated queries and reports partial/upstream fai
         start: "2026-01-01T00:00:00Z",
         end: "2026-02-01T00:00:00Z",
       }),
-      /24 hours/,
+      /7 days/,
     );
     // A rejected token names what the replacement must read and when it applies.
     for (rejected of [401, 403])
@@ -259,7 +286,7 @@ test("log search uses bounded generated queries and reports partial/upstream fai
       );
     rejected = 0;
     unavailable = true;
-    await assert.rejects(searchOperationalLogs({}), /unavailable/);
+    await assert.rejects(searchOperationalLogs({}), /Axiom returned 503/);
   } finally {
     delete process.env.AXIOM_QUERY_TOKEN;
     delete process.env.LUX_AXIOM_DATASET;
