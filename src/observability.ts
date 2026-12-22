@@ -523,10 +523,14 @@ export const flushTelemetry = async () => {
 export function logFailure(
   message: string,
   error: unknown,
-  run?: Pick<LogContext, "owner" | "runId">,
+  about?: Pick<LogContext, "owner" | "runId"> & { agentId?: string },
 ) {
+  const { agentId, ...run } = about ?? {};
   const write = () =>
-    log[httpFailure(error).status >= 500 ? "error" : "warn"](message, error);
-  if (run) withLogContext(run, write);
+    log[httpFailure(error).status >= 500 ? "error" : "warn"](
+      message,
+      agentId ? { agentId, error } : error,
+    );
+  if (about) withLogContext(run, write);
   else write();
 }

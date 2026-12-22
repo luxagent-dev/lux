@@ -15,6 +15,7 @@ import { requireSelectedInputFiles } from "./project-files.ts";
 import { runApiTokens } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { log } from "./operational-logs.ts";
+import { logFailure } from "./observability.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
 import {
   lockHostedAdmission,
@@ -154,6 +155,10 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     try {
       await workspaceAutomationAccess(store, agent);
     } catch (error) {
+      logFailure("A schedule was turned off", error, {
+        owner: store.owner,
+        agentId,
+      });
       const updated = await store.update("agent", agent.id, {
         intervalMinutes: 0,
         cronExpression: undefined,
@@ -267,6 +272,10 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
         await store.update("agent", agentId, retry);
         return;
       }
+      logFailure("A scheduled run could not start", error, {
+        owner: store.owner,
+        agentId,
+      });
       // Retrying cannot succeed until someone changes the agent or account.
       if (
         error instanceof AllowanceError ||
