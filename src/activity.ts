@@ -100,9 +100,15 @@ function evidenceActivityMessage(
     const page = path || "the page";
     const control =
       target || (path ? `a control on ${path}` : "a page control");
+    const point = !target && action.x !== undefined;
     const messages: Record<string, string> = {
       navigate: `Opened ${page}`,
-      click: `Clicked ${control}`,
+      click: point ? `Clicked a point on ${page}` : `Clicked ${control}`,
+      double_click: point
+        ? `Double-clicked a point on ${page}`
+        : `Double-clicked ${control}`,
+      drag: point ? `Dragged on ${page}` : `Dragged ${control}`,
+      back: `Went back to ${page}`,
       fill: `Filled ${control}`,
       select: `Selected an option in ${control}`,
       hover: `Hovered over ${control}`,

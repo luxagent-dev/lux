@@ -167,6 +167,16 @@ interface PageText {
   controls: Record<string, unknown>[];
   total: number;
 }
+// Browser actions on one control, named by a selector.
+const TARGET_ACTIONS = [
+  "click",
+  "double_click",
+  "drag",
+  "fill",
+  "select",
+  "hover",
+];
+
 export class Executor {
   store: Storage;
   browser?: Browser;
@@ -1174,6 +1184,11 @@ export class Executor {
       state?: "visible" | "hidden" | "attached" | "detached";
       timeoutMs?: number;
       controlOffset?: number;
+      x?: number;
+      y?: number;
+      toSelector?: string;
+      toX?: number;
+      toY?: number;
       caption?: string;
     },
   ): Promise<Evidence> {
@@ -1196,7 +1211,7 @@ export class Executor {
       return signal?.aborted ? await stopped : result;
     } catch (error) {
       if (signal?.aborted) await stopped;
-      throw ["click", "fill", "select", "hover"].includes(args.action)
+      throw TARGET_ACTIONS.includes(args.action)
         ? await blockedAction(
             error,
             args.selector,
@@ -1298,6 +1313,92 @@ export class Executor {
     const steps = selector.split(FRAME_STEP);
     const last = steps.pop()!;
     return (await this.frameAt(run, page, steps, timeout)).locator(last);
+  }
+  // Where a pointer action starts or ends, in window pixels as a screenshot
+  // shows them. A point follows the same frame rules as a selector.
+  private async pointer(
+    run: Run,
+    page: Page,
+    place: { selector?: string; x?: number; y?: number },
+    name: "start" | "end",
+    scroll = true,
+  ): Promise<{ x: number; y: number }> {
+    const { selector } = place;
+    let { x, y } = place;
+    ensure(
+      selector || x !== undefined || y !== undefined,
+      name === "end"
+        ? "Drag needs an end: toSelector, or toX and toY."
+        : "This action needs a selector or a point: x and y.",
+    );
+    ensure(
+      !selector || (x === undefined && y === undefined),
+      "Use a selector or a point, not both.",
+    );
+    if (selector) {
+      const target = await this.locate(run, page, selector);
+      // Move only as far as needed for the end, so the start can stay in view.
+      if (name === "end")
+        await target.evaluate((el) =>
+          el.scrollIntoView({ block: "nearest", inline: "nearest" }),
+        );
+      else if (scroll) await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
+      ensure(box, `${selector} is not visible.`);
+      x = box.x + box.width / 2;
+      y = box.y + box.height / 2;
+    }
+    ensure(x !== undefined && y !== undefined, "A point needs both x and y.");
+    const size = page.viewportSize();
+    ensure(
+      x >= 0 && y >= 0 && (!size || (x < size.width && y < size.height)),
+      "The point is outside the window. Scroll or resize so it is visible.",
+    );
+    let frame: Frame | null = page.mainFrame();
+    let inside = { x, y };
+    while (frame) {
+      const element = (
+        await frame.evaluateHandle((at) => {
+          let found = document.elementFromPoint(at.x, at.y);
+          while (found?.shadowRoot) {
+            const inner = found.shadowRoot.elementFromPoint(at.x, at.y);
+            if (!inner || inner === found) break;
+            found = inner;
+          }
+          return found;
+        }, inside)
+      ).asElement();
+      const next: Frame | null = (await element?.contentFrame()) ?? null;
+      if (!next) break;
+      ensure(
+        this.frameInScope(run, next),
+        "That point is in a frame outside this test's scope.",
+      );
+      inside = await element!.evaluate((el, at) => {
+        const box = el.getBoundingClientRect();
+        return {
+          x: at.x - box.left - el.clientLeft,
+          y: at.y - box.top - el.clientTop,
+        };
+      }, inside);
+      frame = next;
+    }
+    return { x, y };
+  }
+  private async movePointer(
+    page: Page,
+    start: { x: number; y: number },
+    end?: { x: number; y: number },
+  ) {
+    if (!end) return page.mouse.dblclick(start.x, start.y);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    try {
+      // Maps, sliders and drawing areas follow the movement, not only its end.
+      await page.mouse.move(end.x, end.y, { steps: 12 });
+    } finally {
+      await page.mouse.up();
+    }
   }
   // Read a page, or the part a selector names, with the frames a person can
   // see in it. Controls share one list, so one offset pages through all frames.
@@ -1465,8 +1566,7 @@ export class Executor {
     // Capture the control name before a click can navigate away or remove it.
     // Input values and private content must never become activity labels.
     const targetLabel =
-      args.selector &&
-      ["click", "fill", "select", "hover"].includes(args.action)
+      args.selector && TARGET_ACTIONS.includes(args.action)
         ? await (
             await this.locate(run, page, args.selector)
           )
@@ -1565,8 +1665,14 @@ export class Executor {
         await this.interact(identity, () =>
           field.fill(this.resolve(args.value!, identity, run, true)),
         );
+      } else if (args.action === "click" && !args.selector) {
+        const { x, y } = await this.pointer(run, page, args, "start");
+        await this.interact(identity, () => page.mouse.click(x, y));
       } else if (args.action === "click") {
-        ensure(args.selector, "Click needs a selector.");
+        ensure(
+          args.selector && args.x === undefined && args.y === undefined,
+          "Use a selector or a point, not both.",
+        );
         const target = await this.locate(run, page, args.selector);
         const linkOpensTab = await target.evaluate(
           (el) => el.closest("a")?.target === "_blank",
@@ -1580,6 +1686,21 @@ export class Executor {
             identity.page = popup;
           });
         } else await this.interact(identity, () => target.click());
+      } else if (args.action === "double_click" || args.action === "drag") {
+        let start = await this.pointer(run, page, args, "start");
+        const end =
+          args.action === "drag"
+            ? await this.pointer(
+                run,
+                page,
+                { selector: args.toSelector, x: args.toX, y: args.toY },
+                "end",
+              )
+            : undefined;
+        // Scrolling to the end can move the start, so read its place again.
+        if (end && args.selector)
+          start = await this.pointer(run, page, args, "start", false);
+        await this.interact(identity, () => this.movePointer(page, start, end));
       } else if (args.action === "press") {
         const { key, value } = args;
         ensure(
@@ -1640,6 +1761,14 @@ export class Executor {
         await (
           await this.locate(run, page, args.selector, left())
         ).waitFor({ state: args.state ?? "visible", timeout: left() });
+      } else if (args.action === "back") {
+        await this.load(identity, page, () =>
+          page.goBack({ waitUntil: "domcontentloaded" }),
+        );
+        if (page.url() === "about:blank") {
+          await page.goForward({ waitUntil: "domcontentloaded" });
+          ensure(false, "There is no earlier page in this tab.");
+        }
       } else if (args.action === "reload")
         await this.load(identity, page, () =>
           page.reload({ waitUntil: "domcontentloaded" }),
