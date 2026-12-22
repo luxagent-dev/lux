@@ -18,7 +18,10 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 // 7. A message box that opens once the data arrives blocks the wait.
 // 8. A new page is read while its scripts still run, before they ask for data.
 // 9. A new page that is still blank is taken as the finished page.
-// 10. Looking at a page again, without acting on it, waits too.
+// 10. A page that asks for the same thing again and again holds up every action.
+// 11. Treating that repeated request as unimportant also skips the data that
+//     an action asked for.
+// 12. Looking at a page again, without acting on it, waits too.
 const show = `const show = async (id, path) => {
   const out = document.getElementById(id); out.textContent = "Loading " + id;
   out.textContent = await (await fetch(path)).text(); };`;
@@ -34,6 +37,9 @@ const pages: Record<string, string> = {
     <button id="reload" onclick="show('text', '/slow?again')">Reload</button>
     <script>${show} fetch("/never"); show("text", "/slow?busy");
       let n = 0; setInterval(() => { clock.textContent = "tick " + n++; }, 5);</script>`,
+  "/polling": `<p id="text"></p>
+    <button id="save" onclick="show('text', '/slow?saved' + n++)">Save</button>
+    <script>${show} let n = 0; setInterval(() => fetch("/slow?poll"), 200);</script>`,
 };
 
 test("agents see a page after its data has loaded", async () => {
@@ -113,6 +119,14 @@ test("agents see a page after its data has loaded", async () => {
     const again = await act("click", { selector: "#reload" });
     assert.match(again.body, /Loaded again/);
     assert(again.ms < 2000, `an old request held up a click: ${again.ms} ms`);
+
+    await act("navigate", { url: origin + "/polling" });
+    await act("click", { selector: "#save" });
+    for (let n = 1; n <= 3; n++) {
+      const saved = await act("click", { selector: "#save" });
+      assert.match(saved.body, new RegExp(`Loaded saved${n}`));
+      assert(saved.ms < 1500, `polling held up a click: ${saved.ms} ms`);
+    }
     const look = await act("inspect");
     assert(look.ms < 1000, `looking at the page took ${look.ms} ms`);
   } finally {
