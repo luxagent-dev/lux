@@ -2730,9 +2730,13 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   }
 }
 
-.mobile-page-link,
-.app-header:has(> .back.phone-only) {
-  display: none;
+/* Hide these only on wide screens. The build joins this list with :is(), which
+   would otherwise outweigh the phone rule for .mobile-page-link. */
+@media (width > 900px) {
+  .mobile-page-link,
+  .app-header:has(> .back.phone-only) {
+    display: none;
+  }
 }
 @media (max-width: 900px) {
   .app-header:has(> .back.phone-only) {
