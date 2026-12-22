@@ -34,8 +34,9 @@ const bug = {
 
 // Formatting must not bypass JSON syntax or strict report validation. Agents
 // often explain a report after its JSON block; that prose is not the report.
-// They also show command output in blocks of their own. Reject unfenced prose,
-// a second JSON block, unsupported languages and extra fields.
+// They also show command output in blocks of their own, or write the report
+// without a block and add notes below it. Reject JSON inside a sentence, a second
+// report, a report that is cut off, unsupported languages and extra fields.
 test("report parsing accepts one JSON fence and preserves strict validation", () => {
   const json = JSON.stringify({ findings: [bug], blockers: [] });
   const expected = autonomousReportSchema.parse(JSON.parse(json));
@@ -49,10 +50,16 @@ test("report parsing accepts one JSON fence and preserves strict validation", ()
     `\`\`\`json\n${json}\n\`\`\`\n\nI found one bug.\n\n- **Checked:** \`/addresses\` and \`{{ID}}\` samples.`,
     `\`\`\`json\n${json}\n\`\`\`\nThen run:\n\`\`\`bash\nnpm test\n\`\`\``,
     `The output:\n\`\`\`\nexit 0\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
+    `${json}\n\nI found one bug.\n\n- **Checked:** \`/addresses\` and \`{{ID}}\` samples.`,
+    `I found one bug.\n\n${JSON.stringify(JSON.parse(json), null, 2)}\n\nDone. {"findings":[]}`,
+    `${json}\n\nThen run:\n\`\`\`bash\nnpm test\n\`\`\``,
   ])
     assert.deepEqual(parseAutonomousReport(answer), expected);
   for (const answer of [
     `Done. ${json}`,
+    `${json} Done.`,
+    `${json}\n\nCorrected report:\n${json}`,
+    `Report:\n${json.slice(0, -1)}\n\nDone.`,
     `Report: \`\`\`json\n${json}\n\`\`\``,
     `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
     `\`\`\`\nexit 0\n\`\`\`\n\`\`\`\n${json}\n\`\`\``,
