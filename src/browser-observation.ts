@@ -121,9 +121,8 @@ export function shellToolText(result: {
 // No baseline / changed frame -> full output, remember the current fields.
 // Same frame + equal field -> reference the last output that included that field.
 // Same frame + few changed controls -> only those controls, new baseline.
-// Changed field -> include it and replace its baseline.
-// Whole-page inspect -> same rules, because agents inspect after most actions.
-// The same inspect again -> full output, for an agent that cut the last one short.
+// Changed field / explicit inspect -> include it and replace its baseline.
+// Text the agent has already read adds almost no cost, so inspect stays whole.
 // The frame ignores the address after ? or #, because many products keep state
 // there. A different page is a different frame. Every output has the address.
 // Scoped inspect / incomplete / oversized -> full output, no baseline update.
@@ -131,7 +130,6 @@ export function shellToolText(result: {
 type BrowserBaseline = {
   frame: string;
   lastId: string;
-  shortInspect: boolean;
   body: { value: string; id: string };
   controls: { value: string; id: string; list: Control[] };
 };
@@ -194,7 +192,6 @@ export class BrowserObservationPresenter {
     const next: BrowserBaseline = {
       frame,
       lastId: evidence.id,
-      shortInspect: false,
       body: { value: observation.body, id: evidence.id },
       controls: {
         value: controls,
@@ -212,9 +209,9 @@ export class BrowserObservationPresenter {
         "resize",
         "tab",
         "close_tab",
+        "inspect",
         "accessibility",
-      ].includes(action) &&
-      !(action === "inspect" && previous.shortInspect)
+      ].includes(action)
     ) {
       // The frame includes the window size, so it is the same as before.
       view.observation.viewport = undefined;
@@ -242,14 +239,6 @@ export class BrowserObservationPresenter {
         }
       }
       if (Object.keys(unchanged).length) view.observation.unchanged = unchanged;
-      if (
-        action === "inspect" &&
-        (!view.observation.body || !view.observation.controls)
-      ) {
-        next.shortInspect = true;
-        view.observation.note =
-          "Only what changed since your last look is shown. Inspect again to see the whole page.";
-      }
     }
     this.previous.delete(key);
     this.previous.set(key, next);

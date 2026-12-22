@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { fullUrl } from "./http-url.ts";
 
 export const auditQuery = z
   .object({
@@ -15,18 +16,12 @@ export const auditQuery = z
   .strict();
 export const auditStreamInput = z
   .object({
-    url: z
-      .url()
-      .max(2048)
-      .refine((value) => {
-        const url = new URL(value);
-        return (
-          url.protocol === "https:" &&
-          !url.username &&
-          !url.password &&
-          !url.hash
-        );
-      }, "Use an HTTPS URL without credentials or a fragment."),
+    url: fullUrl.max(2048).refine((value) => {
+      const url = new URL(value);
+      return (
+        url.protocol === "https:" && !url.username && !url.password && !url.hash
+      );
+    }, "Use an HTTPS URL without credentials or a fragment."),
     secret: z.string().min(32).max(512),
   })
   .strict();

@@ -4,7 +4,7 @@
 // Failures: every click repeats the whole control list; a changed, added or
 // removed control is missing, so the agent acts on a stale page; the changes
 // cannot be combined into the full list; saved evidence is shortened; an
-// repeated inspect or a new page shows only part of the list.
+// explicit inspect or a new page shows only part of the list.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -131,8 +131,6 @@ test(
       const cleared = await act("click", { selector: "#clear" });
       assert.deepEqual(cleared.controlChanges.removed, ["#saved"]);
 
-      const looked = await act("inspect");
-      assert.equal(looked.controls, undefined, "The agent has this page");
       const inspected = await act("inspect");
       assert.equal(inspected.controls.rows.length, 84);
       const opened2 = await act("click", { selector: "#link-1" });
