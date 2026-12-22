@@ -142,9 +142,12 @@ async function withAuthority<T>(
       saved.accessKind === "token"
         ? "lux_customer_tokens"
         : "lux_agent_connections";
+    // A connection's access token lasts minutes, less than many waits, and is
+    // replaced in place. The connection itself decides: its expiry, whether it
+    // was disconnected, and its current scopes.
     const valid = (
       await store.query(
-        `SELECT scopes FROM ${table} WHERE owner=$1 AND id=$2 AND revoked_at IS NULL AND expires_at>now()${saved.accessKind === "oauth" ? " AND access_expires_at>now()" : ""}`,
+        `SELECT scopes FROM ${table} WHERE owner=$1 AND id=$2 AND revoked_at IS NULL AND expires_at>now()`,
         [tokenOwner, saved.accessId],
       )
     ).rows[0];
@@ -401,6 +404,9 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
 export async function processRunAdmissions(
   limit = 20,
   deadline = Date.now() + 10000,
+  // A slot was just freed, so capacity waits need not finish their 15 seconds.
+  // Starts that failed keep their longer delay.
+  slotFreed = false,
 ) {
   ensure(
     Number.isInteger(limit) && limit >= 1 && limit <= 100,
@@ -410,8 +416,8 @@ export async function processRunAdmissions(
   // cannot consume every admission slot ahead of another company.
   const rows = (
     await database().query(
-      "SELECT owner,agent_id FROM (SELECT owner,agent_id,sequence,last_attempt_at,requested_at,row_number() OVER(PARTITION BY owner ORDER BY COALESCE(last_attempt_at,requested_at),sequence) AS position FROM lux_run_admissions WHERE next_attempt_at<=now()) q WHERE position=1 ORDER BY COALESCE(last_attempt_at,requested_at),sequence LIMIT $1",
-      [limit],
+      "SELECT owner,agent_id FROM (SELECT owner,agent_id,sequence,last_attempt_at,requested_at,row_number() OVER(PARTITION BY owner ORDER BY COALESCE(last_attempt_at,requested_at),sequence) AS position FROM lux_run_admissions WHERE next_attempt_at<=now() OR ($2 AND reason->>'kind'<>'retry')) q WHERE position=1 ORDER BY COALESCE(last_attempt_at,requested_at),sequence LIMIT $1",
+      [limit, slotFreed],
     )
   ).rows;
   let processed = 0;

@@ -4,12 +4,14 @@ import {
   githubIssueRepositoryMessage,
 } from "./github-issue-draft.ts";
 
-const githubIssueRepositorySchema = z.string().transform((value, context) => {
-  const repository = githubIssueRepository(value);
-  if (repository) return repository;
-  context.addIssue({ code: "custom", message: githubIssueRepositoryMessage });
-  return z.NEVER;
-});
+export const githubIssueRepositorySchema = z
+  .string()
+  .transform((value, context) => {
+    const repository = githubIssueRepository(value);
+    if (repository) return repository;
+    context.addIssue({ code: "custom", message: githubIssueRepositoryMessage });
+    return z.NEVER;
+  });
 export const githubIssueInputSchema = z
   .object({ repository: githubIssueRepositorySchema })
   .strict();

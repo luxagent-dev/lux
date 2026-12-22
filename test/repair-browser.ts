@@ -547,6 +547,10 @@ try {
   await slow.clock.install();
   let hold = false,
     held = 0;
+  let arrive!: () => void;
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => {
     release = resolve;
@@ -554,6 +558,7 @@ try {
   await slow.route(`**/api/projects/${project.id}/repairs`, async (route) => {
     if (!hold) return route.continue();
     held++;
+    arrive();
     await blocked;
     await route.fulfill({
       json: { settings, attempts, reviewUrl: "#reviews" },
@@ -564,7 +569,10 @@ try {
     await slow.locator(".fix-live-indicator").waitFor();
     hold = true;
     await slow.clock.runFor(5100);
-    await slow.waitForFunction(() => true);
+    // A busy machine can deliver the request a little later.
+    const late = setTimeout(arrive, 15000);
+    await arrived;
+    clearTimeout(late);
     assert.equal(held, 1);
     await slow.clock.runFor(16000);
     assert.equal(held, 1);

@@ -16,6 +16,7 @@ import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
 import { afterResponse } from "./after-response.ts";
+import { processRunAdmissions } from "./run-admission.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
@@ -72,6 +73,7 @@ import {
 } from "./autonomous-findings.ts";
 import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
+import { withSessionCheck } from "./ended-session.ts";
 import { settleReservation } from "./account-allowances.ts";
 
 const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
@@ -628,6 +630,14 @@ function reportLimit(
   return limit && api.supportsBudgetResume ? limit : undefined;
 }
 
+// Sending the same message again cannot help.
+const providerRefused = (error: unknown) =>
+  error instanceof UserError ||
+  (error instanceof APIError &&
+    !!error.status &&
+    error.status < 500 &&
+    ![408, 429].includes(error.status));
+
 async function requestReport(
   store: PostgresStore,
   run: Run,
@@ -671,13 +681,7 @@ async function requestReport(
       );
       await api.redirect(current.sessionId!, REPORT_REQUEST);
     } catch (error) {
-      const refused =
-        error instanceof UserError ||
-        (error instanceof APIError &&
-          error.status &&
-          error.status < 500 &&
-          ![408, 429].includes(error.status));
-      if (!refused) throw error;
+      if (!providerRefused(error)) throw error;
       await store.update("run", run.id, {
         reportRequest: { ...request, state: "failed" },
       });
@@ -698,7 +702,11 @@ async function requestReport(
 // then says only that the budget was reached.
 async function reportAtBudget(run: Run, api: AgentsAPI) {
   if (run.repair) return;
-  const answer = await api.lastMessage(run.sessionId!);
+  // After a hunt was sent back, its earlier report is out of date.
+  const turn = run.keepTesting && (await api.latestTurn(run.sessionId!));
+  const answer = turn
+    ? await api.finalAnswer(run.sessionId!, turn.id)
+    : await api.lastMessage(run.sessionId!);
   try {
     if (reportsFindings(run))
       parseAutonomousReport(answer, run.agentReportVersion, !!run.pullRequest);
@@ -707,6 +715,132 @@ async function reportAtBudget(run: Run, api: AgentsAPI) {
   } catch {
     return undefined;
   }
+}
+
+// Agents often end a bug hunt early, with no bug and a list of areas they did
+// not test. While money and time are left, Lux sends them back.
+//
+// | Sent back | Event                                  | Next      | Effect          |
+// | none, sent| a turn ends early with no new bug      | requested | none            |
+// | requested | provider accepts the message           | sent      | agent continues |
+// | requested | response lost                          | requested | next check sends|
+// | requested | provider refuses                       | refused   | save the report |
+// | sent      | the new turn has not started or ended  | sent      | wait            |
+// | sent      | the third new turn ends                | sent      | save the report |
+// | any       | customer continues the run             | none      | none            |
+//
+// The session's own budget still limits the cost. A message that was lost after
+// it arrived counts as sent, because the session then has a newer turn.
+const KEEP_TESTING_LIMIT = 3;
+const KEEP_TESTING_START_MS = 2 * 60000;
+// The areas are not repeated here: their text can come from the tested product.
+const KEEP_TESTING = [
+  "You found no new bug, and this run still has money and time left. Keep testing.",
+  "Work through the areas that you listed as not tested, the most used ones first. For each one, look for a specific input or order of steps that is likely to give a wrong result, and try it. Do not repeat checks that passed.",
+  "Then return the final report JSON again, in the same format. It replaces your earlier report, so keep any findings from it and describe the coverage of the whole run.",
+  "Report only bugs that you reproduced. Finding none is still a valid result. If nothing else within your task can be tested, return the report now.",
+].join(" ");
+
+// True while the message to continue has not started its turn yet.
+function continuing(run: Run, turn: NonNullable<Turn>) {
+  const sent = run.keepTesting;
+  if (!sent) return false;
+  if (turn.id !== sent.turnId) return turn.status === "in_progress";
+  return (
+    sent.state === "sent" &&
+    Date.now() - Date.parse(sent.at) < KEEP_TESTING_START_MS
+  );
+}
+
+function stoppedEarly(
+  run: Run,
+  turn: NonNullable<Turn>,
+  answer: string,
+  cents: { budget: number; spent: number },
+) {
+  const sent = run.keepTesting;
+  if (run.reportRequest || turn.status !== "completed") return false;
+  if (
+    sent?.turnId === turn.id
+      ? sent.state !== "requested"
+      : (sent?.times ?? 0) >= KEEP_TESTING_LIMIT
+  )
+    return false;
+  // Enough to test something, beyond what is held back for the report.
+  const money = cents.budget - cents.spent;
+  const time = run.deadline - Date.now() - reportReserveMs(run);
+  if (money < runCostLimit(run) * 0.1 || time < 3 * 60000) return false;
+  let report;
+  try {
+    report = parseAutonomousReport(
+      answer,
+      run.agentReportVersion,
+      !!run.pullRequest,
+    );
+  } catch {
+    return false; // The caller explains what is wrong with the report.
+  }
+  return (
+    "coverage" in report &&
+    report.coverage.notTested.length > 0 &&
+    !report.blockers.length &&
+    report.findings.every(
+      (finding) => "duplicateOf" in finding && finding.duplicateOf,
+    )
+  );
+}
+
+// Returns true when the agent continues, so its report is not final.
+async function keepTesting(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  turnId: string,
+) {
+  const same = (current: Run) =>
+    current.state === "running" && current.sessionId === run.sessionId;
+  if (run.keepTesting?.turnId !== turnId)
+    await store.transaction(async () => {
+      const current = await store.get("run", run.id);
+      if (!same(current) || current.keepTesting?.turnId === turnId) return;
+      await store.update("run", run.id, {
+        keepTesting: {
+          state: "requested",
+          turnId,
+          times: (current.keepTesting?.times ?? 0) + 1,
+          at: new Date().toISOString(),
+        },
+      });
+    });
+  return store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    const request = current.keepTesting;
+    if (!same(current)) return true; // A person paused or stopped the run.
+    if (request?.turnId !== turnId || request.state !== "requested")
+      return request?.state !== "refused";
+    try {
+      await api.message(current.sessionId!, KEEP_TESTING);
+    } catch (error) {
+      if (!providerRefused(error)) throw error;
+      await store.update("run", run.id, {
+        keepTesting: { ...request, state: "refused" },
+      });
+      log.warn("The agent could not be asked to keep testing.", run.id, error);
+      return false;
+    }
+    await store.update("run", run.id, {
+      keepTesting: {
+        ...request,
+        state: "sent",
+        at: new Date().toISOString(),
+      },
+    });
+    await store.event(
+      run.id,
+      "No new bug yet. Asked the agent to test what it had not reached.",
+    );
+    return true;
+  });
 }
 
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
@@ -1019,6 +1153,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       return requestReport(store, run, api);
     if (run.reportRequest.state === "sent") return;
   }
+  if (!reportText && continuing(run, turn)) return;
   const answer =
     reportText ??
     (turn?.status === "completed"
@@ -1026,6 +1161,18 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       : "");
   const secrets = await modelTraceSecrets(store, run, api.apiKey);
   const safeAnswer = redact(answer, secrets);
+  if (
+    reportsFindings(run) &&
+    !overLimit &&
+    !atBudget &&
+    stoppedEarly(run, turn, safeAnswer, {
+      budget: ("budgetCents" in session && session.budgetCents) || 0,
+      spent: cost.totalEstimatedMicros / 10000,
+    }) &&
+    api.supportsBudgetResume &&
+    (await keepTesting(store, run, api, turn.id))
+  )
+    return;
   let resultText = safeAnswer;
   let reportError: string | undefined;
   let blockers: string[] = [];
@@ -1207,14 +1354,28 @@ export async function reconcileVanillaRun(
     await observe(
       "dispatch",
       { runId: run.id, state: run.state, phase: run.phase },
-      () => step(store, run, injectedAPI),
+      () => withSessionCheck(() => step(store, run, injectedAPI)),
     );
   } catch (error) {
     await recordNativeProgress(store, run.id, false);
-    if (await releaseUnreachableRun(store, run.id, error)) return;
-    throw error;
+    if (!(await releaseUnreachableRun(store, run.id, error))) throw error;
+    offerFreedSlot();
+    return;
   }
   await recordNativeProgress(store, run.id, true);
+  if (runFinished(await store.get("run", run.id))) offerFreedSlot();
+}
+
+// A finished run frees a slot. Offer it to a waiting start now, not at the next
+// tick. A tick that finds the queue first does the same work.
+function offerFreedSlot() {
+  afterResponse(async () => {
+    try {
+      await processRunAdmissions(20, Date.now() + 10000, true);
+    } catch (error) {
+      log.error("A freed run slot was not offered to waiting starts.", error);
+    }
+  });
 }
 
 // Check a hosted run once the current response is sent, instead of waiting up
@@ -1238,14 +1399,18 @@ export function reconcileSoon(owner: string, id: string) {
 // | Run in this watch | Event                       | Next     | Effect          |
 // | watching          | agent still at work         | watching | none            |
 // | watching          | status request fails        | watching | none            |
+// | watching          | agent stopped working, and  | watching | one full check  |
+// |                   | the check asked for its     |          |                 |
+// |                   | final report                |          |                 |
 // | watching          | agent stopped working       | checked  | one full check  |
 // | watching          | time is up                  | released | next tick owns  |
 // | checked, released | (final)                     |          | next tick owns  |
 //
 // Costs stay fixed: a few database queries at the start, then only one status
 // request per run every WATCH_INTERVAL_MS, until a deadline that nothing
-// extends. A run gets one full check, so an agent that stays idle
-// cannot cause a loop. Paused runs can wait for hours, so they are left out.
+// extends. Lux asks a session for its final report once, so a run gets at most
+// two full checks and an agent that stays idle cannot cause a loop. Paused runs
+// can wait for hours, so they are left out.
 // The full check may overlap a tick; see reconcileSoon.
 const WATCH_INTERVAL_MS = 5000;
 const WATCH_LIMIT = 50;
@@ -1262,7 +1427,7 @@ export async function watchRunningRuns(deadline: number) {
     runs.rows.map(async (row) => {
       const store = new PostgresStore(row.owner);
       try {
-        const run = await store.get("run", row.id);
+        let run = await store.get("run", row.id);
         const api = await accountProvider(store, true, run);
         while (Date.now() + WATCH_INTERVAL_MS < deadline) {
           await new Promise((done) => setTimeout(done, WATCH_INTERVAL_MS));
@@ -1270,7 +1435,16 @@ export async function watchRunningRuns(deadline: number) {
             AbortSignal.timeout(Math.max(1, deadline - Date.now())),
             () => api.working(run.sessionId!),
           ).catch(() => true);
-          if (!working) return await reconcileVanillaRun(store, run.id);
+          if (working) continue;
+          const asked = run.reportRequest?.state === "sent";
+          await reconcileVanillaRun(store, run.id);
+          run = await store.get("run", run.id);
+          if (
+            asked ||
+            run.state !== "running" ||
+            run.reportRequest?.state !== "sent"
+          )
+            return;
         }
       } catch (error) {
         log.error("A hosted run check between ticks failed.", row.id, error);

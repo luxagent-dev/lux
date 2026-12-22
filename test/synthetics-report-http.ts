@@ -117,6 +117,7 @@ async function check(
     LUX_SYNTHETIC_INGEST_TOKEN: "xaat-fixture",
     LUX_SYNTHETIC_CLERK_SECRET_KEY: "",
     LUX_SYNTHETIC_DATABASE_STORE: "",
+    LUX_SYNTHETIC_RETRY_DELAY_MS: "10",
     ...extra,
   };
   const exit = await run(process.execPath, ["scripts/synthetics.ts", tier], {
