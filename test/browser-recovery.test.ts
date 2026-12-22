@@ -5,7 +5,8 @@
 // time out; a command stopped by its time limit leaves Lux using a closed
 // browser, so every later command fails; a browser that cannot close holds up
 // the next command; a slow page signs the customer out; a recording lost in a
-// restart blocks the next recording.
+// restart blocks the next recording; a run that finished testing cannot end
+// because its browser session is already gone or its browser is frozen.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -117,6 +118,37 @@ test("testing continues after a page or the browser gets stuck", async () => {
     await act("start_recording");
     const saved = await act("save_recording");
     assert(saved.observation.recording);
+
+    // Ending a run waits for open requests; drop the one that never answers.
+    server.closeAllConnections();
+    // Chromium can drop a session before Lux closes it.
+    const devtools = await executor.browser!.newBrowserCDPSession();
+    const { targetInfos } = await devtools.send("Target.getTargets");
+    const session = targetInfos.find(({ url }) => url.startsWith(origin));
+    assert(session?.browserContextId);
+    await devtools.send("Target.disposeBrowserContext", {
+      browserContextId: session.browserContextId,
+    });
+    await timed("end a run whose browser session is gone", () =>
+      executor.closeRun(run.id),
+    );
+    assert.equal(executor.identities.size, 0);
+
+    await act("navigate", { url: `${origin}/account` });
+    const last = browserProcesses().filter((pid) => !frozen.includes(pid));
+    assert(last.length, "Chromium is running");
+    frozen = [...frozen, ...last];
+    for (const pid of last) process.kill(pid, "SIGSTOP");
+    const ended = await timed("end a run in a frozen browser", () =>
+      Promise.race([
+        executor.closeRun(run.id),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("The run did not end.")), 30000),
+        ),
+      ]),
+    );
+    assert(ended < 25000, `Ending took ${ended} ms`);
+    assert.equal(executor.identities.size, 0);
 
     await mkdir("test-results", { recursive: true });
     await writeFile(
