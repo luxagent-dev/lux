@@ -7,7 +7,8 @@
 // found; a finished report is dropped because the same request used up the
 // budget; asking for the report spends past the run's limit; a lost response or
 // a second check asks twice; the interrupt arrives before the paused agent wakes,
-// so it keeps testing and spends the money held for the report; the short idle
+// so it keeps testing and spends the money held for the report; one large step
+// uses up that money, so the report is lost under the run's limit; the short idle
 // gap after an interrupt ends the run; a session that cannot be asked, or that
 // ignores the request, stops being resumable; a saved check is told to write a
 // bug report.
@@ -372,6 +373,30 @@ test(
           await record("finished at the cap", run);
         },
       );
+
+      await t.test("one large step uses up the held money", async () => {
+        const run = await start();
+        run.session.work(32);
+        await run.check();
+        // 42 cents spent: past the 40-cent session, under the 45-cent limit.
+        assert.deepEqual(run.session.budgets, [45]);
+        assert.equal(run.session.requests.length, 1);
+        run.session.work(2, run.report);
+        const current = await run.check();
+        assert.equal(current.stopReason, "Reported at the spending limit");
+        assert.equal((await run.bugs()).length, 1);
+        await record("one large step", run);
+      });
+
+      await t.test("a step that passes the run's limit", async () => {
+        const run = await start();
+        run.session.work(40);
+        await run.check();
+        assert.equal(run.session.requests.length, 0);
+        assert.deepEqual(run.session.budgets, []);
+        assert.equal((await run.check()).state, "paused");
+        await record("past the run's limit", run);
+      });
 
       await t.test("a finished report above Lux's own estimate", async () => {
         const run = await start(60);

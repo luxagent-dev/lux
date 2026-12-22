@@ -25,6 +25,7 @@ const outputDirectory = resolve(
 // A long response would fill the agent's context, and every later request pays
 // to read it again. Show the start and keep every full text in a file.
 const SHOWN_BODY_CHARACTERS = 4000;
+const SHOWN_PAGE_CHARACTERS = 6000;
 async function main() {
   // Provider images may use Node 22, which does not enable proxy-aware fetch
   // through NODE_USE_ENV_PROXY. Control RPCs use the sandbox's egress proxy.
@@ -163,11 +164,39 @@ async function main() {
     const browserObservations = new BrowserObservationPresenter();
     const responses = new Map<string, { path: string; length: number }>();
     let responseDirectory: Promise<string> | undefined;
-    executor.onResponse = async (evidenceId, body) => {
+    const saveText = async (evidenceId: string, body: string) => {
       responseDirectory ??= mkdtemp(resolve(tmpdir(), "lux-responses-"));
       const path = resolve(await responseDirectory, `${evidenceId}.txt`);
       await writeFile(path, body, { mode: 0o600 });
+      return path;
+    };
+    executor.onResponse = async (evidenceId, body) => {
+      const path = await saveText(evidenceId, body);
       responses.set(evidenceId, { path, length: body.length });
+    };
+    // An inspect with a selector asked for that part, so it stays complete.
+    const presentPage = async (evidence: Evidence) => {
+      const view = browserObservations.present(evidence);
+      const { body } = view.observation;
+      if (
+        (evidence.action.selector &&
+          ["inspect", "accessibility"].includes(
+            String(evidence.action.action),
+          )) ||
+        typeof body !== "string" ||
+        body.length <= SHOWN_PAGE_CHARACTERS
+      )
+        return view;
+      return {
+        ...view,
+        observation: {
+          ...view.observation,
+          body: body.slice(0, SHOWN_PAGE_CHARACTERS),
+          bodyTruncated: true,
+          bodyCharacters: body.length,
+          bodyFile: await saveText(evidence.id, body),
+        },
+      };
     };
     let browserStarted = process.env.LUX_BROWSER_LAZY_START !== "1";
     const perform = async (
@@ -212,7 +241,7 @@ async function main() {
         const response = full ? undefined : responses.get(evidence.id);
         const presented =
           evidence.kind === "browser" && !full
-            ? browserObservations.present(evidence)
+            ? await presentPage(evidence)
             : response
               ? {
                   ...evidence,
@@ -324,7 +353,7 @@ async function main() {
     server.registerTool(
       "http_request",
       {
-        description: `Send an HTTP request through Lux scope and credential enforcement and save its evidence. bodyFile holds the full body, so a script can read it without another request. A body over ${SHOWN_BODY_CHARACTERS} characters is cut short here. Read only the parts you need from it, for example with node or python, instead of printing it all.`,
+        description: `Send an HTTP request through Lux scope and credential enforcement and save its evidence. bodyFile holds the full body, so a script can read it without another request. A body over ${SHOWN_BODY_CHARACTERS} characters is cut short here. Read only the parts you need from it, for example with node or python, instead of printing it all. If you cannot open that file, use read_evidence with the evidence id.`,
         inputSchema: schemas.http_request,
       },
       (args, extra) =>

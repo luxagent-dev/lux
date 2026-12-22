@@ -3,7 +3,7 @@
 // masking, screenshots, scoped inspection, dialogs or validation stop working.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
@@ -89,12 +89,24 @@ test(
     );
     const store = new Store(directory);
     const runner = new Runner(store);
-    const server = createServer((_req, res) =>
-      res.writeHead(200, { "content-type": "text/html" }).end(`
+    const rows = Array.from(
+      { length: 600 },
+      (_, i) =>
+        `<tr><td>Food ${i}</td><td>${i * 7.31}</td><td>1.${i}</td></tr>`,
+    ).join("");
+    const server = createServer((req, res) =>
+      req.url === "/table"
+        ? res
+            .writeHead(200, { "content-type": "text/html" })
+            .end(
+              `<h1>Foods</h1><p id="total">600 foods</p><table>${rows}</table>`,
+            )
+        : res.writeHead(200, { "content-type": "text/html" }).end(`
     <h1>Observation fixture</h1>
     ${Array.from({ length: 120 }, (_, i) => `<a id="link-${i}" href="/page-${i}">Documentation page ${i}</a>`).join("")}
     <section id="form"><label>Search<input id="search"></label><button id="submit" onclick="document.querySelector('#result').textContent='Unexpected validation error'">Search</button><p id="result"></p></section>
     <input type="password" value="private-password">
+    <a id="foods" href="/table">Foods</a>
     <button id="dialog" onclick="alert('Unexpected dialog')">Open dialog</button>`),
     );
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -164,11 +176,11 @@ test(
       const page = await call({ action: "navigate", url: origin });
       assert(Array.isArray(page.evidence.observation.controls.columns));
       const saved = store.get("evidence", page.evidence.id);
-      assert.equal(page.evidence.observation.controlRange.total, 124);
+      assert.equal(page.evidence.observation.controlRange.total, 125);
       assert.equal(page.evidence.observation.controlRange.nextOffset, 100);
       const remainder = await call({ action: "inspect", controlOffset: 100 });
       assert.equal(remainder.evidence.observation.controlRange.offset, 100);
-      assert.equal(remainder.evidence.observation.controlRange.returned, 24);
+      assert.equal(remainder.evidence.observation.controlRange.returned, 25);
       assert.equal(
         remainder.evidence.observation.controlRange.nextOffset,
         null,
@@ -242,6 +254,22 @@ test(
           (c) => c.type === "image",
         ),
       );
+      // A long table must not fill the agent's context, and nothing is lost.
+      await call({ action: "navigate", url: origin });
+      const table = await call({ action: "click", selector: "#foods" });
+      const { observation } = table.evidence;
+      assert.equal(observation.body.length, 6000);
+      assert.equal(observation.bodyTruncated, true);
+      const savedBody = String(
+        store.get("evidence", table.evidence.id).observation.body,
+      );
+      assert(savedBody.length > 10000);
+      assert.equal(observation.bodyCharacters, savedBody.length);
+      assert.equal(await readFile(observation.bodyFile, "utf8"), savedBody);
+      const part = await call({ action: "inspect", selector: "#total" });
+      assert.equal(part.evidence.observation.body, "600 foods");
+      assert.equal(part.evidence.observation.bodyFile, undefined);
+      await call({ action: "navigate", url: origin });
       const dialog = await call({ action: "click", selector: "#dialog" });
       assert.match(JSON.stringify(dialog.evidence), /Unexpected dialog/);
       await call({ action: "dismiss_dialog" });
