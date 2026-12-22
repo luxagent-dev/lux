@@ -7,7 +7,7 @@ import {
   UnsupportedExecutionPolicy,
 } from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
-import { observe } from "./observability.ts";
+import { providerFetch } from "./provider-request.ts";
 import OpenAI from "openai";
 import { testingInstructions } from "./agent-instructions.ts";
 import * as z from "zod";
@@ -121,27 +121,7 @@ export class AgentsAPI {
   constructor(key?: string, timeout = 30000) {
     this.client = new OpenAI({
       apiKey: key || "missing",
-      fetch: (input, init) => {
-        const url = input instanceof Request ? input.url : String(input);
-        const method =
-          init?.method || (input instanceof Request ? input.method : "GET");
-        const sessionId = new URL(url).pathname.match(
-          /\/sessions\/([a-zA-Z0-9_-]+)(?:\/|$)/,
-        )?.[1];
-        return observe("provider.request", { sessionId, method }, () =>
-          fetch(input, {
-            ...init,
-            signal: AbortSignal.any([
-              ...(init?.signal
-                ? [init.signal]
-                : input instanceof Request
-                  ? [input.signal]
-                  : []),
-              ...(executionSignal() ? [executionSignal()!] : []),
-            ]),
-          }),
-        );
-      },
+      fetch: (input, init) => providerFetch("openai", input, init),
       maxRetries: 0,
       timeout,
       baseURL: "https://api.openai.com/v1",
