@@ -2,6 +2,7 @@ import { Sandbox } from "@vercel/sandbox";
 import { randomBytes } from "node:crypto";
 import { ensure, redact } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
+import { log } from "./operational-logs.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 export type BrowserAllocation = {
   name: string;
@@ -148,7 +149,14 @@ export async function createManagedBrowser(
     // Best-effort teardown; sandbox may already be stopped.
     await sandbox.stop().catch(() => {});
     // Best-effort teardown; sandbox may already be deleted.
-    await sandbox.delete({ deleteOrphanSnapshots: true }).catch(() => {});
+    await sandbox
+      .delete({ deleteOrphanSnapshots: true })
+      .catch((cleanup: unknown) =>
+        log.warn(
+          "Browser could not be deleted and will end at its time limit",
+          cleanup,
+        ),
+      );
     throw error;
   }
 }

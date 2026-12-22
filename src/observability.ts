@@ -514,3 +514,16 @@ export const annotateTelemetry = (attributes: TelemetryAttributes) =>
 export const flushTelemetry = async () => {
   await Promise.allSettled([operationalTelemetry().flush(), flushLogs()]);
 };
+// For work with no request to answer, or that continues after its answer. The
+// person sees a short message, so the cause is kept here. A refusal the account
+// can fix is a warning; anything else is a Lux problem.
+export function logFailure(
+  message: string,
+  error: unknown,
+  run?: Pick<LogContext, "owner" | "runId">,
+) {
+  const write = () =>
+    log[httpFailure(error).status >= 500 ? "error" : "warn"](message, error);
+  if (run) withLogContext(run, write);
+  else write();
+}

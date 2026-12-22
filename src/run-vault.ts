@@ -3,6 +3,7 @@ import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { providerRejectedKey, type AgentsAPI } from "./provider.ts";
 import type { PostgresStore } from "./postgres.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { digest } from "./secrets.ts";
 import {
   apiCredentialVariable,
@@ -113,8 +114,16 @@ export async function prepareRunVault(
         variable: apiCredentialVariable(name),
       })),
     };
-  } catch {
+  } catch (error) {
     // Provider errors can echo credential input. Never log their raw bodies.
+    withLogContext({ owner: store.owner, runId: run.id }, () =>
+      log.error("API tokens could not be prepared", {
+        provider: run.snapshot.agent.model,
+        ...(error instanceof APIError
+          ? { status: error.status, requestId: error.requestID }
+          : { reason: error instanceof UserError ? error.message : "Unknown" }),
+      }),
+    );
     throw new UserError(
       "The provider could not prepare the selected API tokens. Cleanup is pending.",
       503,

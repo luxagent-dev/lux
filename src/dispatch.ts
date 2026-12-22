@@ -25,7 +25,7 @@ import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { AgentsAPI } from "./provider.ts";
 import { enqueueScheduled } from "./hosted-runs.ts";
 import { processRunAdmissions } from "./run-admission.ts";
-import { ensure, type Run } from "./domain.ts";
+import { ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
@@ -698,6 +698,7 @@ async function dispatchCurrent(
           // must never prevent worker destruction or select a platform key.
           let api: AgentsAPI | undefined = injectedAPI;
           let providerStopped = true;
+          let stopFailure: unknown;
           const sessions = [
             run.sessionId,
             run.explorerSessionId,
@@ -725,7 +726,8 @@ async function dispatchCurrent(
                   sessionCreating: false,
                 });
               } else providerStopped = false;
-            } catch {
+            } catch (error) {
+              stopFailure = error;
               providerStopped = false;
             }
           }
@@ -766,6 +768,7 @@ async function dispatchCurrent(
               if (stopped && run.billing?.usageVersion) await api.delete(id);
             } catch (error) {
               stopped = error instanceof APIError && error.status === 404;
+              if (!stopped) stopFailure = error;
             }
             if (stopped)
               await store.query(
@@ -791,11 +794,12 @@ async function dispatchCurrent(
             });
             continue;
           }
-          ensure(
-            providerStopped,
-            "Provider cancellation remains unconfirmed.",
-            502,
-          );
+          if (!providerStopped)
+            throw new UserError(
+              "Provider cancellation remains unconfirmed.",
+              502,
+              { cause: stopFailure },
+            );
           await store.transaction(async () => {
             const workerError = retirementError(run.state, job.error, machine);
             const changed = await store.query(
