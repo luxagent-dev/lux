@@ -1,6 +1,7 @@
 // Failures: a capacity wait reserves paid work, repeated starts duplicate it,
 // one company starves another, a revoked/changed request gains automation's
-// authority, retries never stop, cancellation loses a race, or stale compute is
+// authority, a connected agent's start is dropped when its short access token
+// lapses or survives its connection, retries never stop, cancellation loses a race, or stale compute is
 // replaced before its removal is confirmed.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -223,6 +224,60 @@ try {
     (await north.store.get("agent", north.agents[2].id)).queuedStartError!,
     /revoked/i,
   );
+  // A connected agent's access token lasts minutes and is replaced in place. The
+  // wait outlives it, so only the connection decides whether the start is allowed.
+  const connectionId = randomUUID();
+  const reconnect = () =>
+    f.pool.query(
+      `INSERT INTO lux_agent_connections(id,owner,name,client_hash,redirect_uri,resource,scopes,consent_hash,challenge,code_expires_at,access_expires_at,expires_at)
+       VALUES($1,$2,'Agent','client','http://localhost','http://localhost/mcp','{read,run}',$3,'challenge',now(),now()+interval '15 minutes',now()+interval '30 days')
+       ON CONFLICT(id) DO UPDATE SET scopes='{read,run}',revoked_at=NULL,access_expires_at=excluded.access_expires_at,expires_at=excluded.expires_at`,
+      [connectionId, `clerk:${admin}`, randomUUID()],
+    );
+  const queueFromAgent = async () => {
+    await reconnect();
+    const queued = await f.call(
+      admin,
+      `/agents/${north.agents[2].id}/runs`,
+      "POST",
+      {},
+      north.owner,
+      {
+        id: connectionId,
+        owner: `clerk:${admin}`,
+        scopes: ["read", "run"],
+        kind: "oauth",
+      },
+    );
+    assert.equal(queued.status, 202, JSON.stringify(queued.data));
+  };
+  const afterChange = async (change: string) => {
+    await f.pool.query(
+      `UPDATE lux_agent_connections SET ${change} WHERE id=$1`,
+      [connectionId],
+    );
+    await startQueuedRun(north.store, north.agents[2].id);
+    return north.store.get("agent", north.agents[2].id);
+  };
+  await queueFromAgent();
+  const waited = await afterChange(
+    "access_expires_at=now()-interval '1 second'",
+  );
+  assert.equal(waited.queuedStartError, undefined);
+  assert(
+    waited.queuedStart,
+    "An expired access token keeps the start waiting.",
+  );
+  for (const [change, reason] of [
+    ["revoked_at=now()", /revoked/i],
+    ["expires_at=now()-interval '1 second'", /expired/i],
+    ["scopes='{read}'", /cannot run agents/i],
+  ] as const) {
+    await queueFromAgent();
+    const ended = await afterChange(change);
+    assert.equal(ended.queuedStart, undefined, change);
+    assert.match(ended.queuedStartError!, reason);
+  }
   assert.equal(
     (await north.call(`/agents/${north.agents[2].id}/runs`, "POST", {})).status,
     202,

@@ -4,7 +4,7 @@ import { ensure } from "./domain.ts";
 // The runtime role stores these as well as the client sending them, because a
 // pooler can drop client startup options. An abandoned transaction keeps its
 // account or dispatch lock until the server ends the session. The dispatcher
-// holds its lock transaction idle for a whole pass, which the 60-second
+// holds its lock transaction idle for a whole pass, which the 75-second
 // function limit bounds, so the idle limit stays well above that.
 export const databaseTimeouts = {
   statementMs: 10000,

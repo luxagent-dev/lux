@@ -282,10 +282,10 @@ async function dispatchLocked(
       // A transaction pins the backend when the database URL uses transaction pooling.
       await client.query("BEGIN");
       // This session sits idle while it holds the lock. If the platform kills
-      // the cron at its 60-second limit, release the lock soon after instead
+      // the cron at its 75-second limit, release the lock soon after instead
       // of at the role's 120-second default, so only one cron minute is lost.
       await client.query(
-        "SET LOCAL idle_in_transaction_session_timeout = '65s'",
+        "SET LOCAL idle_in_transaction_session_timeout = '80s'",
       );
       const locked = (
         await client.query(
