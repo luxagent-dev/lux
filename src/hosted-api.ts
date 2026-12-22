@@ -451,8 +451,9 @@ export function requestDiagnostics(
 export function failure(error: unknown) {
   const { cause, status } = httpFailure(error);
   const serverFailure = status >= 500;
-  // Inside a request, the error goes on that request's one log line.
-  if (serverFailure && !recordRequestFailure(error))
+  // Inside a request, the error goes on that request's one log line. A refusal
+  // goes there too, so support can see why a customer is stuck.
+  if (!recordRequestFailure(error) && serverFailure)
     log.error("Hosted request failed", error);
   return Response.json(
     {
