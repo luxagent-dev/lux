@@ -11,6 +11,7 @@ import {
   requireClerkOrganizations,
 } from "./identity.ts";
 import { centsText } from "./pricing.ts";
+import { listOperatorRuns } from "./operator-runs.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -759,6 +760,14 @@ async function handleHostedAPI(
     );
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
+  if (path === "/api/operator/runs" && method === "GET")
+    return send(
+      await listOperatorRuns(
+        store,
+        Object.fromEntries(new URL(request.url).searchParams),
+        access,
+      ),
+    );
   if (path === "/api/operator/overview" && method === "GET")
     return send(
       await readOperatorOverview(

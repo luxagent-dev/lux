@@ -695,6 +695,12 @@ export const customerGuide = {
     ],
     [
       "GET",
+      "/operator/runs",
+      "observe",
+      "List runs from every account, newest first, to find who is affected by a problem: owner, state, why the run ended, agent, model, timing, actions and estimated cost. problem is true when Lux or its model provider caused the end, including runs that show as stopped. reasons counts problem, failed and blocked runs by reason. Filter by state, owner, problems=true or since (default 7 days); limit is 50, up to 100; pass nextCursor as cursor for more. It never returns what a run tested, was told or reported. Requires a platform operator and observe scope.",
+    ],
+    [
+      "GET",
       "/operator/health",
       "observe",
       "Read bounded platform progress, backlog ages and affected run/attempt IDs. Enterprise admission, audit delivery, data erasure and private connector backlogs include recovery commands. Use a token authorized for the affected workspace when following a recovery command. Requires a platform operator and observe scope.",

@@ -1,5 +1,5 @@
 import { runLogQuery } from "./run-log-inputs.ts";
-import { overviewQuery } from "./operational-log-inputs.ts";
+import { operatorRunsQuery, overviewQuery } from "./operational-log-inputs.ts";
 import {
   billingBindingInput,
   billingProfileUpdateInput,
@@ -186,6 +186,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /runs/{id}/logs": runLogQuery,
   "GET /workspace/usage": projectUsageQuery,
   "GET /operator/overview": overviewQuery,
+  "GET /operator/runs": operatorRunsQuery,
   "GET /workspace/billing/invoices": invoicesQuery,
   "GET /workspace/audit": auditQuery,
   "GET /workspace/audit/export": auditQuery,
