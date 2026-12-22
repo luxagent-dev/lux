@@ -187,7 +187,7 @@ const LOADS_CONTENT = ["document", "script", "stylesheet", "fetch", "xhr"];
 const CONTENT_WAIT_MS = 3000;
 // Actions return a loaded page, so a control that is not usable soon after
 // will rarely become usable. Agents can use wait for one that needs longer.
-const CONTROL_WAIT_MS = 4000;
+const CONTROL_WAIT_MS = 2000;
 // A click also waits for the page it opens to answer.
 const CLICK_MS = 8000;
 const POLL_REPEATS = 3;
