@@ -336,7 +336,13 @@ try {
   // One crosshair runs down every track at the same x. One readout.
   const chart = page.locator(".overview-requests .overview-chart");
   const box = (await chart.boundingBox())!;
-  const totals = await page.locator(".overview-vitals").textContent();
+  // "Last check 11s ago" counts up by itself, so leave its age out.
+  const readTotals = async () =>
+    (await page.locator(".overview-vitals").textContent())!.replace(
+      /Last check .*? ago/,
+      "Last check",
+    );
+  const totals = await readTotals();
   await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.5);
   const tooltip = page.locator(".overview-timeline .overview-tooltip");
   await tooltip.waitFor();
@@ -351,7 +357,7 @@ try {
     `Crosshair positions differ: ${bands.join(", ")}`,
   );
   // The window totals stay put while the pointer explores.
-  assert.equal(await page.locator(".overview-vitals").textContent(), totals);
+  assert.equal(await readTotals(), totals);
   // Other buckets fade so the hovered one stands out.
   await page.waitForFunction(
     () =>
