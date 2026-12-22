@@ -108,18 +108,43 @@ function worthwhileAssessment(
   return finding.severity !== "none";
 }
 
+// Agents miss length limits. Extra text is cut, because rejecting the report
+// would lose every bug in it. Findings are never dropped.
+function parseShortened<T>(schema: z.ZodType<T>, json: unknown): T {
+  const first = schema.safeParse(json);
+  if (first.success) return first.data;
+  const shortened: unknown = structuredClone(json);
+  type Node = Record<PropertyKey, unknown>;
+  // Deepest first: cutting a list first would remove what a later path names.
+  const issues = first.error.issues.toSorted(
+    (a, b) => b.path.length - a.path.length,
+  );
+  for (const issue of issues) {
+    if (issue.code !== "too_big" || issue.path.join() === "findings") continue;
+    const parent = issue.path
+      .slice(0, -1)
+      .reduce((value, part) => value[part] as Node, shortened as Node);
+    const key = issue.path.at(-1)!;
+    const limit = Number(issue.maximum);
+    const value = parent[key];
+    if (typeof value === "string")
+      parent[key] = `${value.trim().slice(0, limit - 1)}…`;
+    else if (Array.isArray(value)) parent[key] = value.slice(0, limit);
+  }
+  return schema.parse(shortened);
+}
+
 export function parseAutonomousReport(
   answer: string,
   version?: 2,
   preview = false,
 ): Report {
   const json: unknown = JSON.parse(agentReportJSON(answer));
-  if (preview) return previewReportSchema.parse(json);
-  const hosted = z.union([
-    evidenceReportSchema,
-    knownBugsReportSchema,
-    huntReportSchema,
-  ]);
+  if (preview) return parseShortened(previewReportSchema, json);
+  // Only a hunt has coverage. Checking its own contract names the wrong field.
+  if (typeof json === "object" && json && "coverage" in json)
+    return parseShortened(huntReportSchema, json);
+  const hosted = z.union([evidenceReportSchema, knownBugsReportSchema]);
   if (version === 2) return hosted.parse(json);
   return z.union([hosted, autonomousReportSchema]).parse(json);
 }
