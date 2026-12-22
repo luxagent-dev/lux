@@ -23,9 +23,11 @@ function unfencedReport(answer: string) {
 // The report is the whole answer, its one JSON block, or its one JSON object.
 // Agents often explain the report in prose or show command output in blocks of
 // their own; that text is not part of the report. Two JSON blocks are ambiguous.
-// A fence marker must start a line, which JSON content cannot do.
+// A fence marker must start a line, which JSON content cannot do. Some models
+// put the closing marker right after the last brace, so it gets its own line.
+// JSON cannot end a line with a marker either: text stays inside its quotes.
 export function agentReportJSON(answer: string) {
-  const trimmed = answer.trim();
+  const trimmed = answer.trim().replace(/\}[ \t]*```[ \t]*$/gm, "}\n```");
   const fences = [...trimmed.matchAll(/^```(.*)$/gm)];
   if (!fences.length) return unfencedReport(trimmed);
   const labels = fences.map((fence) => fence[1]!.trim());
