@@ -47,6 +47,7 @@ import type {
 } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { checkedAddress, safeRequest } from "./network.ts";
+import { blockedAction, noLabel } from "./browser-failure.ts";
 import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
 import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
@@ -1195,7 +1196,13 @@ export class Executor {
       return signal?.aborted ? await stopped : result;
     } catch (error) {
       if (signal?.aborted) await stopped;
-      throw error;
+      throw ["click", "fill", "select", "hover"].includes(args.action)
+        ? await blockedAction(
+            error,
+            args.selector,
+            this.identity(run, args.identity).page,
+          )
+        : error;
     } finally {
       signal?.removeEventListener("abort", abort);
     }
@@ -1502,7 +1509,7 @@ export class Executor {
                 .trim()
                 .slice(0, 100);
             })
-            .catch(() => "")
+            .catch(noLabel)
         : undefined;
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
