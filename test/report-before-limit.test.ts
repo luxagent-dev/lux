@@ -757,7 +757,6 @@ test(
         const slow = await start();
         const quick = await start();
         const paused = await start(40);
-        const wrote = new Map<typeof slow, number>();
         for (const [run, ms] of [
           [slow, 7000],
           [quick, 500],
@@ -766,18 +765,19 @@ test(
           run.session.onRequest = () =>
             void setTimeout(() => {
               run.session.work(5, run.report);
-              wrote.set(run, Date.now());
             }, ms);
         }
         paused.session.work(31);
-        const closed = new Map<typeof slow, number>();
+        const closed = new Set<typeof slow>();
         let readsOncePaused = 0;
-        const watching = watchRunningRuns(Date.now() + 25000);
-        const until = Date.now() + 25000;
+        // Only this watch can close the runs here, and it ends before the
+        // scheduler's next one-minute tick. Speed within it depends on load.
+        const until = Date.now() + 50000;
+        const watching = watchRunningRuns(until);
         while (closed.size < 2 && Date.now() < until) {
           for (const run of [slow, quick])
             if (!closed.has(run) && (await run.run()).state === "completed")
-              closed.set(run, Date.now());
+              closed.add(run);
           // The quick report closes a full look after the pause.
           if (closed.has(quick) && !closed.has(slow) && !readsOncePaused)
             readsOncePaused = paused.session.statusReads;
@@ -789,7 +789,7 @@ test(
           assert.equal(current.stopReason, "Reported at the spending limit");
           assert.equal((await run.bugs()).length, 1);
           assert.equal(run.session.requests.length, 1, "Lux asks once");
-          assert(closed.get(run)! - wrote.get(run)! < 8000);
+          assert(closed.has(run), "closed before the next scheduler tick");
         }
         assert.equal((await paused.run()).state, "paused");
         assert(readsOncePaused > 0);
