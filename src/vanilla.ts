@@ -1,4 +1,9 @@
-import { knownBugs, knownBugsTask } from "./known-bugs.ts";
+import {
+  coverageTask,
+  earlierCoverage,
+  knownBugs,
+  knownBugsTask,
+} from "./known-bugs.ts";
 import { isAccountDeleted } from "./account-status.ts";
 import { cliInstructions } from "./cli-runtime.ts";
 import { UnsupportedExecutionPolicy } from "./native-execution.ts";
@@ -61,7 +66,7 @@ import {
 import {
   saveAutonomousFindings,
   parseAutonomousReport,
-  knownBugsReportSchema,
+  huntReportSchema,
   previewReportSchema,
   autonomousReportText,
 } from "./autonomous-findings.ts";
@@ -316,9 +321,11 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
       }))
     : [];
   const known = await knownBugs(store, run);
+  const hunt = reportsFindings(run) && !run.pullRequest;
   const input = [
     nativeTask(run),
     knownBugsTask(known),
+    hunt ? coverageTask(await earlierCoverage(store, run)) : "",
     run.pullRequest && !run.nativeCheck
       ? previewTask(run.pullRequest, await readPreviewContext(store, run.id))
       : "",
@@ -383,8 +390,8 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
             }
           : run.pullRequest
             ? { reportSchema: previewReportSchema }
-            : known.length
-              ? { reportSchema: knownBugsReportSchema }
+            : hunt
+              ? { reportSchema: huntReportSchema }
               : {}),
         ...(run.repair
           ? {
@@ -1039,6 +1046,8 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           !!run.pullRequest,
         );
         blockers = report.blockers;
+        if ("coverage" in report)
+          await store.update("run", run.id, { coverage: report.coverage });
         if ("tested" in report)
           await store.update("run", run.id, {
             previewReport: {
