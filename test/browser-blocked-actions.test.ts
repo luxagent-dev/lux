@@ -47,13 +47,13 @@ const page = (other: string) => `<!doctype html><title>Shop</title>
   <iframe id="ad" src="${other}"></iframe>
   <button id="soon" disabled onclick="done.textContent='Sent'">Send</button><p id="done"></p>
   <script>
-    setTimeout(() => { soon.disabled = false; }, 3000);
+    setTimeout(() => { soon.disabled = false; }, 1500);
     setTimeout(() => {
       const late = document.createElement("button");
       late.id = "late"; late.textContent = "Late";
       late.onclick = () => { done.textContent = "Late worked"; };
       document.body.append(late);
-    }, 6000);
+    }, 3000);
   </script>`;
 
 test("an action that can't be done says why, after one wait", async () => {
@@ -221,7 +221,7 @@ test("an action that can't be done says why, after one wait", async () => {
     );
     for (const { case: name, ms, message } of results) {
       // This link was clicked. Only the new tab it promised never came.
-      const limit = name === "noTab" ? 11000 : 6500;
+      const limit = name === "noTab" ? 11000 : 4000;
       assert(ms < limit, `${name} took ${ms} ms`);
       if (name !== "unclear")
         assert(message.length < 400, `${name}: ${message.length} characters`);
