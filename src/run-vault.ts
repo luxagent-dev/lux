@@ -193,7 +193,11 @@ export async function deleteRunVault(
     if (providerRejectedKey(error))
       throw APIError.generate(
         error.status,
-        { message: "The provider rejected the saved key during cleanup." },
+        {
+          error: {
+            message: "The provider rejected the saved key during cleanup.",
+          },
+        },
         undefined,
         error.headers,
       );

@@ -7,6 +7,7 @@ import {
 } from "./operational-logs.ts";
 import type { LogContext, LogLevel } from "./operational-logs.ts";
 import { httpFailure } from "./http-errors.ts";
+import type { ProviderId } from "./models.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
@@ -46,6 +47,7 @@ export interface TelemetryAttributes {
   attemptId?: string;
   sessionId?: string;
   requestId?: string;
+  provider?: ProviderId;
   evidenceId?: string;
   machineId?: string;
   state?: string;
@@ -109,6 +111,7 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
     ["pending", "incomplete", "estimated"].includes(input.costStatus)
   )
     result["lux.cost.status"] = input.costStatus;
+  if (input.provider) result["gen_ai.system"] = input.provider;
   // Operations are fixed names, never SQL, paths, URLs, or customer tool names.
   if (
     input.operation &&
