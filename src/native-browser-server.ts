@@ -1,4 +1,5 @@
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import { startBrowser } from "./browser-network.ts";
 import type { Storage } from "./storage.ts";
 import { Store } from "./sqlite-store.ts";
 import { nativeApiTokens } from "./native-api-tokens.ts";
@@ -43,11 +44,7 @@ async function main() {
     await mkdir(outputDirectory, { recursive: true });
     let browser;
     try {
-      const { chromium } = await import("playwright");
-      browser = await chromium.launch({
-        headless: true,
-        chromiumSandbox: process.platform === "linux",
-      });
+      browser = await startBrowser();
       const page = await browser.newPage();
       await page.setContent("<h1>Lux browser ready</h1>");
       ensure(
