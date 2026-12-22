@@ -1,13 +1,13 @@
 import { changeRecipientLink } from "../../../src/alert-recipients";
 import { UserError } from "../../../src/domain";
-import { failure } from "../../../src/hosted-api";
+import { failure, requestDiagnostics } from "../../../src/hosted-api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // The emailed link is the credential, so this needs no account or CSRF value.
 // Mail apps post here without an action to unsubscribe in one step (RFC 8058);
 // they need a plain success, not a redirect. The page's buttons name an action.
-export async function POST(request: Request) {
+async function execute(request: Request) {
   const query = new URL(request.url).searchParams;
   const token = query.get("token") || "";
   const action = query.get("action");
@@ -36,4 +36,8 @@ export async function POST(request: Request) {
   } catch (error) {
     return failure(error);
   }
+}
+
+export function POST(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
 }
