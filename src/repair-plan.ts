@@ -141,7 +141,14 @@ export type RepairSubmission = z.infer<typeof repairSubmissionSchema>;
 const file = z
   .object({
     path: z.string().max(240),
-    content: z.string().max(12_000_000),
+    // GitHub decodes any text as base64 without an error, so plain text here
+    // would replace the file with garbage.
+    content: z
+      .base64("Encode the whole file as base64 without line breaks.")
+      .max(12_000_000)
+      .describe(
+        "The whole file, encoded as base64 without line breaks. Never plain text.",
+      ),
     mode: z.enum(["100644", "100755"]).default("100644"),
   })
   .strict();
@@ -189,7 +196,6 @@ export function repairRunPayloadSchema(
           repairEvidencePath(runId, phase, "video"),
         ])
         .describe("Use the .png path for images and the .mp4 path for videos."),
-      content: file.shape.content.describe("Base64 file content."),
     });
   return repairPayloadSchema
     .safeExtend({

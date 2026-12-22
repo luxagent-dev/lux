@@ -231,6 +231,42 @@ test(
         /credential/,
       );
       assert.equal(posts, 0);
+      // A real agent once sent source as plain text. GitHub decodes anything
+      // it is given, so the pull request replaced the file with garbage.
+      const plainText = {
+        ...valid,
+        files: [
+          { ...valid.files[0]!, content: "export const color = 'green';\n" },
+          valid.files[1],
+        ],
+      };
+      assert(!contract.safeParse(plainText).success);
+      payload = plainText;
+      await assert.rejects(
+        retainNativeArtifacts(
+          store,
+          run,
+          new AgentsAPI("sk-test-never-real"),
+          "turn",
+          [],
+        ),
+        /base64/i,
+      );
+      assert.equal(posts, 0);
+      // The largest payload Lux accepts must still pass the encoding check.
+      assert(
+        contract.safeParse({
+          ...valid,
+          checks: valid.checks.slice(0, 3),
+          media: {
+            ...valid.media,
+            after: {
+              ...valid.media.after,
+              content: Buffer.alloc(2_600_000, 7).toString("base64"),
+            },
+          },
+        }).success,
+      );
       payload = valid;
       await retainNativeArtifacts(
         store,
