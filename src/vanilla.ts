@@ -16,6 +16,7 @@ import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
 import { log } from "./operational-logs.ts";
 import { afterResponse } from "./after-response.ts";
+import { processRunAdmissions } from "./run-admission.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
 import { findingResolutions } from "./fix-check.ts";
 import {
@@ -1212,10 +1213,24 @@ export async function reconcileVanillaRun(
     );
   } catch (error) {
     await recordNativeProgress(store, run.id, false);
-    if (await releaseUnreachableRun(store, run.id, error)) return;
-    throw error;
+    if (!(await releaseUnreachableRun(store, run.id, error))) throw error;
+    offerFreedSlot();
+    return;
   }
   await recordNativeProgress(store, run.id, true);
+  if (runFinished(await store.get("run", run.id))) offerFreedSlot();
+}
+
+// A finished run frees a slot. Offer it to a waiting start now, not at the next
+// tick. A tick that finds the queue first does the same work.
+function offerFreedSlot() {
+  afterResponse(async () => {
+    try {
+      await processRunAdmissions(20, Date.now() + 10000, true);
+    } catch (error) {
+      log.error("A freed run slot was not offered to waiting starts.", error);
+    }
+  });
 }
 
 // Check a hosted run once the current response is sent, instead of waiting up

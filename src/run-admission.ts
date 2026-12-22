@@ -404,6 +404,9 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
 export async function processRunAdmissions(
   limit = 20,
   deadline = Date.now() + 10000,
+  // A slot was just freed, so capacity waits need not finish their 15 seconds.
+  // Starts that failed keep their longer delay.
+  slotFreed = false,
 ) {
   ensure(
     Number.isInteger(limit) && limit >= 1 && limit <= 100,
@@ -413,8 +416,8 @@ export async function processRunAdmissions(
   // cannot consume every admission slot ahead of another company.
   const rows = (
     await database().query(
-      "SELECT owner,agent_id FROM (SELECT owner,agent_id,sequence,last_attempt_at,requested_at,row_number() OVER(PARTITION BY owner ORDER BY COALESCE(last_attempt_at,requested_at),sequence) AS position FROM lux_run_admissions WHERE next_attempt_at<=now()) q WHERE position=1 ORDER BY COALESCE(last_attempt_at,requested_at),sequence LIMIT $1",
-      [limit],
+      "SELECT owner,agent_id FROM (SELECT owner,agent_id,sequence,last_attempt_at,requested_at,row_number() OVER(PARTITION BY owner ORDER BY COALESCE(last_attempt_at,requested_at),sequence) AS position FROM lux_run_admissions WHERE next_attempt_at<=now() OR ($2 AND reason->>'kind'<>'retry')) q WHERE position=1 ORDER BY COALESCE(last_attempt_at,requested_at),sequence LIMIT $1",
+      [limit, slotFreed],
     )
   ).rows;
   let processed = 0;
