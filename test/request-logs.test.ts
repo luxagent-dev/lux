@@ -3,6 +3,11 @@
 // status that only the inner layer knew; worker heartbeats log at info on
 // every beat; a failing request loses its error or logs it more than once;
 // a slow query that succeeds leaves no line, or its line exposes the SQL.
+// A run that fails logs only "failed", so its cause needs the customer's own
+// records; or the line for a blocked run copies text the agent wrote.
+// A refused request logs its status alone: an expired token, a bad approval,
+// or an MCP message the protocol library rejects leaves no cause, account, or
+// tool name; or the line repeats a token or a value the customer sent.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -12,7 +17,8 @@ import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { failure, hostedAPI, requestDiagnostics } from "../src/hosted-api.ts";
 import { workerAPI } from "../src/worker-api.ts";
-import { callCustomerTool } from "../src/customer-mcp.ts";
+import { callCustomerTool, customerMCP } from "../src/customer-mcp.ts";
+import { customerAccount } from "../src/customer-account.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { digest } from "../src/secrets.ts";
 
@@ -166,6 +172,72 @@ test(
     assert.equal(toolLines[0]!.level, "warn");
     assert.equal(toolLines[0]!.detail.status, 404);
 
+    assert.equal(toolLines[0]!.detail.tool, "lux_get_projects_by_id");
+    assert.equal(toolLines[0]!.error.message, "project not found.");
+
+    // Refused before any inner layer runs: the line still gives the cause.
+    const secretToken = `lux_${randomBytes(32).toString("base64url")}`;
+    const signedOut = await requestDiagnostics(
+      new Request("https://lux.test/api/v1/projects", {
+        headers: { authorization: `Bearer ${secretToken}` },
+      }),
+      async () => {
+        try {
+          await customerAccount(
+            new Request("https://lux.test/api/v1/projects", {
+              headers: { authorization: `Bearer ${secretToken}` },
+            }),
+          );
+          return Response.json({});
+        } catch (error) {
+          return failure(error);
+        }
+      },
+    );
+    assert.equal(signedOut.status, 401);
+    const signedOutLines = logged(signedOut);
+    receipt.expiredToken = signedOutLines;
+    assert.equal(signedOutLines.length, 1, JSON.stringify(signedOutLines));
+    assert.equal(signedOutLines[0]!.level, "warn");
+    assert.match(signedOutLines[0]!.error.message, /API token is invalid/);
+    assert(!JSON.stringify(signedOutLines).includes(secretToken));
+
+    // The protocol library refuses some messages itself, before any Lux tool.
+    const mcp = (body: unknown, version = "2025-06-18") => {
+      const request = new Request("https://lux.test/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": version,
+        },
+        body: JSON.stringify(body),
+      });
+      return requestDiagnostics(request, () =>
+        customerMCP(request, { id: "test", owner, scopes: ["read"] }),
+      );
+    };
+    const oldClient = await mcp(
+      { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      "2031-01-01",
+    );
+    assert.equal(oldClient.status, 400);
+    const oldClientLines = logged(oldClient);
+    receipt.unsupportedProtocol = oldClientLines;
+    assert.equal(oldClientLines.length, 1, JSON.stringify(oldClientLines));
+    assert.equal(oldClientLines[0]!.owner, owner);
+    assert.match(
+      oldClientLines[0]!.error.message,
+      /Unsupported protocol version: 2031-01-01/,
+    );
+    const unreadable = await mcp({ hello: "private-customer-value" });
+    assert.equal(unreadable.status, 400);
+    const unreadableLines = logged(unreadable);
+    receipt.unreadableMessage = unreadableLines;
+    assert.equal(unreadableLines.length, 1, JSON.stringify(unreadableLines));
+    assert(unreadableLines[0]!.error.message);
+    assert(!JSON.stringify(unreadableLines).includes("private-customer-value"));
+
     // Only the slow query earns its own line, tied to the request it delayed.
     const slow = await requestDiagnostics(
       new Request("https://lux.test/api/v1/projects"),
@@ -187,6 +259,41 @@ test(
     assert.equal(slowLines[0]!.detail["lux.operation"], "SELECT");
     assert(slowLines[0]!.detail.durationMs >= 1000);
     assert(!JSON.stringify(slowLines).includes("private_marker"));
+
+    const runLine = async (changes: Parameters<typeof store.update>[2]) => {
+      const from = lines.length;
+      await store.update("run", run.id, changes);
+      const written = lines
+        .slice(from)
+        .filter((line) => line.message === "run.state");
+      assert.equal(written.length, 1, JSON.stringify(written));
+      return written[0]!;
+    };
+    const blockedLine = await runLine({
+      state: "blocked",
+      stopReason: "Testing blocked",
+      error: "The private customer page asks for a code.",
+    });
+    receipt.runBlocked = blockedLine;
+    assert.equal(blockedLine.level, "error");
+    assert.equal(blockedLine.detail.reason, "Testing blocked");
+    assert(!JSON.stringify(blockedLine).includes("private customer page"));
+    await runLine({ state: "stopping", stopReason: "Invalid agent report" });
+    // The last step sets only the state. Its line still gives the reason.
+    await store.update("run", run.id, {
+      error: "The agent report could not be saved: coverage: Required",
+    });
+    const failedLine = await runLine({ state: "failed" });
+    receipt.runFailed = failedLine;
+    assert.equal(failedLine.level, "error");
+    assert.equal(failedLine.owner, owner);
+    assert.equal(failedLine.runId, run.id);
+    assert.equal(failedLine.detail.reason, "Invalid agent report");
+    assert.equal(
+      failedLine.detail.failure,
+      "The agent report could not be saved: coverage: Required",
+    );
+    assert.equal(failedLine.detail.agentId, agent.id);
 
     const broken = new PostgresStore(owner);
     t.mock.method(broken, "query", () => {

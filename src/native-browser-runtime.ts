@@ -51,6 +51,9 @@ export const nativeBrowserSetup = [
   "set -eu",
   "mkdir -p /workspace/lux-browser/node_modules",
   'ln -sfn "$(npm root -g)/playwright" /workspace/lux-browser/node_modules/playwright',
+  // On its first start, Chromium reads every font to build its own index. That
+  // is hundreds of megabytes, so read them from disk during the download.
+  "find /usr/share/fonts -type f -exec cat {} + >/dev/null 2>&1 &",
   // Sandboxes usually have every system package already, and installing them
   // again takes seconds. A newer version of one is not a missing package. The
   // check reads only the disk, so it runs while the browser downloads.

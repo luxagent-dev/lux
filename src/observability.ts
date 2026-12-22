@@ -59,6 +59,13 @@ export interface TelemetryAttributes {
   outputTokens?: number;
   costStatus?: "pending" | "incomplete" | "estimated";
   missingUsageCount?: number;
+  // Why a run ended badly. It goes on the log line, never into a trace.
+  outcome?: {
+    reason?: string;
+    failure?: string;
+    agentId?: string;
+    model?: string;
+  };
 }
 interface Options {
   endpoint?: string;
@@ -303,7 +310,9 @@ export class Telemetry {
       const line = () =>
         log[level](name, {
           ...safeAttributes(merged),
+          ...merged.outcome,
           ...detail,
+          ...(own?.tool ? { tool: own.tool } : {}),
           ...(own?.error !== undefined && detail.error === undefined
             ? { error: own.error }
             : {}),
@@ -436,6 +445,7 @@ interface RequestLog {
   error?: unknown;
   level?: LogLevel;
   status?: unknown;
+  tool?: string;
 }
 const requestLog = new AsyncLocalStorage<RequestLog>();
 const defined = (attributes: TelemetryAttributes) =>
@@ -457,8 +467,18 @@ export function recordRequestFailure(error: unknown) {
   const current = requestLog.getStore();
   if (!current) return false;
   current.error ??= error;
-  countDeferredError();
+  current.context = { ...current.context, ...loggedContext() };
+  // Refused requests are routine; only a server failure uses the error budget.
+  if (httpFailure(error).status >= 500) countDeferredError();
   return true;
+}
+// Adds what one step knows to its request's line, such as the MCP tool name.
+export function describeRequest(fields: { owner?: string; tool?: string }) {
+  const current = requestLog.getStore();
+  if (!current) return;
+  if (fields.owner)
+    current.context = { ...current.context, owner: fields.owner };
+  if (fields.tool) current.tool = fields.tool;
 }
 let telemetry: Telemetry | undefined;
 export function operationalTelemetry() {

@@ -1,9 +1,35 @@
+import { ZodError } from "zod";
+import { specificIssues } from "./domain.ts";
+
+// Lux wrote this text, so it can be shown and logged. The JSON parser's own
+// messages quote the report.
+class ReportFormatError extends SyntaxError {}
+
+// What is wrong with a rejected report: the field, or the place in the JSON.
+export function agentReportProblem(error: Error) {
+  if (error instanceof ZodError)
+    return specificIssues(error)
+      .map((issue) => `${issue.path.join(".") || "report"}: ${issue.message}`)
+      .join("; ");
+  if (error instanceof ReportFormatError) return error.message;
+  if (/^Unexpected end|^Unterminated string/.test(error.message))
+    return "The JSON ends too early.";
+  const place = /\((line \d+ column \d+)\)$/.exec(error.message)?.[1];
+  return place
+    ? `The JSON has an error at ${place.replace(" column", ", column")}.`
+    : "The JSON has an error.";
+}
+
 // Without a JSON block, the report is the one object that starts a line. Notes
 // around it are ignored. Two such objects are ambiguous.
 function unfencedReport(answer: string) {
   const objects = /^\{\s*"/gm;
   const start = objects.exec(answer)?.index;
-  if (start === undefined) return answer;
+  if (start === undefined) {
+    if (!answer.startsWith("{"))
+      throw new ReportFormatError("The answer has no JSON report.");
+    return answer;
+  }
   const tokens = /"(?:[^"\\]|\\.)*"|[{}]/g;
   tokens.lastIndex = start;
   let depth = 0;
@@ -16,16 +42,18 @@ function unfencedReport(answer: string) {
   if (!end) return answer;
   objects.lastIndex = end;
   if (!/^[ \t]*(?:\r?\n|$)/.test(answer.slice(end)) || objects.test(answer))
-    throw new SyntaxError("The report must contain one JSON object.");
+    throw new ReportFormatError("The report must contain one JSON object.");
   return answer.slice(start, end);
 }
 
 // The report is the whole answer, its one JSON block, or its one JSON object.
 // Agents often explain the report in prose or show command output in blocks of
 // their own; that text is not part of the report. Two JSON blocks are ambiguous.
-// A fence marker must start a line, which JSON content cannot do.
+// A fence marker must start a line, which JSON content cannot do. Some models
+// put the closing marker right after the last brace, so it gets its own line.
+// JSON cannot end a line with a marker either: text stays inside its quotes.
 export function agentReportJSON(answer: string) {
-  const trimmed = answer.trim();
+  const trimmed = answer.trim().replace(/\}[ \t]*```[ \t]*$/gm, "}\n```");
   const fences = [...trimmed.matchAll(/^```(.*)$/gm)];
   if (!fences.length) return unfencedReport(trimmed);
   const labels = fences.map((fence) => fence[1]!.trim());
@@ -42,7 +70,7 @@ export function agentReportJSON(answer: string) {
     !close ||
     labels[start + 1]
   )
-    throw new SyntaxError("The report must contain one JSON block.");
+    throw new ReportFormatError("The report must contain one JSON block.");
   return trimmed.slice(
     fences[start]!.index + fences[start]![0].length,
     close.index,

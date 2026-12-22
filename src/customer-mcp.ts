@@ -14,8 +14,12 @@ import * as z from "zod";
 import { customerGuide } from "./customer-guide.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { hostedAPI, failure, jsonBody } from "./hosted-api.ts";
-import { observe } from "./observability.ts";
-import { ensure } from "./domain.ts";
+import {
+  describeRequest,
+  observe,
+  recordRequestFailure,
+} from "./observability.ts";
+import { ensure, UserError } from "./domain.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -249,6 +253,7 @@ export async function callCustomerTool(
         (entry) => entry.tool.name === call.name,
       );
       ensure(operation, "Unknown Lux tool.", 404);
+      describeRequest({ tool: operation.tool.name });
       const args = argumentsSchema.parse(call.args);
       for (const key of Object.keys(args))
         ensure(
@@ -407,6 +412,17 @@ export async function mcpFailure(message: Request, response: Response) {
     error: { code: -32603, message: body.error, data: body },
   });
 }
+const protocolError = z.object({ error: z.object({ message: z.string() }) });
+function protocolRefusal(body: ArrayBuffer) {
+  let reason = "The MCP message was refused.";
+  try {
+    reason = protocolError.parse(JSON.parse(Buffer.from(body).toString())).error
+      .message;
+  } catch {
+    // Not a JSON-RPC error; the status is all there is.
+  }
+  return new UserError(reason, 400);
+}
 export async function customerMCP(
   request: Request,
   access: CustomerAccess,
@@ -417,6 +433,7 @@ export async function customerMCP(
       status: 405,
       headers: { Allow: "POST, OPTIONS" },
     });
+  describeRequest({ owner: access.owner });
   const parsedBody = await jsonBody(request, 1401000);
   const server = new Server(
     { name: "Lux", version: "1.0.0" },
@@ -471,6 +488,8 @@ export async function customerMCP(
     const response = await transport.handleRequest(request, { parsedBody });
     // JSON responses finish before closing; there is no persistent worker or stream.
     const body = await response.arrayBuffer();
+    // The protocol library refuses some messages itself and says why only here.
+    if (!response.ok) recordRequestFailure(protocolRefusal(body));
     return new Response(body.byteLength ? body : null, {
       status: response.status,
       headers: response.headers,

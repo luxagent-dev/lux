@@ -19,6 +19,7 @@ import type {
   Request,
   Route,
   Dialog,
+  ViewportSize,
 } from "playwright";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -140,9 +141,20 @@ interface Identity {
   dialogReady?: () => void;
   signal?: AbortSignal;
   // A reproduction recording in progress, and the browser state to carry into
-  // the next context so the page keeps its sign-in.
+  // the next context so the page keeps its sign-in and its size.
   recordingDirectory?: string;
-  restore?: Awaited<ReturnType<BrowserContext["storageState"]>>;
+  restore?: {
+    storageState: Awaited<ReturnType<BrowserContext["storageState"]>>;
+    viewport: ViewportSize;
+  };
+}
+const DEFAULT_VIEWPORT: ViewportSize = { width: 1280, height: 720 };
+// The video frame has the page's shape, so a phone page is not shrunk into a
+// wide frame. Video sizes must be even.
+function recordingSize({ width, height }: ViewportSize): ViewportSize {
+  const scale = Math.min(1, 960 / Math.max(width, height));
+  const even = (length: number) => Math.floor((length * scale) / 2) * 2;
+  return { width: even(width), height: even(height) };
 }
 const BROWSER_RESTARTED =
   "The browser stopped responding, so Lux restarted it. Navigate again to continue. Sign-in, saved browser data and any recording in progress are gone.";
@@ -768,17 +780,20 @@ export class Executor {
           throw error;
         }
       });
+      const viewport = identity.restore?.viewport ?? DEFAULT_VIEWPORT;
       const context = await this.browser.newContext({
         serviceWorkers: "block",
         acceptDownloads: false,
-        viewport: { width: 1280, height: 720 },
+        viewport,
         proxy: { server: identity.proxy.server, bypass: "<-loopback>" },
-        ...(identity.restore ? { storageState: identity.restore } : {}),
+        ...(identity.restore
+          ? { storageState: identity.restore.storageState }
+          : {}),
         ...(identity.recordingDirectory
           ? {
               recordVideo: {
                 dir: identity.recordingDirectory,
-                size: { width: 960, height: 540 },
+                size: recordingSize(viewport),
               },
             }
           : {}),
@@ -1712,6 +1727,15 @@ export class Executor {
         ].includes(args.action),
       "Accept or dismiss the open dialog before another page action.",
     );
+    // A tab that Lux opened stays empty until the agent navigates, so waiting
+    // for an element there only loses time. A page can fill in a tab it opened.
+    ensure(
+      !args.selector ||
+        args.action === "navigate" ||
+        page.url() !== "about:blank" ||
+        (await page.opener()),
+      "No page is open in this tab. Navigate first.",
+    );
     // Capture the control name before a click can navigate away or remove it.
     // Input values and private content must never become activity labels.
     const targetLabel =
@@ -2249,13 +2273,17 @@ export class Executor {
       h: (bottom - top) / view.height,
     };
   }
-  // Recording needs a new browser context. Carry cookies and storage into it
-  // and return to the same page, so the identity keeps its sign-in.
+  // Recording needs a new browser context. Carry cookies, storage and the page
+  // size into it and return to the same page, so the identity keeps its sign-in
+  // and a phone-size test stays at phone size.
   private async reopen(run: Run, name: string, recordingDirectory?: string) {
     const { page, identity } = await this.page(run, name);
     const url = page.url();
     const video = page.video();
-    identity.restore = await identity.context!.storageState();
+    identity.restore = {
+      storageState: await identity.context!.storageState(),
+      viewport: page.viewportSize() ?? DEFAULT_VIEWPORT,
+    };
     await identity.context!.close();
     identity.context = undefined;
     identity.page = undefined;
