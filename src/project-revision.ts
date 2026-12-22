@@ -11,6 +11,7 @@ export function projectRevision(project: ProjectInput) {
     project.allowLocal,
     project.mcps,
     project.testAccount ?? "shared",
+    project.sourceRepository ?? null,
   ]);
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++)
