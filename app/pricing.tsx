@@ -6,7 +6,6 @@ import {
   modelRates,
 } from "../src/models.ts";
 import {
-  ANTHROPIC_SESSION_HOUR_MICROS,
   CREDIT_PURCHASE_CENTS,
   DEFAULT_ACCOUNT_LIMITS,
   HOSTED_MARKUP_PERCENT,
@@ -17,26 +16,14 @@ import {
   TIME_LIMIT_FIELD,
 } from "../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { EXAMPLE, exampleCost, usd, withMarkup } from "./pricing-example.ts";
 import PricingRates, { type Rate } from "./pricing-rates";
 import styles from "./pricing.module.css";
 
-const markup = (dollars: number) =>
-  (dollars * (100 + HOSTED_MARKUP_PERCENT)) / 100;
-const usd = (dollars: number) =>
-  `$${(Math.round(dollars * 100 + 1e-6) / 100).toFixed(2)}`;
 const whole = (cents: number) => `$${(cents / 100).toLocaleString("en-US")}`;
 
 // The search and link-preview description of the pricing page.
 export const pricingSummary = `Use your own OpenAI, Anthropic, or Google key with no markup, or buy Lux credits from ${whole(CREDIT_PURCHASE_CENTS.min)} to ${whole(CREDIT_PURCHASE_CENTS.max)} to run Claude models at usage plus ${HOSTED_MARKUP_PERCENT}%.`;
-
-// A typical short test, used to show what the markup means in dollars.
-// Lux credits run Claude models, so the example uses one.
-const EXAMPLE = {
-  model: "claude-sonnet-5-5",
-  inputTokens: 50000,
-  outputTokens: 10000,
-  sandboxMinutes: 15,
-} as const;
 
 export default function Pricing() {
   const now = Date.now();
@@ -51,12 +38,7 @@ export default function Pricing() {
       isDefault: id === DEFAULT_MODEL,
     };
   });
-  const model = modelRates(EXAMPLE.model, now);
-  const tokens =
-    (EXAMPLE.inputTokens * model.input + EXAMPLE.outputTokens * model.output) /
-    1e12;
-  const browser =
-    (ANTHROPIC_SESSION_HOUR_MICROS * EXAMPLE.sandboxMinutes) / 60 / 1e6;
+  const { tokens, browser } = exampleCost(now);
   const costLimit = (DEFAULT_TEST.maxCostCents / 100).toFixed(2);
   return (
     <>
@@ -132,17 +114,17 @@ export default function Pricing() {
             <tr>
               <td>Model tokens</td>
               <td>{usd(tokens)}</td>
-              <td>{usd(markup(tokens))}</td>
+              <td>{usd(withMarkup(tokens))}</td>
             </tr>
             <tr>
               <td>Test browser</td>
               <td>{usd(browser)}</td>
-              <td>{usd(markup(browser))}</td>
+              <td>{usd(withMarkup(browser))}</td>
             </tr>
             <tr className={styles.total}>
               <td>Total</td>
               <td>{usd(tokens + browser)}</td>
-              <td>{usd(markup(tokens + browser))}</td>
+              <td>{usd(withMarkup(tokens + browser))}</td>
             </tr>
           </tbody>
         </table>

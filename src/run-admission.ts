@@ -142,9 +142,12 @@ async function withAuthority<T>(
       saved.accessKind === "token"
         ? "lux_customer_tokens"
         : "lux_agent_connections";
+    // A connection's access token lasts minutes, less than many waits, and is
+    // replaced in place. The connection itself decides: its expiry, whether it
+    // was disconnected, and its current scopes.
     const valid = (
       await store.query(
-        `SELECT scopes FROM ${table} WHERE owner=$1 AND id=$2 AND revoked_at IS NULL AND expires_at>now()${saved.accessKind === "oauth" ? " AND access_expires_at>now()" : ""}`,
+        `SELECT scopes FROM ${table} WHERE owner=$1 AND id=$2 AND revoked_at IS NULL AND expires_at>now()`,
         [tokenOwner, saved.accessId],
       )
     ).rows[0];

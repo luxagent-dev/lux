@@ -22,9 +22,10 @@ import { useAfterResponse } from "../../../src/after-response";
 // Let shared code finish work after this route responds.
 useAfterResponse(after);
 export const runtime = "nodejs";
-export const maxDuration = 60;
-// Stop watching runs in time to close one before maxDuration.
-const WATCH_MS = 45_000;
+// The watch almost reaches the next tick. The last run it finds then has 20
+// seconds to close.
+export const maxDuration = 75;
+const WATCH_MS = 55_000;
 export function GET(request: Request) {
   return requestDiagnostics(request, () => execute(request));
 }

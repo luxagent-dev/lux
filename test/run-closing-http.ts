@@ -8,6 +8,7 @@
 // 5. A session that stays idle without a report is checked again and again.
 // 6. A paused run, which can wait for hours, is polled.
 // 7. The watch keeps the function open when no run is active.
+// 8. An agent that finishes late in the minute waits for the next tick.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -27,8 +28,8 @@ const usage = {
   total_tokens: 150,
 };
 const calls: { at: number; method: string; path: string }[] = [];
-let finishedAt = Infinity,
-  failNext = false;
+const finishedAt: Record<string, number> = {};
+let failNext = false;
 const provider = createServer((req, res) => {
   const path = new URL(req.url!, "http://provider").pathname;
   calls.push({ at: Date.now(), method: req.method!, path });
@@ -37,7 +38,8 @@ const provider = createServer((req, res) => {
       .writeHead(status, { "content-type": "application/json" })
       .end(JSON.stringify(body));
   const session = path.match(/\/sessions\/([a-z-]+)/)?.[1];
-  const finished = session === "finishing" && Date.now() >= finishedAt;
+  const endedAt = finishedAt[session || ""] ?? Infinity;
+  const finished = Date.now() >= endedAt;
   if (failNext && path.endsWith("/finishing")) {
     failNext = false;
     return send({ error: { message: "Injected outage" } }, 503);
@@ -50,8 +52,8 @@ const provider = createServer((req, res) => {
               id: "turn-done",
               status: "completed",
               usage,
-              created_at: Math.floor(finishedAt / 1000) - 5,
-              completed_at: Math.floor(finishedAt / 1000),
+              created_at: Math.floor(endedAt / 1000) - 5,
+              completed_at: Math.floor(endedAt / 1000),
             },
           ]
         : [],
@@ -190,6 +192,7 @@ const statusCalls = (session: string, from: number, to = Infinity) =>
   );
 try {
   const finishing = await start("finishing");
+  const late = await start("late");
   await start("silent");
   await start("paused", "paused");
   const checked = Date.now();
@@ -225,15 +228,20 @@ try {
     "A failed status request does not end the run.",
   );
 
-  finishedAt = Date.now();
-  let run = await finishing.store.get("run", finishing.id);
-  while (run.state !== "completed" && Date.now() - finishedAt < 15000) {
-    await wait(200);
-    run = await finishing.store.get("run", finishing.id);
-  }
-  const closedAfterMs = Date.now() - finishedAt;
-  assert.equal(run.state, "completed", run.error);
-  assert(closedAfterMs < 10000);
+  // Time from the agent's answer until its run is closed.
+  const closesAfter = async (test: typeof finishing, session: string) => {
+    const from = (finishedAt[session] = Date.now());
+    let run = await test.store.get("run", test.id);
+    while (run.state !== "completed" && Date.now() - from < 15000) {
+      await wait(200);
+      run = await test.store.get("run", test.id);
+    }
+    const ms = Date.now() - from;
+    assert.equal(run.state, "completed", run.error || `${session} still runs`);
+    assert(ms < 10000);
+    return ms;
+  };
+  const closedAfterMs = await closesAfter(finishing, "finishing");
   const closed = Date.now();
   await wait(6000);
   assert.equal(statusCalls("finishing", closed).length, 0);
@@ -248,6 +256,10 @@ try {
   assert(statusCalls("silent", answered).length <= 2);
   assert.equal(queries, 0, "Waiting must not query the database.");
 
+  // The next tick would come 60 seconds after this one.
+  await wait(checked + 47000 - Date.now());
+  const lateClosedAfterMs = await closesAfter(late, "late");
+
   await mkdir("test-results/run-closing", { recursive: true });
   await writeFile(
     "test-results/run-closing/receipt.json",
@@ -261,12 +273,16 @@ try {
         statusRequestsWhileWaiting: working.length,
         databaseQueriesWhileWaiting: queries,
         closedAfterMs,
+        finishedLateInTheMinuteAtSecond: 47,
+        lateClosedAfterMs,
       },
       null,
       2,
     ),
   );
-  console.log(`Run closed ${closedAfterMs} ms after its agent finished.`);
+  console.log(
+    `Runs closed ${closedAfterMs} and ${lateClosedAfterMs} ms after their agents finished.`,
+  );
 } finally {
   await app.close();
   await admin.end();
