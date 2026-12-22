@@ -245,6 +245,20 @@ async function main() {
                   ? {
                       ...presented.observation,
                       screenshot: undefined,
+                      // The saved evidence keeps the video. As text it would fill
+                      // the agent's context.
+                      ...(evidence.observation.recording
+                        ? {
+                            recording: {
+                              mediaType:
+                                evidence.observation.recording.mediaType,
+                              bytes: Buffer.byteLength(
+                                evidence.observation.recording.data,
+                                "base64",
+                              ),
+                            },
+                          }
+                        : {}),
                     }
                   : undefined,
                 artifactPath,

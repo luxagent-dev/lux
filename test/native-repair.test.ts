@@ -2,7 +2,11 @@
 // publication boundaries. OpenAI/GitHub transports are synthetic: no paid calls,
 // external branches or PRs. An encoded credential must never be published.
 import test from "node:test";
-import { repairSettingsSchema } from "../src/repair-plan.ts";
+import * as z from "zod";
+import {
+  repairRunPayloadSchema,
+  repairSettingsSchema,
+} from "../src/repair-plan.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -170,6 +174,48 @@ test(
           })),
         ],
       };
+      // The agent only knows the schema Lux gives it, so that schema must reject
+      // what publication rejects. These names come from a real failed fix.
+      const contract = repairRunPayloadSchema(run.id, undefined);
+      const names = (checks: string[]) => ({
+        ...valid,
+        checks: checks.map((name, index) => ({
+          ...valid.checks[index]!,
+          name,
+        })),
+      });
+      assert(
+        contract.safeParse({ ...valid, checks: valid.checks.slice(0, 3) })
+          .success,
+      );
+      assert(
+        !contract.safeParse(
+          names([
+            "lux-regression (before fix)",
+            "lux-regression (after fix)",
+            "npm run test",
+          ]),
+        ).success,
+      );
+      assert(!contract.safeParse(names(["before", "after"])).success);
+      assert(
+        !contract.safeParse({
+          ...names(["before", "after", "test"]),
+          media: {
+            ...valid.media,
+            after: { ...valid.media.after, path: "outputs/after.png" },
+          },
+        }).success,
+      );
+      const published = JSON.stringify(z.toJSONSchema(contract));
+      for (const required of [
+        '"before"',
+        '"after"',
+        '"test"',
+        `recordings/lux/${run.id}/before.png`,
+        `recordings/lux/${run.id}/after.mp4`,
+      ])
+        assert(published.includes(required), required);
       payload = {
         ...valid,
         files: [file("src/app.ts", "private-target-value"), valid.files[1]],

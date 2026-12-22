@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { ensure } from "./domain.ts";
 import {
   regressionPath,
+  repairEvidencePath,
   repairFilePath,
   repairSubmissionSchema,
   repairWorkspaceConfig,
@@ -504,7 +505,7 @@ export class RepairWorkspace {
         "Invalid evidence format.",
       );
       return {
-        path: `recordings/lux/${this.plan.id}/${phase}.${ext}`,
+        path: repairEvidencePath(this.plan.id, phase, input.kind),
         content: data.toString("base64"),
         mode: "100644" as const,
       };
