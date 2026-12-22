@@ -1,6 +1,8 @@
 // Failures: control cannot reach the proxy; browser requests bypass it; proxy
 // DNS defeats address pinning; TLS loses the original hostname; private targets
-// evade access checks; NO_PROXY is ignored; cancellation repeats a request.
+// evade access checks; NO_PROXY is ignored; cancellation repeats a request;
+// every file of a page opens a new tunnel; files wait for each other in one
+// tunnel; a kept tunnel lets a private target through.
 import assert from "node:assert/strict";
 import { createServer } from "node:https";
 import { createServer as createProxy } from "node:http";
@@ -10,12 +12,13 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { safeRequest } from "../src/network.ts";
+import { Connections, safeRequest } from "../src/network.ts";
 import { nativeBrowserRuntime } from "../src/native-browser-runtime.ts";
 
 const sockets = new Set<Duplex>();
 const tunnels: string[] = [];
 const hosts: string[] = [];
+const together: (() => void)[] = [];
 let requestHanging!: () => void;
 const hangStarted = new Promise<void>((resolve) => {
   requestHanging = resolve;
@@ -33,7 +36,11 @@ const server = createServer(
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify({ value: { ready: true } }));
     } else if (request.url === "/hang") requestHanging();
-    else response.end("verified through proxy");
+    else if (request.url === "/together") {
+      // Answers only once three requests are open at the same time.
+      together.push(() => response.end("together"));
+      if (together.length === 3) for (const answer of together) answer();
+    } else response.end("verified through proxy");
   },
 );
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -153,6 +160,16 @@ try {
     /Private network addresses/,
   );
   assert.equal(tunnels.length, beforePrivate);
+  const connections = new Connections();
+  const read = (path: string, allowLocal = true) =>
+    safeRequest(origin + path, { allowLocal, connections, timeoutMs: 5000 });
+  for (let n = 0; n < 5; n++) assert.equal((await read("/")).status, 200);
+  await Promise.all([read("/together"), read("/together"), read("/together")]);
+  const sharedTunnels = tunnels.splice(beforePrivate).length;
+  assert(sharedTunnels <= 4, `8 requests opened ${sharedTunnels} tunnels`);
+  await assert.rejects(read("/", false), /Private network addresses/);
+  await connections.close();
+  assert.equal(tunnels.length, beforePrivate);
   process.env.no_proxy = "localhost";
   assert.equal(
     (await safeRequest("https://localhost:" + port, { allowLocal: true }))
@@ -197,6 +214,7 @@ try {
       defaultHttpsPort: true,
       mismatchedCertificateRejected: true,
       privateTargetRejected: true,
+      requestsThroughSharedTunnels: { requests: 8, tunnels: sharedTunnels },
       noProxyRespected: true,
       cancellationSentOnce: true,
     }),

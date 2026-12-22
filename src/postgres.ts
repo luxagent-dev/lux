@@ -13,7 +13,7 @@ import {
   requireAccountNotDeleted,
 } from "./account-status.ts";
 import type { QueryResult } from "pg";
-import { observe } from "./observability.ts";
+import { observe, type TelemetryAttributes } from "./observability.ts";
 import {
   readKnownFindings,
   finalizeFinding,
@@ -35,7 +35,7 @@ import {
   mutatesRows,
   withDatabaseClient,
 } from "./database-client.ts";
-import { log } from "./operational-logs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import {
   databaseTimeouts,
   requireRestrictedDatabase,
@@ -128,6 +128,17 @@ export interface StagedEvidence {
 }
 // How many trace steps upload at once.
 const TRACE_UPLOADS = 10;
+// Why a run ended badly, for its platform log line. A blocked run's error holds
+// text the agent wrote about the tested app, so only the fixed reason is logged.
+function runOutcome(run: Run): TelemetryAttributes["outcome"] {
+  if (!["failed", "blocked"].includes(run.state)) return undefined;
+  return {
+    reason: run.stopReason,
+    ...(run.state === "failed" ? { failure: run.error } : {}),
+    agentId: run.agentId,
+    model: run.model,
+  };
+}
 export class PostgresStore implements Storage {
   readonly owner: string;
   readonly pool: Pool;
@@ -629,12 +640,19 @@ export class PostgresStore implements Storage {
     id: string,
     changes: Partial<Omit<Records[K], keyof RecordBase>>,
   ): Promise<Records[K]> {
-    if (kind === "run" && "state" in changes)
-      return observe(
-        "run.state",
-        { runId: id, state: String(changes.state) },
-        () => this.updateRecord(kind, id, changes),
+    if (kind === "run" && "state" in changes) {
+      const attributes: TelemetryAttributes = {
+        runId: id,
+        state: String(changes.state),
+      };
+      return withLogContext({ owner: this.owner }, () =>
+        observe("run.state", attributes, async () => {
+          const updated = await this.updateRecord(kind, id, changes);
+          attributes.outcome = runOutcome(updated as Run);
+          return updated;
+        }),
       );
+    }
     return this.updateRecord(kind, id, changes);
   }
   private async updateRecord<K extends keyof Records>(
