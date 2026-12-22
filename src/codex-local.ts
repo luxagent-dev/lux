@@ -85,8 +85,7 @@ export async function runCodexLocal(input: {
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    if (run && !terminalRun(store.get("run", run.id).state))
-      store.update("run", run.id, { state: "stopping" });
+    // End the agent first: saving the state can wait on, or fail for, a busy database.
     if (child?.pid) {
       child.kill("SIGTERM");
       force = setTimeout(() => {
@@ -97,6 +96,12 @@ export async function runCodexLocal(input: {
         }
       }, 5000);
       force.unref();
+    }
+    try {
+      if (run && !terminalRun(store.get("run", run.id).state))
+        store.update("run", run.id, { state: "stopping" });
+    } catch {
+      /* The final state is saved when the agent exits. */
     }
   };
   process.on("SIGINT", stop);
@@ -246,11 +251,18 @@ export async function runCodexLocal(input: {
         })
         .catch(() => stop());
     });
+    let checked = Date.now();
     poll = setInterval(() => {
-      store.claim(runner.owner);
-      const current = store.get("run", run!.id);
-      if (current.state === "stopping" || Date.now() >= current.deadline)
-        stop();
+      if (Date.now() >= run!.deadline) return stop();
+      try {
+        store.claim(runner.owner);
+        if (store.get("run", run!.id).state === "stopping") stop();
+        checked = Date.now();
+      } catch {
+        // The database can be busy for a while. A claim lasts 30 seconds, so
+        // try again, and end the agent before another process can take over.
+        if (Date.now() - checked >= 20000) stop();
+      }
     }, 250);
     const code = await exited.catch((cause) => {
       stderr = redact(String(cause), secrets);
