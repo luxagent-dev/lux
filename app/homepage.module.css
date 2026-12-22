@@ -1,6 +1,6 @@
 .home {
   /* Workspace colors match the signed-in app's dark theme. */
-  --page-bg: #04060d;
+  --page-bg: #0a0b0f;
   --text: #f4f4f6;
   --text-default: #bdbdc5;
   --text-subtle: #939399;
@@ -22,10 +22,7 @@
   --hairline: #ffffff14;
   --ask-line: #ffffff33;
   --ask-fill: #15171f;
-  --ask-shadow: 0 16px 48px #00000080;
   --nav-fill: #0b0e18;
-  /* The eye's drawing is 2400px wide at scale 1. */
-  --eye-scale: 1;
   color-scheme: dark;
   position: relative;
   isolation: isolate;
@@ -119,18 +116,23 @@
   border-radius: var(--radius-lg);
   font-weight: var(--font-weight-medium);
 }
-/* Hero. With the top bar it is twice as tall as the pupil's center is deep,
-   less a little to sit the text just below that center. Not positioned: the
-   lids are placed against the page, like the eye. */
+/* Hero. Fills the first screen down to the workspace's title bar: the top bar
+   is 68px and the title bar 37px. */
 .hero {
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: calc(472px * var(--eye-scale) - 68px);
-  padding: 0 var(--space-6) var(--space-11);
+  min-height: min(100svh - 105px, 1000px);
+  padding: var(--space-6) var(--space-6) calc(var(--space-1) * 24);
   text-align: center;
+}
+/* 54 by 27 cells of 5px. */
+.eye {
+  display: block;
+  width: 270px;
+  height: 135px;
+  margin-bottom: var(--space-8);
 }
 .home h1 {
   font-size: var(--text-2xl);
@@ -164,7 +166,6 @@
   border-radius: var(--radius-xl);
   padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4);
   background: var(--ask-fill);
-  box-shadow: var(--ask-shadow);
   text-align: left;
 }
 .askBox p {
@@ -246,51 +247,10 @@
   margin-top: var(--space-2);
   color: var(--text);
 }
-/* The eyelids. Clear except while the eye blinks. */
-.lids {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: calc(760px * var(--eye-scale));
-  pointer-events: none;
-}
-
-/* Pixel eye behind the page */
-.backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-}
-/* Centered in normal flow, so the backdrop's overflow clips it. */
-.backdrop > img {
-  display: block;
-  width: calc(2400px * var(--eye-scale));
-  max-width: none;
-  height: auto;
-  margin-left: 50%;
-  transform: translateX(-50%);
-  /* The drawing is darker than the page. Fade its lower part and its far
-     sides so no edge shows below the workspace or on very wide screens. Any
-     opaque colour masks the same. */
-  mask-image:
-    linear-gradient(var(--app-canvas) 37.5%, transparent 86.5%),
-    linear-gradient(
-      90deg,
-      transparent,
-      var(--app-canvas) 15%,
-      var(--app-canvas) 85%,
-      transparent
-    );
-  mask-composite: intersect;
-}
 .showcase {
   position: relative;
   isolation: isolate;
-  padding: var(--space-7) var(--space-6) calc(var(--space-1) * 18);
+  padding: 0 var(--space-6) calc(var(--space-1) * 18);
 }
 
 /* Workspace window */
@@ -357,15 +317,16 @@
 }
 
 @media (max-width: 700px) {
-  /* Phones show the middle of the drawing at a smaller scale. */
-  .home {
-    --eye-scale: 0.85;
-  }
   .topNav {
     gap: var(--space-4);
   }
   .hero {
-    padding: 0 var(--space-5) var(--space-5);
+    padding: var(--space-6) var(--space-5) calc(var(--space-1) * 18);
+  }
+  /* Cells of 4px. */
+  .eye {
+    width: 216px;
+    height: 108px;
   }
   /* Finger-sized on phones. */
   .home .heroPrimary,
@@ -383,7 +344,7 @@
     margin: calc(var(--space-2) * -1) 0;
   }
   .showcase {
-    padding: var(--space-6) var(--space-3) var(--space-16);
+    padding: 0 var(--space-3) var(--space-16);
   }
 }
 /* Desktop agents can't open from a phone or tablet. */

@@ -1,15 +1,17 @@
 // Failures: the homepage copies something other than the prompt it shows; an
 // agent link opens without the prompt, or with a broken one; clicking an agent
 // link leaves the clipboard empty, so nothing happens when that agent isn't
-// installed; a blocked clipboard still reports success; the blink leaves the
-// eye shut, takes clicks, or plays when motion is reduced; phones show links
+// installed; a blocked clipboard still reports success; the eye is missing,
+// overlaps the text, stays shut after a blink, moves when motion is reduced, or
+// keeps drawing when nothing changes; the workspace crowds the first screen;
+// phones show links
 // to desktop agents; or an agent that reads the homepage can't find llms.txt,
 // or finds one that lacks the facts it needs to answer.
 //
 //   bun run build && node test/homepage-ask-browser.ts
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, type BrowserContextOptions } from "playwright";
+import { chromium, type BrowserContextOptions, type Page } from "playwright";
 import { startProductionApp } from "../scripts/demo-snapshot.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
@@ -36,6 +38,49 @@ async function homepage(options: BrowserContextOptions) {
   await page.waitForLoadState("networkidle");
   return { context, page, ask };
 }
+declare global {
+  interface Window {
+    eyeFrames: number[];
+  }
+}
+// The share of the eye's canvas that is drawn.
+const cells = (page: Page) =>
+  page.evaluate(() => {
+    const canvas = document.querySelector("canvas")!;
+    const { data } = canvas
+      .getContext("2d")!
+      .getImageData(0, 0, canvas.width, canvas.height);
+    let drawn = 0;
+    for (let index = 3; index < data.length; index += 4)
+      if (data[index]) drawn++;
+    return drawn / (data.length / 4);
+  });
+// Records that share on every frame for 700 ms.
+function watchEye() {
+  window.eyeFrames = [];
+  const canvas = document.querySelector("canvas")!;
+  const context = canvas.getContext("2d")!;
+  const started = performance.now();
+  requestAnimationFrame(function record() {
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    let drawn = 0;
+    for (let index = 3; index < data.length; index += 4)
+      if (data[index]) drawn++;
+    window.eyeFrames.push(drawn / (data.length / 4));
+    if (performance.now() - started < 700) requestAnimationFrame(record);
+  });
+}
+async function drawsWhileIdle() {
+  let draws = 0;
+  const original = CanvasRenderingContext2D.prototype.clearRect;
+  CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+    draws++;
+    return original.apply(this, args);
+  };
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  CanvasRenderingContext2D.prototype.clearRect = original;
+  return draws;
+}
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
 const clipboard = ["clipboard-read", "clipboard-write"];
@@ -50,15 +95,20 @@ try {
     await page.screenshot({ path: `${output}/${name}.png` });
     const report = await checkPage(page, policy);
     await writeFile(`${output}/${name}.json`, JSON.stringify(report, null, 2));
-    // Contrast over the background image can't be measured; anything else is new.
-    assert.deepEqual(
-      report.findings.filter(
-        (finding: { rule?: string; message?: string }) =>
-          finding.rule !== "text-contrast" ||
-          !/could not be measured/.test(finding.message ?? ""),
-      ),
-      [],
-    );
+    assert.deepEqual(report.findings, []);
+
+    // Only the workspace's title bar shows on the first screen, and the eye
+    // sits clear of the headline.
+    const top = async (selector: string) =>
+      (await page.locator(selector).boundingBox())!;
+    const peek = options.viewport.height - (await top("#demo")).y;
+    assert.ok(peek >= 20 && peek <= 60, `The workspace shows ${peek}px.`);
+    const eye = await top("canvas");
+    assert.ok(eye.y + eye.height < (await top("h1")).y);
+    await page.waitForTimeout(800);
+    const opened = await cells(page);
+    assert.ok(opened > 0.2, `The eye fills ${opened} of its canvas.`);
+    checks.push(`${name}: the eye is open above the text; the workspace waits`);
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,
@@ -67,27 +117,29 @@ try {
       "The page must not scroll sideways.",
     );
 
+    await page.evaluate(watchEye);
     await ask.getByRole("button", { name: "Copy prompt" }).click();
     await page.getByRole("status").getByText("Prompt copied").waitFor();
     assert.equal(
       await page.evaluate(() => navigator.clipboard.readText()),
       PROMPT,
     );
-    // The lids open again and never cover the page's controls.
-    const lids = page.locator("canvas");
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector("canvas")!;
-      const pixels = canvas
-        .getContext("2d")!
-        .getImageData(0, 0, canvas.width, canvas.height).data;
-      return pixels.every((value) => value === 0);
-    });
-    assert.equal(
-      await lids.evaluate((element) => getComputedStyle(element).pointerEvents),
-      "none",
-    );
+    await page.waitForTimeout(700);
+    const seen = await page.evaluate(() => window.eyeFrames);
+    assert.ok(Math.min(...seen) < opened / 2, "The eye must blink.");
+    assert.ok(Math.abs((await cells(page)) - opened) < 0.02);
+    if (name === "desktop") {
+      await page.mouse.move(100, 800);
+      await page.waitForTimeout(1200);
+      const left = await page.screenshot({ clip: eye });
+      await page.mouse.move(1340, 800);
+      await page.waitForTimeout(1200);
+      assert.notDeepEqual(await page.screenshot({ clip: eye }), left);
+    }
+    // Nothing is moving, so nothing may draw.
+    assert.equal(await page.evaluate(drawsWhileIdle), 0);
     checks.push(
-      `${name}: copies exactly the prompt shown, and the eye reopens`,
+      `${name}: copies exactly the prompt shown; the eye blinks, then rests`,
     );
 
     for (const [agent, scheme] of [
@@ -136,7 +188,7 @@ try {
       await page.evaluate(() => document.body.dataset.drew),
       undefined,
     );
-    checks.push("reduced motion: copies without the blink");
+    checks.push("reduced motion: the eye stays open and still");
     await context.close();
   }
 
