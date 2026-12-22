@@ -1,3 +1,4 @@
+import { knownBugs, knownBugsTask } from "./known-bugs.ts";
 import { isAccountDeleted } from "./account-status.ts";
 import { cliInstructions } from "./cli-runtime.ts";
 import { UnsupportedExecutionPolicy } from "./native-execution.ts";
@@ -59,6 +60,7 @@ import {
 import {
   saveAutonomousFindings,
   parseAutonomousReport,
+  knownBugsReportSchema,
   previewReportSchema,
   autonomousReportText,
 } from "./autonomous-findings.ts";
@@ -312,8 +314,10 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
         steps: finding.steps,
       }))
     : [];
+  const known = await knownBugs(store, run);
   const input = [
     nativeTask(run),
+    knownBugsTask(known),
     run.pullRequest && !run.nativeCheck
       ? previewTask(run.pullRequest, await readPreviewContext(store, run.id))
       : "",
@@ -378,7 +382,9 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
             }
           : run.pullRequest
             ? { reportSchema: previewReportSchema }
-            : {}),
+            : known.length
+              ? { reportSchema: knownBugsReportSchema }
+              : {}),
         ...(run.repair
           ? {
               repairSchema: z.toJSONSchema(
