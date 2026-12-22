@@ -12,6 +12,9 @@ import {
 import type {
   Browser,
   BrowserContext,
+  ElementHandle,
+  Frame,
+  Locator,
   Page,
   Request,
   Route,
@@ -137,18 +140,31 @@ interface Identity {
 }
 const BROWSER_RESTARTED =
   "The browser stopped responding, so Lux restarted it. Navigate again to continue. Sign-in, saved browser data and any recording in progress are gone.";
+// The result, or undefined when the work fails or takes longer than this.
+async function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const result = await Promise.race([
+    work.catch(() => undefined),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  return result;
+}
 async function settledWithin(
   ms: number,
   work: (Promise<unknown> | undefined)[],
 ) {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([
-    Promise.allSettled(work),
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-  ]);
-  clearTimeout(timer);
+  await within(ms, Promise.allSettled(work));
+}
+// Separates the frames on the way to a control: `#game >>> #start`.
+const FRAME_STEP = " >>> ";
+const PAGE_CONTROLS = 100;
+interface PageText {
+  body: string;
+  controls: Record<string, unknown>[];
+  total: number;
 }
 export class Executor {
   store: Storage;
@@ -1236,6 +1252,186 @@ export class Executor {
       );
     }
   }
+  // A frame without an address of its own shows content from the page around it.
+  private frameInScope(run: Run, frame: Frame): boolean {
+    const parent = frame.parentFrame();
+    if (!parent) return true;
+    const url = frame.url();
+    return !url || /^(about|blob|data):/.test(url)
+      ? this.frameInScope(run, parent)
+      : URL.canParse(url) &&
+          targetOrigins(run.snapshot).includes(new URL(url).origin) &&
+          this.frameInScope(run, parent);
+  }
+  private async frameAt(
+    run: Run,
+    page: Page,
+    steps: string[],
+    timeout?: number,
+  ): Promise<Frame> {
+    let frame = page.mainFrame();
+    for (const step of steps) {
+      const element = await frame.locator(step).elementHandle({ timeout });
+      const next = await element?.contentFrame();
+      ensure(next, `${step} is not a frame.`);
+      ensure(
+        this.frameInScope(run, next),
+        `The frame ${step} is outside this test's scope.`,
+      );
+      frame = next;
+    }
+    return frame;
+  }
+  private async locate(
+    run: Run,
+    page: Page,
+    selector: string,
+    timeout?: number,
+  ): Promise<Locator> {
+    const steps = selector.split(FRAME_STEP);
+    const last = steps.pop()!;
+    return (await this.frameAt(run, page, steps, timeout)).locator(last);
+  }
+  // Read a page, or the part a selector names, with the frames a person can
+  // see in it. Controls share one list, so one offset pages through all frames.
+  private async readPage(
+    run: Run,
+    page: Page,
+    options: { accessibility: boolean; offset: number; selector?: string },
+  ): Promise<PageText> {
+    const steps = options.selector?.split(FRAME_STEP) ?? ["body"];
+    const last = steps.pop()!;
+    const frame = await this.frameAt(run, page, steps);
+    return this.readFrame(run, frame, {
+      ...options,
+      path: steps.map((step) => step + FRAME_STEP).join(""),
+      section: frame.locator(last),
+      focused: true,
+      limit: PAGE_CONTROLS,
+    });
+  }
+  // Accessible structure includes input labels but never input values.
+  private async readFrame(
+    run: Run,
+    frame: Frame,
+    options: {
+      accessibility: boolean;
+      path: string;
+      section: Locator;
+      focused: boolean;
+      offset: number;
+      limit: number;
+    },
+  ): Promise<PageText> {
+    const { accessibility, path, section, focused, offset, limit } = options;
+    const found = await section
+      .locator("input,button,a,select,textarea,[role=button],[role=tab]")
+      .evaluateAll(
+        (elements, { offset, limit }) => {
+          const visible = elements.filter(
+            (el) => el.getClientRects().length > 0,
+          );
+          return {
+            total: visible.length,
+            controls: visible.slice(offset, offset + limit).map((el) => ({
+              selector:
+                el.id &&
+                document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
+                  ? `#${CSS.escape(el.id)}`
+                  : `:nth-match(${el.tagName.toLowerCase()}, ${Array.from(document.querySelectorAll(el.tagName)).indexOf(el) + 1})`,
+              focused: el === document.activeElement,
+              ...(el instanceof HTMLSelectElement
+                ? {
+                    options: Array.from(el.options).map((option) => ({
+                      label: option.text,
+                      value: option.value,
+                    })),
+                  }
+                : {}),
+              tag: el.tagName.toLowerCase(),
+              id: el.id,
+              name: el.getAttribute("name"),
+              type: el.getAttribute("type"),
+              role: el.getAttribute("role"),
+              label: el.getAttribute("aria-label"),
+              href: el.getAttribute("href"),
+              selected: el.getAttribute("aria-selected"),
+              disabled: el.hasAttribute("disabled"),
+              text:
+                el.tagName === "TEXTAREA" || el.tagName === "INPUT"
+                  ? el.getAttribute("aria-label") ||
+                    el.getAttribute("placeholder") ||
+                    ""
+                  : (el.textContent || "").trim().slice(0, 100),
+            })),
+          };
+        },
+        { offset, limit },
+      );
+    const result: PageText = {
+      body: accessibility
+        ? await section.ariaSnapshot()
+        : await section.innerText().catch(() => "Page has no readable body."),
+      controls: found.controls.map((control) => ({
+        ...control,
+        selector: path + control.selector,
+        focused: focused && control.focused,
+      })),
+      total: found.total,
+    };
+    if (!frame.childFrames().length) return result;
+    const root = await section.elementHandle().catch(() => null);
+    const elements = (await frame
+      .locator("iframe")
+      .elementHandles()) as ElementHandle<HTMLIFrameElement>[];
+    for (const [index, element] of elements.entries()) {
+      const embedded = await element.evaluate(
+        (el, within) => ({
+          shown:
+            Boolean(within?.contains(el)) &&
+            el.checkVisibility({ visibilityProperty: true }) &&
+            el.clientWidth > 1 &&
+            el.clientHeight > 1,
+          focused: el === document.activeElement,
+          id:
+            el.id &&
+            document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
+              ? `#${CSS.escape(el.id)}`
+              : "",
+        }),
+        root,
+      );
+      const child = embedded.shown ? await element.contentFrame() : null;
+      if (!child) continue;
+      const selector =
+        path + (embedded.id || `:nth-match(iframe, ${index + 1})`);
+      if (!this.frameInScope(run, child)) {
+        result.body += `\n\n[Frame ${selector} shows ${child.url().slice(0, 100)}, which is outside this test's scope.]`;
+        continue;
+      }
+      // A frame that is still loading or was just removed must not hide the
+      // rest of the page.
+      const inner = await within(
+        3000,
+        this.readFrame(run, child, {
+          accessibility,
+          path: selector + FRAME_STEP,
+          section: child.locator("body"),
+          focused: focused && embedded.focused,
+          offset: Math.max(0, offset - result.total),
+          limit: limit - result.controls.length,
+        }),
+      );
+      if (!inner) {
+        result.body += `\n\n[Frame ${selector} could not be read.]`;
+        continue;
+      }
+      result.body += `\n\n[Frame ${selector}]\n${inner.body}`;
+      result.controls.push(...inner.controls);
+      result.total += inner.total;
+    }
+    return result;
+  }
   private async performBrowserAction(
     run: Run,
     args: Parameters<Executor["browserAction"]>[1],
@@ -1264,8 +1460,9 @@ export class Executor {
     const targetLabel =
       args.selector &&
       ["click", "fill", "select", "hover"].includes(args.action)
-        ? await page
-            .locator(args.selector)
+        ? await (
+            await this.locate(run, page, args.selector)
+          )
             .evaluate((element) => {
               if (element.closest("[data-private]")) return "";
               const labelText = (node: Element) => {
@@ -1352,34 +1549,30 @@ export class Executor {
           args.selector && args.value !== undefined,
           "Fill needs a selector and value.",
         );
+        const field = await this.locate(run, page, args.selector);
         if (
-          (await page.locator(args.selector).getAttribute("type")) ===
-            "password" &&
+          (await field.getAttribute("type")) === "password" &&
           !args.value.startsWith("{{")
         )
           identity.secrets.set("typed-password", args.value);
         await this.interact(identity, () =>
-          page
-            .locator(args.selector!)
-            .fill(this.resolve(args.value!, identity, run, true)),
+          field.fill(this.resolve(args.value!, identity, run, true)),
         );
       } else if (args.action === "click") {
         ensure(args.selector, "Click needs a selector.");
-        const linkOpensTab = await page
-          .locator(args.selector)
-          .evaluate((el) => el.closest("a")?.target === "_blank");
+        const target = await this.locate(run, page, args.selector);
+        const linkOpensTab = await target.evaluate(
+          (el) => el.closest("a")?.target === "_blank",
+        );
         if (linkOpensTab) {
           await this.interact(identity, async () => {
             const [popup] = await Promise.all([
               page.waitForEvent("popup"),
-              page.locator(args.selector!).click(),
+              target.click(),
             ]);
             identity.page = popup;
           });
-        } else
-          await this.interact(identity, () =>
-            page.locator(args.selector!).click(),
-          );
+        } else await this.interact(identity, () => target.click());
       } else if (args.action === "press") {
         ensure(
           args.key && args.key.length <= 100,
@@ -1388,15 +1581,14 @@ export class Executor {
         await this.interact(identity, () => page.keyboard.press(args.key!));
       } else if (args.action === "hover") {
         ensure(args.selector, "Hover needs a selector.");
-        await page.locator(args.selector).hover();
+        await (await this.locate(run, page, args.selector)).hover();
       } else if (args.action === "select") {
         ensure(
           args.selector && args.value !== undefined,
           "Select needs a selector and value.",
         );
-        await this.interact(identity, () =>
-          page.locator(args.selector!).selectOption(args.value!),
-        );
+        const list = await this.locate(run, page, args.selector);
+        await this.interact(identity, () => list.selectOption(args.value!));
       } else if (args.action === "resize") {
         ensure(
           Number.isInteger(args.width) &&
@@ -1413,7 +1605,9 @@ export class Executor {
         });
       } else if (args.action === "scroll") {
         if (args.selector)
-          await page.locator(args.selector).scrollIntoViewIfNeeded();
+          await (
+            await this.locate(run, page, args.selector)
+          ).scrollIntoViewIfNeeded();
         else await page.mouse.wheel(0, args.value === "up" ? -600 : 600);
       } else if (args.action === "wait") {
         ensure(
@@ -1425,10 +1619,11 @@ export class Executor {
           Number.isInteger(timeout) && timeout >= 1 && timeout <= 10000,
           "Wait timeout must be 1–10000 milliseconds.",
         );
-        await page.locator(args.selector).waitFor({
-          state: args.state ?? "visible",
-          timeout: Math.max(1, Math.min(timeout, run.deadline - Date.now())),
-        });
+        const until = Math.min(Date.now() + timeout, run.deadline);
+        const left = () => Math.max(1, until - Date.now());
+        await (
+          await this.locate(run, page, args.selector, left())
+        ).waitFor({ state: args.state ?? "visible", timeout: left() });
       } else if (args.action === "reload")
         await this.load(identity, page, () =>
           page.reload({ waitUntil: "domcontentloaded" }),
@@ -1475,7 +1670,7 @@ export class Executor {
       );
     const mark =
       args.action === "screenshot" && args.selector
-        ? await this.mark(page, args.selector)
+        ? await this.mark(page, await this.locate(run, page, args.selector))
         : undefined;
     const screenshot =
       args.action === "screenshot"
@@ -1488,76 +1683,29 @@ export class Executor {
                 fullPage: false,
                 timeout: 15000,
                 animations: "disabled",
-                mask: [
-                  ...secretVariants(this.traceSecrets(run)).map((value) =>
-                    page.getByText(value, { exact: false }),
-                  ),
-                  page.locator(MASKED_FIELDS),
-                ],
+                // Every frame, also those of other sites: the image shows them.
+                mask: page
+                  .frames()
+                  .flatMap((frame) => [
+                    ...secretVariants(this.traceSecrets(run)).map((value) =>
+                      frame.getByText(value, { exact: false }),
+                    ),
+                    frame.locator(MASKED_FIELDS),
+                  ]),
               })
             ).toString("base64"),
           })
         : undefined;
-    // Accessible structure includes input labels but never input values.
-    const read = async () => {
-      const controlPage = await page
-        .locator(
-          args.action === "inspect" && args.selector
-            ? `${args.selector} :is(input,button,a,select,textarea,[role=button],[role=tab])`
-            : "input,button,a,select,textarea,[role=button],[role=tab]",
-        )
-        .evaluateAll((elements, offset) => {
-          const visible = elements.filter(
-            (el) => el.getClientRects().length > 0,
-          );
-          return {
-            total: visible.length,
-            controls: visible.slice(offset, offset + 100).map((el) => ({
-              selector:
-                el.id &&
-                document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
-                  ? `#${CSS.escape(el.id)}`
-                  : `:nth-match(${el.tagName.toLowerCase()}, ${Array.from(document.querySelectorAll(el.tagName)).indexOf(el) + 1})`,
-              focused: el === document.activeElement,
-              ...(el instanceof HTMLSelectElement
-                ? {
-                    options: Array.from(el.options).map((option) => ({
-                      label: option.text,
-                      value: option.value,
-                    })),
-                  }
-                : {}),
-              tag: el.tagName.toLowerCase(),
-              id: el.id,
-              name: el.getAttribute("name"),
-              type: el.getAttribute("type"),
-              role: el.getAttribute("role"),
-              label: el.getAttribute("aria-label"),
-              href: el.getAttribute("href"),
-              selected: el.getAttribute("aria-selected"),
-              disabled: el.hasAttribute("disabled"),
-              text:
-                el.tagName === "TEXTAREA" || el.tagName === "INPUT"
-                  ? el.getAttribute("aria-label") ||
-                    el.getAttribute("placeholder") ||
-                    ""
-                  : (el.textContent || "").trim().slice(0, 100),
-            })),
-          };
-        }, args.controlOffset || 0);
-      const section = page.locator(
-        ["inspect", "accessibility"].includes(args.action) && args.selector
+    const read = () =>
+      this.readPage(run, page, {
+        accessibility: args.action === "accessibility",
+        offset: args.controlOffset || 0,
+        selector: ["inspect", "accessibility"].includes(args.action)
           ? args.selector
-          : "body",
-      );
-      const body =
-        args.action === "accessibility"
-          ? await section.ariaSnapshot()
-          : await section.innerText().catch(() => "Page has no readable body.");
-      return { controlPage, body };
-    };
+          : undefined,
+      });
     // A navigation the action started can replace the page while Lux reads it.
-    let observed: Awaited<ReturnType<typeof read>>;
+    let observed: PageText;
     for (let attempt = 0; ; attempt++) {
       try {
         observed = await read();
@@ -1571,7 +1719,9 @@ export class Executor {
         await this.settle(page, run);
       }
     }
-    const { controlPage, body } = observed;
+    const { controls, total, body } = observed;
+    const offset = args.controlOffset || 0;
+    const end = offset + controls.length;
     return await this.evidence(
       run,
       "browser",
@@ -1581,16 +1731,12 @@ export class Executor {
         ...(targetLabel ? { targetLabel } : {}),
         body: body.slice(0, 20000),
         bodyTruncated: body.length > 20000,
-        controls: controlPage.controls,
+        controls,
         controlRange: {
-          offset: args.controlOffset || 0,
-          returned: controlPage.controls.length,
-          total: controlPage.total,
-          nextOffset:
-            (args.controlOffset || 0) + controlPage.controls.length <
-            controlPage.total
-              ? (args.controlOffset || 0) + controlPage.controls.length
-              : null,
+          offset,
+          returned: controls.length,
+          total,
+          nextOffset: end < total ? end : null,
         },
         viewport: page.viewportSize(),
         tabs: identity.context!.pages().map((tab, index) => ({
@@ -1787,10 +1933,9 @@ export class Executor {
   // one visible element leaves the screenshot unmarked; the agent sees that.
   private async mark(
     page: Page,
-    selector: string,
+    element: Locator,
   ): Promise<PictureMark | undefined> {
     const view = page.viewportSize();
-    const element = page.locator(selector);
     const box = await element
       .scrollIntoViewIfNeeded({ timeout: 2000 })
       .then(() => element.boundingBox({ timeout: 2000 }))
