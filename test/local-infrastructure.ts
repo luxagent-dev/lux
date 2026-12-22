@@ -46,8 +46,8 @@ import { migrate } from "../scripts/migrate.ts";
 import { changeAllowance } from "../src/account-allowances.ts";
 import { seedRunState } from "./run-fixture.ts";
 
-// These waits check that a worker acts, not how fast. A busy CI machine can take
-// 45 seconds to start one. Each wait ends as soon as the worker is ready.
+// These waits check that a worker acts, not how fast. On a busy CI machine,
+// starting one can take almost 30 seconds. Each wait ends as soon as the worker is ready.
 const WORKER_WAIT = 90000;
 const WORKER_FINISH = 180000;
 
