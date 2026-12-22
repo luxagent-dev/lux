@@ -697,7 +697,11 @@ try {
     ]);
     const page = await context.newPage();
     const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("pageerror", (error) => {
+      // The sign-in script comes from the internet, which can fail here.
+      if (!error.message.includes("failed_to_load_clerk_js"))
+        errors.push(error.message);
+    });
     await page.goto(`${hosted!.origin}/#${section}`);
     return { page, errors, context };
   };

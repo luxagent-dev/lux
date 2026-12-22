@@ -24,6 +24,7 @@ export function editProject(
     references: current.references,
     allowLocal: current.allowLocal,
     testAccount: current.testAccount,
+    sourceRepository: current.sourceRepository,
     mcps: current.mcps,
     ...patch,
   });

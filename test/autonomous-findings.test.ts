@@ -3,6 +3,7 @@ import * as z from "zod";
 // evidence. Persistence must be atomic, private, repeatable, and target-bound.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +34,8 @@ const bug = {
 
 // Formatting must not bypass JSON syntax or strict report validation. Agents
 // often explain a report after its JSON block; that prose is not the report.
-// Reject unfenced prose, multiple blocks, unsupported languages and extra fields.
+// They also show command output in blocks of their own. Reject unfenced prose,
+// a second JSON block, unsupported languages and extra fields.
 test("report parsing accepts one JSON fence and preserves strict validation", () => {
   const json = JSON.stringify({ findings: [bug], blockers: [] });
   const expected = autonomousReportSchema.parse(JSON.parse(json));
@@ -45,18 +47,78 @@ test("report parsing accepts one JSON fence and preserves strict validation", ()
     `Report:\n\`\`\`json\n${json}\n\`\`\``,
     `\`\`\`json\n${json}\n\`\`\`\nDone`,
     `\`\`\`json\n${json}\n\`\`\`\n\nI found one bug.\n\n- **Checked:** \`/addresses\` and \`{{ID}}\` samples.`,
+    `\`\`\`json\n${json}\n\`\`\`\nThen run:\n\`\`\`bash\nnpm test\n\`\`\``,
+    `The output:\n\`\`\`\nexit 0\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
   ])
     assert.deepEqual(parseAutonomousReport(answer), expected);
   for (const answer of [
     `Done. ${json}`,
     `Report: \`\`\`json\n${json}\n\`\`\``,
     `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``,
-    `\`\`\`json\n${json}\n\`\`\`\nThen run:\n\`\`\`bash\nnpm test\n\`\`\``,
+    `\`\`\`\nexit 0\n\`\`\`\n\`\`\`\n${json}\n\`\`\``,
+    `\`\`\`json\n${json}`,
     `\`\`\`javascript\n${json}\n\`\`\``,
     `\`\`\`json\n{"findings":[],"blockers":[],"extra":true}\n\`\`\``,
     `\`\`\`json\n{broken}\n\`\`\``,
   ])
     assert.throws(() => parseAutonomousReport(answer));
+});
+
+// A hunt that proved a bug must not lose it to a long label. Failures: one long
+// area, title or list rejects the report; shortening drops findings or accepts
+// missing facts; the saved error does not name the wrong field.
+test("text over its length limit is shortened instead of losing the report", () => {
+  const id = "f1270135-ab59-4230-8d8f-5538aa211aca";
+  const finding = {
+    ...bug,
+    surface: null,
+    primaryEvidenceId: id,
+    evidenceIds: [id],
+    duplicateOf: null,
+  };
+  const report = (changes: object, coverage: object = {}) =>
+    JSON.stringify({
+      findings: [{ ...finding, ...changes }],
+      blockers: [],
+      coverage: { tested: ["Search"], notTested: [], ...coverage },
+    });
+  const kept = parseAutonomousReport(
+    report(
+      { title: "Long title ".repeat(30), steps: "Open the page. ".repeat(400) },
+      {
+        tested: [`List filters (${"provider, ".repeat(20)})`, "Search"],
+        notTested: Array.from({ length: 30 }, (_, index) => `Area ${index}`),
+      },
+    ),
+    2,
+  );
+  assert("coverage" in kept);
+  assert.equal(kept.findings.length, 1);
+  assert.match(kept.findings[0]!.title, /^Long title .*…$/);
+  assert(kept.findings[0]!.title.length <= 200);
+  assert(kept.findings[0]!.steps.length <= 4000);
+  assert.equal(kept.findings[0]!.actual, bug.actual);
+  assert.match(kept.coverage.tested[0]!, /^List filters \(provider, .*…$/);
+  assert(kept.coverage.tested[0]!.length <= 120);
+  assert.equal(kept.coverage.tested[1], "Search");
+  assert.equal(kept.coverage.notTested.length, 20);
+
+  const tooMany = JSON.stringify({
+    findings: Array.from({ length: 51 }, () => finding),
+    blockers: [],
+    coverage: { tested: [], notTested: [] },
+  });
+  assert.throws(() => parseAutonomousReport(tooMany, 2), /findings/);
+  for (const [field, value] of [
+    ["steps", ""],
+    ["severity", "minor"],
+    ["primaryEvidenceId", "not-an-id"],
+  ] as const)
+    assert.throws(
+      () => parseAutonomousReport(report({ [field]: value }), 2),
+      (error: { issues?: { path: unknown[] }[] }) =>
+        error.issues?.[0]?.path.join(".") === `findings.0.${field}`,
+    );
 });
 
 test("the report contract requires actionable facts without a mandatory checklist", () => {
@@ -142,6 +204,81 @@ test("a completed autonomous report persists once and rejects unrelated targets"
         "private-password",
       ),
     );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// One wrong evidence ID must not cost the other bugs, or the bug it supports.
+// Failures: a mistyped, foreign or out-of-scope supporting ID loses the report;
+// that evidence is attached anyway; a bug without usable primary evidence is
+// saved, or left out without a word; a report with no usable bug looks clean.
+test("a wrong evidence ID loses only what it was meant to prove", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-evidence-ids-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.com" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    const observe = (runId: string, url: string) =>
+      store.insert("evidence", {
+        runId,
+        phase: "explore",
+        kind: "browser",
+        contextId: "browser",
+        action: { action: "observe" },
+        observation: { url },
+      }).id;
+    const shown = observe(run.id, "https://example.com/addresses");
+    const other = observe(run.id, "https://example.com/account");
+    const outside = observe(run.id, "https://elsewhere.example/");
+    const foreign = observe(randomUUID(), "https://example.com/addresses");
+    const finding = (
+      title: string,
+      primaryEvidenceId: string,
+      evidenceIds: string[] = [],
+    ) => ({ ...bug, title, surface: null, primaryEvidenceId, evidenceIds });
+    const save = (...findings: object[]) =>
+      saveAutonomousFindings(
+        store,
+        { ...run, agentReportVersion: 2 },
+        JSON.stringify({ findings, blockers: [] }),
+        [],
+      );
+
+    const saved = await save(
+      finding("Address loses the apartment", shown, [
+        other,
+        randomUUID(),
+        foreign,
+        outside,
+      ]),
+      finding("Account page is blank", randomUUID(), [other]),
+      finding("Account name is wrong", other),
+    );
+    assert.deepEqual(
+      saved.map((item) => item.title),
+      ["Address loses the apartment", "Account name is wrong"],
+    );
+    const attached = store.forRun("finding", run.id)[0]!.evidenceIds;
+    assert(attached.includes(shown) && attached.includes(other));
+    assert(!attached.includes(foreign) && !attached.includes(outside));
+    const notes = store
+      .forRun("event", run.id)
+      .filter((event) => /Finding 2 was not saved/.test(event.message));
+    assert.equal(notes.length, 1);
+    assert.match(notes[0]!.message, /missing or unavailable/);
+
+    for (const id of [randomUUID(), foreign, outside])
+      await assert.rejects(save(finding("Nothing usable", id)), /Finding 1: /);
+    assert.equal(store.forRun("finding", run.id).length, 2);
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });

@@ -279,6 +279,7 @@ export class Runner {
         ...(scheduled
           ? {
               lastScheduledRunAt: now,
+              scheduleWaitingSince: undefined,
               scheduledRunsTotal,
               scheduledReservedMinutes,
               scheduledCostCapacityCents,
