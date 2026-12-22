@@ -20274,11 +20274,19 @@
       "number": 1217,
       "head": "f4bec7820ca9fd5ffa41734fec91bf21f0e355bf",
       "devSha": "f4bec7820ca9fd5ffa41734fec91bf21f0e355bf",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-22T01:20:17.779Z",
       "requestedAt": "2026-12-22T01:20:06.000Z",
       "separateRelease": false,
-      "checkId": 157265615178
+      "checkId": 157265615178,
+      "base": "46ec0eae03cf502a6b9b1220e9e1ebe8febcbbd5",
+      "candidate": {
+        "sha": "31ab9ec72b0b07c0009c5c1dc37856fcf4d9920f",
+        "tree": "1d378f40c69b3121f88e078ebc124906af72245f",
+        "base": "46ec0eae03cf502a6b9b1220e9e1ebe8febcbbd5",
+        "head": "f4bec7820ca9fd5ffa41734fec91bf21f0e355bf",
+        "branch": "lux-queue/candidate/1217-f4bec7820ca9-46ec0eae03cf"
+      }
     }
   ],
   "release": null,
