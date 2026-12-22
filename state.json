@@ -20158,11 +20158,19 @@
       "number": 1213,
       "head": "922f4b2ab08855f33ca5ff0fd1663a8471c00136",
       "devSha": "922f4b2ab08855f33ca5ff0fd1663a8471c00136",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-22T00:30:59.187Z",
       "requestedAt": "2026-12-22T00:30:45.000Z",
       "separateRelease": false,
-      "checkId": 157239068431
+      "checkId": 157239068431,
+      "base": "cf552c64f79350e15be382e36be203b000db6c11",
+      "candidate": {
+        "sha": "2c506523154d146ba261bc804d8045826f65d7c8",
+        "tree": "bd9a2ddb28a207cc014f6bb7f28844d6ac1735e8",
+        "base": "cf552c64f79350e15be382e36be203b000db6c11",
+        "head": "922f4b2ab08855f33ca5ff0fd1663a8471c00136",
+        "branch": "lux-queue/candidate/1213-922f4b2ab088-cf552c64f793"
+      }
     }
   ],
   "release": null,
