@@ -7,6 +7,7 @@ import { regressionOutcome } from "./regression-result.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import type { Agent, Finding, Run } from "./domain.ts";
 import { emailAvailable, emailRequest, type EmailMessage } from "./email.ts";
 import { safeRequest } from "./network.ts";
@@ -1109,6 +1110,7 @@ export async function deliverPendingWebhooks(
     const store = new PostgresStore(delivery.owner);
     let status: number | undefined, error: string | undefined;
     let finding: Finding | undefined;
+    let kind: string | undefined, failure: unknown;
     try {
       const row = (
         await store.query(
@@ -1117,6 +1119,7 @@ export async function deliverPendingWebhooks(
         )
       ).rows[0] as WebhookRow | undefined;
       if (!row) continue;
+      kind = row.kind;
       if (row.kind === "email" || row.kind === "recipient") {
         const sent = await database().query(
           `SELECT count(*) FILTER (WHERE d.owner=$1)::int AS n,
@@ -1244,6 +1247,7 @@ export async function deliverPendingWebhooks(
           error = `Webhook returned HTTP ${status}.`;
       }
     } catch (cause) {
+      failure = cause;
       if (cause instanceof UserError) {
         status = cause.status;
         error = cause.message;
@@ -1258,6 +1262,21 @@ export async function deliverPendingWebhooks(
         status >= 500);
     const finalStatus = error ? (retry ? "pending" : "failed") : "delivered";
     const publicStatus = error ? (retry ? "retrying" : "failed") : "delivered";
+    // One line when Lux gives up. The receiver often caused it, so it warns.
+    if (finalStatus === "failed")
+      withLogContext(
+        {
+          owner: delivery.owner,
+          runId: finding?.runId ?? delivery.event_payload?.run?.id,
+        },
+        () =>
+          log.warn("Alert could not be delivered", {
+            kind,
+            attempts: delivery.attempts,
+            reason: error,
+            error: failure,
+          }),
+      );
     await store.transaction(async () => {
       await store.query(
         `UPDATE lux_webhook_deliveries

@@ -204,8 +204,8 @@ export async function accessToken(store: PostgresStore) {
           ),
         }),
       );
-    } catch {
-      throw new UserError("Reconnect Linear in Settings.", 409);
+    } catch (cause) {
+      throw new UserError("Reconnect Linear in Settings.", 409, { cause });
     }
     await store.query(
       "UPDATE lux_linear_connections SET access_box=$2,refresh_box=$3,expires_at=$4,updated_at=now() WHERE owner=$1",
@@ -605,6 +605,7 @@ export async function createLinearIssue(
     throw new UserError(
       "Linear has not confirmed this issue yet. Check again before creating another ticket.",
       409,
+      { cause },
     );
   }
 }
