@@ -240,7 +240,7 @@ export class AgentsAPI {
     return {
       agent: {
         model,
-        instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Put access and setup failures in blockers, not findings. Use an empty findings array when no bug meets the standard.`,
+        instructions: `${testingInstructions(userInstructions)}\nReturn the final report using the supplied JSON schema. Each finding needs concrete user impact, reproduction steps, observed evidence, and an evidence-supported suggested fix. Use blockers only for access or setup failures that kept you from doing the task, and never report them as findings. If one check was refused or unavailable but you could test the rest, list that check as not tested and keep testing. Use an empty findings array when no bug meets the standard.`,
         tools: [
           browser.tool,
           ...(access?.mcps ?? []).flatMap((connection): AgentToolParam[] => {

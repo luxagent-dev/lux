@@ -28,6 +28,7 @@ import {
   findingTeamInviteAcceptSchema,
   findingTeamInviteSchema,
 } from "./finding-team-inputs.ts";
+import { supportAccessSchema } from "./support-access-inputs.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import type { DeploymentEnvironment } from "./deployment-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -257,6 +258,28 @@ const routes: Route[] = [
           { label: "Runs after", value: runsAfter(rule.environment) },
           { label: "Agent", value: agent.name },
           { label: "Runs per day", value: String(rule.max_runs_per_day) },
+        ],
+        scope: {},
+      };
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/runs\/([a-f0-9-]{36})\/support-access$/,
+    action: "support.access",
+    async prepare({ store, match, body }) {
+      const { hours } = supportAccessSchema.parse(body);
+      const run = await store.get("run", match[1]!);
+      return {
+        facts: [
+          { label: "App", value: run.snapshot.project.origin },
+          { label: "Agent", value: run.snapshot.agent.name },
+          { label: "Started", value: run.createdAt },
+          {
+            label: "Support can read",
+            value: "This run's tasks, activity, evidence, and findings",
+          },
+          { label: "For", value: hours === 1 ? "1 hour" : `${hours} hours` },
         ],
         scope: {},
       };

@@ -3,6 +3,8 @@
 // status that only the inner layer knew; worker heartbeats log at info on
 // every beat; a failing request loses its error or logs it more than once;
 // a slow query that succeeds leaves no line, or its line exposes the SQL.
+// A run that fails logs only "failed", so its cause needs the customer's own
+// records; or the line for a blocked run copies text the agent wrote.
 // A refused request logs its status alone: an expired token, a bad approval,
 // or an MCP message the protocol library rejects leaves no cause, account, or
 // tool name; or the line repeats a token or a value the customer sent.
@@ -257,6 +259,41 @@ test(
     assert.equal(slowLines[0]!.detail["lux.operation"], "SELECT");
     assert(slowLines[0]!.detail.durationMs >= 1000);
     assert(!JSON.stringify(slowLines).includes("private_marker"));
+
+    const runLine = async (changes: Parameters<typeof store.update>[2]) => {
+      const from = lines.length;
+      await store.update("run", run.id, changes);
+      const written = lines
+        .slice(from)
+        .filter((line) => line.message === "run.state");
+      assert.equal(written.length, 1, JSON.stringify(written));
+      return written[0]!;
+    };
+    const blockedLine = await runLine({
+      state: "blocked",
+      stopReason: "Testing blocked",
+      error: "The private customer page asks for a code.",
+    });
+    receipt.runBlocked = blockedLine;
+    assert.equal(blockedLine.level, "error");
+    assert.equal(blockedLine.detail.reason, "Testing blocked");
+    assert(!JSON.stringify(blockedLine).includes("private customer page"));
+    await runLine({ state: "stopping", stopReason: "Invalid agent report" });
+    // The last step sets only the state. Its line still gives the reason.
+    await store.update("run", run.id, {
+      error: "The agent report could not be saved: coverage: Required",
+    });
+    const failedLine = await runLine({ state: "failed" });
+    receipt.runFailed = failedLine;
+    assert.equal(failedLine.level, "error");
+    assert.equal(failedLine.owner, owner);
+    assert.equal(failedLine.runId, run.id);
+    assert.equal(failedLine.detail.reason, "Invalid agent report");
+    assert.equal(
+      failedLine.detail.failure,
+      "The agent report could not be saved: coverage: Required",
+    );
+    assert.equal(failedLine.detail.agentId, agent.id);
 
     const broken = new PostgresStore(owner);
     t.mock.method(broken, "query", () => {

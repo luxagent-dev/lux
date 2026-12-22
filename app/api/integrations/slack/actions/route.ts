@@ -1,7 +1,11 @@
 import { log } from "../../../../../src/operational-logs.ts";
 import { after } from "next/server";
 import { parseSlackAction } from "../../../../../src/slack-interaction";
-import { failure } from "../../../../../src/hosted-api";
+import {
+  failure,
+  logFailure,
+  requestDiagnostics,
+} from "../../../../../src/hosted-api";
 import { startChatFix } from "../../../../../src/chat-fix-action";
 import { safeRequest } from "../../../../../src/network";
 import { prepareChatRun, startChatRun } from "../../../../../src/chat-run";
@@ -19,7 +23,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function POST(request: Request) {
+async function execute(request: Request) {
   try {
     const action = await parseSlackAction(request);
     after(async () => {
@@ -60,6 +64,7 @@ export async function POST(request: Request) {
           );
         }
       } catch (error) {
+        logFailure("Slack action failed.", error);
         result = slackActionReply({
           kind: "failed",
           ...(error instanceof UserError ? { message: error.message } : {}),
@@ -85,4 +90,8 @@ export async function POST(request: Request) {
       status: response.status,
     });
   }
+}
+
+export function POST(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
 }
