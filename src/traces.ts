@@ -59,13 +59,7 @@ function publicContent(value: unknown): unknown {
       .map(([key, item]) => [key, publicContent(item)]),
   );
 }
-export async function saveTrace(
-  store: Storage,
-  run: Run,
-  trace: TraceStep,
-  payload: unknown,
-  secrets: string[] = [],
-) {
+function traceBody(payload: unknown, secrets: string[]) {
   const safe = redactRecord({ value: publicContent(payload) }, secrets).value;
   if (
     safe &&
@@ -89,20 +83,46 @@ export async function saveTrace(
   // Bound each object and each capture operation. An oversized item stops model
   // work with an explicit capture error; it is not silently discarded.
   ensure(
-    body.length <= 30000 * 64,
+    body.length <= TRACE_PART * 64,
     "Trace item exceeds the private storage limit.",
     413,
   );
-  const cleanTrace = {
-    ...trace,
-    name: redact(trace.name, secrets).slice(0, 200),
-    ...(trace.preview
-      ? { preview: redact(trace.preview, secrets).slice(0, 500) }
-      : {}),
+  return body;
+}
+function traceEvidence(
+  run: Run,
+  trace: TraceStep,
+  body: string,
+  secrets: string[],
+) {
+  return {
+    runId: run.id,
+    phase: run.phase,
+    kind: "trace",
+    contextId: run.id,
+    trace: traceStepSchema.parse({
+      ...trace,
+      name: redact(trace.name, secrets).slice(0, 200),
+      ...(trace.preview
+        ? { preview: redact(trace.preview, secrets).slice(0, 500) }
+        : {}),
+    }),
+    action: { action: redact(trace.name, secrets).slice(0, 200) },
+    observation: { body: body.slice(0, TRACE_PART) },
   };
+}
+const TRACE_PART = 30000;
+export async function saveTrace(
+  store: Storage,
+  run: Run,
+  trace: TraceStep,
+  payload: unknown,
+  secrets: string[] = [],
+) {
+  const body = traceBody(payload, secrets);
   const parts = [];
-  for (let offset = 30000; offset < body.length; offset += 30000) {
-    const source = `${trace.source}:part:${offset / 30000}`;
+  for (let offset = TRACE_PART; offset < body.length; offset += TRACE_PART) {
+    const source = `${trace.source}:part:${offset / TRACE_PART}`;
     const part = await store.insert("evidence", {
       runId: run.id,
       phase: run.phase,
@@ -117,26 +137,42 @@ export async function saveTrace(
         fragmentOf: trace.spanId,
       }),
       action: { action: "Saved content part" },
-      observation: { body: body.slice(offset, offset + 30000) },
+      observation: { body: body.slice(offset, offset + TRACE_PART) },
     });
     parts.push(part.id);
   }
-  if (parts.length)
-    Object.assign(cleanTrace, {
-      parts,
-      payloadHash: createHash("sha256").update(body).digest("hex"),
-    });
-  return store.insert("evidence", {
-    runId: run.id,
-    phase: run.phase,
-    kind: "trace",
-    contextId: run.id,
-    trace: traceStepSchema.parse(cleanTrace),
-    action: { action: cleanTrace.name },
-    observation: {
-      body: body.slice(0, 30000),
-    },
-  });
+  const complete = parts.length
+    ? {
+        ...trace,
+        parts,
+        payloadHash: createHash("sha256").update(body).digest("hex"),
+      }
+    : trace;
+  return store.insert("evidence", traceEvidence(run, complete, body, secrets));
+}
+
+// Saves steps in batches. Steps stay in order, so the saved cursor never
+// passes a step that is missing. Call flush before relying on the result.
+const TRACE_BATCH = 50;
+function traceBatch(store: Storage, run: Run, secrets: string[]) {
+  let steps: ReturnType<typeof traceEvidence>[] = [];
+  const flush = async () => {
+    const batch = steps;
+    steps = [];
+    if (batch.length) await store.insertTraces(run.id, batch);
+  };
+  const save = async (trace: TraceStep, payload: unknown) => {
+    const body = traceBody(payload, secrets);
+    if (body.length > TRACE_PART) {
+      // Its parts are separate records that it refers to by ID.
+      await flush();
+      await saveTrace(store, run, trace, payload, secrets);
+      return;
+    }
+    steps.push(traceEvidence(run, trace, body, secrets));
+    if (steps.length >= TRACE_BATCH) await flush();
+  };
+  return { save, flush };
 }
 
 function traceReadTimeout(error: unknown): null {
@@ -164,15 +200,41 @@ async function captureTracePages(
   session: Awaited<ReturnType<AgentsAPI["retrieve"]>>,
   secrets: string[],
 ) {
+  const batch = traceBatch(store, run, secrets);
+  let complete: boolean;
+  try {
+    complete = await readTracePages(
+      store,
+      run,
+      api,
+      session,
+      secrets,
+      batch.save,
+    );
+  } catch (error) {
+    // Keep the steps read before the failure. The next check continues there.
+    await batch.flush().catch(() => {});
+    throw error;
+  }
+  await batch.flush();
+  return complete;
+}
+
+async function readTracePages(
+  store: Storage,
+  run: Run,
+  api: AgentsAPI,
+  session: Awaited<ReturnType<AgentsAPI["retrieve"]>>,
+  secrets: string[],
+  save: ReturnType<typeof traceBatch>["save"],
+) {
   const cursor = await store.traceCursor(run.id, session.id);
   const sessionSource = `session:${session.id}`;
   const sessionSpan = spanId(sessionSource);
   const now = Date.now();
   const statusSource = `${sessionSource}:${session.status}:${now}`;
   if (cursor.sessionStatus !== session.status)
-    await saveTrace(
-      store,
-      run,
+    await save(
       traceStep(run, statusSource, {
         spanId: sessionSpan,
         parentId: spanId(`run:${run.id}`),
@@ -193,7 +255,6 @@ async function captureTracePages(
         task: run.snapshot.agent.task,
         usage: session.usage,
       },
-      secrets,
     );
 
   // Each request is bounded. Later polls continue from the last saved item.
@@ -314,9 +375,7 @@ async function captureTracePages(
               ? JSON.stringify(object.error)
               : "Provider supplied no error details."
             : "");
-        await saveTrace(
-          store,
-          run,
+        await save(
           traceStep(run, source, {
             type:
               item.type === "message"
@@ -341,7 +400,6 @@ async function captureTracePages(
             preview: redact(preview, secrets).slice(0, 500),
           }),
           item,
-          secrets,
         );
       }
       if (item.id) after = item.id;
@@ -383,9 +441,7 @@ async function captureTracePages(
       if (Date.now() >= deadline) return false;
       const source = `turn:${session.id}:${turn.id}:${turn.status}:${Date.now()}`;
       if (cursor.turnId !== turn.id || cursor.turnStatus !== turn.status)
-        await saveTrace(
-          store,
-          run,
+        await save(
           traceStep(run, source, {
             spanId: spanId(`turn:${session.id}:${turn.id}`),
             parentId: sessionSpan,
@@ -401,7 +457,6 @@ async function captureTracePages(
             timing: "provider",
           }),
           turn,
-          secrets,
         );
       if (!["completed", "failed", "cancelled"].includes(turn.status)) {
         pending = true;
