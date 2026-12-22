@@ -55,7 +55,12 @@ import {
   scopeOverlap,
   agentSchema,
 } from "./domain.ts";
-import type { AgentInput, UsageLedger, PaymentMethod } from "./domain.ts";
+import type {
+  Agent,
+  AgentInput,
+  UsageLedger,
+  PaymentMethod,
+} from "./domain.ts";
 import { accountProvider, checkModelAccess } from "./account-openai.ts";
 import {
   reservePrepaid,
@@ -65,6 +70,7 @@ import {
 import { fixReview } from "./fix-check.ts";
 import {
   nextEligibleScheduleTime,
+  nextScheduleTime,
   scheduleDue,
   scheduleEnabled,
   scheduleStopReason,
@@ -106,6 +112,36 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
   };
 }
 
+// A scheduled run that finds every run slot taken waits for one. The agent keeps
+// one wait, so late starts never pile up.
+//
+// | State   | Event                                  | Next    | Effect          |
+// | due     | a slot is free                         | started | one run         |
+// | due     | every slot is taken                    | waiting | try again soon  |
+// | waiting | every slot is still taken              | waiting | try again soon  |
+// | waiting | a slot is free                         | started | one run         |
+// | waiting | an hour passed, or the next scheduled  | skipped | next time saved |
+// |         | time or the end of allowed hours came  |         |                 |
+const SCHEDULE_WAIT_MS = 60 * 60000;
+// Sooner than the dispatcher's next minute, so every tick tries once.
+const SCHEDULE_RETRY_MS = 30000;
+function scheduleRetry(agent: Agent, now: number) {
+  const due = agent.nextRunAt!;
+  // An edit can leave an older wait behind. It does not count for a new time.
+  const since =
+    agent.scheduleWaitingSince &&
+    due - agent.scheduleWaitingSince <= SCHEDULE_WAIT_MS
+      ? agent.scheduleWaitingSince
+      : due;
+  const retry = now + SCHEDULE_RETRY_MS;
+  const until = Math.min(
+    since + SCHEDULE_WAIT_MS,
+    nextScheduleTime(agent, since) ?? Infinity,
+  );
+  return retry < until
+    ? { nextRunAt: retry, scheduleWaitingSince: since }
+    : undefined;
+}
 export async function enqueueScheduled(store: PostgresStore, agentId: string) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
@@ -138,6 +174,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
         nextRunAt
           ? {
               nextRunAt,
+              scheduleWaitingSince: undefined,
               ...(reason
                 ? {
                     skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
@@ -149,6 +186,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
               intervalMinutes: 0,
               cronExpression: undefined,
               nextRunAt: undefined,
+              scheduleWaitingSince: undefined,
               scheduleDisabledReason: "Schedule end reached.",
               ...(reason
                 ? {
@@ -166,6 +204,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
         intervalMinutes: 0,
         cronExpression: undefined,
         nextRunAt: undefined,
+        scheduleWaitingSince: undefined,
         scheduleDisabledReason: stopReason,
       });
       await queueScheduleCompletion(store, completed);
@@ -222,6 +261,12 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
+      const full = error instanceof AdmissionCapacityError;
+      const retry = full ? scheduleRetry(agent, Date.now()) : undefined;
+      if (retry) {
+        await store.update("agent", agentId, retry);
+        return;
+      }
       // Retrying cannot succeed until someone changes the agent or account.
       if (
         error instanceof AllowanceError ||
@@ -236,7 +281,9 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       else
         await advance(
           Date.now(),
-          "Admission failed; the scheduled time was skipped.",
+          full
+            ? "No run slot opened in time."
+            : "Admission failed; the scheduled time was skipped.",
         );
     }
   });

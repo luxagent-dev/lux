@@ -1304,7 +1304,7 @@ export class Executor {
     }
     return frame;
   }
-  private async locate(
+  private async matches(
     run: Run,
     page: Page,
     selector: string,
@@ -1313,6 +1313,19 @@ export class Executor {
     const steps = selector.split(FRAME_STEP);
     const last = steps.pop()!;
     return (await this.frameAt(run, page, steps, timeout)).locator(last);
+  }
+  // Pages keep hidden copies of a control, such as a phone menu beside the
+  // desktop one. The only visible match is the one a person would use. With
+  // more than one, the action fails and lists them for the agent to choose.
+  private async locate(
+    run: Run,
+    page: Page,
+    selector: string,
+  ): Promise<Locator> {
+    const matches = await this.matches(run, page, selector);
+    if ((await matches.count()) < 2) return matches;
+    const visible = matches.filter({ visible: true });
+    return (await visible.count()) === 1 ? visible : matches;
   }
   // Where a pointer action starts or ends, in window pixels as a screenshot
   // shows them. A point follows the same frame rules as a selector.
@@ -1758,9 +1771,16 @@ export class Executor {
         );
         const until = Math.min(Date.now() + timeout, run.deadline);
         const left = () => Math.max(1, until - Date.now());
+        const state = args.state ?? "visible";
+        const matches = await this.matches(run, page, args.selector, left());
+        // A list has many rows: one that shows is enough, and all must go.
         await (
-          await this.locate(run, page, args.selector, left())
-        ).waitFor({ state: args.state ?? "visible", timeout: left() });
+          ["visible", "hidden"].includes(state)
+            ? matches.filter({ visible: true })
+            : matches
+        )
+          .first()
+          .waitFor({ state, timeout: left() });
       } else if (args.action === "back") {
         await this.load(identity, page, () =>
           page.goBack({ waitUntil: "domcontentloaded" }),
