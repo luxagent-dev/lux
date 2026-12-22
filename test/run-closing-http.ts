@@ -9,6 +9,10 @@
 // 6. A paused run, which can wait for hours, is polled.
 // 7. The watch keeps the function open when no run is active.
 // 8. An agent that finishes late in the minute waits for the next tick.
+// 9. A start waiting for the slot a finished run frees waits for the next tick,
+//    or for the 15 seconds between capacity attempts.
+// 10. One freed slot starts two waiting runs, or cuts short the longer delay of
+//    a start that failed.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -19,6 +23,7 @@ import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { seal } from "../src/secrets.ts";
+import { startManualRun } from "../src/run-admission.ts";
 
 const usage = {
   input_tokens: 100,
@@ -133,6 +138,18 @@ const admin = new Pool({
   connectionString: process.env.LUX_TEST_DATABASE_URL,
   max: 1,
 });
+// This process queues starts itself, so it needs the settings a server has.
+for (const name of [
+  "DATABASE_URL",
+  "LUX_CSRF_SECRET",
+  "CRON_SECRET",
+  "S3_BUCKET",
+  "AWS_REGION",
+  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+  "CLERK_SECRET_KEY",
+  "CLERK_WEBHOOK_SIGNING_SECRET",
+])
+  process.env[name] ||= "fixture";
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const cron = async () =>
   assert.equal(
@@ -185,6 +202,32 @@ async function start(
   );
   return { store, id: run.id };
 }
+// Starts that wait because the workspace's only slot is taken.
+async function queueBehind(test: Awaited<ReturnType<typeof start>>) {
+  await test.store.query(
+    "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,1,10000) ON CONFLICT(owner) DO UPDATE SET concurrent_runs=1",
+    [test.store.owner],
+  );
+  const agents = [];
+  for (const name of ["first", "second"]) {
+    const project = await test.store.insert(
+      "project",
+      projectSchema.parse({ origin: `https://${name}.example.test` }),
+    );
+    const agent = await test.store.insert(
+      "agent",
+      agentSchema.parse({
+        projectId: project.id,
+        mode: "vanilla",
+        maxCostCents: 100,
+      }),
+    );
+    const queued = await startManualRun(test.store, agent.id);
+    assert.equal(queued.kind, "queued");
+    agents.push(agent.id);
+  }
+  return agents;
+}
 const statusCalls = (session: string, from: number, to = Infinity) =>
   calls.filter(
     (call) =>
@@ -195,6 +238,8 @@ try {
   const late = await start("late");
   await start("silent");
   await start("paused", "paused");
+  const waiting = await queueBehind(finishing);
+  const failing = await queueBehind(late);
   const checked = Date.now();
   await cron();
   const answered = Date.now();
@@ -241,8 +286,31 @@ try {
     assert(ms < 10000);
     return ms;
   };
+  // Both were just tried, as a tick shortly before the run closes would do.
+  await app.pool.query(
+    "UPDATE lux_run_admissions SET last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds'",
+  );
+  await app.pool.query(
+    `UPDATE lux_run_admissions SET reason='{"kind":"retry"}',next_attempt_at=now()+interval '5 minutes' WHERE owner=$1`,
+    [late.store.owner],
+  );
+  const startedRuns = async (test: typeof finishing, agents: string[]) =>
+    (await test.store.list("run")).filter((run) =>
+      agents.includes(run.agentId),
+    );
   const closedAfterMs = await closesAfter(finishing, "finishing");
   const closed = Date.now();
+  while (
+    !(await startedRuns(finishing, waiting)).length &&
+    Date.now() - closed < 5000
+  )
+    await wait(100);
+  const waitingStartedAfterMs = Date.now() - closed;
+  assert.deepEqual(
+    (await startedRuns(finishing, waiting)).map((run) => run.agentId),
+    [waiting[0]],
+    "The longest-waiting start takes the freed slot.",
+  );
   await wait(6000);
   assert.equal(statusCalls("finishing", closed).length, 0);
   assert.equal(
@@ -259,6 +327,12 @@ try {
   // The next tick would come 60 seconds after this one.
   await wait(checked + 47000 - Date.now());
   const lateClosedAfterMs = await closesAfter(late, "late");
+  await wait(3000);
+  assert.equal(
+    (await startedRuns(late, failing)).length,
+    0,
+    "A start that failed keeps its delay.",
+  );
 
   await mkdir("test-results/run-closing", { recursive: true });
   await writeFile(
@@ -273,6 +347,7 @@ try {
         statusRequestsWhileWaiting: working.length,
         databaseQueriesWhileWaiting: queries,
         closedAfterMs,
+        waitingStartedAfterMs,
         finishedLateInTheMinuteAtSecond: 47,
         lateClosedAfterMs,
       },
@@ -281,7 +356,7 @@ try {
     ),
   );
   console.log(
-    `Runs closed ${closedAfterMs} and ${lateClosedAfterMs} ms after their agents finished.`,
+    `Runs closed ${closedAfterMs} and ${lateClosedAfterMs} ms after their agents finished. A waiting start took the slot ${waitingStartedAfterMs} ms later.`,
   );
 } finally {
   await app.close();
