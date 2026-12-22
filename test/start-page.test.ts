@@ -3,7 +3,11 @@
 //
 // Failures: an agent spends its budget before it opens the product; a start
 // page that cannot open stops the run; the page is opened for checks that must
-// follow saved steps; startup without this option changes.
+// follow saved steps; startup without this option changes; every command an
+// agent runs loads the server's libraries again, which more than doubles its
+// start; a long result is cut off; a failed command looks like a success; an
+// agent can't open a screenshot in the turn that takes it, because its name is
+// not known yet; a failed screenshot leaves an older one in its place.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -116,6 +120,31 @@ test(
       const bridge = join(root, "workspace/lux-browser/bridge.cjs");
       const { stdout: tools } = await run(process.execPath, [bridge, "tools"]);
       assert.match(tools, /http_request/, `${name}: the tools work afterwards`);
+      assert(tools.length > 5000);
+      assert(JSON.parse(tools).tools.length > 3, "A long result is whole");
+      await assert.rejects(
+        run(process.execPath, [
+          bridge,
+          "http_request",
+          '{"method":"GET","url":"https://outside.example/"}',
+        ]),
+        (error: { code?: number; stdout?: string }) =>
+          error.code === 1 && /^Error: .*scope/i.test(error.stdout ?? ""),
+        `${name}: a refused request fails the command`,
+      );
+      if (name === "explore") {
+        const latest = join(root, "workspace/screenshot.jpg");
+        const screenshot = () =>
+          run(process.execPath, [bridge, "browser", '{"action":"screenshot"}']);
+        const saved = (await screenshot()).stdout.match(
+          /Screenshot: (.+)/,
+        )![1]!;
+        assert.deepEqual(await readFile(latest), await readFile(saved));
+        assert(runtime.instructions.includes("/workspace/screenshot.jpg"));
+        store.update("run", active.id, { state: "paused" });
+        await assert.rejects(screenshot());
+        await assert.rejects(readFile(latest), /ENOENT/);
+      }
       store.update("run", active.id, { state: "completed" });
       return { stdout, instructions: runtime.instructions };
     };
@@ -141,6 +170,8 @@ test(
         assert.equal(visits, 1);
         assert.doesNotMatch(instructions, /start page/i);
       });
+      const bridge = await readFile("dist/sandbox-browser-bridge.cjs");
+      assert(bridge.length < 20000, `Commands load ${bridge.length} bytes`);
       await mkdir("test-results", { recursive: true });
       await writeFile(
         "test-results/start-page.json",
@@ -148,7 +179,7 @@ test(
           command:
             "node scripts/build-native-browser.mjs && node --test test/start-page.test.ts",
           visits,
-          bridge: (await readFile("dist/sandbox-browser-bridge.cjs")).length,
+          bridge: bridge.length,
         }) + "\n",
       );
     } finally {

@@ -47,11 +47,12 @@ import type {
 } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { checkedAddress, safeRequest } from "./network.ts";
+import { blockedAction, noLabel } from "./browser-failure.ts";
 import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
 import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
-import type { Storage } from "./storage.ts";
+import type { Result, RunCheck, Storage } from "./storage.ts";
 import { totp } from "./totp.ts";
 import type { LoginCredentials, RunApiToken } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
@@ -128,6 +129,8 @@ interface Identity {
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
   pending: Set<Promise<void>>;
+  // Requests for page text and code that have not finished.
+  loading: Set<Request>;
   // Page redirects in a row, so a redirect loop stops.
   redirects: number;
   dialogs: Map<Page, Dialog>;
@@ -158,6 +161,10 @@ async function settledWithin(
 ) {
   await within(ms, Promise.allSettled(work));
 }
+const LOADS_CONTENT = ["document", "script", "stylesheet", "fetch", "xhr"];
+const CONTENT_WAIT_MS = 3000;
+// These only look at the page, so nothing new has to load.
+const LOOKS = ["inspect", "accessibility", "screenshot", "clipboard"];
 // Separates the frames on the way to a control: `#game >>> #start`.
 const FRAME_STEP = " >>> ";
 const PAGE_CONTROLS = 100;
@@ -166,12 +173,25 @@ interface PageText {
   controls: Record<string, unknown>[];
   total: number;
 }
+// Browser actions on one control, named by a selector.
+const TARGET_ACTIONS = [
+  "click",
+  "double_click",
+  "drag",
+  "fill",
+  "select",
+  "hover",
+];
+
 export class Executor {
   store: Storage;
   browser?: Browser;
   identities = new Map<string, Identity>();
   network = new Map<string, { requests: number; bytes: number }>();
-  private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
+  private runChecks = new Map<
+    string,
+    { until: number; value: Promise<RunCheck> }
+  >();
   login?: LoginCredentials & { projectId: string };
   // Authenticator codes sent this session, redacted like the password.
   loginCodes = new Set<string>();
@@ -204,16 +224,19 @@ export class Executor {
     );
     return matches.length === 1 ? matches[0] : undefined;
   }
-  private currentRun(runId: string, fresh: boolean) {
+  private currentRun(
+    runId: string,
+    fresh?: () => Result<RunCheck>,
+  ): Promise<RunCheck> {
     const cached = this.runChecks.get(runId);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
-    const value = Promise.resolve(this.store.get("run", runId)).catch(
-      (error) => {
-        if (this.runChecks.get(runId)?.value === value)
-          this.runChecks.delete(runId);
-        throw error;
-      },
-    );
+    const value = Promise.resolve(
+      fresh ? fresh() : this.store.get("run", runId),
+    ).catch((error) => {
+      if (this.runChecks.get(runId)?.value === value)
+        this.runChecks.delete(runId);
+      throw error;
+    });
     // ponytail: one-second state cache limits dependency RPC bursts; use pushed
     // worker state if sub-second cancellation becomes necessary.
     this.runChecks.set(runId, { until: Date.now() + 1000, value });
@@ -300,6 +323,7 @@ export class Executor {
         secrets: new Map(),
         blocked: [],
         pending: new Set(),
+        loading: new Set(),
         assets: new Map(),
         assetBytes: 0,
         redirects: 0,
@@ -357,8 +381,14 @@ export class Executor {
     body = "",
   ) {
     executionSignal()?.throwIfAborted();
-    if (countAction) await this.store.reserveAction(run.id, cleanup);
-    const current = await this.currentRun(run.id, countAction);
+    const current = await this.currentRun(
+      run.id,
+      countAction
+        ? async () =>
+            (await this.store.reserveAction(run.id, cleanup)) ??
+            this.store.get("run", run.id)
+        : undefined,
+    );
     ensure(
       cleanup
         ? current.state === "cleaning"
@@ -741,6 +771,7 @@ export class Executor {
           : {}),
       });
       identity.context = context;
+      identity.loading.clear();
       // Video can't use screenshot masks, so hide secret fields while recording.
       if (identity.recordingDirectory)
         await context.addInitScript((selector) => {
@@ -837,7 +868,15 @@ export class Executor {
           // The page or run closed before the response could be read.
         }
       };
+      context.on("request", (request) => {
+        if (LOADS_CONTENT.includes(request.resourceType()))
+          identity.loading.add(request);
+      });
+      context.on("requestfailed", (request) =>
+        identity.loading.delete(request),
+      );
       context.on("requestfinished", (request) => {
+        identity.loading.delete(request);
         const pending = record(request);
         identity.pending.add(pending);
         void pending.finally(() => identity.pending.delete(pending));
@@ -1149,6 +1188,48 @@ export class Executor {
       await page.waitForTimeout(50);
     }
   }
+  // Pages often load their data after an action. Wait for the requests that the
+  // action started, and for the page to show the result. Older requests do not
+  // count, because a long poll never ends.
+  private async loaded(identity: Identity, older: Set<Request>, run: Run) {
+    const until = Math.min(Date.now() + CONTENT_WAIT_MS, run.deadline);
+    const loading = () =>
+      [...identity.loading].some((request) => !older.has(request));
+    while (Date.now() < until && !identity.dialogs.has(identity.page!)) {
+      if (!loading()) {
+        // Fails when the page is replaced; the next round waits for the new one.
+        const still = await within(
+          1000,
+          identity.page!.evaluate(
+            () =>
+              new Promise<boolean>((resolve) => {
+                // A new page runs scripts before it asks for its data.
+                const isNew = performance.now() < 2000;
+                const quiet = isNew ? 200 : 50;
+                const done = () => {
+                  observer.disconnect();
+                  const blank = !document.body?.innerText.trim();
+                  resolve(!blank || performance.now() >= 2000);
+                };
+                let timer = setTimeout(done, quiet);
+                const observer = new MutationObserver(() => {
+                  clearTimeout(timer);
+                  timer = setTimeout(done, quiet);
+                });
+                observer.observe(document, {
+                  childList: true,
+                  characterData: true,
+                  subtree: true,
+                });
+                setTimeout(done, isNew ? 600 : 300);
+              }),
+          ),
+        );
+        if (still && !loading()) return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
   private async interact(identity: Identity, action: () => Promise<unknown>) {
     const opened = new Promise<void>((resolve) => {
       identity.dialogReady = resolve;
@@ -1173,6 +1254,11 @@ export class Executor {
       state?: "visible" | "hidden" | "attached" | "detached";
       timeoutMs?: number;
       controlOffset?: number;
+      x?: number;
+      y?: number;
+      toSelector?: string;
+      toX?: number;
+      toY?: number;
       caption?: string;
     },
   ): Promise<Evidence> {
@@ -1195,7 +1281,27 @@ export class Executor {
       return signal?.aborted ? await stopped : result;
     } catch (error) {
       if (signal?.aborted) await stopped;
-      throw error;
+      const waited = args.action === "wait";
+      if (!waited && !TARGET_ACTIONS.includes(args.action)) throw error;
+      const { page } = this.identity(run, args.identity);
+      const selector = args.selector ?? "";
+      throw await blockedAction(error, selector, page, {
+        wanted: waited ? (args.state ?? "visible") : undefined,
+        present: async () =>
+          Boolean(
+            page &&
+            (await within(
+              1000,
+              this.matches(run, page, selector, 1000).then((found) =>
+                found.count(),
+              ),
+            )),
+          ),
+        inFrame: async () =>
+          page && !selector.includes(FRAME_STEP)
+            ? within(3000, this.findInFrames(run, page.mainFrame(), selector))
+            : undefined,
+      });
     } finally {
       signal?.removeEventListener("abort", abort);
     }
@@ -1282,7 +1388,7 @@ export class Executor {
     }
     return frame;
   }
-  private async locate(
+  private async matches(
     run: Run,
     page: Page,
     selector: string,
@@ -1291,6 +1397,105 @@ export class Executor {
     const steps = selector.split(FRAME_STEP);
     const last = steps.pop()!;
     return (await this.frameAt(run, page, steps, timeout)).locator(last);
+  }
+  // Pages keep hidden copies of a control, such as a phone menu beside the
+  // desktop one. The only visible match is the one a person would use. With
+  // more than one, the action fails and lists them for the agent to choose.
+  private async locate(
+    run: Run,
+    page: Page,
+    selector: string,
+  ): Promise<Locator> {
+    const matches = await this.matches(run, page, selector);
+    if ((await matches.count()) < 2) return matches;
+    const visible = matches.filter({ visible: true });
+    return (await visible.count()) === 1 ? visible : matches;
+  }
+  // Where a pointer action starts or ends, in window pixels as a screenshot
+  // shows them. A point follows the same frame rules as a selector.
+  private async pointer(
+    run: Run,
+    page: Page,
+    place: { selector?: string; x?: number; y?: number },
+    name: "start" | "end",
+    scroll = true,
+  ): Promise<{ x: number; y: number }> {
+    const { selector } = place;
+    let { x, y } = place;
+    ensure(
+      selector || x !== undefined || y !== undefined,
+      name === "end"
+        ? "Drag needs an end: toSelector, or toX and toY."
+        : "This action needs a selector or a point: x and y.",
+    );
+    ensure(
+      !selector || (x === undefined && y === undefined),
+      "Use a selector or a point, not both.",
+    );
+    if (selector) {
+      const target = await this.locate(run, page, selector);
+      // Move only as far as needed for the end, so the start can stay in view.
+      if (name === "end")
+        await target.evaluate((el) =>
+          el.scrollIntoView({ block: "nearest", inline: "nearest" }),
+        );
+      else if (scroll) await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
+      ensure(box, `${selector} is not visible.`);
+      x = box.x + box.width / 2;
+      y = box.y + box.height / 2;
+    }
+    ensure(x !== undefined && y !== undefined, "A point needs both x and y.");
+    const size = page.viewportSize();
+    ensure(
+      x >= 0 && y >= 0 && (!size || (x < size.width && y < size.height)),
+      "The point is outside the window. Scroll or resize so it is visible.",
+    );
+    let frame: Frame | null = page.mainFrame();
+    let inside = { x, y };
+    while (frame) {
+      const element = (
+        await frame.evaluateHandle((at) => {
+          let found = document.elementFromPoint(at.x, at.y);
+          while (found?.shadowRoot) {
+            const inner = found.shadowRoot.elementFromPoint(at.x, at.y);
+            if (!inner || inner === found) break;
+            found = inner;
+          }
+          return found;
+        }, inside)
+      ).asElement();
+      const next: Frame | null = (await element?.contentFrame()) ?? null;
+      if (!next) break;
+      ensure(
+        this.frameInScope(run, next),
+        "That point is in a frame outside this test's scope.",
+      );
+      inside = await element!.evaluate((el, at) => {
+        const box = el.getBoundingClientRect();
+        return {
+          x: at.x - box.left - el.clientLeft,
+          y: at.y - box.top - el.clientTop,
+        };
+      }, inside);
+      frame = next;
+    }
+    return { x, y };
+  }
+  private async movePointer(
+    page: Page,
+    start: { x: number; y: number },
+    end?: { x: number; y: number },
+  ) {
+    if (!end) return page.mouse.dblclick(start.x, start.y);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    try {
+      // Maps, sliders and drawing areas follow the movement, not only its end.
+      await page.mouse.move(end.x, end.y, { steps: 12 });
+    } finally {
+      await page.mouse.up();
+    }
   }
   // Read a page, or the part a selector names, with the frames a person can
   // see in it. Controls share one list, so one offset pages through all frames.
@@ -1309,6 +1514,56 @@ export class Executor {
       focused: true,
       limit: PAGE_CONTROLS,
     });
+  }
+  // The frames a person can see in a section, with the selector of each.
+  private async *shownFrames(frame: Frame, section: Locator) {
+    const root = await section.elementHandle().catch(() => null);
+    const elements = (await frame
+      .locator("iframe")
+      .elementHandles()) as ElementHandle<HTMLIFrameElement>[];
+    for (const [index, element] of elements.entries()) {
+      const embedded = await element.evaluate(
+        (el, within) => ({
+          shown:
+            Boolean(within?.contains(el)) &&
+            el.checkVisibility({ visibilityProperty: true }) &&
+            el.clientWidth > 1 &&
+            el.clientHeight > 1,
+          focused: el === document.activeElement,
+          id:
+            el.id &&
+            document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
+              ? `#${CSS.escape(el.id)}`
+              : "",
+        }),
+        root,
+      );
+      const child = embedded.shown ? await element.contentFrame() : null;
+      if (child)
+        yield {
+          child,
+          step: embedded.id || `:nth-match(iframe, ${index + 1})`,
+          focused: embedded.focused,
+        };
+    }
+  }
+  // An agent often drops the frame part of a selector. Give it back.
+  private async findInFrames(
+    run: Run,
+    frame: Frame,
+    selector: string,
+  ): Promise<string | undefined> {
+    if (!frame.childFrames().length) return;
+    for await (const { child, step } of this.shownFrames(
+      frame,
+      frame.locator("body"),
+    )) {
+      if (!this.frameInScope(run, child)) continue;
+      const inner = (await child.locator(selector).count())
+        ? selector
+        : await this.findInFrames(run, child, selector);
+      if (inner) return step + FRAME_STEP + inner;
+    }
   }
   // Accessible structure includes input labels but never input values.
   private async readFrame(
@@ -1380,31 +1635,9 @@ export class Executor {
       total: found.total,
     };
     if (!frame.childFrames().length) return result;
-    const root = await section.elementHandle().catch(() => null);
-    const elements = (await frame
-      .locator("iframe")
-      .elementHandles()) as ElementHandle<HTMLIFrameElement>[];
-    for (const [index, element] of elements.entries()) {
-      const embedded = await element.evaluate(
-        (el, within) => ({
-          shown:
-            Boolean(within?.contains(el)) &&
-            el.checkVisibility({ visibilityProperty: true }) &&
-            el.clientWidth > 1 &&
-            el.clientHeight > 1,
-          focused: el === document.activeElement,
-          id:
-            el.id &&
-            document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1
-              ? `#${CSS.escape(el.id)}`
-              : "",
-        }),
-        root,
-      );
-      const child = embedded.shown ? await element.contentFrame() : null;
-      if (!child) continue;
-      const selector =
-        path + (embedded.id || `:nth-match(iframe, ${index + 1})`);
+    for await (const embedded of this.shownFrames(frame, section)) {
+      const { child } = embedded;
+      const selector = path + embedded.step;
       if (!this.frameInScope(run, child)) {
         result.body += `\n\n[Frame ${selector} shows ${child.url().slice(0, 100)}, which is outside this test's scope.]`;
         continue;
@@ -1444,6 +1677,7 @@ export class Executor {
       return this.recording(run, args.identity, args.action);
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
+    const older = new Set(identity.loading);
     ensure(
       !identity.dialogs.has(page) ||
         [
@@ -1458,8 +1692,7 @@ export class Executor {
     // Capture the control name before a click can navigate away or remove it.
     // Input values and private content must never become activity labels.
     const targetLabel =
-      args.selector &&
-      ["click", "fill", "select", "hover"].includes(args.action)
+      args.selector && TARGET_ACTIONS.includes(args.action)
         ? await (
             await this.locate(run, page, args.selector)
           )
@@ -1502,7 +1735,7 @@ export class Executor {
                 .trim()
                 .slice(0, 100);
             })
-            .catch(() => "")
+            .catch(noLabel)
         : undefined;
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
@@ -1558,8 +1791,14 @@ export class Executor {
         await this.interact(identity, () =>
           field.fill(this.resolve(args.value!, identity, run, true)),
         );
+      } else if (args.action === "click" && !args.selector) {
+        const { x, y } = await this.pointer(run, page, args, "start");
+        await this.interact(identity, () => page.mouse.click(x, y));
       } else if (args.action === "click") {
-        ensure(args.selector, "Click needs a selector.");
+        ensure(
+          args.selector && args.x === undefined && args.y === undefined,
+          "Use a selector or a point, not both.",
+        );
         const target = await this.locate(run, page, args.selector);
         const linkOpensTab = await target.evaluate(
           (el) => el.closest("a")?.target === "_blank",
@@ -1573,6 +1812,21 @@ export class Executor {
             identity.page = popup;
           });
         } else await this.interact(identity, () => target.click());
+      } else if (args.action === "double_click" || args.action === "drag") {
+        let start = await this.pointer(run, page, args, "start");
+        const end =
+          args.action === "drag"
+            ? await this.pointer(
+                run,
+                page,
+                { selector: args.toSelector, x: args.toX, y: args.toY },
+                "end",
+              )
+            : undefined;
+        // Scrolling to the end can move the start, so read its place again.
+        if (end && args.selector)
+          start = await this.pointer(run, page, args, "start", false);
+        await this.interact(identity, () => this.movePointer(page, start, end));
       } else if (args.action === "press") {
         const { key, value } = args;
         ensure(
@@ -1630,20 +1884,29 @@ export class Executor {
         );
         const until = Math.min(Date.now() + timeout, run.deadline);
         const left = () => Math.max(1, until - Date.now());
+        const state = args.state ?? "visible";
+        const matches = await this.matches(run, page, args.selector, left());
+        // A list has many rows: one that shows is enough, and all must go.
         await (
-          await this.locate(run, page, args.selector, left())
-        ).waitFor({ state: args.state ?? "visible", timeout: left() });
+          ["visible", "hidden"].includes(state)
+            ? matches.filter({ visible: true })
+            : matches
+        )
+          .first()
+          .waitFor({ state, timeout: left() });
+      } else if (args.action === "back") {
+        await this.load(identity, page, () =>
+          page.goBack({ waitUntil: "domcontentloaded" }),
+        );
+        if (page.url() === "about:blank") {
+          await page.goForward({ waitUntil: "domcontentloaded" });
+          ensure(false, "There is no earlier page in this tab.");
+        }
       } else if (args.action === "reload")
         await this.load(identity, page, () =>
           page.reload({ waitUntil: "domcontentloaded" }),
         );
-      else
-        ensure(
-          ["inspect", "accessibility", "screenshot", "clipboard"].includes(
-            args.action,
-          ),
-          "Unsupported browser action.",
-        );
+      else ensure(LOOKS.includes(args.action), "Unsupported browser action.");
     }
     if (identity.page !== page) {
       page = identity.page!;
@@ -1652,6 +1915,8 @@ export class Executor {
           page.waitForLoadState("domcontentloaded"),
         );
     }
+    if (!LOOKS.includes(args.action) && !identity.dialogs.has(page))
+      await this.interact(identity, () => this.loaded(identity, older, run));
     const dialog = identity.dialogs.get(page);
     if (dialog)
       return this.evidence(
@@ -1915,12 +2180,6 @@ export class Executor {
     const fullArgs = [...command.prefix, ...args.args];
     const surface = softwareSurface(plan, command.program, fullArgs);
     ensure(surface, "Command is outside the approved software plan.", 403);
-    const current = await this.currentRun(run.id, true);
-    ensure(
-      ["running", "verifying"].includes(current.state) &&
-        Date.now() < current.deadline,
-      "Run limit reached or run is paused.",
-    );
     await this.store.reserveAction(run.id, false);
     const identity = this.identity(run, args.identity);
     const result = await this.software.run(

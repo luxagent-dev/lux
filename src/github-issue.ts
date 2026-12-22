@@ -27,6 +27,7 @@ export async function githubIssueReport(
   const sourceUrl = `${appOrigin()}/#finding/${finding.id}`;
   const repository = [
     project?.repairSettings?.repository,
+    project?.sourceRepository,
     ...(project?.references || []),
   ].flatMap((value) => {
     const parsed = value && githubIssueRepository(value);
