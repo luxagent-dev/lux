@@ -13,6 +13,7 @@ import type { GithubRequest } from "./github-deployments.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   regressionPath,
+  repairEvidencePath,
   repairPayloadSchema,
   repairFilePath,
   repairSubmissionSchema,
@@ -149,11 +150,10 @@ export async function publishRepair(
       /^lux\/fix-[a-f0-9-]{36}$/.test(plan.branch),
     "Invalid repair branch.",
   );
-  const ext = payload.kind === "image" ? "png" : "mp4";
   for (const phase of ["before", "after"] as const) {
     const media = payload.media[phase];
     ensure(
-      media.path === `recordings/lux/${run.id}/${phase}.${ext}`,
+      media.path === repairEvidencePath(run.id, phase, payload.kind),
       "Evidence path is outside this run.",
     );
     const bytes = Buffer.from(media.content, "base64");
@@ -259,7 +259,7 @@ export async function publishRepair(
     summary: payload.summary,
     steps: [plan.steps],
   };
-  const body = `${payload.description}\n\n${run.execution === "openai_hosted" ? "The native OpenAI agent reported a failing baseline, a passing regression after the fix, and passing repository tests, type checks, and UI checks. The supplied logs and media are available for review." : "The same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker."} These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
+  const body = `${payload.description}\n\n${run.execution === "openai_hosted" ? `The agent reported that the regression failed before the fix and passed after it, and that these checks passed: ${workspace.checkScripts.join(", ") || "none configured"}.` : "The same regression failed before the fix and passed after it. Repository tests, type checks, and the UI check passed in the isolated repair worker."} These are local checks, not deployment proof.\n\n[Before](${mediaUrl("before")}) · [After](${mediaUrl("after")})\n\nLux finding: ${plan.findingId}\n\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2)}\n\`\`\`\n`;
   const pr = gh.publishedPull.parse(
     await api(
       prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),

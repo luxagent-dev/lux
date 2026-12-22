@@ -164,6 +164,56 @@ export const repairPayloadSchema = z
   })
   .strict();
 export type RepairPayload = z.infer<typeof repairPayloadSchema>;
+export type RepairPhase = "before" | "after";
+export const repairEvidencePath = (
+  runId: string,
+  phase: RepairPhase,
+  kind: RepairPayload["kind"],
+) => `recordings/lux/${runId}/${phase}.${kind === "image" ? "png" : "mp4"}`;
+export const repairCheckNames = (
+  workspace: Partial<RepairWorkspaceConfig> | undefined,
+) => ["before", "after", ...repairWorkspaceConfig(workspace).checkScripts];
+// The payload rules a hosted agent must meet before Lux can publish its fix.
+// The agent sees nothing else, so state every name and path it must use.
+export function repairRunPayloadSchema(
+  runId: string,
+  workspace: Partial<RepairWorkspaceConfig> | undefined,
+) {
+  const names = repairCheckNames(workspace);
+  const check = repairPayloadSchema.shape.checks.element;
+  const evidence = (phase: RepairPhase) =>
+    file.extend({
+      path: z
+        .enum([
+          repairEvidencePath(runId, phase, "image"),
+          repairEvidencePath(runId, phase, "video"),
+        ])
+        .describe("Use the .png path for images and the .mp4 path for videos."),
+      content: file.shape.content.describe("Base64 file content."),
+    });
+  return repairPayloadSchema
+    .safeExtend({
+      media: z
+        .object({ before: evidence("before"), after: evidence("after") })
+        .strict(),
+      checks: z
+        .array(check.extend({ name: z.enum(names) }))
+        .max(8)
+        .describe(
+          `One result for each of ${names.join(", ")}. before is the regression without the fix: a nonzero code and its AssertionError output. The others must have code 0.`,
+        ),
+    })
+    .refine(
+      (payload) =>
+        names.every((name) => payload.checks.some((c) => c.name === name)) &&
+        (["before", "after"] as const).every(
+          (phase) =>
+            payload.media[phase].path ===
+            repairEvidencePath(runId, phase, payload.kind),
+        ),
+      "Include every required check and use evidence paths that match kind.",
+    );
+}
 const definitions = {
   repair_read: {
     schema: z
