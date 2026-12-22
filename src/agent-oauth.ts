@@ -8,6 +8,8 @@ import { database, PostgresStore } from "./postgres.ts";
 import { recordCredentialUse, scopes } from "./customer-permissions.ts";
 import { asBookkeeping } from "./dispatch-pacing.ts";
 import { ensure, UserError } from "./domain.ts";
+import { recordRequestFailure } from "./observability.ts";
+import { log } from "./operational-logs.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 
 export class OAuthError extends Error {
@@ -538,6 +540,7 @@ export function oauthResponse(body: unknown, status = 200) {
   });
 }
 export function oauthFailure(error: unknown) {
+  if (!recordRequestFailure(error)) log.error("Agent connection failed", error);
   if (error instanceof UserError && error.status < 500)
     error = new OAuthError(
       error.status === 403 ? "access_denied" : "invalid_request",

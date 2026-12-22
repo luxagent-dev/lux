@@ -59,6 +59,13 @@ export interface TelemetryAttributes {
   outputTokens?: number;
   costStatus?: "pending" | "incomplete" | "estimated";
   missingUsageCount?: number;
+  // Why a run ended badly. It goes on the log line, never into a trace.
+  outcome?: {
+    reason?: string;
+    failure?: string;
+    agentId?: string;
+    model?: string;
+  };
 }
 interface Options {
   endpoint?: string;
@@ -311,6 +318,7 @@ export class Telemetry {
       const line = () =>
         log[level](name, {
           ...safeAttributes(merged),
+          ...merged.outcome,
           ...detail,
           ...(own?.tool ? { tool: own.tool } : {}),
           ...(own?.error !== undefined && detail.error === undefined

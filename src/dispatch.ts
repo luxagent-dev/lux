@@ -1,3 +1,4 @@
+import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
 import { checkProjectCostAlerts } from "./project-allowances.ts";
 import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
@@ -230,6 +231,9 @@ export async function nextDispatchDue(changedSince: Date | null) {
         FROM lux_slack_run_threads WHERE status IN ('pending','sending')
       UNION ALL SELECT min(GREATEST(next_attempt_at,lease_until)) FROM lux_workspace_audit_streams s WHERE ${auditStreamWaiting}
       UNION ALL SELECT min(GREATEST(next_attempt_at,lease_until)) FROM lux_run_data_deletions WHERE state IN ('stopping','deleting')
+      -- An alert about failed runs clears when its oldest run is an hour old.
+      UNION ALL SELECT min((r.data->>'completedAt')::timestamptz)+interval '${RUN_PROBLEM_ALERT.seconds} seconds' FROM lux_records r
+        WHERE ${recentRunProblemSql("r")} HAVING count(*)>=${RUN_PROBLEM_ALERT.runs}
       -- Change requests on a fix PR are read from GitHub every five minutes.
       UNION ALL SELECT min(to_timestamp(COALESCE((data->>'repairFeedbackCheckedAt')::bigint,0)/1000.0)+interval '5 minutes') FROM (
         SELECT DISTINCT ON (owner,data#>>'{repair,findingId}') data FROM lux_records

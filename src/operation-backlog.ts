@@ -9,6 +9,7 @@ import {
   evidenceExpiresAt,
   evidenceRun,
 } from "./evidence-retention.ts";
+import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { DELIVERY_ATTEMPTS } from "./delivery-retry.ts";
 
@@ -55,6 +56,8 @@ const thresholds = {
   queued: 180,
   run_reconciliation: 300,
   stop_cleanup: 300,
+  // Not waiting work: runs of the last hour that Lux could not finish.
+  run_failures: RUN_PROBLEM_ALERT.seconds,
   schedule: 600,
   notification: 900,
   usage_delivery: 900,
@@ -122,6 +125,8 @@ export async function operationalHealth(store: PostgresStore) {
         WHERE kind='resource' AND data->>'state'<>'complete') x
       JOIN lux_records r ON r.owner=x.owner AND r.kind='run' AND r.id=x.run_id
       WHERE ${stopCleanupRun} IS NOT TRUE
+    UNION ALL SELECT 'run_failures',r.id::text,r.id::text,r.data->>'sessionAttempt',(r.data->>'completedAt')::timestamptz,NULL,0
+      FROM lux_records r WHERE ${recentRunProblemSql("r")}
     UNION ALL SELECT 'schedule',r.id::text,NULL,NULL,to_timestamp((r.data->>'nextRunAt')::bigint/1000.0),NULL,0
       FROM lux_records r WHERE r.kind='agent' AND r.data->>'archivedAt' IS NULL AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
       AND (r.data->>'nextRunAt')::bigint<extract(epoch FROM now())*1000
@@ -143,7 +148,7 @@ export async function operationalHealth(store: PostgresStore) {
       WHERE r.kind='run' AND ${cleanupPending} AND ${expiredRun} AND s.completed_at IS NULL
     UNION ALL SELECT 'deleted_account',k.owner,NULL,NULL,k.deleted_at,NULL,0 FROM lux_openai_keys k
       WHERE k.deleted_at IS NOT NULL AND (k.value IS NOT NULL OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner) OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))
-  ), assessed AS (SELECT *,(at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'usage_delivery' THEN 900 WHEN 'retention' THEN 86400 WHEN 'evidence_sweep' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage IN ('notification','usage_delivery') AND failures>=${DELIVERY_ATTEMPTS})) AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
+  ), assessed AS (SELECT *,CASE WHEN stage='run_failures' THEN count(*) OVER (PARTITION BY stage)>=${RUN_PROBLEM_ALERT.runs} ELSE (at IS NULL OR extract(epoch FROM now()-at)>CASE stage WHEN 'queued' THEN 180 WHEN 'run_reconciliation' THEN 300 WHEN 'stop_cleanup' THEN 300 WHEN 'schedule' THEN 600 WHEN 'notification' THEN 900 WHEN 'usage_delivery' THEN 900 WHEN 'retention' THEN 86400 WHEN 'evidence_sweep' THEN 86400 ELSE 300 END OR (stage='run_reconciliation' AND failures>=3) OR (stage IN ('notification','usage_delivery') AND failures>=${DELIVERY_ATTEMPTS})) END AS overdue FROM work), ranked AS (SELECT *,row_number() OVER(PARTITION BY stage ORDER BY overdue DESC,at NULLS FIRST,id) rank FROM assessed)
     SELECT stage,count(*)::int pending,
       COALESCE(max(GREATEST(0,extract(epoch FROM now()-at))),0)::float8 oldest_age_seconds,
       count(*) FILTER(WHERE overdue)::int overdue,
@@ -166,6 +171,11 @@ export async function operationalHealth(store: PostgresStore) {
   rows.push(...enterprise);
   const recovery: Partial<Record<Stage, { action: string; command: string }>> =
     {
+      run_failures: {
+        action:
+          "List the affected runs and their reasons. The same reason across several accounts points at Lux or its model provider.",
+        command: "lux api GET '/operator/runs?problems=true'",
+      },
       run_admission: {
         action:
           "Inspect the queued agent and capacity. Cancel an unwanted start; request a new start after correcting its error.",
