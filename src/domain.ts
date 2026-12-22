@@ -697,6 +697,8 @@ export interface Run extends RecordBase {
   };
   blockers?: string[];
   vanillaResult?: string;
+  // What a bug hunt says it tested, so the next run of it can go elsewhere.
+  coverage?: { tested: string[]; notTested: string[] };
   // Absent on sessions started before evidence-based report targets.
   agentReportVersion?: 2;
   vanillaStartedAt?: string;

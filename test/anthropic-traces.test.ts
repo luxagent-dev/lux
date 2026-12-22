@@ -1,7 +1,10 @@
 // Failures: pagination redownloads history, evidence or redaction is lost,
 // failed captures poison retries, snapshots cross sessions/provider instances,
 // concurrent/nested captures overwrite each other, or async work keeps a stale
-// snapshot after capture ends. Provider HTTP is synthetic; SDK, adapter, trace
+// snapshot after capture ends; a session that stopped at its budget never counts
+// as complete, so cleanup retries for minutes and reports lost evidence; one that
+// still runs counts as complete; the end of a turn is lost when work resumes
+// after the budget rises. Provider HTTP is synthetic; SDK, adapter, trace
 // capture and SQLite persistence are real.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -262,4 +265,64 @@ test("Anthropic trace snapshots isolate instances and sessions and expire after 
     initial,
     "async descendants cannot keep an expired snapshot",
   );
+});
+
+test("a session paused at its budget has a complete trace and can still resume", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-paused-trace-"));
+  const store = new Store(directory);
+  const api = new AnthropicAgentsAPI("synthetic");
+  const events: object[] = [
+    message("task"),
+    { ...message("answer"), type: "agent.message" },
+    { ...idle("paused"), stop_reason: { type: "budget_reached" } },
+  ];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = new URL(new Request(input).url);
+    assert.equal(url.hostname, "api.anthropic.com");
+    return Response.json(
+      url.pathname.endsWith("/events")
+        ? { data: events, next_page: null }
+        : session("sesn_paused"),
+    );
+  });
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ name: "Trace", origin: "https://example.test" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id, mode: "first" }),
+    );
+    const run = await new Runner(store, new AgentsAPI("synthetic")).startRun(
+      agent.id,
+    );
+    const paused = await api.retrieve("sesn_paused", false);
+    assert.equal(paused.budgetReached, true);
+    const capture = (status = paused.status) =>
+      captureSessionTrace(store, run, api, { ...paused, status }, []);
+    const turns = () =>
+      store
+        .forRun("evidence", run.id)
+        .filter((e) => e.trace?.type === "turn")
+        .map((e) => e.trace!.status);
+
+    assert.equal(await capture("in_progress"), false, "Work can continue");
+    assert.equal(await capture(), true, "Nothing more can arrive");
+    assert.deepEqual(turns(), ["waiting"]);
+
+    // The budget rises, and the same turn goes on to its end.
+    events.push(
+      { ...message("more"), type: "agent.message" },
+      idle("finished"),
+    );
+    assert.equal(await capture(), true);
+    assert.deepEqual(turns(), ["waiting", "completed"]);
+    assert(
+      store.forRun("evidence", run.id).some((e) => e.trace?.itemId === "more"),
+    );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
