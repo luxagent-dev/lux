@@ -33,7 +33,6 @@ export default function Homepage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: structuredData }}
       />
-      <HomepageEye />
       <header className={styles.topBar}>
         <a className={styles.logo} href="/" aria-label="Lux home">
           <img src="/logo.png" alt="" width={28} height={28} />
@@ -49,6 +48,7 @@ export default function Homepage() {
       </header>
 
       <section className={styles.hero} id="home" aria-labelledby="hero-title">
+        <HomepageEye />
         <h1 id="hero-title">Lux finds bugs in your web app.</h1>
         <p className={styles.heroIntro}>
           It uses your app like a customer, shows you what broke, and drafts a
