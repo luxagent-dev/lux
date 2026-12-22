@@ -131,6 +131,9 @@ interface Identity {
   pending: Set<Promise<void>>;
   // Requests for page text and code that have not finished.
   loading: Set<Request>;
+  // How often each request started during this wait, and the ones that repeat.
+  started: Map<string, number>;
+  polled: Set<string>;
   // Page redirects in a row, so a redirect loop stops.
   redirects: number;
   dialogs: Map<Page, Dialog>;
@@ -163,6 +166,9 @@ async function settledWithin(
 }
 const LOADS_CONTENT = ["document", "script", "stylesheet", "fetch", "xhr"];
 const CONTENT_WAIT_MS = 3000;
+const POLL_REPEATS = 3;
+const requestKey = (request: Request) =>
+  `${request.method()} ${request.url()} ${request.postData() ?? ""}`;
 // These only look at the page, so nothing new has to load.
 const LOOKS = ["inspect", "accessibility", "screenshot", "clipboard"];
 // Separates the frames on the way to a control: `#game >>> #start`.
@@ -324,6 +330,8 @@ export class Executor {
         blocked: [],
         pending: new Set(),
         loading: new Set(),
+        started: new Map(),
+        polled: new Set(),
         assets: new Map(),
         assetBytes: 0,
         redirects: 0,
@@ -869,8 +877,13 @@ export class Executor {
         }
       };
       context.on("request", (request) => {
-        if (LOADS_CONTENT.includes(request.resourceType()))
-          identity.loading.add(request);
+        if (!LOADS_CONTENT.includes(request.resourceType())) return;
+        identity.loading.add(request);
+        if (request.resourceType() === "document") identity.polled.clear();
+        const key = requestKey(request);
+        const times = (identity.started.get(key) ?? 0) + 1;
+        identity.started.set(key, times);
+        if (times >= POLL_REPEATS) identity.polled.add(key);
       });
       context.on("requestfailed", (request) =>
         identity.loading.delete(request),
@@ -1190,11 +1203,15 @@ export class Executor {
   }
   // Pages often load their data after an action. Wait for the requests that the
   // action started, and for the page to show the result. Older requests do not
-  // count, because a long poll never ends.
+  // count, because a long poll never ends. Nor does a request that the page
+  // keeps repeating.
   private async loaded(identity: Identity, older: Set<Request>, run: Run) {
     const until = Math.min(Date.now() + CONTENT_WAIT_MS, run.deadline);
     const loading = () =>
-      [...identity.loading].some((request) => !older.has(request));
+      [...identity.loading].some(
+        (request) =>
+          !older.has(request) && !identity.polled.has(requestKey(request)),
+      );
     while (Date.now() < until && !identity.dialogs.has(identity.page!)) {
       if (!loading()) {
         // Fails when the page is replaced; the next round waits for the new one.
@@ -1678,6 +1695,7 @@ export class Executor {
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
     const older = new Set(identity.loading);
+    identity.started.clear();
     ensure(
       !identity.dialogs.has(page) ||
         [
