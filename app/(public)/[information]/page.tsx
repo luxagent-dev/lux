@@ -56,6 +56,14 @@ const pages: Record<string, PublicPage> = {
         "Saved target credentials are encrypted. Agents and browsers for a run receive the selected credentials for their assigned project. Use test accounts with only the access the test needs.",
       ],
       [
+        "Lux support",
+        [
+          "To keep the service working, Lux staff can see service logs, when a run started and ended, why it ended, its model, and its cost.",
+          "Lux staff can open a run's tasks, activity, evidence, and findings in Lux only after you allow it for that run.",
+          "You choose how long access lasts, up to 7 days. You can end it early and see what support opened.",
+        ],
+      ],
+      [
         "Retention and requests",
         [
           "Evidence is kept for 30 days by default. Account settings can change this period.",
@@ -123,6 +131,7 @@ const pages: Record<string, PublicPage> = {
       ],
       [
         "Report a problem",
+        "To let support read a run, ask your agent to allow support access for it. You approve the request and choose how long it lasts.",
         "Include the run link, what you expected, and what happened. For a billing question, include the purchase or run reference.",
       ],
     ],

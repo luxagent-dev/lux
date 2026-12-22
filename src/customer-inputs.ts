@@ -1,5 +1,9 @@
 import { runLogQuery } from "./run-log-inputs.ts";
-import { overviewQuery } from "./operational-log-inputs.ts";
+import {
+  operatorAccountsQuery,
+  operatorRunsQuery,
+  overviewQuery,
+} from "./operational-log-inputs.ts";
 import {
   billingBindingInput,
   billingProfileUpdateInput,
@@ -51,6 +55,10 @@ import {
 import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
 import { githubIssueInputSchema } from "./github-issue-inputs.ts";
+import {
+  supportAccessSchema,
+  supportReadQuery,
+} from "./support-access-inputs.ts";
 import { runBudgetSchema } from "./run-budget-inputs.ts";
 import {
   findingViewInputSchema,
@@ -186,6 +194,9 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /runs/{id}/logs": runLogQuery,
   "GET /workspace/usage": projectUsageQuery,
   "GET /operator/overview": overviewQuery,
+  "GET /operator/runs": operatorRunsQuery,
+  "GET /operator/accounts": operatorAccountsQuery,
+  "GET /operator/shared-runs/{id}": supportReadQuery,
   "GET /workspace/billing/invoices": invoicesQuery,
   "GET /workspace/audit": auditQuery,
   "GET /workspace/audit/export": auditQuery,
@@ -250,6 +261,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /diagnostics/browser": browserDiagnosticSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,
+  "POST /runs/{id}/support-access": supportAccessSchema,
   "POST /findings/views/search": findingViewWorkspaceSchema,
   "PUT /findings/views/{id}": findingViewInputSchema,
   "DELETE /findings/views/{id}": findingViewWorkspaceSchema,

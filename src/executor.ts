@@ -47,7 +47,7 @@ import type {
   TraceStep,
 } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
-import { checkedAddress, safeRequest } from "./network.ts";
+import { checkedAddress, Connections, safeRequest } from "./network.ts";
 import { blockedAction, noLabel } from "./browser-failure.ts";
 import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
 import type { BrowserProxy } from "./browser-network.ts";
@@ -129,6 +129,7 @@ interface Identity {
   proxy?: BrowserProxy;
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
+  connections: Connections;
   pending: Set<Promise<void>>;
   // Requests for page text and code that have not finished.
   loading: Set<Request>;
@@ -351,6 +352,7 @@ export class Executor {
         polled: new Set(),
         assets: new Map(),
         assetBytes: 0,
+        connections: new Connections(),
         redirects: 0,
         dialogs: new Map(),
       };
@@ -1034,6 +1036,7 @@ export class Executor {
               maxBytes: 20_000_000,
               timeoutMs: 60000,
               signal: identity.signal,
+              connections: identity.connections,
             }).catch(async (error) => {
               if (!external) await this.uncertain(run, method);
               throw error;
@@ -1050,7 +1053,9 @@ export class Executor {
               maxAge > 0 &&
               !/no-store|no-cache|private/i.test(cacheControl) &&
               !response.cookies.length &&
-              !headers.cookie &&
+              // A site that sends the same file whatever the cookie doesn't
+              // list it here. Only this customer's browser session reuses it.
+              !/\bcookie\b|\*/i.test(response.headers.vary || "") &&
               !headers.authorization &&
               identity.assetBytes + response.bytes.length <= 64_000_000
             ) {
@@ -2383,6 +2388,7 @@ export class Executor {
             force: true,
           });
         await identity.proxy?.close();
+        await identity.connections.close();
         await Promise.all(identity.pending);
         this.identities.delete(key);
       }
@@ -2393,6 +2399,7 @@ export class Executor {
       this.browser?.close(),
       ...[...this.identities.values()].flatMap((identity) => [
         ...identity.pending,
+        identity.connections.close(),
         ...(identity.proxy ? [identity.proxy.close()] : []),
       ]),
     ]);

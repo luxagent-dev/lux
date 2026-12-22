@@ -3,6 +3,7 @@ export { logSearchSchema } from "./operational-log-inputs.ts";
 import { ensure, UserError } from "./domain.ts";
 import { OperatorLogsError } from "./http-errors.ts";
 import { operationalLogs, logDetail } from "./operational-logs.ts";
+import { operationalTelemetry } from "./observability.ts";
 import type { PostgresStore } from "./postgres.ts";
 
 // Atomic, deployment-wide admission. Repeated calls consume quota; no retries.
@@ -86,6 +87,8 @@ export function synthetics() {
   );
   return dataset;
 }
+const MAX_SEARCH_DAYS = 7;
+const SEARCH_SECONDS = 15;
 export function operatorLogsStatus() {
   const dataset = process.env.LUX_AXIOM_DATASET || "vercel";
   return {
@@ -95,8 +98,9 @@ export function operatorLogsStatus() {
       !!process.env.AXIOM_QUERY_TOKEN &&
       !!(process.env.VERCEL_PROJECT_ID || process.env.LUX_LOG_PROJECT_ID),
     collection: operationalLogs().status(),
+    traces: operationalTelemetry().status(),
     limits: {
-      maxQueryHours: 24,
+      maxQueryHours: MAX_SEARCH_DAYS * 24,
       maxResults: 200,
       defaultQueryMinutes: 15,
       searchesPerMinute: 10,
@@ -113,6 +117,7 @@ export async function queryAxiom(
   start: number,
   end: number,
   maxRows: number,
+  seconds = 5,
 ) {
   const { origin, dataset } = configuration();
   if (!process.env.AXIOM_QUERY_TOKEN)
@@ -124,7 +129,7 @@ export async function queryAxiom(
     {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(seconds * 1000),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${process.env.AXIOM_QUERY_TOKEN}`,
@@ -142,7 +147,7 @@ export async function queryAxiom(
       throw new OperatorLogsError(
         `Axiom rejected AXIOM_QUERY_TOKEN. Set an Advanced API token that can query ${dataset} and ${synthetics()}, then release Lux to apply it.`,
       );
-    throw Error(`Axiom returned ${response.status}.`);
+    throw new OperatorLogsError(`Axiom returned ${response.status}.`);
   }
   // Bound response memory even if a provider returns too much data.
   const reader = response.body!.getReader();
@@ -153,7 +158,10 @@ export async function queryAxiom(
       const { value, done } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 2097152) throw Error("Axiom response is too large.");
+      if (bytes > 2097152)
+        throw new OperatorLogsError(
+          "The matching logs are too large to return. Use a lower limit or a narrower search.",
+        );
       parts.push(value);
     }
   } finally {
@@ -161,8 +169,11 @@ export async function queryAxiom(
   }
   const body = JSON.parse(Buffer.concat(parts).toString()) as {
     status?: { isPartial?: boolean };
-    tables?: { fields: { name: string }[]; columns: unknown[][] }[];
+    tables?: { fields: { name: string }[]; columns: unknown[][] }[] | null;
   };
+  // Axiom sends a status but no tables when a period has no saved logs.
+  if (body.status && !body.tables)
+    return { rows: [], partial: !!body.status.isPartial };
   ensure(
     Array.isArray(body.tables),
     "Axiom returned an invalid response.",
@@ -195,8 +206,8 @@ export async function searchOperationalLogs(raw: unknown) {
   const end = input.end ? Date.parse(input.end) : Date.now();
   const start = input.start ? Date.parse(input.start) : end - 15 * 60000;
   ensure(
-    start < end && end - start <= 86400000,
-    "Choose a log window of at most 24 hours.",
+    start < end && end - start <= MAX_SEARCH_DAYS * 86400000,
+    `Choose a log window of at most ${MAX_SEARCH_DAYS} days.`,
   );
   // No caller-supplied APL. Literals use JSON escaping; dataset/columns are fixed.
   // Parse both Vercel's JSON-in-message envelope and direct structured events.
@@ -216,7 +227,13 @@ export async function searchOperationalLogs(raw: unknown) {
       apl += ` | where coalesce(tostring(lux.${key}), tostring(column_ifexists(${JSON.stringify(key)}, ""))) == ${JSON.stringify(input[key])}`;
   apl += ` | order by _time desc | take ${input.limit}`;
   try {
-    const result = await queryAxiom(apl, start, end, input.limit);
+    const result = await queryAxiom(
+      apl,
+      start,
+      end,
+      input.limit,
+      SEARCH_SECONDS,
+    );
     const events = result.rows.map(
       (row) => logDetail(row) as Record<string, unknown>,
     );
@@ -230,9 +247,15 @@ export async function searchOperationalLogs(raw: unknown) {
       consoleUrl: logConsoleUrl(),
     };
   } catch (error) {
-    if (error instanceof UserError) throw error;
+    if (error instanceof OperatorLogsError) throw error;
+    if (error instanceof Error && error.name === "TimeoutError")
+      throw new OperatorLogsError(
+        `Axiom did not answer within ${SEARCH_SECONDS} seconds. Try a shorter time window.`,
+      );
     throw new OperatorLogsError(
-      "Log search is temporarily unavailable. Open Axiom or try a shorter time window.",
+      error instanceof UserError
+        ? "Axiom sent an answer that Lux could not read. Open Axiom or try again later."
+        : "Lux could not reach Axiom. Open Axiom or try again later.",
     );
   }
 }

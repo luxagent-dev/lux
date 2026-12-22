@@ -43,7 +43,10 @@ for (let index = 0; index < 14; index++)
       `clerk:${userId}`,
       randomUUID(),
       {
-        state: index === 3 || index === 9 ? "failed" : "completed",
+        // Failed without a Lux problem, so the page still reports all is well.
+        ...(index === 3 || index === 9
+          ? { state: "failed", stopReason: "Check inconclusive" }
+          : { state: "completed" }),
         createdAt: new Date(Date.now() - (index * 4 + 2) * 60000).toISOString(),
       },
     ],
@@ -514,6 +517,36 @@ try {
   await phonePage.waitForTimeout(800);
   await shot(phonePage, "phone-dark", true);
   passed("phone layout", "no horizontal overflow");
+
+  // Runs Lux could not finish change the headline, even though nothing else
+  // is wrong. The longest reason must still fit a phone.
+  for (const minutes of [5, 9])
+    await pool.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+      [
+        `clerk:${userId}`,
+        randomUUID(),
+        {
+          state: "stopped",
+          stopReason: "Browser startup exceeded three minutes",
+          createdAt: new Date(Date.now() - minutes * 60000).toISOString(),
+        },
+      ],
+    );
+  await reconciled();
+  await phonePage.goto(`${origin}/admin?window=24h`);
+  await headline(phonePage)
+    .filter({ hasText: "Lux could not finish 2 runs in this period." })
+    .waitFor({ timeout: 30000 });
+  const wide = await phonePage.evaluate(
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
+  );
+  assert(wide <= 0, `The longer headline overflows by ${wide}px.`);
+  await phonePage.waitForTimeout(800);
+  await shot(phonePage, "phone-dark-failed-runs");
+  passed("failed runs headline", (await headline(phonePage).textContent())!);
   await phone.close();
 
   assert.deepEqual(errors, [], errors.join("\n"));
