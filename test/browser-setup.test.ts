@@ -1,7 +1,8 @@
 // Failure cases: a prepared sandbox reinstalls system packages it already has;
 // available upgrades count as missing packages; a sandbox without a package
 // checks the browser before installing it; a failed download or package install
-// is hidden and the browser check still runs.
+// is hidden and the browser check still runs; the browser check starts before a
+// slow download ends; the package check waits for the download.
 // Runs the real setup script. Only the sandbox's own commands are replaced.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +20,7 @@ const download = "install --only-shell chromium ffmpeg";
 const inspect = "install-deps --dry-run chromium";
 const packages = "install-deps chromium";
 
-async function setup(fails: string[]) {
+async function setup(fails: string[], slowDownload = false) {
   const root = await mkdtemp(join(tmpdir(), "lux-browser-setup-"));
   try {
     const bin = join(root, "bin");
@@ -36,6 +37,15 @@ async function setup(fails: string[]) {
       "playwright",
       [
         `echo "$*" >>"${calls}"`,
+        ...(slowDownload
+          ? [
+              `if [ "$*" = "${download}" ]; then`,
+              `  for i in 1 2 3 4 5 6 7 8 9 10; do [ -e "${root}/apt" ] || sleep 0.5; done`,
+              `  [ -e "${root}/apt" ] || exit 1`,
+              `  sleep 1; echo "download done" >>"${calls}"`,
+              "fi",
+            ]
+          : []),
         `if [ "$*" = "${inspect}" ]; then cp "$APT_CONFIG" "${root}/apt"; fi`,
         `case "$*" in ${fails.map((item) => `"${item}") echo "failed: $*"; exit 1;;`).join(" ")} esac`,
       ].join("\n"),
@@ -70,15 +80,23 @@ async function setup(fails: string[]) {
 test("browser setup installs system packages only when some are missing", async (t) => {
   await t.test("a sandbox that has them", async () => {
     const result = await setup([]);
-    assert.deepEqual(result.calls, [download, inspect, "start --check"]);
+    assert.deepEqual(
+      result.calls.slice(0, 2).sort(),
+      [inspect, download].sort(),
+    );
+    assert.deepEqual(result.calls.slice(2), ["start --check"]);
     assert.match(result.apt, /APT::Get::Upgrade "false";/);
   });
   await t.test("a sandbox that lacks one", async () => {
     const result = await setup([inspect]);
-    assert.deepEqual(result.calls, [
-      download,
-      inspect,
-      packages,
+    assert.equal(result.calls.at(-1), "start --check");
+    assert(result.calls.includes(download));
+    assert(result.calls.indexOf(packages) > result.calls.indexOf(inspect));
+  });
+  await t.test("a slow download", async () => {
+    const result = await setup([], true);
+    assert.deepEqual(result.calls.slice(-2), [
+      "download done",
       "start --check",
     ]);
   });

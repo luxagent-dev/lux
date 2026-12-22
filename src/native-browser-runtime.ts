@@ -51,11 +51,14 @@ export const nativeBrowserSetup = [
   "set -eu",
   "mkdir -p /workspace/lux-browser/node_modules",
   'ln -sfn "$(npm root -g)/playwright" /workspace/lux-browser/node_modules/playwright',
-  "playwright install --only-shell chromium ffmpeg",
   // Sandboxes usually have every system package already, and installing them
-  // again takes seconds. A newer version of one is not a missing package.
+  // again takes seconds. A newer version of one is not a missing package. The
+  // check reads only the disk, so it runs while the browser downloads.
+  "playwright install --only-shell chromium ffmpeg &",
+  "download=$!",
   "printf 'APT::Get::Upgrade \"false\";\\n' >/workspace/lux-browser/apt.conf",
   "APT_CONFIG=/workspace/lux-browser/apt.conf playwright install-deps --dry-run chromium || playwright install-deps chromium",
+  'wait "$download"',
   'if [ "$(id -u)" = 0 ]; then',
   "  id lux-browser >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /tmp/lux-browser-home lux-browser",
   "  install -d -m 0755 -o lux-browser -g lux-browser /workspace/outputs/browser /tmp/lux-browser-home",
