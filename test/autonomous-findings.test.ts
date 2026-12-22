@@ -59,6 +59,63 @@ test("report parsing accepts one JSON fence and preserves strict validation", ()
     assert.throws(() => parseAutonomousReport(answer));
 });
 
+// A hunt that proved a bug must not lose it to a long label. Failures: one long
+// area, title or list rejects the report; shortening drops findings or accepts
+// missing facts; the saved error does not name the wrong field.
+test("text over its length limit is shortened instead of losing the report", () => {
+  const id = "f1270135-ab59-4230-8d8f-5538aa211aca";
+  const finding = {
+    ...bug,
+    surface: null,
+    primaryEvidenceId: id,
+    evidenceIds: [id],
+    duplicateOf: null,
+  };
+  const report = (changes: object, coverage: object = {}) =>
+    JSON.stringify({
+      findings: [{ ...finding, ...changes }],
+      blockers: [],
+      coverage: { tested: ["Search"], notTested: [], ...coverage },
+    });
+  const kept = parseAutonomousReport(
+    report(
+      { title: "Long title ".repeat(30), steps: "Open the page. ".repeat(400) },
+      {
+        tested: [`List filters (${"provider, ".repeat(20)})`, "Search"],
+        notTested: Array.from({ length: 30 }, (_, index) => `Area ${index}`),
+      },
+    ),
+    2,
+  );
+  assert("coverage" in kept);
+  assert.equal(kept.findings.length, 1);
+  assert.match(kept.findings[0]!.title, /^Long title .*…$/);
+  assert(kept.findings[0]!.title.length <= 200);
+  assert(kept.findings[0]!.steps.length <= 4000);
+  assert.equal(kept.findings[0]!.actual, bug.actual);
+  assert.match(kept.coverage.tested[0]!, /^List filters \(provider, .*…$/);
+  assert(kept.coverage.tested[0]!.length <= 120);
+  assert.equal(kept.coverage.tested[1], "Search");
+  assert.equal(kept.coverage.notTested.length, 20);
+
+  const tooMany = JSON.stringify({
+    findings: Array.from({ length: 51 }, () => finding),
+    blockers: [],
+    coverage: { tested: [], notTested: [] },
+  });
+  assert.throws(() => parseAutonomousReport(tooMany, 2), /findings/);
+  for (const [field, value] of [
+    ["steps", ""],
+    ["severity", "minor"],
+    ["primaryEvidenceId", "not-an-id"],
+  ] as const)
+    assert.throws(
+      () => parseAutonomousReport(report({ [field]: value }), 2),
+      (error: { issues?: { path: unknown[] }[] }) =>
+        error.issues?.[0]?.path.join(".") === `findings.0.${field}`,
+    );
+});
+
 test("the report contract requires actionable facts without a mandatory checklist", () => {
   assert.equal(
     autonomousReportSchema.parse({ findings: [], blockers: [] }).findings
