@@ -48,6 +48,9 @@ export function workspacePermission(
     method !== "GET"
   )
     return "admin";
+  // Showing a run to Lux support is an administrator's decision.
+  if (/^\/runs\/[^/]+\/support-access$/.test(path) && method !== "GET")
+    return "admin";
   if (/^\/account\/(?:provider-key|openai-key|webhook)/.test(path))
     return "credentials";
   if (/^\/integrations\/.*\/(?:start|callback|setup)$/.test(path))

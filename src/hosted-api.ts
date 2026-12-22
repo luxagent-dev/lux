@@ -11,6 +11,13 @@ import {
   requireClerkOrganizations,
 } from "./identity.ts";
 import { centsText } from "./pricing.ts";
+import {
+  allowSupportAccess,
+  endSupportAccess,
+  listSharedRuns,
+  readSharedRun,
+  supportAccess,
+} from "./support-access.ts";
 import { listOperatorRuns } from "./operator-runs.ts";
 import { readOperatorOverview } from "./operator-overview.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
@@ -778,6 +785,43 @@ async function handleHostedAPI(
         access,
       ),
     );
+  if (path === "/api/operator/shared-runs" && method === "GET")
+    return send(await listSharedRuns(store, access));
+  const sharedRun = path.match(
+    /^\/api\/operator\/shared-runs\/([a-f0-9-]{36})$/,
+  )?.[1];
+  if (sharedRun && method === "GET")
+    return readSharedRun(
+      store,
+      sharedRun,
+      Object.fromEntries(new URL(request.url).searchParams),
+      access,
+      (target, readPath) =>
+        handleHostedAPI(
+          new Request(new URL(readPath, request.url)),
+          target.owner,
+          undefined,
+          target,
+        ),
+    );
+  const supportRun = path.match(
+    /^\/api\/runs\/([a-f0-9-]{36})\/support-access$/,
+  )?.[1];
+  if (supportRun) {
+    if (method === "GET") return send(await supportAccess(store, supportRun));
+    if (method === "POST")
+      return send(
+        await allowSupportAccess(
+          store,
+          supportRun,
+          await jsonBody(request),
+          currentWorkspaceRequest()?.actor || owner,
+        ),
+      );
+    if (method === "DELETE")
+      return send(await endSupportAccess(store, supportRun));
+    ensure(false, "Method not allowed.", 405);
+  }
   if (path === "/api/operator/overview" && method === "GET")
     return send(
       await readOperatorOverview(

@@ -36,6 +36,8 @@ export const runDataTables = [
     "lux_provider_resources",
     "lux_evidence_sweeps",
     "lux_preview_checks",
+    "lux_support_access",
+    "lux_support_reads",
     "lux_sessions",
     "lux_jobs",
   ].map((table) => [table, "owner=$1 AND run_id=$2::uuid"]),

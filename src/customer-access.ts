@@ -110,7 +110,7 @@ export function requiredScope(
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
   if (
-    /\/operator\/(?:logs(?:\/|$)|health$|overview$|runs$|accounts\/|workspace-sso(?:\/|$))/.test(
+    /\/operator\/(?:logs(?:\/|$)|health$|overview$|runs$|shared-runs(?:\/|$)|accounts\/|workspace-sso(?:\/|$))/.test(
       path,
     )
   )
@@ -154,6 +154,7 @@ export function requiredScope(
   if (/\/projects\/[^/]+\/repairs$/.test(path)) return "credentials";
   if (/\/(?:api-tokens|(?:login-)?credentials)$/.test(path))
     return "credentials";
+  if (/^\/runs\/[^/]+\/support-access$/.test(path)) return "write";
   if (path.endsWith("/queued-start")) return "run";
   // Marking fixed and undoing it are queue edits; a check now is a paid run.
   if (/^\/findings\/[^/]+\/fix-request$/.test(path)) return "write";
