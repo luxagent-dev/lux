@@ -1,6 +1,8 @@
 // A reproduction recording uses real Chromium and a real local target. It can
 // fail by losing the page's sign-in, by saving an empty or oversized clip, by
-// leaving a password readable in the video, or by never reaching the finding.
+// leaving a password readable in the video, by never reaching the finding, or by
+// going back to a desktop-size page when it starts or ends, which hides bugs
+// that only phones have.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -35,7 +37,7 @@ test("a recorded reproduction keeps the sign-in and reaches the finding", async 
     );
     const run = await app.runner.startRun(agent.id);
     const active = app.store.update("run", run.id, { state: "running" });
-    const act = (action: string, extra: Record<string, string> = {}) =>
+    const act = (action: string, extra: Record<string, string | number> = {}) =>
       app.runner.executor.browserAction(active, {
         identity: "repro",
         action,
@@ -47,7 +49,15 @@ test("a recorded reproduction keeps the sign-in and reaches the finding", async 
       .context()
       .addCookies([{ name: "session", value: "kept", url: target.origin }]);
     await assert.rejects(act("save_recording"), /start_recording/);
+    const phone = { width: 390, height: 844 };
+    const size = async () =>
+      (await app.runner.executor.page(active, "repro")).page.evaluate(() => ({
+        width: innerWidth,
+        height: innerHeight,
+      }));
+    await act("resize", phone);
     await act("start_recording");
+    assert.deepEqual(await size(), phone);
     await assert.rejects(act("start_recording"), /already in progress/);
     await act("fill", { selector: "#email", value: "sam@example.test" });
     await act("fill", { selector: "#password", value: "not-the-password" });
@@ -64,6 +74,26 @@ test("a recorded reproduction keeps the sign-in and reaches the finding", async 
       String(saved.observation.screenshotEvidenceId),
     );
     assert(screenshot.observation.screenshot);
+
+    // The clip fills its frame, and testing continues at the same size.
+    const viewer = await (
+      await app.runner.executor.page(active, "repro")
+    ).page
+      .context()
+      .browser()!
+      .newPage();
+    const frame = await viewer.evaluate(async (data) => {
+      const video = document.createElement("video");
+      video.src = `data:video/webm;base64,${data}`;
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = resolve;
+        video.onerror = reject;
+      });
+      return { width: video.videoWidth, height: video.videoHeight };
+    }, saved.observation.recording!.data);
+    await viewer.close();
+    assert.deepEqual(frame, phone);
+    assert.deepEqual(await size(), phone);
 
     // The identity returns to the same page with its cookies.
     const after = await app.runner.executor.page(active, "repro");
