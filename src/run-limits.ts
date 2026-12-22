@@ -36,8 +36,17 @@ export function hasCompleteRunCost(cost?: {
 
 // The provider lets the request that crosses its limit finish, so a session's
 // budget stays a little under the run's limit.
+const SESSION_MARGIN_CENTS = 5;
 export function sessionBudgetCents(limitCents: number, heldCents = 0) {
-  return Math.max(1, limitCents - 5 - heldCents);
+  return Math.max(1, limitCents - SESSION_MARGIN_CENTS - heldCents);
+}
+
+// One large step can use up the money held for the report. While the run is
+// still under its own limit, the report may use the margin as well.
+export function reportHeldCents(limitCents: number, spentCents: number) {
+  return Math.ceil(spentCents) >= sessionBudgetCents(limitCents)
+    ? -SESSION_MARGIN_CENTS
+    : 0;
 }
 
 // Findings are saved from the agent's final report. Part of each limit is held

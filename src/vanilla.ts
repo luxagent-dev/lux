@@ -31,6 +31,7 @@ import {
   nativeRunExpiresAt,
   IDLE_RUN_MS,
   budgetSessionAvailable,
+  reportHeldCents,
   reportReserveCents,
   reportReserveMs,
   reportsFindings,
@@ -654,7 +655,13 @@ async function requestReport(
       return;
     try {
       // A session at its budget rejects messages, so raise the budget first.
-      await api.setBudget(current.sessionId!, providerLimitCents(current));
+      const limitCents = providerLimitCents(current);
+      const spent = (await runCost(store, current)).totalEstimatedMicros;
+      await api.setBudget(
+        current.sessionId!,
+        limitCents,
+        reportHeldCents(limitCents, spent / 10000),
+      );
       await api.redirect(current.sessionId!, REPORT_REQUEST);
     } catch (error) {
       const refused =
