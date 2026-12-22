@@ -1053,7 +1053,9 @@ export class Executor {
               maxAge > 0 &&
               !/no-store|no-cache|private/i.test(cacheControl) &&
               !response.cookies.length &&
-              !headers.cookie &&
+              // A site that sends the same file whatever the cookie doesn't
+              // list it here. Only this customer's browser session reuses it.
+              !/\bcookie\b|\*/i.test(response.headers.vary || "") &&
               !headers.authorization &&
               identity.assetBytes + response.bytes.length <= 64_000_000
             ) {
