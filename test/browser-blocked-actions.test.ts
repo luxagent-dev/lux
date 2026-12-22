@@ -146,27 +146,31 @@ test("an action that can't be done says why, after one wait", async () => {
           );
     }
     const messages: Record<string, string> = {};
-    await Promise.all(
-      cases.map(async ([name, action, args]) => {
+    // The short waits share one session, while the long cases run beside them.
+    const waits = async () => {
+      await browser("navigate", { url: origin + "/" });
+      for (const [name, action, args] of [
+        ["framed", "click", { selector: "#start" }],
+        ["framedWait", "wait", { selector: "#start" }],
+        ["deepWait", "wait", { selector: "#deep" }],
+        ["otherSite", "wait", { selector: "#promo" }],
+        ["missingWait", "wait", { selector: "#gone" }],
+        ["hiddenWait", "wait", { selector: "#ghost" }],
+        ["stillThere", "wait", { selector: "#open", state: "hidden" }],
+      ] as const)
+        messages[name] = await refused(
+          name,
+          action,
+          action === "wait" ? { ...args, timeoutMs: 500 } : args,
+          "browser",
+        );
+    };
+    await Promise.all([
+      waits(),
+      ...cases.map(async ([name, action, args]) => {
         messages[name] = await refused(name, action, args);
       }),
-    );
-    await browser("navigate", { url: origin + "/" });
-    for (const [name, action, args] of [
-      ["framed", "click", { selector: "#start" }],
-      ["framedWait", "wait", { selector: "#start" }],
-      ["deepWait", "wait", { selector: "#deep" }],
-      ["otherSite", "wait", { selector: "#promo" }],
-      ["missingWait", "wait", { selector: "#gone" }],
-      ["hiddenWait", "wait", { selector: "#ghost" }],
-      ["stillThere", "wait", { selector: "#open", state: "hidden" }],
-    ] as const)
-      messages[name] = await refused(
-        name,
-        action,
-        action === "wait" ? { ...args, timeoutMs: 1000 } : args,
-        "browser",
-      );
+    ]);
     await mkdir("test-results", { recursive: true });
     await writeFile(
       "test-results/browser-blocked-actions.json",
