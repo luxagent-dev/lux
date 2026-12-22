@@ -52,7 +52,7 @@ import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
 import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
-import type { Storage } from "./storage.ts";
+import type { Result, RunCheck, Storage } from "./storage.ts";
 import { totp } from "./totp.ts";
 import type { LoginCredentials, RunApiToken } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
@@ -182,7 +182,10 @@ export class Executor {
   browser?: Browser;
   identities = new Map<string, Identity>();
   network = new Map<string, { requests: number; bytes: number }>();
-  private runChecks = new Map<string, { until: number; value: Promise<Run> }>();
+  private runChecks = new Map<
+    string,
+    { until: number; value: Promise<RunCheck> }
+  >();
   login?: LoginCredentials & { projectId: string };
   // Authenticator codes sent this session, redacted like the password.
   loginCodes = new Set<string>();
@@ -215,16 +218,19 @@ export class Executor {
     );
     return matches.length === 1 ? matches[0] : undefined;
   }
-  private currentRun(runId: string, fresh: boolean) {
+  private currentRun(
+    runId: string,
+    fresh?: () => Result<RunCheck>,
+  ): Promise<RunCheck> {
     const cached = this.runChecks.get(runId);
     if (!fresh && cached && cached.until > Date.now()) return cached.value;
-    const value = Promise.resolve(this.store.get("run", runId)).catch(
-      (error) => {
-        if (this.runChecks.get(runId)?.value === value)
-          this.runChecks.delete(runId);
-        throw error;
-      },
-    );
+    const value = Promise.resolve(
+      fresh ? fresh() : this.store.get("run", runId),
+    ).catch((error) => {
+      if (this.runChecks.get(runId)?.value === value)
+        this.runChecks.delete(runId);
+      throw error;
+    });
     // ponytail: one-second state cache limits dependency RPC bursts; use pushed
     // worker state if sub-second cancellation becomes necessary.
     this.runChecks.set(runId, { until: Date.now() + 1000, value });
@@ -368,8 +374,14 @@ export class Executor {
     body = "",
   ) {
     executionSignal()?.throwIfAborted();
-    if (countAction) await this.store.reserveAction(run.id, cleanup);
-    const current = await this.currentRun(run.id, countAction);
+    const current = await this.currentRun(
+      run.id,
+      countAction
+        ? async () =>
+            (await this.store.reserveAction(run.id, cleanup)) ??
+            this.store.get("run", run.id)
+        : undefined,
+    );
     ensure(
       cleanup
         ? current.state === "cleaning"
@@ -2071,12 +2083,6 @@ export class Executor {
     const fullArgs = [...command.prefix, ...args.args];
     const surface = softwareSurface(plan, command.program, fullArgs);
     ensure(surface, "Command is outside the approved software plan.", 403);
-    const current = await this.currentRun(run.id, true);
-    ensure(
-      ["running", "verifying"].includes(current.state) &&
-        Date.now() < current.deadline,
-      "Run limit reached or run is paused.",
-    );
     await this.store.reserveAction(run.id, false);
     const identity = this.identity(run, args.identity);
     const result = await this.software.run(
