@@ -2,6 +2,7 @@ import { requireAccountNotDeleted } from "./account-status.ts";
 import { isOperator } from "./account-allowances.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
+import { fullUrl } from "./http-url.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { recordCredentialUse, scopes } from "./customer-permissions.ts";
@@ -69,21 +70,17 @@ export function authorizationMetadata() {
     authorization_response_iss_parameter_supported: true,
   };
 }
-const redirectSchema = z
-  .string()
-  .max(2048)
-  .url()
-  .refine((value) => {
-    const url = new URL(value);
-    return (
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      (url.protocol === "https:" ||
-        (url.protocol === "http:" &&
-          ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-    );
-  });
+const redirectSchema = fullUrl.max(2048).refine((value) => {
+  const url = new URL(value);
+  return (
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    (url.protocol === "https:" ||
+      (url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+  );
+});
 const clientSchema = z.object({
   client_name: z.string().trim().min(1).max(100).default("Agent application"),
   redirect_uris: z.array(redirectSchema).min(1).max(3),
