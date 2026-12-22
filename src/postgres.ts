@@ -168,7 +168,17 @@ export class PostgresStore implements Storage {
       transaction.mutated = true;
     return observe(
       "db.query",
-      { operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase() },
+      {
+        operation: sql.trim().split(/\s+/, 1)[0]?.toUpperCase(),
+        outcome: {
+          // Table names only. The statement itself never goes to the logs.
+          tables: [...new Set(sql.match(/\blux_[a-z_]+\b/g))]
+            .slice(0, 5)
+            .join(", "),
+          // None was free, so the time includes opening one or waiting for one.
+          waitedForConnection: !transaction && this.pool.idleCount === 0,
+        },
+      },
       () => (this.context.getStore()?.client || this.pool).query(sql, values),
     );
   }
