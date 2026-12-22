@@ -44,6 +44,25 @@ globalThis.fetch = async (input, init) => {
     startTime: string;
     endTime: string;
   };
+  // Axiom refuses a where clause that ORs a _time comparison with another
+  // condition (checked against the live query API on 2026-12-21).
+  const timeOr = body.apl
+    .split("|")
+    .find(
+      (part) =>
+        /^\s*where\b/.test(part) &&
+        /\bor\b/.test(part) &&
+        /\b_time\s*[<>=]/.test(part),
+    );
+  if (timeOr)
+    return Response.json(
+      {
+        code: 400,
+        message:
+          "the requested time interval is impossible: 'or' of time ranges is currently unsupported",
+      },
+      { status: 400 },
+    );
   const start = Date.parse(body.startTime);
   const end = Date.parse(body.endTime);
   const now = Date.now();
