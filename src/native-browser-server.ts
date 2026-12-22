@@ -16,7 +16,10 @@ import type { RPC } from "./remote.ts";
 import { ensure, redact } from "./domain.ts";
 import type { Run, Evidence } from "./domain.ts";
 import { screenshotSchema } from "./finding-report.ts";
-import { BrowserObservationPresenter } from "./browser-observation.ts";
+import {
+  BrowserObservationPresenter,
+  withoutRepeats,
+} from "./browser-observation.ts";
 import { schemas, cleanupSchema, descriptions } from "./tools.ts";
 
 const outputDirectory = resolve(
@@ -261,6 +264,8 @@ async function main() {
                   },
                 }
               : evidence;
+        const said =
+          full || !evidence.observation ? presented : withoutRepeats(presented);
         const content: (
           | { type: "text"; text: string }
           | { type: "image"; data: string; mimeType: string }
@@ -269,10 +274,10 @@ async function main() {
             type: "text",
             text: JSON.stringify(
               redact({
-                ...presented,
+                ...said,
                 observation: evidence.observation
                   ? {
-                      ...presented.observation,
+                      ...said.observation,
                       screenshot: undefined,
                       // The saved evidence keeps the video. As text it would fill
                       // the agent's context.

@@ -1,4 +1,4 @@
-// Failures: compact output loses selectors, false/empty states or select options;
+// Failures: compact output loses selectors, states that say something or select options;
 // shell JSON wrappers inflate text; saved evidence changes; cross-run reads leak;
 // masking, screenshots, scoped inspection, dialogs or validation stop working.
 import test from "node:test";
@@ -24,7 +24,7 @@ function expand(table: { columns: string[]; rows: unknown[][] }) {
     Object.fromEntries(table.columns.map((key, index) => [key, row[index]])),
   );
 }
-test("compact browser tables retain every recorded control attribute", () => {
+test("compact browser tables retain every control attribute that says something", () => {
   const controls = Array.from({ length: 100 }, (_, index) => ({
     selector: `#control-${index}`,
     tag: "select",
@@ -56,7 +56,26 @@ test("compact browser tables retain every recorded control attribute", () => {
   };
   const before = JSON.stringify(record);
   const compact = compactBrowserEvidence(record);
-  assert.deepEqual(expand(compact.observation.controls!), controls);
+  assert.deepEqual(
+    expand(compact.observation.controls!),
+    controls.map(
+      ({ focused: _f, disabled: _d, name: _n, type: _t, role: _r, ...says }) =>
+        says,
+    ),
+  );
+  const [firstControl, ...others] = controls;
+  const mixed = compactBrowserEvidence({
+    observation: {
+      controls: [
+        { ...firstControl!, disabled: true, focused: true },
+        ...others,
+      ],
+    },
+  });
+  assert.deepEqual(
+    expand(mixed.observation.controls!).map((c) => [c.disabled, c.focused]),
+    controls.map((_, index) => [index === 0, index === 0]),
+  );
   assert.equal(compact.observation.body, "Visible error");
   assert.deepEqual(compact.observation.dialog, record.observation.dialog);
   assert.equal(compact.observation.bodyTruncated, true);
@@ -198,7 +217,14 @@ test(
           (row) => row.selector === control.selector,
         )!;
         for (const [key, value] of Object.entries(control))
-          assert.deepEqual(presented[key], value);
+          // A column that says nothing for every control is left out.
+          assert.deepEqual(
+            presented[key] ??
+              { id: "", focused: false, disabled: false }[key] ??
+              null,
+            value,
+            key,
+          );
       }
       const read = await client.callTool({
         name: "read_evidence",
@@ -235,6 +261,9 @@ test(
         JSON.parse(completeText).observation.controls,
         originalUnchanged.observation.controls,
       );
+      const repeated = await call({ action: "inspect" });
+      assert(repeated.evidence.observation.unchanged.body);
+      assert.equal(repeated.evidence.observation.controls, undefined);
       const explicit = await call({ action: "inspect" });
       assert(explicit.evidence.observation.body);
       assert(explicit.evidence.observation.controls);

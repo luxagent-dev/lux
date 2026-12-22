@@ -46,6 +46,12 @@ import { migrate } from "../scripts/migrate.ts";
 import { changeAllowance } from "../src/account-allowances.ts";
 import { seedRunState } from "./run-fixture.ts";
 
+// These waits check that a worker acts, not how fast. On a busy CI machine,
+// starting one can take almost 30 seconds. Each wait ends as soon as the worker is ready.
+const WORKER_WAIT = 90000;
+const WORKER_FINISH = 300000;
+const WORKER_MINUTES = 6;
+
 assert.equal(process.env.LUX_RUNTIME, "local");
 process.env.LUX_MONTHLY_CENTS = "2000";
 assert.match(
@@ -607,7 +613,7 @@ try {
   const selected = new Set(caseValues("scenario", workerCases));
   if (selected.has("pause")) {
     const run = await enqueue(store, agent.id);
-    await store.update("agent", agent.id, { maxMinutes: 3 });
+    await store.update("agent", agent.id, { maxMinutes: WORKER_MINUTES });
     await assert.rejects(
       () => enqueue(store, agent.id),
       /overlap|unfinished|active/i,
@@ -647,7 +653,7 @@ try {
     );
     await until(
       async () => Boolean(releaseBootstrap),
-      30000,
+      WORKER_WAIT,
       "Worker did not bootstrap.",
     );
     await command(store, run.id, "pause");
@@ -655,7 +661,7 @@ try {
     heldRun = "";
     await until(
       async () => (await store.get("run", run.id)).state === "paused",
-      30000,
+      WORKER_WAIT,
       "Worker did not pause.",
     );
     const pausedActions = (await store.get("run", run.id)).actions;
@@ -674,7 +680,7 @@ try {
         if (current.state === "blocked") throw new Error(current.error);
         return current.state === "completed";
       },
-      90000,
+      WORKER_FINISH,
       "Worker did not complete the verified finding.",
     );
     const findings = await store.forRun("finding", run.id);
@@ -798,7 +804,7 @@ try {
       ),
     );
   }
-  await store.update("agent", agent.id, { maxMinutes: 3 });
+  await store.update("agent", agent.id, { maxMinutes: WORKER_MINUTES });
   if (selected.has("continuation")) {
     const continuationProject = await store.insert(
       "project",
@@ -810,7 +816,7 @@ try {
       agentSchema.parse({
         ...agent,
         name: "Continue after cleanup",
-        maxMinutes: 3,
+        maxMinutes: WORKER_MINUTES,
         projectId: continuationProject.id,
         maxActions: 5,
       }),
@@ -825,13 +831,13 @@ try {
         (await store.forRun("evidence", continuedRun.id)).some(
           (e) => e.observation.screenshot,
         ),
-      30000,
+      WORKER_WAIT,
       "Initial worker did not save browser evidence.",
     );
     await command(store, continuedRun.id, "stop");
     await until(
       async () => (await store.get("run", continuedRun.id)).state === "stopped",
-      30000,
+      WORKER_WAIT,
       "Initial continuation worker did not stop.",
     );
     await dispatch(workers, api, false);
@@ -852,7 +858,7 @@ try {
       requestId: randomUUID(),
       expectedContinuation: 0,
       additionalActions: 20,
-      additionalMinutes: 3,
+      additionalMinutes: WORKER_MINUTES,
     });
     const nativeContinuation = await store.get("run", continuedRun.id);
     assert.equal(nativeContinuation.execution, "openai_hosted");
@@ -890,7 +896,7 @@ try {
         if (r.state === "blocked") throw new Error(r.error);
         return r.state === "completed";
       },
-      90000,
+      WORKER_FINISH,
       "Continuation did not complete.",
     ).catch(async (error) => {
       const current = await store.get("run", continuedRun.id);
@@ -958,7 +964,7 @@ try {
     await command(store, stopped.id, "stop");
     await until(
       async () => (await store.get("run", stopped.id)).state === "stopped",
-      30000,
+      WORKER_WAIT,
       "Worker did not stop.",
     );
     await dispatch(workers, api, false);
@@ -1006,7 +1012,7 @@ try {
     await until(
       async () =>
         Boolean(releaseBootstrap && releaseBootstrap !== previousBootstrap),
-      30000,
+      WORKER_WAIT,
       "Lost-reply fixture did not bootstrap.",
     );
     await dispatch(workers, api, false);
@@ -1027,7 +1033,7 @@ try {
     await command(store, scheduled.id, "stop");
     await until(
       async () => (await store.get("run", scheduled.id)).state === "stopped",
-      30000,
+      WORKER_WAIT,
       "Scheduled run did not stop.",
     );
     await dispatch(workers, api, false);
@@ -1065,7 +1071,7 @@ try {
         execution: "local_worker",
         model: "gpt-6-luna",
         task: "Try the login and independently verify a defect",
-        maxMinutes: 3,
+        maxMinutes: WORKER_MINUTES,
         maxCostCents: 100,
         stopOnFinding: true,
       }),
@@ -1081,7 +1087,7 @@ try {
         if (current.state === "blocked") throw new Error(current.error);
         return current.state === "completed";
       },
-      120000,
+      WORKER_FINISH,
       "The report recovery worker did not finish.",
     );
     const reportFindings = await store.forRun("finding", reportRun.id);

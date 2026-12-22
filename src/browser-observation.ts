@@ -6,7 +6,8 @@ export interface ControlTable {
 }
 
 // Presentation only: the stored observation keeps the original control objects.
-// Column names occur once; every recorded value (including false and "") stays.
+// Column names occur once. A column is left out only when it says nothing for
+// every control: absent attributes, no ID, not focused, not disabled.
 export function compactBrowserEvidence<T extends { observation: Observation }>(
   evidence: T,
 ): Omit<T, "observation"> & {
@@ -19,22 +20,91 @@ export function compactBrowserEvidence<T extends { observation: Observation }>(
     ...evidence,
     observation: {
       ...evidence.observation,
-      controls: controlTable(controls),
+      controls: controlTable(controls, true),
     },
   };
 }
-function controlTable(controls: Record<string, unknown>[]): ControlTable {
+// Some products put the whole page state in every link. A long part after ? or #
+// is shown on the first control that has it; later ones name that control.
+function sharedLinkState(controls: Record<string, unknown>[]) {
+  const shownBy = new Map<string, unknown>();
+  return controls.map(({ href, selector }) => {
+    const start = typeof href === "string" ? href.search(/[?#]/) : -1;
+    if (typeof href !== "string" || start < 0 || href.length - start < 100)
+      return href;
+    const state = href.slice(start);
+    if (shownBy.has(state))
+      return `${href.slice(0, start + 1)}(same as ${String(shownBy.get(state))})`;
+    shownBy.set(state, selector);
+    return href;
+  });
+}
+const EMPTY: Record<string, unknown> = {
+  id: "",
+  focused: false,
+  disabled: false,
+};
+function controlTable(
+  controls: Record<string, unknown>[],
+  leaveOutEmpty = false,
+): ControlTable {
   const columns = [
     ...new Set(controls.flatMap((control) => Object.keys(control))),
-  ];
+  ].filter(
+    (column) =>
+      !leaveOutEmpty ||
+      controls.some(
+        (control) => (control[column] ?? null) !== (EMPTY[column] ?? null),
+      ),
+  );
+  const hrefs = sharedLinkState(controls);
   return {
     columns,
-    rows: controls.map((control) =>
-      columns.map((column) => control[column] ?? null),
+    rows: controls.map((control, index) =>
+      columns.map(
+        (column) =>
+          (column === "href" ? hrefs[index] : control[column]) ?? null,
+      ),
     ),
   };
 }
 
+// An agent has one run and session, so its results leave them out. One open tab
+// and a request's address say what observation.url says. Saved evidence and
+// read_evidence keep every field.
+export function withoutRepeats(
+  view: Pick<
+    import("./domain.ts").Evidence,
+    "runId" | "contextId" | "phase" | "action" | "observation"
+  >,
+) {
+  const { runId: _run, contextId: _context, phase: _phase, ...rest } = view;
+  const { url, tabs, bodyTruncated, blocked, controlRange } = view.observation;
+  const range = controlRange as
+    | { offset?: number; nextOffset?: number | null }
+    | undefined;
+  return {
+    ...rest,
+    ...(url !== undefined && view.action.url === url
+      ? { action: { ...view.action, url: undefined } }
+      : {}),
+    observation: {
+      ...view.observation,
+      ...(Array.isArray(tabs) && tabs.length === 1 && tabs[0]?.url === url
+        ? { tabs: undefined }
+        : {}),
+      // These matter only when text was cut, a request was blocked, or the
+      // page has more controls than this result.
+      ...(bodyTruncated === false ? { bodyTruncated: undefined } : {}),
+      ...(Array.isArray(blocked) && !blocked.length
+        ? { blocked: undefined }
+        : {}),
+      ...(range && !range.offset && range.nextOffset === null
+        ? { controlRange: undefined }
+        : {}),
+    },
+  };
+}
 export function shellToolText(result: {
   content?: { type: string; text?: string }[];
   isError?: boolean;
@@ -51,7 +121,9 @@ export function shellToolText(result: {
 // No baseline / changed frame -> full output, remember the current fields.
 // Same frame + equal field -> reference the last output that included that field.
 // Same frame + few changed controls -> only those controls, new baseline.
-// Changed field / explicit inspect -> include it and replace its baseline.
+// Changed field -> include it and replace its baseline.
+// Whole-page inspect -> same rules, because agents inspect after most actions.
+// The same inspect again -> full output, for an agent that cut the last one short.
 // The frame ignores the address after ? or #, because many products keep state
 // there. A different page is a different frame. Every output has the address.
 // Scoped inspect / incomplete / oversized -> full output, no baseline update.
@@ -59,6 +131,7 @@ export function shellToolText(result: {
 type BrowserBaseline = {
   frame: string;
   lastId: string;
+  shortInspect: boolean;
   body: { value: string; id: string };
   controls: { value: string; id: string; list: Control[] };
 };
@@ -121,6 +194,7 @@ export class BrowserObservationPresenter {
     const next: BrowserBaseline = {
       frame,
       lastId: evidence.id,
+      shortInspect: false,
       body: { value: observation.body, id: evidence.id },
       controls: {
         value: controls,
@@ -138,10 +212,12 @@ export class BrowserObservationPresenter {
         "resize",
         "tab",
         "close_tab",
-        "inspect",
         "accessibility",
-      ].includes(action)
+      ].includes(action) &&
+      !(action === "inspect" && previous.shortInspect)
     ) {
+      // The frame includes the window size, so it is the same as before.
+      view.observation.viewport = undefined;
       if (previous.body.value === observation.body) {
         view.observation.body = undefined;
         unchanged.body = previous.body.id;
@@ -166,6 +242,14 @@ export class BrowserObservationPresenter {
         }
       }
       if (Object.keys(unchanged).length) view.observation.unchanged = unchanged;
+      if (
+        action === "inspect" &&
+        (!view.observation.body || !view.observation.controls)
+      ) {
+        next.shortInspect = true;
+        view.observation.note =
+          "Only what changed since your last look is shown. Inspect again to see the whole page.";
+      }
     }
     this.previous.delete(key);
     this.previous.set(key, next);
