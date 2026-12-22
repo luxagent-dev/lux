@@ -630,6 +630,14 @@ function reportLimit(
   return limit && api.supportsBudgetResume ? limit : undefined;
 }
 
+// Sending the same message again cannot help.
+const providerRefused = (error: unknown) =>
+  error instanceof UserError ||
+  (error instanceof APIError &&
+    !!error.status &&
+    error.status < 500 &&
+    ![408, 429].includes(error.status));
+
 async function requestReport(
   store: PostgresStore,
   run: Run,
@@ -673,13 +681,7 @@ async function requestReport(
       );
       await api.redirect(current.sessionId!, REPORT_REQUEST);
     } catch (error) {
-      const refused =
-        error instanceof UserError ||
-        (error instanceof APIError &&
-          error.status &&
-          error.status < 500 &&
-          ![408, 429].includes(error.status));
-      if (!refused) throw error;
+      if (!providerRefused(error)) throw error;
       await store.update("run", run.id, {
         reportRequest: { ...request, state: "failed" },
       });
@@ -700,7 +702,11 @@ async function requestReport(
 // then says only that the budget was reached.
 async function reportAtBudget(run: Run, api: AgentsAPI) {
   if (run.repair) return;
-  const answer = await api.lastMessage(run.sessionId!);
+  // After a hunt was sent back, its earlier report is out of date.
+  const turn = run.keepTesting && (await api.latestTurn(run.sessionId!));
+  const answer = turn
+    ? await api.finalAnswer(run.sessionId!, turn.id)
+    : await api.lastMessage(run.sessionId!);
   try {
     if (reportsFindings(run))
       parseAutonomousReport(answer, run.agentReportVersion, !!run.pullRequest);
@@ -709,6 +715,132 @@ async function reportAtBudget(run: Run, api: AgentsAPI) {
   } catch {
     return undefined;
   }
+}
+
+// Agents often end a bug hunt early, with no bug and a list of areas they did
+// not test. While money and time are left, Lux sends them back.
+//
+// | Sent back | Event                                  | Next      | Effect          |
+// | none, sent| a turn ends early with no new bug      | requested | none            |
+// | requested | provider accepts the message           | sent      | agent continues |
+// | requested | response lost                          | requested | next check sends|
+// | requested | provider refuses                       | refused   | save the report |
+// | sent      | the new turn has not started or ended  | sent      | wait            |
+// | sent      | the third new turn ends                | sent      | save the report |
+// | any       | customer continues the run             | none      | none            |
+//
+// The session's own budget still limits the cost. A message that was lost after
+// it arrived counts as sent, because the session then has a newer turn.
+const KEEP_TESTING_LIMIT = 3;
+const KEEP_TESTING_START_MS = 2 * 60000;
+// The areas are not repeated here: their text can come from the tested product.
+const KEEP_TESTING = [
+  "You found no new bug, and this run still has money and time left. Keep testing.",
+  "Work through the areas that you listed as not tested, the most used ones first. For each one, look for a specific input or order of steps that is likely to give a wrong result, and try it. Do not repeat checks that passed.",
+  "Then return the final report JSON again, in the same format. It replaces your earlier report, so keep any findings from it and describe the coverage of the whole run.",
+  "Report only bugs that you reproduced. Finding none is still a valid result. If nothing else within your task can be tested, return the report now.",
+].join(" ");
+
+// True while the message to continue has not started its turn yet.
+function continuing(run: Run, turn: NonNullable<Turn>) {
+  const sent = run.keepTesting;
+  if (!sent) return false;
+  if (turn.id !== sent.turnId) return turn.status === "in_progress";
+  return (
+    sent.state === "sent" &&
+    Date.now() - Date.parse(sent.at) < KEEP_TESTING_START_MS
+  );
+}
+
+function stoppedEarly(
+  run: Run,
+  turn: NonNullable<Turn>,
+  answer: string,
+  cents: { budget: number; spent: number },
+) {
+  const sent = run.keepTesting;
+  if (run.reportRequest || turn.status !== "completed") return false;
+  if (
+    sent?.turnId === turn.id
+      ? sent.state !== "requested"
+      : (sent?.times ?? 0) >= KEEP_TESTING_LIMIT
+  )
+    return false;
+  // Enough to test something, beyond what is held back for the report.
+  const money = cents.budget - cents.spent;
+  const time = run.deadline - Date.now() - reportReserveMs(run);
+  if (money < runCostLimit(run) * 0.1 || time < 3 * 60000) return false;
+  let report;
+  try {
+    report = parseAutonomousReport(
+      answer,
+      run.agentReportVersion,
+      !!run.pullRequest,
+    );
+  } catch {
+    return false; // The caller explains what is wrong with the report.
+  }
+  return (
+    "coverage" in report &&
+    report.coverage.notTested.length > 0 &&
+    !report.blockers.length &&
+    report.findings.every(
+      (finding) => "duplicateOf" in finding && finding.duplicateOf,
+    )
+  );
+}
+
+// Returns true when the agent continues, so its report is not final.
+async function keepTesting(
+  store: PostgresStore,
+  run: Run,
+  api: AgentsAPI,
+  turnId: string,
+) {
+  const same = (current: Run) =>
+    current.state === "running" && current.sessionId === run.sessionId;
+  if (run.keepTesting?.turnId !== turnId)
+    await store.transaction(async () => {
+      const current = await store.get("run", run.id);
+      if (!same(current) || current.keepTesting?.turnId === turnId) return;
+      await store.update("run", run.id, {
+        keepTesting: {
+          state: "requested",
+          turnId,
+          times: (current.keepTesting?.times ?? 0) + 1,
+          at: new Date().toISOString(),
+        },
+      });
+    });
+  return store.transaction(async () => {
+    const current = await store.get("run", run.id);
+    const request = current.keepTesting;
+    if (!same(current)) return true; // A person paused or stopped the run.
+    if (request?.turnId !== turnId || request.state !== "requested")
+      return request?.state !== "refused";
+    try {
+      await api.message(current.sessionId!, KEEP_TESTING);
+    } catch (error) {
+      if (!providerRefused(error)) throw error;
+      await store.update("run", run.id, {
+        keepTesting: { ...request, state: "refused" },
+      });
+      log.warn("The agent could not be asked to keep testing.", run.id, error);
+      return false;
+    }
+    await store.update("run", run.id, {
+      keepTesting: {
+        ...request,
+        state: "sent",
+        at: new Date().toISOString(),
+      },
+    });
+    await store.event(
+      run.id,
+      "No new bug yet. Asked the agent to test what it had not reached.",
+    );
+    return true;
+  });
 }
 
 async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
@@ -1021,6 +1153,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       return requestReport(store, run, api);
     if (run.reportRequest.state === "sent") return;
   }
+  if (!reportText && continuing(run, turn)) return;
   const answer =
     reportText ??
     (turn?.status === "completed"
@@ -1028,6 +1161,18 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
       : "");
   const secrets = await modelTraceSecrets(store, run, api.apiKey);
   const safeAnswer = redact(answer, secrets);
+  if (
+    reportsFindings(run) &&
+    !overLimit &&
+    !atBudget &&
+    stoppedEarly(run, turn, safeAnswer, {
+      budget: ("budgetCents" in session && session.budgetCents) || 0,
+      spent: cost.totalEstimatedMicros / 10000,
+    }) &&
+    api.supportsBudgetResume &&
+    (await keepTesting(store, run, api, turn.id))
+  )
+    return;
   let resultText = safeAnswer;
   let reportError: string | undefined;
   let blockers: string[] = [];

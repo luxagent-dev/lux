@@ -619,9 +619,11 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       "Anthropic artifacts require a stopped turn.",
       409,
     );
-    // A turn that replaced interrupted work also owns the files that work saved.
+    // A turn that continues earlier work, interrupted or finished, also owns the
+    // files that work saved.
     let first = turns.length - 1;
-    while (turns[first - 1]?.status === "cancelled") first--;
+    while (["cancelled", "completed"].includes(turns[first - 1]?.status ?? ""))
+      first--;
     const since = turns[first]!.created_at;
     return {
       data: page.data
