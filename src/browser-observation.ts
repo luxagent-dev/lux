@@ -79,16 +79,30 @@ export function withoutRepeats(
   >,
 ) {
   const { runId: _run, contextId: _context, phase: _phase, ...rest } = view;
-  const { url, tabs } = view.observation;
+  const { url, tabs, bodyTruncated, blocked, controlRange } = view.observation;
+  const range = controlRange as
+    | { offset?: number; nextOffset?: number | null }
+    | undefined;
   return {
     ...rest,
     ...(url !== undefined && view.action.url === url
       ? { action: { ...view.action, url: undefined } }
       : {}),
-    observation:
-      Array.isArray(tabs) && tabs.length === 1 && tabs[0]?.url === url
-        ? { ...view.observation, tabs: undefined }
-        : view.observation,
+    observation: {
+      ...view.observation,
+      ...(Array.isArray(tabs) && tabs.length === 1 && tabs[0]?.url === url
+        ? { tabs: undefined }
+        : {}),
+      // These matter only when text was cut, a request was blocked, or the
+      // page has more controls than this result.
+      ...(bodyTruncated === false ? { bodyTruncated: undefined } : {}),
+      ...(Array.isArray(blocked) && !blocked.length
+        ? { blocked: undefined }
+        : {}),
+      ...(range && !range.offset && range.nextOffset === null
+        ? { controlRange: undefined }
+        : {}),
+    },
   };
 }
 export function shellToolText(result: {
@@ -202,6 +216,8 @@ export class BrowserObservationPresenter {
       ].includes(action) &&
       !(action === "inspect" && previous.shortInspect)
     ) {
+      // The frame includes the window size, so it is the same as before.
+      view.observation.viewport = undefined;
       if (previous.body.value === observation.body) {
         view.observation.body = undefined;
         unchanged.body = previous.body.id;
