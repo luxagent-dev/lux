@@ -3,6 +3,7 @@ import * as z from "zod";
 // evidence. Persistence must be atomic, private, repeatable, and target-bound.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -203,6 +204,81 @@ test("a completed autonomous report persists once and rejects unrelated targets"
         "private-password",
       ),
     );
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// One wrong evidence ID must not cost the other bugs, or the bug it supports.
+// Failures: a mistyped, foreign or out-of-scope supporting ID loses the report;
+// that evidence is attached anyway; a bug without usable primary evidence is
+// saved, or left out without a word; a report with no usable bug looks clean.
+test("a wrong evidence ID loses only what it was meant to prove", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-evidence-ids-"));
+  const store = new Store(directory);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "https://example.com" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({ projectId: project.id }),
+    );
+    const run = await new Runner(store).startRun(agent.id);
+    const observe = (runId: string, url: string) =>
+      store.insert("evidence", {
+        runId,
+        phase: "explore",
+        kind: "browser",
+        contextId: "browser",
+        action: { action: "observe" },
+        observation: { url },
+      }).id;
+    const shown = observe(run.id, "https://example.com/addresses");
+    const other = observe(run.id, "https://example.com/account");
+    const outside = observe(run.id, "https://elsewhere.example/");
+    const foreign = observe(randomUUID(), "https://example.com/addresses");
+    const finding = (
+      title: string,
+      primaryEvidenceId: string,
+      evidenceIds: string[] = [],
+    ) => ({ ...bug, title, surface: null, primaryEvidenceId, evidenceIds });
+    const save = (...findings: object[]) =>
+      saveAutonomousFindings(
+        store,
+        { ...run, agentReportVersion: 2 },
+        JSON.stringify({ findings, blockers: [] }),
+        [],
+      );
+
+    const saved = await save(
+      finding("Address loses the apartment", shown, [
+        other,
+        randomUUID(),
+        foreign,
+        outside,
+      ]),
+      finding("Account page is blank", randomUUID(), [other]),
+      finding("Account name is wrong", other),
+    );
+    assert.deepEqual(
+      saved.map((item) => item.title),
+      ["Address loses the apartment", "Account name is wrong"],
+    );
+    const attached = store.forRun("finding", run.id)[0]!.evidenceIds;
+    assert(attached.includes(shown) && attached.includes(other));
+    assert(!attached.includes(foreign) && !attached.includes(outside));
+    const notes = store
+      .forRun("event", run.id)
+      .filter((event) => /Finding 2 was not saved/.test(event.message));
+    assert.equal(notes.length, 1);
+    assert.match(notes[0]!.message, /missing or unavailable/);
+
+    for (const id of [randomUUID(), foreign, outside])
+      await assert.rejects(save(finding("Nothing usable", id)), /Finding 1: /);
+    assert.equal(store.forRun("finding", run.id).length, 2);
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });

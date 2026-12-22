@@ -170,6 +170,9 @@ export function autonomousReportText(report: Report) {
   ].join("\n\n");
 }
 
+const refusedFinding = (index: number, error: UserError) =>
+  new UserError(`Finding ${index + 1}: ${error.message}`, error.status);
+
 export async function saveAutonomousFindings(
   store: Storage,
   run: Run,
@@ -253,8 +256,17 @@ export async function saveAutonomousFindings(
     return [...new Set(ids)].filter((id) => pictures.has(id));
   };
   const findings: SavedFinding[] = [];
+  // Wrong evidence must not cost the other findings, so that finding is left
+  // out with a reason. An agent that names an unrelated target is still refused.
+  const refused: { index: number; error: UserError }[] = [];
   for (const [index, input] of report.findings.entries()) {
     if (!worthwhileAssessment(input)) continue;
+    // Saved evidence, not the agent, names the target of such a finding.
+    const primary =
+      "primaryEvidenceId" in input && input.surface === null
+        ? input.primaryEvidenceId
+        : undefined;
+    const hosted = primary !== undefined;
     try {
       let finding: SavedFinding;
       if ("primaryEvidenceId" in input) {
@@ -290,17 +302,27 @@ export async function saveAutonomousFindings(
       } else finding = input;
       if (finding.stepEvidenceIds)
         finding.stepEvidenceIds = await stepPictures(finding.stepEvidenceIds);
-      for (const id of finding.evidenceIds) {
-        const observation = await observationFor(id);
-        if ("primaryEvidenceId" in input && input.surface === null) {
+      const unusable = new Set<string>();
+      for (const id of hosted ? finding.evidenceIds : [])
+        try {
+          const observation = await observationFor(id);
           ensure(
             observation.url &&
               ["browser", "http"].includes(observation.kind) &&
               inScope(observation.url, observation.method, run.snapshot),
             "Supporting evidence is outside the authorized test scope.",
           );
-          continue;
+        } catch (error) {
+          // The primary observation proves the bug. A wrong ID beside it is
+          // never attached, but it does not lose the bug.
+          if (!(error instanceof UserError) || id === primary) throw error;
+          unusable.add(id);
         }
+      finding.evidenceIds = finding.evidenceIds.filter(
+        (id) => !unusable.has(id),
+      );
+      for (const id of hosted ? [] : finding.evidenceIds) {
+        const observation = await observationFor(id);
         ensure(
           observation.url &&
             new URL(observation.url, run.snapshot.project.origin).href ===
@@ -339,17 +361,25 @@ export async function saveAutonomousFindings(
       }
       findings.push(finding);
     } catch (error) {
-      if (error instanceof UserError)
-        throw new UserError(
-          `Finding ${index + 1}: ${error.status === 404 ? "Saved evidence is missing or unavailable." : error.message}`,
-          error.status === 404 ? 400 : error.status,
-        );
-      throw error;
+      if (!(error instanceof UserError)) throw error;
+      const refusal =
+        error.status === 404
+          ? new UserError("Saved evidence is missing or unavailable.")
+          : error;
+      if (!hosted) throw refusedFinding(index, refusal);
+      refused.push({ index, error: refusal });
     }
   }
+  if (refused[0] && !findings.length)
+    throw refusedFinding(refused[0].index, refused[0].error);
   return store.transaction(async () => {
     const saved: BugSuggestion[] = [];
     const occurrences = await store.forRun("finding", run.id);
+    for (const item of refused)
+      await store.event(
+        run.id,
+        `Finding ${item.index + 1} was not saved: ${item.error.message} Its text is in the run result.`,
+      );
     let remaining = run.snapshot.agent.maxFindings;
     for (const { duplicateOf, ...input } of findings) {
       const repeated = await repeatedBug(store, run, duplicateOf);
