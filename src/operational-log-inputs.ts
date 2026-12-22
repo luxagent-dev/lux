@@ -39,3 +39,37 @@ export const overviewQuery = z
       .default("1h"),
   })
   .strict();
+
+export const operatorRunsQuery = z
+  .object({
+    state: z
+      .enum([
+        "queued",
+        "running",
+        "verifying",
+        "pausing",
+        "paused",
+        "stopping",
+        "stopped",
+        "cleaning",
+        "completed",
+        "blocked",
+        "failed",
+      ])
+      .optional(),
+    owner: z
+      .string()
+      .regex(/^[A-Za-z0-9:_.-]{1,200}$/)
+      .optional(),
+    since: z.iso.datetime().optional(),
+    problems: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    cursor: z
+      .string()
+      .regex(/^\d{1,18}$/)
+      .optional(),
+  })
+  .strict();
