@@ -12,6 +12,8 @@
 // 9. An element inside a frame is called missing, so the agent waits for it
 //    again and again. A frame of another site must stay closed.
 // 10. A failed wait can't be told apart: missing, hidden or still there.
+// 11. A control that can't be used is waited for long after the page is ready.
+// 12. A click that opens a slow page is called blocked, although it worked.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -33,6 +35,7 @@ const page = (other: string) => `<!doctype html><title>Shop</title>
     <div id="sheet" role="dialog" aria-label="Cookie notice" ${style}
       style="position:absolute;inset:0;background:#fff"><b>Cookies</b></div>
   </div>
+ <a id="slow" href="/slow">Orders</a>
   <a id="tab" href="/tab" target="_blank" onclick="event.preventDefault()">Help</a>
   <button id="open" onclick="portal.hidden = false">Edit</button>
   <div id="portal" hidden>
@@ -54,8 +57,11 @@ const page = (other: string) => `<!doctype html><title>Shop</title>
   </script>`;
 
 test("an action that can't be done says why, after one wait", async () => {
-  const site = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "text/html" }).end(page(other));
+  const site = createServer((req, res) => {
+    const send = (body: string) =>
+      res.writeHead(200, { "content-type": "text/html" }).end(body);
+    if (req.url === "/slow") setTimeout(() => send("Your orders"), 5500);
+    else send(page(other));
   });
   const ad = createServer((_req, res) => {
     res
@@ -165,7 +171,12 @@ test("an action that can't be done says why, after one wait", async () => {
           "browser",
         );
     };
-    await Promise.all([
+    const slowPage = async () => {
+      await browser("navigate", { url: origin + "/" }, "slow");
+      return browser("click", { selector: "#slow" }, "slow");
+    };
+    const [opened] = await Promise.all([
+      slowPage(),
       waits(),
       ...cases.map(async ([name, action, args]) => {
         messages[name] = await refused(name, action, args);
@@ -183,6 +194,7 @@ test("an action that can't be done says why, after one wait", async () => {
         2,
       ),
     );
+    assert.match(String(opened.body), /Your orders/);
     assert.match(messages.missing!, /#gone.*nothing on the page matches/i);
     assert.match(messages.disabled!, /#off.*disabled/i);
     assert.match(messages.covered!, /#under.*covered by.*Cookie notice/i);
@@ -208,7 +220,9 @@ test("an action that can't be done says why, after one wait", async () => {
       /strict mode violation[\s\S]*One[\s\S]*Two/,
     );
     for (const { case: name, ms, message } of results) {
-      assert(ms < 11000, `${name} took ${ms} ms`);
+      // This link was clicked. Only the new tab it promised never came.
+      const limit = name === "noTab" ? 11000 : 6500;
+      assert(ms < limit, `${name} took ${ms} ms`);
       if (name !== "unclear")
         assert(message.length < 400, `${name}: ${message.length} characters`);
     }

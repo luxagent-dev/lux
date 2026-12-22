@@ -166,6 +166,11 @@ async function settledWithin(
 }
 const LOADS_CONTENT = ["document", "script", "stylesheet", "fetch", "xhr"];
 const CONTENT_WAIT_MS = 3000;
+// Actions return a loaded page, so a control that is not usable soon after
+// will rarely become usable. Agents can use wait for one that needs longer.
+const CONTROL_WAIT_MS = 4000;
+// A click also waits for the page it opens to answer.
+const CLICK_MS = 8000;
 const POLL_REPEATS = 3;
 const requestKey = (request: Request) =>
   `${request.method()} ${request.url()} ${request.postData() ?? ""}`;
@@ -1173,11 +1178,11 @@ export class Executor {
           void popup.close();
           return;
         }
-        popup.setDefaultTimeout(8000);
+        popup.setDefaultTimeout(CONTROL_WAIT_MS);
         popup.setDefaultNavigationTimeout(30000);
         identity.page = popup;
       });
-      page.setDefaultTimeout(8000);
+      page.setDefaultTimeout(CONTROL_WAIT_MS);
       page.setDefaultNavigationTimeout(30000);
     }
     return { page: identity.page, identity };
@@ -1821,15 +1826,20 @@ export class Executor {
         const linkOpensTab = await target.evaluate(
           (el) => el.closest("a")?.target === "_blank",
         );
+        const click = async () => {
+          // Check that the click can be done, without doing it.
+          await target.click({ trial: true });
+          await target.click({ timeout: CLICK_MS });
+        };
         if (linkOpensTab) {
           await this.interact(identity, async () => {
             const [popup] = await Promise.all([
-              page.waitForEvent("popup"),
-              target.click(),
+              page.waitForEvent("popup", { timeout: CLICK_MS }),
+              click(),
             ]);
             identity.page = popup;
           });
-        } else await this.interact(identity, () => target.click());
+        } else await this.interact(identity, click);
       } else if (args.action === "double_click" || args.action === "drag") {
         let start = await this.pointer(run, page, args, "start");
         const end =
