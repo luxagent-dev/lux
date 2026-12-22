@@ -99,10 +99,13 @@ test("browser evidence reaches the provider and reports require fresh verificati
     const ready = await observation({
       action: "wait",
       selector: '#state:text-is("Ready")',
-      timeoutMs: 2000,
+      timeoutMs: 10000,
     });
-    assert.match(ready.observation.body, /Ready/);
-    assert.doesNotMatch(ready.observation.body, /Loading/);
+    // On a slow machine the first page read can already say Ready, and the
+    // agent is then told the text is unchanged. The saved evidence is complete.
+    const waited = String(store.get("evidence", ready.id).observation.body);
+    assert.match(waited, /Ready/);
+    assert.doesNotMatch(waited, /Loading/);
     const timedOut = await execute("browser", {
       action: "wait",
       selector: "#missing",

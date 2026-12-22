@@ -613,13 +613,15 @@ test(
       async () => {
         // Unrelated duplicates the inbox page skips; enough rows that a full
         // scan of the workspace is the planner's alternative to the indexes.
-        await pool.query(
-          `INSERT INTO lux_records(owner,kind,id,data)
-           SELECT $1,'finding',gen_random_uuid(),jsonb_build_object('projectId',$2::text,'runId',$3::text,
-             'title','Seeded '||g,'status','duplicate','duplicateOf',gen_random_uuid()::text)
-           FROM generate_series(1,20000) g`,
-          [owner, project.id, run.id],
-        );
+        // Small batches keep each statement inside the database's time limit.
+        for (let batch = 0; batch < 20; batch++)
+          await pool.query(
+            `INSERT INTO lux_records(owner,kind,id,data)
+             SELECT $1,'finding',gen_random_uuid(),jsonb_build_object('projectId',$2::text,'runId',$3::text,
+               'title','Seeded '||g,'status','duplicate','duplicateOf',gen_random_uuid()::text)
+             FROM generate_series(1,1000) g`,
+            [owner, project.id, run.id],
+          );
         await pool.query("ANALYZE lux_records");
         const original = store.query.bind(store);
         const related: [string, unknown[]][] = [];
