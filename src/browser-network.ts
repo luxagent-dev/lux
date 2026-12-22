@@ -8,6 +8,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensure } from "./domain.ts";
 
+// Chromium normally starts within seconds. One that hangs seldom hangs again, so
+// stop it early and try once more.
+export async function startBrowser({
+  env,
+  timeout = 30_000,
+}: { env?: Record<string, string | undefined>; timeout?: number } = {}) {
+  const { chromium } = await import("playwright");
+  const start = () =>
+    chromium.launch({
+      headless: true,
+      chromiumSandbox: process.platform === "linux",
+      timeout,
+      ...(env ? { env } : {}),
+    });
+  return start().catch((error: unknown) => {
+    if (error instanceof Error && error.name === "TimeoutError") return start();
+    throw error;
+  });
+}
+
 // Chromium on Linux trusts only its own NSS store. The hosted sandbox gives
 // Node its egress proxy's certificate authority through NODE_EXTRA_CA_CERTS,
 // so Chromium gets a home directory whose store trusts the same authority.

@@ -49,7 +49,11 @@ import type {
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
 import { checkedAddress, Connections, safeRequest } from "./network.ts";
 import { blockedAction, noLabel } from "./browser-failure.ts";
-import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
+import {
+  browserTrustHome,
+  startBrowser,
+  startBrowserProxy,
+} from "./browser-network.ts";
 import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
@@ -735,7 +739,6 @@ export class Executor {
     this.network.set(run.id, network);
     if (!identity.page) {
       if (!this.browser) {
-        const { chromium } = await import("playwright");
         // Without the trust store, pages still load; only HTTPS requests
         // Chromium sends itself fail, so the browser still starts.
         let home: string | undefined;
@@ -744,11 +747,9 @@ export class Executor {
         } catch (error) {
           console.warn(error instanceof Error ? error.message : error);
         }
-        this.browser = await chromium.launch({
-          headless: true,
-          chromiumSandbox: process.platform === "linux",
-          ...(home ? { env: { ...process.env, HOME: home } } : {}),
-        });
+        this.browser = await startBrowser(
+          home ? { env: { ...process.env, HOME: home } } : {},
+        );
       }
       executionSignal()?.throwIfAborted();
       // Chromium sends background loads, their redirects and WebSockets itself.
