@@ -7,7 +7,7 @@ import type {
 } from "./finding-history.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 
-type Result<T> = T | Promise<T>;
+export type Result<T> = T | Promise<T>;
 export type TraceCursor = {
   itemAfter?: string;
   turnAfter?: string;
@@ -20,6 +20,7 @@ export type RunSelection = {
   projectId?: string;
   repairOnly?: boolean;
 };
+export type RunCheck = Pick<Run, "state" | "deadline">;
 export interface Storage {
   traceCursor(runId: string, sessionId: string): Result<TraceCursor>;
   knownFindings(
@@ -78,5 +79,9 @@ export interface Storage {
     secrets?: string[],
   ): Result<void>;
   close(): Result<void>;
-  reserveAction(runId: string, cleanup: boolean): Result<void>;
+  /**
+   * Counts one action, or refuses it. Returns the run state it checked. A
+   * control plane from before December 2026 returns nothing.
+   */
+  reserveAction(runId: string, cleanup: boolean): Result<RunCheck | null>;
 }

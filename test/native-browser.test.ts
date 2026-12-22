@@ -1,7 +1,8 @@
 // Failures: broken stdio packaging; no real navigation; lost form input; missing
 // evidence; credentials in output; stale/forged tokens;
 // cross-run access; paused/stopped actions; repeated writes after cancellation;
-// startup consuming the execution window; unfinished cleanup reported complete.
+// startup consuming the execution window; unfinished cleanup reported complete;
+// a check or page load reads the run again after the reservation checked it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -40,6 +41,7 @@ test(
     const pool = database();
     const store = new PostgresStore("clerk:browser_" + randomUUID());
     const requests: string[] = [];
+    const control: string[] = [];
     let origin = "";
     let resourceExists = false;
     let writeStarted!: () => void;
@@ -71,6 +73,7 @@ test(
           response = failure(error);
         }
         const payload = JSON.parse(Buffer.concat(parts).toString());
+        control.push(payload.method);
         if (
           response.ok &&
           payload.method === "update" &&
@@ -295,6 +298,36 @@ test(
         ready.deadline > Date.now() + 100000,
         "Browser setup must not consume the execution window",
       );
+      const during = async (task: () => Promise<unknown>) => {
+        control.length = 0;
+        await task();
+        return [...control];
+      };
+      const controlRequests = {
+        check: await during(async () => {
+          const result = await client.callTool({
+            name: "http_request",
+            arguments: { method: "GET", url: origin + "/resource" },
+          });
+          assert(!result.isError, JSON.stringify(result));
+        }),
+        page: await during(() => call({ action: "navigate", url: origin })),
+      };
+      await mkdir("test-results", { recursive: true });
+      await writeFile(
+        "test-results/control-requests.json",
+        JSON.stringify(controlRequests, null, 2) + "\n",
+      );
+      assert.deepEqual(controlRequests.check, [
+        "get",
+        "reserveAction",
+        "insert",
+      ]);
+      assert.equal(
+        controlRequests.page.filter((method) => method === "get").length,
+        1,
+        controlRequests.page.join(),
+      );
       const unregistered = await client.callTool({
         name: "browser",
         arguments: { action: "click", selector: "button" },
@@ -360,6 +393,12 @@ test(
         arguments: { action: "navigate", url: origin },
       });
       assert(paused.isError);
+      const pausedCheck = await client.callTool({
+        name: "http_request",
+        arguments: { method: "GET", url: origin + "/while-paused" },
+      });
+      assert(pausedCheck.isError);
+      assert(!requests.some((request) => request === "GET /while-paused"));
       assert.equal(
         requests.filter((request) => request === "POST /saved").length,
         1,
