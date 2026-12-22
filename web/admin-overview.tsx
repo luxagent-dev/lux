@@ -1320,6 +1320,10 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
           <dd>{count.format(work.runs.active)}</dd>
         </div>
         <div>
+          <dt>Runs paused or blocked</dt>
+          <dd>{count.format(work.runs.waiting)}</dd>
+        </div>
+        <div>
           <dt>Last reconciliation</dt>
           <dd data-level={reconciliation.failures ? "warning" : undefined}>
             {reconciliation.lastCompletedAt
