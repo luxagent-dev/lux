@@ -24,6 +24,21 @@ export function compactBrowserEvidence<T extends { observation: Observation }>(
     },
   };
 }
+// Some products put the whole page state in every link. A long part after ? or #
+// is shown on the first control that has it; later ones name that control.
+function sharedLinkState(controls: Record<string, unknown>[]) {
+  const shownBy = new Map<string, unknown>();
+  return controls.map(({ href, selector }) => {
+    const start = typeof href === "string" ? href.search(/[?#]/) : -1;
+    if (typeof href !== "string" || start < 0 || href.length - start < 100)
+      return href;
+    const state = href.slice(start);
+    if (shownBy.has(state))
+      return `${href.slice(0, start + 1)}(same as ${String(shownBy.get(state))})`;
+    shownBy.set(state, selector);
+    return href;
+  });
+}
 const EMPTY: Record<string, unknown> = {
   id: "",
   focused: false,
@@ -42,10 +57,14 @@ function controlTable(
         (control) => (control[column] ?? null) !== (EMPTY[column] ?? null),
       ),
   );
+  const hrefs = sharedLinkState(controls);
   return {
     columns,
-    rows: controls.map((control) =>
-      columns.map((column) => control[column] ?? null),
+    rows: controls.map((control, index) =>
+      columns.map(
+        (column) =>
+          (column === "href" ? hrefs[index] : control[column]) ?? null,
+      ),
     ),
   };
 }
