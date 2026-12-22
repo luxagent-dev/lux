@@ -144,7 +144,7 @@ import { agentSettingsRevision } from "./agent-settings.ts";
 import { futureModelSettings } from "./agent-model-settings.ts";
 import { discordRunThreadUrl } from "./discord-run-threads.ts";
 import { displayActivity } from "./activity.ts";
-import { observe, recordRequestFailure } from "./observability.ts";
+import { logFailure, observe, recordRequestFailure } from "./observability.ts";
 import { receiveBrowserDiagnostic } from "./browser-diagnostics.ts";
 import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, DEFAULT_MODEL, modelPrice } from "./models.ts";
@@ -2688,7 +2688,8 @@ async function handleHostedAPI(
           result.project.id,
           result.agent.inputFiles,
         );
-      } catch {
+      } catch (error) {
+        logFailure("A launch check could not read the selected files", error);
         fileError =
           "A selected file was removed. Update the agent's selection.";
       }

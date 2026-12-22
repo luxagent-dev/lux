@@ -1,3 +1,5 @@
+import { log } from "./operational-logs.ts";
+
 export interface OperationalHeartbeat {
   status: "healthy" | "degraded";
   reconciliation: {
@@ -58,11 +60,15 @@ async function pingMonitor(endpoint: string | undefined, body?: string) {
       } finally {
         await reader?.cancel();
       }
-      return text.trim() === "OK" ? ("sent" as const) : ("failed" as const);
+      if (text.trim() === "OK") return "sent" as const;
+      throw new Error("The monitor did not accept the message.");
     }
     await response.body?.cancel();
-    return response.ok ? ("sent" as const) : ("failed" as const);
-  } catch {
+    if (response.ok) return "sent" as const;
+    throw new Error(`The monitor returned HTTP ${response.status}.`);
+  } catch (error) {
+    // The monitor's address is secret, so it is never part of this line.
+    log.warn("The outside monitor could not be reached", error);
     return "failed" as const;
   }
 }

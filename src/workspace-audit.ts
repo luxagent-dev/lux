@@ -1,3 +1,4 @@
+import { log, withLogContext } from "./operational-logs.ts";
 import { createHmac, randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
@@ -201,7 +202,13 @@ export async function deliverAuditStreams(
           events.length === AUDIT_BATCH_SIZE,
         ],
       );
-    } catch {
+    } catch (error) {
+      withLogContext({ owner: row.owner }, () =>
+        log.warn("Audit history could not be delivered", {
+          attempt: Number(row.attempts) + 1,
+          error,
+        }),
+      );
       await store.query(
         `UPDATE lux_workspace_audit_streams SET attempts=attempts+1,next_attempt_at=now()+make_interval(secs=>LEAST(3600,30*power(2,attempts))::int),
         paused_at=CASE WHEN attempts+1>=5 THEN now() ELSE NULL END,lease_id=NULL,lease_until=NULL,last_error='Audit delivery failed. Check the destination and save the connection to retry.'
