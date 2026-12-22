@@ -8,6 +8,7 @@ import {
   queryAxiom,
   synthetics,
 } from "./operator-logs.ts";
+import { RUN_PROBLEM_SQL } from "./run-problems.ts";
 import type { PostgresStore } from "./postgres.ts";
 import {
   OVERVIEW_WINDOWS,
@@ -247,11 +248,11 @@ async function work(
   bucket: number,
   n: number,
 ) {
-  const [health, runs, current] = await Promise.all([
+  const [health, runs, current, problems] = await Promise.all([
     operationalHealth(store),
     store.query(
       `SELECT floor((extract(epoch FROM (data->>'createdAt')::timestamptz)*1000-$2)/($1*1000))::int slot,
-        count(*)::int started,count(*) FILTER(WHERE data->>'state'='failed')::int failed
+        count(*)::int started,count(*) FILTER(WHERE data->>'state'='failed' OR ${RUN_PROBLEM_SQL})::int failed
       FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($2/1000.0)
       GROUP BY 1`,
       [bucket, start],
@@ -264,6 +265,14 @@ async function work(
       FROM lux_records WHERE kind='run' AND data->>'state'=ANY($1)
         AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)`,
       [ACTIVE],
+    ),
+    store.query(
+      `SELECT COALESCE(data->>'stopReason','The agent did not start') AS reason,
+        count(*)::int AS runs,count(DISTINCT owner)::int AS accounts
+      FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($1/1000.0)
+        AND ${RUN_PROBLEM_SQL}
+      GROUP BY 1 ORDER BY runs DESC,reason`,
+      [start],
     ),
   ]);
   const started = Array.from({ length: n }, () => ({ started: 0, failed: 0 }));
@@ -289,6 +298,11 @@ async function work(
       active: current.rows[0]?.active || 0,
       waiting: current.rows[0]?.waiting || 0,
       buckets: started,
+      problems: problems.rows as {
+        reason: string;
+        runs: number;
+        accounts: number;
+      }[],
     },
   };
 }
@@ -388,6 +402,13 @@ function assess(
           ? `The database is using ${usage.data.hoursPerDay} compute hours a day, over its ${usage.data.budgetHoursPerDay}-hour budget.`
           : "The database usage check is failing.",
       );
+  }
+  if ("data" in background && background.data.runs.problems.length) {
+    const { problems: reasons } = background.data.runs;
+    const runs = reasons.reduce((sum, item) => sum + item.runs, 0);
+    warnings.push(
+      `Lux could not finish ${runs} ${runs === 1 ? "run" : "runs"} in this period. ${reasons.length > 1 ? "Most common: " : ""}${reasons[0]!.reason.replace(/\.$/, "")}.`,
+    );
   }
   if ("data" in background && background.data.status !== "healthy")
     warnings.push(
