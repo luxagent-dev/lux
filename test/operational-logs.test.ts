@@ -97,6 +97,33 @@ test("structured logs correlate concurrent work, redact content and bound loss",
 // Routine traffic must leave event, byte, and forwarding-queue capacity for
 // errors. Error floods must still obey the original hard ceilings; zero means
 // no output, including loss summaries after the clock advances.
+test("warnings outlast routine lines, and a loss says what was lost", () => {
+  let now = Date.now();
+  const lines: string[] = [];
+  const logger = new OperationalLogger({
+    write: (line) => lines.push(line),
+    now: () => now,
+    maxEventsPerMinute: 10,
+  });
+  for (let i = 0; i < 20; i++) logger.emit("info", "Routine");
+  logger.emit("warn", "A customer was refused");
+  assert.equal(JSON.parse(lines.at(-1)!).message, "A customer was refused");
+  logger.emit("warn", "Lost warning");
+  logger.emit("error", "Failure");
+  assert.equal(JSON.parse(lines.at(-1)!).message, "Failure");
+  assert.equal(lines.length, 10);
+  now += 60001;
+  logger.emit("info", "Next window");
+  const summary = lines
+    .map((line) => JSON.parse(line))
+    .find((line) => line.event === "logs.dropped");
+  assert.equal(summary.dropped, 13);
+  assert.deepEqual(summary.detail, {
+    dropped: 13,
+    levels: { info: 12, warn: 1 },
+  });
+});
+
 test("errors retain reserved capacity without increasing the hard limits", async () => {
   let now = Date.now();
   const lines: string[] = [];

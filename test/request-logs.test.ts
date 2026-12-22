@@ -21,6 +21,7 @@ import { callCustomerTool, customerMCP } from "../src/customer-mcp.ts";
 import { customerAccount } from "../src/customer-account.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { digest } from "../src/secrets.ts";
+import { nativeBrowserToken } from "../src/native-browser-access.ts";
 
 test(
   "each request writes one log line, heartbeats none, and slow queries their own",
@@ -97,7 +98,7 @@ test(
         }
       });
     };
-    const worker = (operation: string, auth = token) => {
+    const worker = (operation: string, auth = token, args: string[] = []) => {
       const request = new Request(`https://lux.test/api/worker/${operation}`, {
         method: "POST",
         headers: {
@@ -108,7 +109,7 @@ test(
           runId: run.id,
           requestId: randomUUID(),
           method: "get",
-          args: [],
+          args,
         }),
       });
       return requestDiagnostics(request, async () => {
@@ -146,6 +147,30 @@ test(
     const beatLines = logged(beat);
     receipt.heartbeat = beatLines;
     assert.deepEqual(beatLines, []);
+
+    // A browser step sends several requests a second. One that works leaves no
+    // line, so it cannot push out the lines that matter; one that fails names
+    // its run and account.
+    const browsing = await store.update("run", run.id, {
+      sessionId: "session_browser",
+      sessionAttempt: randomUUID(),
+    });
+    const browserToken = nativeBrowserToken(owner, browsing);
+    const step = await worker("native-browser", browserToken, ["run", run.id]);
+    assert.equal(step.status, 200, await step.clone().text());
+    // A busy machine can make the step slow, which does earn a line.
+    assert(logged(step).every((line) => line.detail.durationMs >= 1000));
+    const outside = await worker("native-browser", browserToken, [
+      "run",
+      randomUUID(),
+    ]);
+    assert.equal(outside.status, 403);
+    const outsideLines = logged(outside);
+    receipt.refusedBrowserStep = outsideLines;
+    assert.equal(outsideLines.length, 1);
+    assert.equal(outsideLines[0]!.level, "warn");
+    assert.equal(outsideLines[0]!.runId, run.id);
+    assert.equal(outsideLines[0]!.owner, owner);
 
     const denied = await worker("heartbeat", "wrong");
     assert.equal(denied.status, 401);
