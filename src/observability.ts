@@ -61,8 +61,11 @@ export interface TelemetryAttributes {
   outputTokens?: number;
   costStatus?: "pending" | "incomplete" | "estimated";
   missingUsageCount?: number;
-  // Why a run ended badly. It goes on the log line, never into a trace.
+  // Why a run ended badly, or what a query touched. It goes on the log line,
+  // never into a trace.
   outcome?: {
+    tables?: string;
+    waitedForConnection?: boolean;
     reason?: string;
     failure?: string;
     agentId?: string;

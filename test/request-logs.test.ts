@@ -2,7 +2,8 @@
 // spends the per-minute log budget twice; the single line loses the run or
 // status that only the inner layer knew; worker heartbeats log at info on
 // every beat; a failing request loses its error or logs it more than once;
-// a slow query that succeeds leaves no line, or its line exposes the SQL.
+// a slow query that succeeds leaves no line, or its line exposes the SQL
+// or says only "SELECT", so nobody can tell which query to fix.
 // A run that fails logs only "failed", so its cause needs the customer's own
 // records; or the line for a blocked run copies text the agent wrote.
 // A refused request logs its status alone: an expired token, a bad approval,
@@ -268,7 +269,10 @@ test(
       new Request("https://lux.test/api/v1/projects"),
       async () => {
         await store.query("SELECT 1 AS quick_marker");
-        await store.query("SELECT pg_sleep(1.1) AS private_marker");
+        await store.query(
+          "SELECT pg_sleep(1.1) AS private_marker FROM (SELECT count(*) FROM lux_jobs WHERE owner=$1) jobs",
+          ["private-value"],
+        );
         return Response.json({});
       },
     );
@@ -283,7 +287,10 @@ test(
     );
     assert.equal(slowLines[0]!.detail["lux.operation"], "SELECT");
     assert(slowLines[0]!.detail.durationMs >= 1000);
-    assert(!JSON.stringify(slowLines).includes("private_marker"));
+    // Say what it read and whether it waited for a connection, never the SQL.
+    assert.equal(slowLines[0]!.detail.tables, "lux_jobs");
+    assert.equal(slowLines[0]!.detail.waitedForConnection, false);
+    assert(!/private.(marker|value)/.test(JSON.stringify(slowLines)));
 
     const runLine = async (changes: Parameters<typeof store.update>[2]) => {
       const from = lines.length;
