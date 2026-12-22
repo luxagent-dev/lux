@@ -703,7 +703,7 @@ export const customerGuide = {
       "GET",
       "/operator/health",
       "observe",
-      "Read bounded platform progress, backlog ages and affected run/attempt IDs. Enterprise admission, audit delivery, data erasure and private connector backlogs include recovery commands. Use a token authorized for the affected workspace when following a recovery command. Requires a platform operator and observe scope.",
+      "Read bounded platform progress, backlog ages and affected run/attempt IDs. run_failures counts runs of the last hour that Lux could not finish; two or more count as overdue and send the failure alert. Enterprise admission, audit delivery, data erasure and private connector backlogs include recovery commands. Use a token authorized for the affected workspace when following a recovery command. Requires a platform operator and observe scope.",
     ],
     [
       "GET",
