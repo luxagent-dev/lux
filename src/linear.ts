@@ -6,6 +6,7 @@ import {
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { createHash, randomBytes } from "node:crypto";
 import * as z from "zod";
+import { fullUrl } from "./http-url.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
@@ -31,13 +32,10 @@ const issue = z.object({
   id: z.string().uuid(),
   identifier: z.string(),
   title: z.string(),
-  url: z
-    .string()
-    .url()
-    .refine((value) => {
-      const url = new URL(value);
-      return url.protocol === "https:" && url.hostname === "linear.app";
-    }),
+  url: fullUrl.refine((value) => {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname === "linear.app";
+  }),
 });
 const team = z.object({
   id: z.string().uuid(),
