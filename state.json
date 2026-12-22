@@ -24366,7 +24366,7 @@
       "number": 1288,
       "head": "07793e5121040982aab496294875b88d43b8a393",
       "devSha": "07793e5121040982aab496294875b88d43b8a393",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-22T18:07:03.331Z",
       "requestedAt": "2026-12-22T18:06:48.000Z",
       "separateRelease": false,
@@ -24378,7 +24378,48 @@
         "base": "3c5785c50fb62c1f0b8464c4faf11534b121e224",
         "head": "07793e5121040982aab496294875b88d43b8a393",
         "branch": "lux-queue/candidate/1288-07793e512104-3c5785c50fb6"
-      }
+      },
+      "integrationRunId": 51131708356,
+      "integrationConclusion": "cancelled",
+      "integrationFailure": {
+        "sourceSha": "e058f7a27187263a954dff2fc89b4f5a38ec2286",
+        "runId": "51131708356",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/51131708356 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
