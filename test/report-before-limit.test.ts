@@ -304,9 +304,11 @@ test(
               steps: "Delete q1.\nAdd a state.",
               evidence: "The canvas shows q2 twice.",
               evidenceIds: [evidence.id],
+              duplicateOf: null,
             },
           ],
           blockers: [],
+          coverage: { tested: ["Editing states"], notTested: ["Phone size"] },
         });
         const api = new AnthropicAgentsAPI("synthetic-report-key");
         return {
@@ -358,6 +360,11 @@ test(
           "Files saved before the report request are kept",
         );
         assert(Math.max(...run.session.budgets) <= 40);
+        assert.deepEqual(current.coverage, {
+          tested: ["Editing states"],
+          notTested: ["Phone size"],
+        });
+        assert.match(current.vanillaResult!, /Not tested: Phone size/);
         await record("spending limit", run);
       });
 

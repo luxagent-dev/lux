@@ -58,8 +58,16 @@ export const knownBugsReportSchema = evidenceReportSchema.extend({
     .max(50),
 });
 
-// A preview run also says what it covered, for the pull request comment.
+// A bug hunt also says what it reached, so the next run of it can start with
+// the rest.
 const flow = text.max(120);
+export const huntReportSchema = knownBugsReportSchema.extend({
+  coverage: z
+    .object({ tested: z.array(flow).max(20), notTested: z.array(flow).max(20) })
+    .strict(),
+});
+
+// A preview run also says what it covered, for the pull request comment.
 export const previewReportSchema = evidenceReportSchema.extend({
   findings: z
     .array(
@@ -91,7 +99,8 @@ type Report =
   | z.infer<typeof autonomousReportSchema>
   | z.infer<typeof previewReportSchema>
   | z.infer<typeof evidenceReportSchema>
-  | z.infer<typeof knownBugsReportSchema>;
+  | z.infer<typeof knownBugsReportSchema>
+  | z.infer<typeof huntReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
@@ -106,7 +115,11 @@ export function parseAutonomousReport(
 ): Report {
   const json: unknown = JSON.parse(agentReportJSON(answer));
   if (preview) return previewReportSchema.parse(json);
-  const hosted = z.union([evidenceReportSchema, knownBugsReportSchema]);
+  const hosted = z.union([
+    evidenceReportSchema,
+    knownBugsReportSchema,
+    huntReportSchema,
+  ]);
   if (version === 2) return hosted.parse(json);
   return z.union([hosted, autonomousReportSchema]).parse(json);
 }
@@ -121,6 +134,14 @@ export function autonomousReportText(report: Report) {
         )
       : ["No suggested fixes found."]),
     ...report.blockers.map((blocker) => `Blocked: ${blocker}`),
+    ...("coverage" in report
+      ? [
+          ["Tested", report.coverage.tested] as const,
+          ["Not tested", report.coverage.notTested] as const,
+        ].flatMap(([label, areas]) =>
+          areas.length ? [`${label}: ${areas.join("; ")}`] : [],
+        )
+      : []),
   ].join("\n\n");
 }
 
