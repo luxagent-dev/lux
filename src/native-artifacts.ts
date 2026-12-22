@@ -14,6 +14,7 @@ import type { PostgresStore } from "./postgres.ts";
 import type { Run } from "./domain.ts";
 import { ensure, redact } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { publishRepair, repairGithub } from "./repair-github.ts";
 
 // Files downloaded at the same time. Each is at most a few megabytes.
@@ -98,6 +99,8 @@ async function retainArtifactPass(
     )
   )
     await loadBodies();
+  // Files left out, so a missing one can be explained.
+  const skipped = { tooLarge: 0, overRunLimit: 0, extraRecordings: 0 };
   const wanted: { artifact: (typeof artifacts)[number]; maxBytes: number }[] =
     [];
   for (const artifact of artifacts
@@ -115,16 +118,32 @@ async function retainArtifactPass(
     )) {
     if (saved.some((e) => e.observation.artifactId === artifact.id)) continue;
     const recording = /\.(mp4|webm)$/i.test(artifact.path);
-    if (recording && recordings++ >= 2) continue;
+    if (recording && recordings++ >= 2) {
+      skipped.extraRecordings++;
+      continue;
+    }
     const maxBytes = recording ? MAX_RECORDING_BYTES : MAX_SCREENSHOT_BYTES;
-    if (artifact.size_bytes > maxBytes) continue;
+    if (artifact.size_bytes > maxBytes) {
+      skipped.tooLarge++;
+      continue;
+    }
     // Agent outputs share the run's screenshot budget, so a run that writes
     // many files can't store unbounded evidence.
-    if (artifactBytes + artifact.size_bytes > RUN_SCREENSHOT_BUDGET_BYTES)
+    if (artifactBytes + artifact.size_bytes > RUN_SCREENSHOT_BUDGET_BYTES) {
+      skipped.overRunLimit++;
       continue;
+    }
     artifactBytes += artifact.size_bytes;
     wanted.push({ artifact, maxBytes });
   }
+  if (page.has_more || Object.values(skipped).some(Boolean))
+    withLogContext({ owner: store.owner, runId: run.id }, () =>
+      log.warn("Some files the agent saved were not kept", {
+        ...skipped,
+        saving: wanted.length,
+        moreThanLuxLists: page.has_more,
+      }),
+    );
   if (wanted.length) await loadBodies();
   const save = async (artifact: (typeof artifacts)[number], bytes: Buffer) => {
     const recording = /\.(mp4|webm)$/i.test(artifact.path);
