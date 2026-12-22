@@ -5,7 +5,8 @@
 // time out; a command stopped by its time limit leaves Lux using a closed
 // browser, so every later command fails; a browser that cannot close holds up
 // the next command; a slow page signs the customer out; a recording lost in a
-// restart blocks the next recording; a run that finished testing cannot end
+// restart blocks the next recording; a page that is slow to draw loses its
+// screenshot; a run that finished testing cannot end
 // because its browser session is already gone or its browser is frozen.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -118,6 +119,23 @@ test("testing continues after a page or the browser gets stuck", async () => {
     await act("start_recording");
     const saved = await act("save_recording");
     assert(saved.observation.recording);
+
+    await act("navigate", { url: `${origin}/account` });
+    await (
+      await executor.page(run, "customer")
+    ).page.evaluate(() => {
+      const until = Date.now() + 9000;
+      const draw = () => {
+        const frame = Date.now() + 1500;
+        while (Date.now() < frame);
+        if (Date.now() < until) requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    });
+    await timed("screenshot of a page that is slow to draw", async () => {
+      const slow = await act("screenshot");
+      assert(slow.observation.screenshot);
+    });
 
     // Ending a run waits for open requests; drop the one that never answers.
     server.closeAllConnections();

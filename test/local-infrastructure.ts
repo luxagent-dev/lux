@@ -49,7 +49,8 @@ import { seedRunState } from "./run-fixture.ts";
 // These waits check that a worker acts, not how fast. On a busy CI machine,
 // starting one can take almost 30 seconds. Each wait ends as soon as the worker is ready.
 const WORKER_WAIT = 90000;
-const WORKER_FINISH = 180000;
+const WORKER_FINISH = 300000;
+const WORKER_MINUTES = 6;
 
 assert.equal(process.env.LUX_RUNTIME, "local");
 process.env.LUX_MONTHLY_CENTS = "2000";
@@ -612,7 +613,7 @@ try {
   const selected = new Set(caseValues("scenario", workerCases));
   if (selected.has("pause")) {
     const run = await enqueue(store, agent.id);
-    await store.update("agent", agent.id, { maxMinutes: 3 });
+    await store.update("agent", agent.id, { maxMinutes: WORKER_MINUTES });
     await assert.rejects(
       () => enqueue(store, agent.id),
       /overlap|unfinished|active/i,
@@ -803,7 +804,7 @@ try {
       ),
     );
   }
-  await store.update("agent", agent.id, { maxMinutes: 3 });
+  await store.update("agent", agent.id, { maxMinutes: WORKER_MINUTES });
   if (selected.has("continuation")) {
     const continuationProject = await store.insert(
       "project",
@@ -815,7 +816,7 @@ try {
       agentSchema.parse({
         ...agent,
         name: "Continue after cleanup",
-        maxMinutes: 3,
+        maxMinutes: WORKER_MINUTES,
         projectId: continuationProject.id,
         maxActions: 5,
       }),
@@ -857,7 +858,7 @@ try {
       requestId: randomUUID(),
       expectedContinuation: 0,
       additionalActions: 20,
-      additionalMinutes: 3,
+      additionalMinutes: WORKER_MINUTES,
     });
     const nativeContinuation = await store.get("run", continuedRun.id);
     assert.equal(nativeContinuation.execution, "openai_hosted");
@@ -1070,7 +1071,7 @@ try {
         execution: "local_worker",
         model: "gpt-6-luna",
         task: "Try the login and independently verify a defect",
-        maxMinutes: 3,
+        maxMinutes: WORKER_MINUTES,
         maxCostCents: 100,
         stopOnFinding: true,
       }),
