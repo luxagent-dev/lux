@@ -1,3 +1,4 @@
+import { repeatedBug } from "./known-bugs.ts";
 import { agentReportJSON } from "./agent-report.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
@@ -46,6 +47,17 @@ export const evidenceReportSchema = autonomousReportSchema.extend({
     .max(50),
 });
 
+// A run that knows earlier bugs also names the one each finding repeats.
+export const knownBugsReportSchema = evidenceReportSchema.extend({
+  findings: z
+    .array(
+      evidenceReportSchema.shape.findings.element.extend({
+        duplicateOf: z.string().uuid().nullable(),
+      }),
+    )
+    .max(50),
+});
+
 // A preview run also says what it covered, for the pull request comment.
 const flow = text.max(120);
 export const previewReportSchema = evidenceReportSchema.extend({
@@ -78,7 +90,8 @@ export const previewReportSchema = evidenceReportSchema.extend({
 type Report =
   | z.infer<typeof autonomousReportSchema>
   | z.infer<typeof previewReportSchema>
-  | z.infer<typeof evidenceReportSchema>;
+  | z.infer<typeof evidenceReportSchema>
+  | z.infer<typeof knownBugsReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
@@ -93,8 +106,9 @@ export function parseAutonomousReport(
 ): Report {
   const json: unknown = JSON.parse(agentReportJSON(answer));
   if (preview) return previewReportSchema.parse(json);
-  if (version === 2) return evidenceReportSchema.parse(json);
-  return z.union([evidenceReportSchema, autonomousReportSchema]).parse(json);
+  const hosted = z.union([evidenceReportSchema, knownBugsReportSchema]);
+  if (version === 2) return hosted.parse(json);
+  return z.union([hosted, autonomousReportSchema]).parse(json);
 }
 
 export function autonomousReportText(report: Report) {
@@ -178,7 +192,9 @@ export async function saveAutonomousFindings(
   type SavedFinding = z.infer<
     typeof autonomousReportSchema
   >["findings"][number] &
-    Pick<Finding, "severity" | "stepEvidenceIds">;
+    Pick<Finding, "severity" | "stepEvidenceIds"> & {
+      duplicateOf?: string | null;
+    };
   // Pictures explain a bug; the cited evidence proves it. A wrong picture ID is
   // left out instead of losing the report.
   const stepPictures = async (ids: string[]) => {
@@ -288,7 +304,12 @@ export async function saveAutonomousFindings(
   return store.transaction(async () => {
     const saved: BugSuggestion[] = [];
     const occurrences = await store.forRun("finding", run.id);
-    for (const input of findings.slice(0, run.snapshot.agent.maxFindings)) {
+    let remaining = run.snapshot.agent.maxFindings;
+    for (const { duplicateOf, ...input } of findings) {
+      const repeated = await repeatedBug(store, run, duplicateOf);
+      if (repeated?.notABugReason) continue;
+      // The limit counts new bugs, so a known one cannot push them out.
+      if (!repeated && remaining-- <= 0) continue;
       const fingerprintValue = fingerprint(
         input,
         run.snapshot.project.id,
@@ -300,13 +321,15 @@ export async function saveAutonomousFindings(
         finding.actual === input.actual &&
         finding.steps === input.steps;
       if (occurrences.some(matches)) continue;
-      const prior = (
-        await store.searchFindingRoots(run.snapshot.project.id, {
-          surface: input.surface,
-          query: input.title,
-          fingerprint: fingerprintValue,
-        })
-      ).find(matches);
+      const prior =
+        repeated ||
+        (
+          await store.searchFindingRoots(run.snapshot.project.id, {
+            surface: input.surface,
+            query: input.title,
+            fingerprint: fingerprintValue,
+          })
+        ).find(matches);
       const observedAt = new Date().toISOString();
       const history = prior
         ? await store.findingHistory(run.snapshot.project.id, [prior.id])
@@ -354,8 +377,9 @@ export async function saveAutonomousFindings(
           ...(prior
             ? {
                 duplicateOf: prior.id,
-                duplicateReason:
-                  "Same target, expectation, observed failure, and reproduction steps.",
+                duplicateReason: repeated
+                  ? "The testing agent recognized this known bug."
+                  : "Same target, expectation, observed failure, and reproduction steps.",
               }
             : {}),
           ...(regressionOf ? { regressionOf } : {}),
