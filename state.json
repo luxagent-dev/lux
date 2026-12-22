@@ -24761,7 +24761,7 @@
       "number": 1294,
       "head": "1a3f4afb1787bce850d2b6277b596057b16a5f27",
       "devSha": "1a3f4afb1787bce850d2b6277b596057b16a5f27",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-22T18:49:07.402Z",
       "requestedAt": "2026-12-22T18:48:51.000Z",
       "separateRelease": false,
@@ -24773,7 +24773,81 @@
         "base": "3c5785c50fb62c1f0b8464c4faf11534b121e224",
         "head": "1a3f4afb1787bce850d2b6277b596057b16a5f27",
         "branch": "lux-queue/candidate/1294-1a3f4afb1787-3c5785c50fb6"
-      }
+      },
+      "integrationRunId": 51140782008,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "0ce441bf5e862cb7e41884e9031b8ff3b0b9b5e9",
+        "runId": "51140782008",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "browser",
+            "shard": 1,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 3896141752,
+              "files": [
+                "test/activity-log-browser.ts",
+                "test/agent-page-browser.ts",
+                "test/browser-check.ts",
+                "test/connections-browser.ts",
+                "test/credit-start-browser.ts",
+                "test/dashboard-requests-browser.ts",
+                "test/demo-cover-browser.ts",
+                "test/design-explorer-browser.ts",
+                "test/design-system-browser.ts",
+                "test/device-connection-browser.ts",
+                "test/finding-verification-browser.ts",
+                "test/first-test-browser.ts",
+                "test/history-requests-browser.ts",
+                "test/homepage-ask-browser.ts",
+                "test/idle-polling-browser.ts",
+                "test/integration-screens-browser.ts",
+                "test/loading-browser.ts",
+                "test/phone-runs-link-browser.ts",
+                "test/portrait-browser.ts",
+                "test/repair-browser.ts",
+                "test/review-browser.ts",
+                "test/review-description-browser.ts",
+                "test/run-page-updates-browser.ts",
+                "test/run-review-browser.ts",
+                "test/runs-empty-browser.ts",
+                "test/saved-message-browser.ts",
+                "test/schedule-browser.ts",
+                "test/section-prefetch-browser.ts",
+                "test/session-expiry-browser.ts",
+                "test/session-renewal-browser.ts",
+                "test/settings-hydration-browser.ts",
+                "test/sidebar-motion-browser.ts",
+                "test/theme-switch-browser.ts",
+                "test/token-dialog-browser.ts",
+                "test/ui-audit-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/repair-browser.ts",
+                  "name": "test/repair-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          },
+          {
+            "suite": "contracts",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "security",
+            "shard": 1,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/51140782008 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
