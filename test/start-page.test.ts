@@ -3,7 +3,9 @@
 //
 // Failures: an agent spends its budget before it opens the product; a start
 // page that cannot open stops the run; the page is opened for checks that must
-// follow saved steps; startup without this option changes.
+// follow saved steps; startup without this option changes; every command an
+// agent runs loads the server's libraries again, which more than doubles its
+// start; a long result is cut off; a failed command looks like a success.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -116,6 +118,18 @@ test(
       const bridge = join(root, "workspace/lux-browser/bridge.cjs");
       const { stdout: tools } = await run(process.execPath, [bridge, "tools"]);
       assert.match(tools, /http_request/, `${name}: the tools work afterwards`);
+      assert(tools.length > 5000);
+      assert(JSON.parse(tools).tools.length > 3, "A long result is whole");
+      await assert.rejects(
+        run(process.execPath, [
+          bridge,
+          "http_request",
+          '{"method":"GET","url":"https://outside.example/"}',
+        ]),
+        (error: { code?: number; stdout?: string }) =>
+          error.code === 1 && /^Error: .*scope/i.test(error.stdout ?? ""),
+        `${name}: a refused request fails the command`,
+      );
       store.update("run", active.id, { state: "completed" });
       return { stdout, instructions: runtime.instructions };
     };
@@ -141,6 +155,8 @@ test(
         assert.equal(visits, 1);
         assert.doesNotMatch(instructions, /start page/i);
       });
+      const bridge = await readFile("dist/sandbox-browser-bridge.cjs");
+      assert(bridge.length < 20000, `Commands load ${bridge.length} bytes`);
       await mkdir("test-results", { recursive: true });
       await writeFile(
         "test-results/start-page.json",
@@ -148,7 +164,7 @@ test(
           command:
             "node scripts/build-native-browser.mjs && node --test test/start-page.test.ts",
           visits,
-          bridge: (await readFile("dist/sandbox-browser-bridge.cjs")).length,
+          bridge: bridge.length,
         }) + "\n",
       );
     } finally {
