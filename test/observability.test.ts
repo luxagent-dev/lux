@@ -102,7 +102,8 @@ test("bounded OTLP export preserves run identity and failures without content", 
     assert.deepEqual(telemetry.status(), {
       state: "enabled",
       accepted: 3,
-      dropped: 0,
+      // Successful steps, all left out at this sample rate.
+      dropped: 4,
       exportFailed: 1,
     });
     assert.equal(requests.length, 2, "a rejected export must not loop");

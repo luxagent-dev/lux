@@ -745,7 +745,7 @@ export const customerGuide = {
       "GET",
       "/operator/logs",
       "observe",
-      "Read platform log access, Axiom console link, log and trace delivery counters, and query limits. A growing exportFailed count means Axiom is refusing data. Requires a platform operator and observe scope.",
+      "Read platform log access, Axiom console link, log and trace delivery counters, and query limits. A growing exportFailed count in traces means Axiom is refusing them. The dropped count in traces includes successful steps that sampling leaves out. Requires a platform operator and observe scope.",
     ],
     [
       "POST",
