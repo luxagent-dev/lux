@@ -87,7 +87,8 @@ const limits = {
   full: { passMs: 240_000 },
   usage: { passMs: 90_000 },
   stepMs: 20_000,
-  retryDelayMs: 5_000,
+  // Tests shorten this pause, because they fail dozens of steps on purpose.
+  retryDelayMs: Number(process.env.LUX_SYNTHETIC_RETRY_DELAY_MS) || 5_000,
   failureDirs: 10,
   historyLines: 2_000,
   minimumFreeBytes: 3 * 1024 ** 3,
