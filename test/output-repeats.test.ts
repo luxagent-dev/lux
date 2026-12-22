@@ -3,7 +3,9 @@
 // Failures: a result repeats the run and session on every call; one open tab
 // repeats the page address; a second tab, or its closing, goes unseen; an HTTP
 // result loses its address, status or a header; the evidence ID or time is
-// missing; saved evidence or read_evidence loses a field.
+// missing; saved evidence or read_evidence loses a field; links that carry the
+// same long page state repeat it; a link loses its path, a different or short
+// query, or says it matches a control that the same result does not show.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -23,14 +25,24 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "lux-output-repeats-"));
     const store = new Store(directory);
     const runner = new Runner(store);
-    const server = createServer((_req, res) =>
+    // A design editor that keeps the design in every link.
+    const state = (letter: string) => `?state=${letter.repeat(300)}&v=2`;
+    const designs = `<h1>Designs</h1>
+      <a id="first" href="/a${state("x")}">A</a>
+      <a id="second" href="/b${state("x")}">B</a>
+      <a id="other" href="/c${state("y")}">C</a>
+      <a id="short" href="/d?page=2">D</a><a id="short2" href="/e?page=2">E</a>
+      <button id="change" onclick="for (const a of document.querySelectorAll('#second,#other')) a.setAttribute('href', a.getAttribute('href').split('?')[0] + '${state("z")}')">Change</button>`;
+    const server = createServer((req, res) =>
       res
         .writeHead(200, {
           "content-type": "text/html",
           "x-frame-options": "DENY",
         })
         .end(
-          '<h1>Editor</h1><a id="open" href="/help" target="_blank">Help</a>',
+          req.url === "/designs"
+            ? designs
+            : '<h1>Editor</h1><a id="open" href="/help" target="_blank">Help</a>',
         ),
     );
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -108,6 +120,42 @@ test(
       assert.equal(saved.action.url, url);
       assert.deepEqual(http.observation.headers, saved.observation.headers);
       assert.equal(http.observation.headers["x-frame-options"], "DENY");
+
+      const links = (table: { columns: string[]; rows: unknown[][] }) =>
+        Object.fromEntries(
+          table.rows
+            .map((row) => [
+              row[table.columns.indexOf("selector")],
+              row[table.columns.indexOf("href")],
+            ])
+            .filter(([, href]) => href),
+        );
+      const list = await call("browser", {
+        action: "navigate",
+        url: `${origin}/designs`,
+      });
+      assert.deepEqual(links(list.observation.controls), {
+        "#first": `/a${state("x")}`,
+        "#second": "/b?(same as #first)",
+        "#other": `/c${state("y")}`,
+        "#short": "/d?page=2",
+        "#short2": "/e?page=2",
+      });
+      const changed = await call("browser", {
+        action: "click",
+        selector: "#change",
+      });
+      assert.deepEqual(links(changed.observation.controlChanges), {
+        "#second": `/b${state("z")}`,
+        "#other": "/c?(same as #second)",
+      });
+      const allLinks = await call("read_evidence", { evidenceId: list.id });
+      assert.equal(
+        allLinks.observation.controls.find(
+          (control: { selector: string }) => control.selector === "#second",
+        ).href,
+        `/b${state("x")}`,
+      );
 
       const read = await call("read_evidence", { evidenceId: opened.id });
       assert.equal(read.runId, run.id);
