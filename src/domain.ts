@@ -3,6 +3,7 @@ import { normalizeTotpSecret } from "./totp.ts";
 import { bugAlertEvents } from "./bug-alerts.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
+import { githubIssueRepositorySchema } from "./github-issue-inputs.ts";
 export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
@@ -99,6 +100,11 @@ export const testAccountSchema = z
   .describe(
     "shared (default): agents clean up what they create. dedicated: the account is only for testing, so agents create what they need and keep it for later runs.",
   );
+const sourceRepositorySchema = githubIssueRepositorySchema
+  .nullable()
+  .describe(
+    "The product's public GitHub repository, as owner/repository or its URL. Bug hunts read this code first to choose what to test, then prove each bug on the live product. Private repositories are not supported. Use null to remove it.",
+  );
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: originUrl,
@@ -107,6 +113,7 @@ export const projectSchema = z.object({
   allowLocal: z.boolean().default(false),
   // Absent means shared, including projects saved before this setting.
   testAccount: testAccountSchema.optional(),
+  sourceRepository: sourceRepositorySchema.optional(),
   mcps: z
     .array(
       z.object({
@@ -137,6 +144,7 @@ export const projectPatchSchema = z
     references: z.array(httpUrl).max(5),
     allowLocal: z.boolean(),
     testAccount: testAccountSchema,
+    sourceRepository: sourceRepositorySchema,
     mcps: projectSchema.shape.mcps.unwrap(),
   })
   .partial()
@@ -550,6 +558,8 @@ export type Agent = AgentInput &
     nativeRegression?: NativeCheck & { origin: string };
     regression?: NonNullable<Run["fixCheck"]> & { origin: string };
     nextRunAt?: number;
+    // The scheduled time of a run that is waiting for a free run slot.
+    scheduleWaitingSince?: number;
     scheduleDisabledReason?: string;
     lastRunAt?: number;
     // Manual runs do not change when scheduled runs happen.

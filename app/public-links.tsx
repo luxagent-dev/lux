@@ -15,6 +15,7 @@ export default function PublicLinks() {
           {label}
         </a>
       ))}
+      <a href="/llms.txt">For agents</a>
     </nav>
   );
 }

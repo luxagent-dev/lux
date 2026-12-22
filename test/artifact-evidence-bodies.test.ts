@@ -1,7 +1,9 @@
 // Failures: one pass downloads source evidence for every artifact; shared or
 // empty bodies are fetched twice; recording paths or links disappear; a stale
 // finding overwrites another writer's links; caches survive passes or failures;
-// ownership or S3 integrity checks are bypassed. PostgreSQL and both SDKs are
+// ownership or S3 integrity checks are bypassed; each file waits for the one
+// before it; every file downloads at once; files are saved out of order; a failed
+// download loses the files before it, or a retry copies them again. PostgreSQL and both SDKs are
 // real; provider and S3 HTTP endpoints are local synthetic fixtures.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -39,6 +41,15 @@ test(
       artifactCount = 5,
       corruptPath = "";
     let beforeDownload: (() => Promise<void>) | undefined;
+    // Many files from a provider that takes a while to answer each download.
+    const many = Array.from(
+      { length: 15 },
+      (_, i) => `/workspace/outputs/shot-${String(i).padStart(2, "0")}.txt`,
+    );
+    const downloads: string[] = [];
+    let active = 0,
+      mostActive = 0,
+      failing = "";
     const serverErrors: string[] = [];
     const server = createServer(async (req, res) => {
       try {
@@ -48,7 +59,10 @@ test(
             res.setHeader("content-type", "application/json");
             return res.end(
               JSON.stringify({
-                data: paths.slice(0, artifactCount).map((file, i) => ({
+                data: (turnId === "many"
+                  ? many
+                  : paths.slice(0, artifactCount)
+                ).map((file, i) => ({
                   id: `${turnId}-${i}`,
                   path: file,
                   session_id: "session",
@@ -63,6 +77,17 @@ test(
           const hook = beforeDownload;
           beforeDownload = undefined;
           await hook?.();
+          if (turnId === "many") {
+            const id = path.split("/").at(-2)!;
+            downloads.push(id);
+            mostActive = Math.max(mostActive, ++active);
+            // Later files answer first, so arrival order is not file order.
+            await new Promise((done) =>
+              setTimeout(done, 150 - Number(id.split("-")[1]) * 3),
+            );
+            active--;
+            if (id === failing) return res.writeHead(404).end("{}");
+          }
           return res.end("test");
         }
         if (req.method === "PUT") {
@@ -243,6 +268,24 @@ test(
           (e) => e.observation.artifactId === "retry-0",
         ),
       );
+      turnId = "many";
+      failing = "many-7";
+      const copied = async () =>
+        (await store.forRun("evidence", run.id, false))
+          .filter((e) => String(e.observation.artifactId).startsWith("many-"))
+          .map((e) => e.observation.artifactId);
+      const ids = many.map((_, i) => `many-${i}`);
+      await assert.rejects(retain);
+      assert.deepEqual(await copied(), ids.slice(0, 7), "earlier files stay");
+      failing = "";
+      downloads.length = 0;
+      const startedAt = Date.now();
+      await retain();
+      const remainingMs = Date.now() - startedAt;
+      assert.deepEqual(await copied(), ids, "files keep their order");
+      assert.deepEqual(downloads.toSorted(), ids.slice(7).toSorted());
+      assert(mostActive > 1, "downloads overlap");
+      assert(mostActive <= 5, "downloads are bounded");
       assert.deepEqual(serverErrors, []);
       await mkdir("test-results/artifact-evidence-bodies", { recursive: true });
       await writeFile(
@@ -263,6 +306,12 @@ test(
             laterPassFresh: true,
             integrityFailureRecovered: true,
             foreignOwnerDenied: true,
+            slowProvider: {
+              files: 8,
+              downloadMs: "108 to 129 each",
+              mostAtOnce: mostActive,
+              copiedInMs: remainingMs,
+            },
           },
           null,
           2,

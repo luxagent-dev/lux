@@ -16,6 +16,9 @@ import { ensure, redact } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { publishRepair, repairGithub } from "./repair-github.ts";
 
+// Files downloaded at the same time. Each is at most a few megabytes.
+const DOWNLOADS = 5;
+
 // Copy bounded, immutable output before deleting the sandbox. Evidence remains
 // private in Lux storage; provider artifact links are never the only copy.
 export async function retainNativeArtifacts(
@@ -95,6 +98,8 @@ async function retainArtifactPass(
     )
   )
     await loadBodies();
+  const wanted: { artifact: (typeof artifacts)[number]; maxBytes: number }[] =
+    [];
   for (const artifact of artifacts
     .filter(
       (a) =>
@@ -118,13 +123,11 @@ async function retainArtifactPass(
     if (artifactBytes + artifact.size_bytes > RUN_SCREENSHOT_BUDGET_BYTES)
       continue;
     artifactBytes += artifact.size_bytes;
-    await loadBodies();
-    const bytes = await api.artifactFile(
-      run.sessionId!,
-      turnId,
-      artifact.path,
-      maxBytes,
-    );
+    wanted.push({ artifact, maxBytes });
+  }
+  if (wanted.length) await loadBodies();
+  const save = async (artifact: (typeof artifacts)[number], bytes: Buffer) => {
+    const recording = /\.(mp4|webm)$/i.test(artifact.path);
     const png = artifact.path.endsWith(".png");
     const jpeg = /\.jpe?g$/i.test(artifact.path);
     if (png)
@@ -181,6 +184,20 @@ async function retainArtifactPass(
             evidenceIds: [...current.evidenceIds, retained.id],
           });
       }
+    }
+  };
+  // Download a few files together, then save them in order. A failed download
+  // stops the pass there, so a retry continues after the files already saved.
+  for (let start = 0; start < wanted.length; start += DOWNLOADS) {
+    const batch = wanted.slice(start, start + DOWNLOADS);
+    const files = await Promise.allSettled(
+      batch.map(({ artifact, maxBytes }) =>
+        api.artifactFile(run.sessionId!, turnId, artifact.path, maxBytes),
+      ),
+    );
+    for (const [index, file] of files.entries()) {
+      if (file.status === "rejected") throw file.reason;
+      await save(batch[index]!.artifact, file.value);
     }
   }
   if (publish && run.repair && !run.repairResult) {

@@ -206,6 +206,7 @@ export class BrowserObservationPresenter {
       ![
         "navigate",
         "reload",
+        "back",
         "resize",
         "tab",
         "close_tab",
