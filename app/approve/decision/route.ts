@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { appOrigin } from "../../../src/agent-oauth";
 import { decideActionApproval } from "../../../src/action-approvals";
 import { requireActiveAccount } from "../../../src/customer-account";
-import { csrf, failure } from "../../../src/hosted-api";
+import { csrf, failure, requestDiagnostics } from "../../../src/hosted-api";
 import { oauthForm } from "../../../src/oauth-http";
 import { PostgresStore } from "../../../src/postgres";
 import { UserError } from "../../../src/domain";
@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 // The owner's decision from the approval page. Agents cannot reach this
 // route: it needs a signed-in browser session, the page's CSRF value and
 // the app's own origin.
-export async function POST(request: Request) {
+async function execute(request: Request) {
   try {
     const identity = await currentIdentity();
     if (!identity || request.headers.get("origin") !== appOrigin())
@@ -51,4 +51,8 @@ export async function POST(request: Request) {
   } catch (error) {
     return failure(error);
   }
+}
+
+export function POST(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
 }
