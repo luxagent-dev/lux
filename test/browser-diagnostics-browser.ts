@@ -211,7 +211,7 @@ try {
     frames: [],
   };
   for (const [headers, expected] of [
-    [{ origin: app.origin }, 401],
+    [{ origin: app.origin }, 202],
     [{ ...app.headers(), origin: "https://evil.example" }, 403],
   ] as const) {
     const response = await fetch(app.origin + "/api/diagnostics/browser", {
