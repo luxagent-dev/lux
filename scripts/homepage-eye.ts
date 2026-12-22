@@ -5,6 +5,13 @@
 // instead of sending about 72 KB of inline SVG with every homepage response.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  CELL,
+  EYE_CENTER as C,
+  fold,
+  LID_A,
+  LID_B,
+} from "../app/homepage-eye-shape.ts";
 
 // One enormous pixel eye behind the homepage. The headline sits inside the
 // pupil, the iris rings the hero, and the lids sweep out past the workspace.
@@ -19,7 +26,6 @@ const W = 1440;
 const H = 1387;
 const X0 = -480;
 const VW = W - 2 * X0;
-const CELL = 12;
 const WINDOW = { x0: 130, y0: 509, x1: 1310, y1: 1187 };
 // Logo, top links and footer links, on desktop and phones.
 const CHROME = [
@@ -30,11 +36,8 @@ const CHROME = [
   { x0: 128, y0: 1324, x1: 384, y1: 1372 },
   { x0: 1246, y0: 1324, x1: 1312, y1: 1372 },
 ];
-const C = { x: 720, y: 236 };
 const PUPIL = 288;
 const IRIS_R = 440;
-const LID_A = 840;
-const LID_B = 480;
 const IRIS = [
   "#06112b",
   "#0a2552",
@@ -122,7 +125,6 @@ type Cell = { x: number; y: number; fill: string; o: number };
 function drawEye() {
   const n = noise(31);
   const r = random(64);
-  const fold = (x: number) => 1 - ((x - C.x) / LID_A) ** 2;
   const upper = (x: number) => C.y - LID_B * fold(x);
   const lower = (x: number) => C.y + LID_B * fold(x);
   const cells: Cell[] = [];
