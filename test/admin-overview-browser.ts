@@ -43,7 +43,10 @@ for (let index = 0; index < 14; index++)
       `clerk:${userId}`,
       randomUUID(),
       {
-        state: index === 3 || index === 9 ? "failed" : "completed",
+        // Failed without a Lux problem, so the page still reports all is well.
+        ...(index === 3 || index === 9
+          ? { state: "failed", stopReason: "Check inconclusive" }
+          : { state: "completed" }),
         createdAt: new Date(Date.now() - (index * 4 + 2) * 60000).toISOString(),
       },
     ],
