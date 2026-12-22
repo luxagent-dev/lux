@@ -1727,6 +1727,15 @@ export class Executor {
         ].includes(args.action),
       "Accept or dismiss the open dialog before another page action.",
     );
+    // A tab that Lux opened stays empty until the agent navigates, so waiting
+    // for an element there only loses time. A page can fill in a tab it opened.
+    ensure(
+      !args.selector ||
+        args.action === "navigate" ||
+        page.url() !== "about:blank" ||
+        (await page.opener()),
+      "No page is open in this tab. Navigate first.",
+    );
     // Capture the control name before a click can navigate away or remove it.
     // Input values and private content must never become activity labels.
     const targetLabel =
