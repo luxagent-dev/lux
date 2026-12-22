@@ -460,6 +460,10 @@ async function readTracePages(
         );
       if (!["completed", "failed", "cancelled"].includes(turn.status)) {
         pending = true;
+        // A turn that stopped at the budget waits for a higher one. Nothing
+        // more arrives while its session is idle. The saved cursor stays before
+        // it, so a resumed turn still gets its final status.
+        turnsComplete = turn.status === "waiting" && session.status === "idle";
         break;
       }
       turnAfter = turn.id;
