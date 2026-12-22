@@ -1238,14 +1238,18 @@ export function reconcileSoon(owner: string, id: string) {
 // | Run in this watch | Event                       | Next     | Effect          |
 // | watching          | agent still at work         | watching | none            |
 // | watching          | status request fails        | watching | none            |
+// | watching          | agent stopped working, and  | watching | one full check  |
+// |                   | the check asked for its     |          |                 |
+// |                   | final report                |          |                 |
 // | watching          | agent stopped working       | checked  | one full check  |
 // | watching          | time is up                  | released | next tick owns  |
 // | checked, released | (final)                     |          | next tick owns  |
 //
 // Costs stay fixed: a few database queries at the start, then only one status
 // request per run every WATCH_INTERVAL_MS, until a deadline that nothing
-// extends. A run gets one full check, so an agent that stays idle
-// cannot cause a loop. Paused runs can wait for hours, so they are left out.
+// extends. Lux asks a session for its final report once, so a run gets at most
+// two full checks and an agent that stays idle cannot cause a loop. Paused runs
+// can wait for hours, so they are left out.
 // The full check may overlap a tick; see reconcileSoon.
 const WATCH_INTERVAL_MS = 5000;
 const WATCH_LIMIT = 50;
@@ -1262,7 +1266,7 @@ export async function watchRunningRuns(deadline: number) {
     runs.rows.map(async (row) => {
       const store = new PostgresStore(row.owner);
       try {
-        const run = await store.get("run", row.id);
+        let run = await store.get("run", row.id);
         const api = await accountProvider(store, true, run);
         while (Date.now() + WATCH_INTERVAL_MS < deadline) {
           await new Promise((done) => setTimeout(done, WATCH_INTERVAL_MS));
@@ -1270,7 +1274,16 @@ export async function watchRunningRuns(deadline: number) {
             AbortSignal.timeout(Math.max(1, deadline - Date.now())),
             () => api.working(run.sessionId!),
           ).catch(() => true);
-          if (!working) return await reconcileVanillaRun(store, run.id);
+          if (working) continue;
+          const asked = run.reportRequest?.state === "sent";
+          await reconcileVanillaRun(store, run.id);
+          run = await store.get("run", run.id);
+          if (
+            asked ||
+            run.state !== "running" ||
+            run.reportRequest?.state !== "sent"
+          )
+            return;
         }
       } catch (error) {
         log.error("A hosted run check between ticks failed.", row.id, error);
