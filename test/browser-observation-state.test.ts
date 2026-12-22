@@ -1,9 +1,8 @@
 // Failure cases: stale references across runs, identities, navigation or tabs;
 // changed errors/controls disappear; a scoped read poisons the full-page baseline;
 // self references, mutable stored evidence, and unbounded retained snapshots.
-// Inspecting right after an action: the page is printed twice; a change since
-// the last output is hidden; an agent that cut the last output short cannot get
-// the page again; a scoped read counts as the repeated request.
+// Inspecting right after an action: part of the page is left out, so the agent
+// must ask twice; the next action no longer refers to the inspected page.
 // Leaving out empty columns: a disabled, focused or named control loses it.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -78,7 +77,7 @@ test("unchanged fields refer to visible full observations and changed fields rem
   assert.equal(presenter.present(same).observation.body, "Ready");
 });
 
-test("new contexts and page changes always provide full observations", () => {
+test("new contexts, page changes and inspects always provide full observations", () => {
   const first = observation();
   for (const changed of [
     { runId: "other" },
@@ -104,6 +103,7 @@ test("new contexts and page changes always provide full observations", () => {
       "resize",
       "tab",
       "close_tab",
+      "inspect",
       "accessibility",
     ].map((action) => ({ action: { action } })),
   ]) {
@@ -165,47 +165,22 @@ test("oversized or incomplete observations use complete output without retained 
   );
 });
 
-test("an inspect prints a page the agent just saw once, and in full when repeated", () => {
+test("one inspect shows the whole page, and the next action shows only changes", () => {
   const presenter = new BrowserObservationPresenter();
   const first = observation();
-  const inspect = (change = {}) =>
-    observation({
-      action: { action: "inspect" },
-      observation: { ...first.observation, ...change },
-    });
-  const fresh = new BrowserObservationPresenter().present(inspect());
-  assert.equal(fresh.observation.body, "Ready");
-  assert(fresh.observation.controls);
-
   presenter.present(first);
-  const short = presenter.present(inspect()).observation;
-  assert.deepEqual(short.unchanged, { body: first.id, controls: first.id });
-  assert.equal(short.body, undefined);
-  assert.match(String(short.note), /Inspect again/);
-  // A scoped read in between is not the repeated request, and is complete.
-  const scoped = presenter.present(
-    observation({ action: { action: "inspect", selector: "#save" } }),
-  ).observation;
-  assert.equal(scoped.body, "Ready");
-  const full = presenter.present(inspect()).observation;
+  const inspected = observation({ action: { action: "inspect" } });
+  const full = presenter.present(inspected).observation;
   assert.equal(full.body, "Ready");
   assert(full.controls);
   assert.equal(full.unchanged, undefined);
+  assert.equal(full.controlChanges, undefined);
   assert.equal(full.note, undefined);
-
-  // The next action starts over, and a change is always visible.
-  presenter.present(first);
-  const changed = presenter.present(inspect({ body: "Late error" }));
-  assert.equal(changed.observation.body, "Late error");
-  assert(
-    (changed.observation.unchanged as { controls?: string } | undefined)
-      ?.controls,
-  );
-  const other = presenter.present(
-    inspect({ url: "https://example.test/other", body: "Other" }),
-  );
-  assert(other.observation.controls);
-  assert.equal(other.observation.unchanged, undefined);
+  const next = presenter.present(observation()).observation;
+  assert.deepEqual(next.unchanged, {
+    body: inspected.id,
+    controls: inspected.id,
+  });
 });
 
 test("a control table leaves out only columns that say nothing", () => {

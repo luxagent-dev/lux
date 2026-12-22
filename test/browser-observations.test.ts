@@ -261,9 +261,6 @@ test(
         JSON.parse(completeText).observation.controls,
         originalUnchanged.observation.controls,
       );
-      const repeated = await call({ action: "inspect" });
-      assert(repeated.evidence.observation.unchanged.body);
-      assert.equal(repeated.evidence.observation.controls, undefined);
       const explicit = await call({ action: "inspect" });
       assert(explicit.evidence.observation.body);
       assert(explicit.evidence.observation.controls);
