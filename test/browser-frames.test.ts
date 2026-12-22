@@ -109,6 +109,14 @@ test("agents can use embedded frames without leaving the test's scope", async ()
     assert.match(String(start.body), /Started/);
     const typed = await browser("press", { key: "q" });
     assert.match(String(typed.body), /Started\s+q/);
+    // A whole word goes key by key, in order, and then the key is pressed.
+    const word = await browser("press", { value: "crane", key: "Enter" });
+    assert.match(String(word.body), /qcraneEnter/);
+    await assert.rejects(
+      browser("press", { value: "{{secret:password}}" }),
+      /Use fill/,
+    );
+    await assert.rejects(browser("press"), /key or/);
     await browser("select", { selector: "#game >>> #level", value: "hard" });
     await browser("fill", { selector: named(first, "PIN"), value: "4321" });
     const paid = await browser("click", { selector: named(first, "Pay") });

@@ -1574,11 +1574,20 @@ export class Executor {
           });
         } else await this.interact(identity, () => target.click());
       } else if (args.action === "press") {
+        const { key, value } = args;
         ensure(
-          args.key && args.key.length <= 100,
-          "A browser key or shortcut is required.",
+          (key || value) && (key?.length ?? 0) <= 100,
+          "Press needs a browser key or shortcut, or text to type in value.",
         );
-        await this.interact(identity, () => page.keyboard.press(args.key!));
+        ensure(
+          (value?.length ?? 0) <= 500 && !value?.includes("{{"),
+          "Press types up to 500 plain characters. Use fill for longer text and saved values.",
+        );
+        await this.interact(identity, async () => {
+          // A short pause lets the page handle each key before the next one.
+          if (value) await page.keyboard.type(value, { delay: 20 });
+          if (key) await page.keyboard.press(key);
+        });
       } else if (args.action === "hover") {
         ensure(args.selector, "Hover needs a selector.");
         await (await this.locate(run, page, args.selector)).hover();
