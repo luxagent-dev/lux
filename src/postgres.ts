@@ -121,6 +121,8 @@ export interface StagedEvidence {
   // Set when an insert saves the staged object's record.
   used?: boolean;
 }
+// How many trace steps upload at once.
+const TRACE_UPLOADS = 10;
 export class PostgresStore implements Storage {
   readonly owner: string;
   readonly pool: Pool;
@@ -428,13 +430,20 @@ export class PostgresStore implements Storage {
       if (!staged.used) await this.discardStaged(staged);
     }
   }
-  private async discardStaged(staged: StagedEvidence) {
-    const { runId, id } = staged.row;
+  private discardStaged({ row, saved }: StagedEvidence) {
+    return this.discardUploads([
+      { runId: row.runId, id: row.id, key: saved.blob.key },
+    ]);
+  }
+  // Every upload belongs to the same run. Storage deletes 1-100 at a time.
+  private async discardUploads(
+    uploads: { runId: string; id: string; key: string }[],
+  ) {
+    const runId = uploads[0]?.runId;
+    if (!runId) return;
     try {
-      const { confirmed } = await deleteEvidenceBatch(this.owner, [
-        { runId, id, key: staged.saved.blob.key },
-      ]);
-      if (!confirmed.has(id))
+      const { confirmed } = await deleteEvidenceBatch(this.owner, uploads);
+      if (uploads.some(({ id }) => !confirmed.has(id)))
         log.warn("Unused evidence upload was not deleted.", { runId });
     } catch (error) {
       // The run's retention sweep still deletes its whole storage prefix.
@@ -517,6 +526,98 @@ export class PostgresStore implements Storage {
     }
     this.noteAuditResource(kind, row.id, "create");
     return row;
+  }
+  // Trace steps arrive in bursts. Uploading them together and saving their
+  // records in one statement keeps a busy run's history inside one check.
+  async insertTraces(
+    runId: string,
+    steps: Omit<Records["evidence"], keyof RecordBase>[],
+  ): Promise<void> {
+    const sources = steps.map((step) => {
+      const trace = traceStepSchema.parse(step.trace);
+      ensure(
+        step.runId === runId && trace.traceId === runId.replaceAll("-", ""),
+        "Trace is outside this run.",
+        403,
+      );
+      return trace.source;
+    });
+    const unsaved = async <T>(rows: T[], source: (row: T) => string) => {
+      await requireRunDataWritable(this, runId);
+      await this.get("run", runId);
+      const saved = new Set(
+        (
+          await this.query(
+            "SELECT data->'trace'->>'source' AS source FROM lux_records WHERE owner=$1 AND kind='evidence' AND data ? 'trace' AND data->>'runId'=$2 AND data->'trace'->>'source'=ANY($3::text[])",
+            [this.owner, runId, sources],
+          )
+        ).rows.map((row) => row.source as string),
+      );
+      return rows.filter((row) => {
+        if (saved.has(source(row))) return false;
+        saved.add(source(row));
+        return true;
+      });
+    };
+    const pending = await unsaved(steps, (step) => step.trace!.source);
+    if (!pending.length) return;
+    const privacy = await dataPrivacy(this);
+    const uploads: {
+      row: Records["evidence"];
+      saved: StagedEvidence["saved"];
+    }[] = [];
+    const used = new Set<string>();
+    try {
+      for (let at = 0; at < pending.length; at += TRACE_UPLOADS) {
+        const results = await Promise.allSettled(
+          pending.slice(at, at + TRACE_UPLOADS).map(async (step) => {
+            const row: Records["evidence"] = {
+              ...step,
+              id: randomUUID(),
+              createdAt: new Date().toISOString(),
+            };
+            const evidence = await retainedEvidence(this, row, privacy);
+            const blob = await putEvidence(this.owner, evidence);
+            return { row, saved: { ...evidenceSummary(evidence), blob } };
+          }),
+        );
+        for (const result of results)
+          if (result.status === "fulfilled") uploads.push(result.value);
+        for (const result of results)
+          if (result.status === "rejected") throw result.reason;
+      }
+      const current = await this.transaction(async () => {
+        if (JSON.stringify(await dataPrivacy(this)) !== JSON.stringify(privacy))
+          return false;
+        const rows = await unsaved(uploads, ({ row }) => row.trace!.source);
+        if (!rows.length) return true;
+        // A failed COMMIT may still have saved the records, so keep their
+        // objects from here on.
+        for (const { row } of rows) used.add(row.id);
+        await this.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           SELECT $1,'evidence',(item->>'id')::uuid,item
+           FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS steps(item,position)
+           ORDER BY position`,
+          [this.owner, JSON.stringify(rows.map(({ saved }) => saved))],
+        );
+        for (const { row } of rows)
+          this.noteAuditResource("evidence", row.id, "create");
+        return true;
+      });
+      // Data settings changed during the upload. Prepare the steps again.
+      if (!current) return await this.insertTraces(runId, steps);
+    } finally {
+      await this.discardUploads(
+        uploads
+          .filter(({ row }) => !used.has(row.id))
+          .map(({ row, saved }) => ({
+            runId,
+            id: row.id,
+            key: saved.blob.key,
+          })),
+      );
+    }
   }
   async update<K extends keyof Records>(
     kind: K,

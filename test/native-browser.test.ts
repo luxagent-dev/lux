@@ -324,6 +324,7 @@ test(
       const resource = (await store.forRun("resource", run.id))[0]!;
       await call({ action: "fill", selector: "#apartment", value: "4B" });
       await call({ action: "click", selector: "button" });
+      await call({ action: "inspect" });
       const saved = await call({ action: "inspect" });
       assert.match(JSON.stringify(saved), /apartment=4B/);
       const screenshot = await call({ action: "screenshot" });
