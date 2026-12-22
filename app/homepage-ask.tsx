@@ -5,10 +5,9 @@ import { CheckIcon, CopyIcon } from "../web/icons.tsx";
 import { blinkEye } from "./homepage-eye.tsx";
 import styles from "./homepage.module.css";
 
-// Says what Lux is because some agents can't open the site. Without that, Codex
-// recommended other products with similar names.
+// The page and llms.txt say what Lux is, so the prompt only points to the site.
 const PROMPT =
-  "Lux (luxagent.dev) finds bugs in web apps, APIs, MCP tools, and CLIs. See if it would be a good fit for anything I’m working on. If it is, what do you recommend setting up?";
+  "See if luxagent.dev would be a good fit for anything I’m working on. If it is, what do you recommend setting up?";
 const query = encodeURIComponent(PROMPT);
 
 // Documented links that open an agent with the prompt filled in, not sent.
