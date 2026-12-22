@@ -3,6 +3,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 const args = process.argv.slice(2);
 const config = [];
 for (let i = 0; i < args.length; i++)
@@ -88,6 +90,18 @@ try {
     process.env.LUX_FIXTURE_RECEIPT,
     JSON.stringify({ config, observation, post }),
   );
+  if (process.env.LUX_FIXTURE_LOCK_MS) {
+    // Hold the run's database longer than one write waits for it.
+    const db = new DatabaseSync(
+      join(env.LUX_LOCAL_RUN_DIRECTORY, "lux.sqlite"),
+    );
+    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    await new Promise((done) =>
+      setTimeout(done, Number(process.env.LUX_FIXTURE_LOCK_MS)),
+    );
+    db.exec("COMMIT");
+    db.close();
+  }
   if (process.env.LUX_FIXTURE_WAIT === "1")
     await new Promise((done) => process.once("SIGTERM", done));
 } finally {

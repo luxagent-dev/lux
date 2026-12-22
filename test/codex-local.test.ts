@@ -1,5 +1,6 @@
 // Failures: the runtime bypasses method rules through shell networking; imported
-// user tools escape scope; invalid final data is published; browser evidence is lost.
+// user tools escape scope; invalid final data is published; browser evidence is lost;
+// another process keeps the run's database busy and the whole run crashes.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -16,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 
-for (const scenario of ["empty", "finding", "stop"])
+for (const scenario of ["empty", "finding", "stop", "busy"])
   test(`standard local runtime handles ${scenario} through the enforced MCP boundary`, async () => {
     const finding = scenario === "finding";
     const root = await mkdtemp(join(tmpdir(), "lux-codex-"));
@@ -58,6 +59,7 @@ for (const scenario of ["empty", "finding", "stop"])
             LUX_FIXTURE_RECEIPT: join(root, "receipt.json"),
             LUX_FIXTURE_FINDING: finding ? "1" : "0",
             LUX_FIXTURE_WAIT: scenario === "stop" ? "1" : "0",
+            LUX_FIXTURE_LOCK_MS: scenario === "busy" ? "7000" : "",
             OPENAI_API_KEY: "",
             LUX_HOSTED_ANTHROPIC_API_KEY: "",
           },
