@@ -5,7 +5,9 @@
 // page that cannot open stops the run; the page is opened for checks that must
 // follow saved steps; startup without this option changes; every command an
 // agent runs loads the server's libraries again, which more than doubles its
-// start; a long result is cut off; a failed command looks like a success.
+// start; a long result is cut off; a failed command looks like a success; an
+// agent can't open a screenshot in the turn that takes it, because its name is
+// not known yet; a failed screenshot leaves an older one in its place.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -130,6 +132,19 @@ test(
           error.code === 1 && /^Error: .*scope/i.test(error.stdout ?? ""),
         `${name}: a refused request fails the command`,
       );
+      if (name === "explore") {
+        const latest = join(root, "workspace/screenshot.jpg");
+        const screenshot = () =>
+          run(process.execPath, [bridge, "browser", '{"action":"screenshot"}']);
+        const saved = (await screenshot()).stdout.match(
+          /Screenshot: (.+)/,
+        )![1]!;
+        assert.deepEqual(await readFile(latest), await readFile(saved));
+        assert(runtime.instructions.includes("/workspace/screenshot.jpg"));
+        store.update("run", active.id, { state: "paused" });
+        await assert.rejects(screenshot());
+        await assert.rejects(readFile(latest), /ENOENT/);
+      }
       store.update("run", active.id, { state: "completed" });
       return { stdout, instructions: runtime.instructions };
     };

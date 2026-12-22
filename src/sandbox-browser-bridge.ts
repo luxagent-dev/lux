@@ -4,7 +4,9 @@
 import { shellToolText } from "./browser-observation.ts";
 import { bridgeConfigPath as configPath } from "./sandbox-browser-bridge-config.ts";
 import { request } from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+// A fixed name lets an agent take a screenshot and open it in the same turn.
+const latestScreenshot = "/workspace/screenshot.jpg";
 function post(
   target: { port: number; path: string },
   token: string,
@@ -40,12 +42,16 @@ async function main() {
   if (!["serve", "http"].includes(process.argv[2] || "")) {
     const config = JSON.parse(await readFile(configPath, "utf8"));
     const operation = process.argv[2];
+    const args = JSON.parse(process.argv[3] || "{}");
+    const screenshot = operation === "browser" && args.action === "screenshot";
+    // If this one fails, an older page must not pass for the current one.
+    if (screenshot) await rm(latestScreenshot, { force: true });
     const response = await post(
       { port: config.port, path: operation === "tools" ? "/tools" : "/call" },
       config.token,
       JSON.stringify({
         name: operation,
-        arguments: JSON.parse(process.argv[3] || "{}"),
+        arguments: args,
       }),
     );
     if (response.status === 504)
@@ -58,7 +64,9 @@ async function main() {
     for (const [index, part] of (result.content || []).entries()) {
       if (part.type === "image") {
         const path = `/workspace/outputs/browser/observation-${Date.now()}-${index}.${part.mimeType === "image/jpeg" ? "jpg" : "png"}`;
-        await writeFile(path, Buffer.from(part.data, "base64"));
+        const image = Buffer.from(part.data, "base64");
+        await writeFile(path, image);
+        if (screenshot) await writeFile(latestScreenshot, image);
         result.content[index] = { type: "text", text: `Screenshot: ${path}` };
       }
     }
