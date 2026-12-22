@@ -494,10 +494,11 @@ export function Dashboard({
     (message: string) => setNoticeState({ message, variant: "error" }),
     [],
   );
-  const notify = useCallback(
-    (message: string) => setNoticeState({ message, variant: "default" }),
-    [],
-  );
+  const notifiedAt = useRef(0);
+  const notify = useCallback((message: string) => {
+    notifiedAt.current = performance.now();
+    setNoticeState({ message, variant: "default" });
+  }, []);
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
@@ -977,6 +978,8 @@ export function Dashboard({
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
+    const currentPage = () => window.location.hash.split("?")[0];
+    let syncedPage = currentPage();
     const syncRoute = () => {
       if (
         window.location.hash &&
@@ -988,6 +991,18 @@ export function Dashboard({
           "/" + window.location.search + window.location.hash,
         );
       syncedPath = window.location.pathname;
+      // A success message belongs to the page it appeared on. Some actions show
+      // one and then open the page it is about, so a new message stays.
+      if (
+        syncedPage !== currentPage() &&
+        performance.now() - notifiedAt.current > 1000
+      )
+        setNoticeState((previous) =>
+          previous.message && previous.variant === "default"
+            ? { message: "", variant: "default" }
+            : previous,
+        );
+      syncedPage = currentPage();
       const next = routeFromLocation(window.location);
       const saved = rememberRoute(next);
       setRoute((previous) =>
