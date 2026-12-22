@@ -407,9 +407,10 @@ test("optional scope allows the project domain and retains execution safeguards"
         "https://elsewhere.test/",
         "//elsewhere.test/",
         "https://user:pass@example.test/",
-        "/a/%2fsecret",
       ])
         assert.equal(inScope(url, "GET", snapshot), false);
+      assert.equal(inScope("/a/%2fsecret", "GET", snapshot), true);
+      assert.equal(inScope("/a/%2fsecret", "POST", snapshot), false);
       assert(overlap(agent, s.agent));
       assert(overlap(s.agent, agent));
       assert.equal(overlap(agent, { ...agent, projectId: "other" }), false);

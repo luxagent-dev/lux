@@ -1153,12 +1153,16 @@ export function inScope(
     targetOrigins(snapshot).includes(u.origin) &&
     !u.username &&
     !u.password &&
-    !/%2f|%5c|%2e/i.test(u.pathname) &&
     snapshot.agent.rules.some(
       (r) =>
         (!testOnly || r.purpose === "test") &&
         r.methods.includes(method as (typeof r.methods)[number]) &&
-        matches(u.pathname, r.path),
+        matches(u.pathname, r.path) &&
+        // An encoded slash or dot can disguise a path, so it could leave the
+        // paths a rule allows. A rule for the whole site has none to leave, but
+        // writes stay refused: other checks also read their path.
+        (!/%2f|%5c|%2e/i.test(u.pathname) ||
+          (r.path === "/*" && ["GET", "HEAD", "OPTIONS"].includes(method))),
     )
   );
 }
