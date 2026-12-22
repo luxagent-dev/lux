@@ -392,8 +392,8 @@ export async function groupFinding(
   return store.transaction(async () => {
     const finding = await store.get("finding", id);
     ensure(
-      ["confirmed", "duplicate"].includes(finding.status),
-      "Only verified findings can be grouped.",
+      ["confirmed", "suspected", "duplicate"].includes(finding.status),
+      "Only reported bugs can be linked.",
       409,
     );
     if (
@@ -406,7 +406,7 @@ export async function groupFinding(
       ensure(
         root.id !== id &&
           root.projectId === finding.projectId &&
-          root.status === "confirmed" &&
+          ["confirmed", "suspected"].includes(root.status) &&
           !root.duplicateOf,
         "Select another original finding from the same project.",
         409,
@@ -424,7 +424,13 @@ export async function groupFinding(
         409,
       );
     const updated = await store.update("finding", id, {
-      status: input.duplicateOf ? "duplicate" : "confirmed",
+      // A testing agent's own report was never confirmed separately. It always
+      // carries a suggested fix, which older confirmed findings do not.
+      status: input.duplicateOf
+        ? "duplicate"
+        : finding.suggestedFix
+          ? "suspected"
+          : "confirmed",
       duplicateOf: input.duplicateOf || undefined,
       duplicateReason: input.duplicateOf ? input.reason : undefined,
       regressionOf: undefined,
