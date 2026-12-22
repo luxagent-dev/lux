@@ -2,7 +2,9 @@
 // available upgrades count as missing packages; a sandbox without a package
 // checks the browser before installing it; a failed download or package install
 // is hidden and the browser check still runs; the browser check starts before a
-// slow download ends; the package check waits for the download.
+// slow download ends; the package check waits for the download; fonts are read
+// only when the browser first starts, or after the download; a sandbox whose
+// fonts can't be read fails setup.
 // Runs the real setup script. Only the sandbox's own commands are replaced.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +21,7 @@ import {
 const download = "install --only-shell chromium ffmpeg";
 const inspect = "install-deps --dry-run chromium";
 const packages = "install-deps chromium";
+const fonts = "fonts read";
 
 async function setup(fails: string[], slowDownload = false) {
   const root = await mkdtemp(join(tmpdir(), "lux-browser-setup-"));
@@ -33,6 +36,12 @@ async function setup(fails: string[], slowDownload = false) {
       writeFile(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     await command("npm", `echo "${root}/npm"`);
     await command("id", "echo 1000");
+    await mkdir(join(root, "fonts"));
+    await writeFile(join(root, "fonts/one.ttf"), "font");
+    await command(
+      "cat",
+      `echo "${fonts}" >>"${calls}"\n${fails.includes(fonts) ? "exit 1" : ""}`,
+    );
     await command(
       "playwright",
       [
@@ -59,14 +68,19 @@ async function setup(fails: string[], slowDownload = false) {
       [
         "-c",
         nativeBrowserSetupCommand(
-          nativeBrowserSetup.replaceAll("/workspace", workspace),
+          nativeBrowserSetup
+            .replaceAll("/workspace", workspace)
+            .replaceAll("/usr/share/fonts", join(root, "fonts")),
           outputs,
         ),
       ],
       { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
     );
+    const all = (await readFile(calls, "utf8")).trim().split("\n");
     return {
-      calls: (await readFile(calls, "utf8")).trim().split("\n"),
+      all,
+      // The fonts are read at the same time as the other steps.
+      calls: all.filter((call) => call !== fonts),
       apt: await readFile(join(root, "apt"), "utf8").catch(() => ""),
       status: await readFile(join(outputs, "browser-startup.json"), "utf8")
         .then(JSON.parse)
@@ -99,6 +113,13 @@ test("browser setup installs system packages only when some are missing", async 
       "download done",
       "start --check",
     ]);
+    assert(result.all.includes(fonts));
+    assert(result.all.indexOf(fonts) < result.all.indexOf("download done"));
+  });
+  await t.test("fonts that can't be read", async () => {
+    const result = await setup([fonts]);
+    assert.equal(result.calls.at(-1), "start --check");
+    assert.equal(result.status, undefined);
   });
   for (const step of [download, packages])
     await t.test(`a failed "${step}"`, async () => {
