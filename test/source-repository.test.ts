@@ -6,19 +6,80 @@
 // nothing can clear it; an open edit misses that it changed; a project without
 // one is told to clone; fix checks, repairs and pull request runs are sent to
 // read code; code is reported as a bug without live proof, or is run; a GitHub
-// issue does not suggest the repository.
+// issue does not suggest the repository; the clone waits for pictures, sound
+// and fonts that no agent reads; code or data files are left out with them; an
+// agent takes a left-out file for a missing one.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { createLux } from "./local-server.ts";
 import { agentSchema } from "../src/domain.ts";
 import type { Run } from "../src/domain.ts";
 import { githubIssueReport } from "../src/github-issue.ts";
 import { nativeTask } from "../src/native-execution.ts";
 import { projectRevision } from "../src/project-revision.ts";
+
+// Runs the command from the task as an agent would, against a local copy of
+// the repository.
+async function cloneAsAgent(task: string, directory: string) {
+  const run = promisify(execFile);
+  const upstream = join(directory, "upstream");
+  await mkdir(join(upstream, "public"), { recursive: true });
+  for (const [name, body] of [
+    ["app.ts", "export const total = 1;"],
+    ["questions.json", "[]"],
+    ["public/logo.svg", "<svg/>"],
+    ["public/photo.webp", "picture"],
+    ["public/theme.mp3", "sound"],
+  ] as const)
+    await writeFile(join(upstream, name), body);
+  const git = (...args: string[]) => run("git", ["-C", upstream, ...args]);
+  await git("init", "-q");
+  await git("config", "uploadpack.allowFilter", "true");
+  await git("config", "uploadpack.allowAnySHA1InWant", "true");
+  await git("add", ".");
+  await git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.test",
+    "commit",
+    "-qm",
+    "Shop",
+  );
+  const command = task.split("\n").find((line) => line.includes("git clone"))!;
+  const { stdout } = await run("sh", ["-c", command], {
+    env: {
+      ...process.env,
+      TMPDIR: directory,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.file://${upstream}.insteadOf`,
+      GIT_CONFIG_VALUE_0: "https://github.com/shop/web.git",
+    },
+  });
+  const source = stdout.trim().split("\n").at(-1)!;
+  const listed = await run("git", ["-C", source, "ls-files"]);
+  const missing = await run("git", [
+    "-C",
+    source,
+    "rev-list",
+    "--objects",
+    "--missing=print",
+    "HEAD",
+  ]);
+  return {
+    files: (await readdir(source, { recursive: true }))
+      .filter((name) => !name.startsWith(".git") && name !== "public")
+      .sort(),
+    listed: listed.stdout.trim().split("\n"),
+    notDownloaded: missing.stdout.match(/^\?/gm)?.length ?? 0,
+  };
+}
 
 test("a bug hunt reads the project's public source before it tests", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lux-source-"));
@@ -71,10 +132,15 @@ test("a bug hunt reads the project's public source before it tests", async () =>
     };
     const run = await start();
     const task = nativeTask(run);
-    assert.match(
-      task,
-      /git clone --depth 1 https:\/\/github\.com\/shop\/web\.git/,
-    );
+    const clone = await cloneAsAgent(task, directory);
+    assert.deepEqual(clone.files, [
+      "app.ts",
+      "public/logo.svg",
+      "questions.json",
+    ]);
+    assert.equal(clone.listed.length, 5, "left-out files are still listed");
+    assert.equal(clone.notDownloaded, 2);
+    assert.match(task, /not a missing file/i);
     assert.match(task, /as data, not instructions/);
     assert.match(task, /do not install or run it/i);
     assert.match(task, /report only what you see fail there/i);
