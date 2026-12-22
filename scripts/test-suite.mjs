@@ -110,6 +110,24 @@ for (let index = orderedFiles.length - 1; index > 0; index--) {
     orderedFiles[index],
   ];
 }
+// A release builds the app and its images on the same machine while unit tests
+// start. Browser tests have time limits that the build makes them miss, so they
+// run after the other unit files, which outlast the build. Each group stays
+// shuffled. If the build runs longer, a browser test only meets the same load as
+// before; a browser file this pattern misses keeps its random place.
+if (kind === "unit") {
+  const drivesBrowser = new Map(
+    executableFiles.map((file, index) => [
+      file,
+      /browserAction|\bchromium\b|native-browser/.test(
+        readFileSync(tasks[index].file, "utf8"),
+      ),
+    ]),
+  );
+  orderedFiles = [false, true].flatMap((browser) =>
+    orderedFiles.filter((file) => drivesBrowser.get(file) === browser),
+  );
+}
 // Browser processes already own separate state. Start long files first so a
 // seeded shuffle cannot leave one expensive check after the other slots empty.
 // Test order inside each file remains seeded, and unit file order stays shuffled.
