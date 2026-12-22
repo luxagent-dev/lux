@@ -20,6 +20,7 @@ import { toolActivity } from "../src/activity.ts";
 // 8. Double-click arrives as one click.
 // 9. Back is unavailable, or reports success when there is no earlier page.
 // 10. The activity log names a control for a click that had none.
+// 11. Scrolling to a drag's end moves its start, so it picks up something else.
 const pages: Record<string, string> = {
   "/": `<style>body{margin:0}canvas{position:absolute;left:40px;top:100px}
       #item,#box{position:absolute;top:450px;width:80px;height:40px;background:#ccc}
@@ -41,6 +42,10 @@ const pages: Record<string, string> = {
     </script>`,
   "/game": `<style>body{margin:0}</style><div style="height:80px" onclick="this.textContent='Hit ' + event.offsetX + ',' + event.offsetY">Aim</div>`,
   "/second": `<h1>Second page</h1>`,
+  "/long": `<style>body{margin:0;height:3000px}div{position:absolute;left:40px;width:80px;height:40px;background:#ccc}</style>
+    <p id="log"></p><div id="card" draggable="true" style="top:300px">Card</div>
+    <div id="near" style="top:750px">Near</div><div id="far" style="top:2500px">Far</div>
+    <script>near.ondragover = e => e.preventDefault(); near.ondrop = () => { log.textContent = "dropped near"; };</script>`,
 };
 
 test("agents can use maps, drawing areas, and drag and drop", async () => {
@@ -139,6 +144,14 @@ test("agents can use maps, drawing areas, and drag and drop", async () => {
     assert.equal(back.url, origin + "/");
     await assert.rejects(browser("back"), /no earlier page/);
     assert.match(await text(), /Item/);
+
+    await browser("navigate", { url: origin + "/long" });
+    await browser("drag", { selector: "#card", toSelector: "#near" });
+    assert.match(await text(), /dropped near/);
+    await assert.rejects(
+      browser("drag", { selector: "#card", toSelector: "#far" }),
+      /outside the window/,
+    );
     await writeFile(
       join(tmpdir(), "lux-browser-pointer.json"),
       JSON.stringify(

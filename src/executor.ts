@@ -1321,6 +1321,7 @@ export class Executor {
     page: Page,
     place: { selector?: string; x?: number; y?: number },
     name: "start" | "end",
+    scroll = true,
   ): Promise<{ x: number; y: number }> {
     const { selector } = place;
     let { x, y } = place;
@@ -1336,7 +1337,12 @@ export class Executor {
     );
     if (selector) {
       const target = await this.locate(run, page, selector);
-      await target.scrollIntoViewIfNeeded();
+      // Move only as far as needed for the end, so the start can stay in view.
+      if (name === "end")
+        await target.evaluate((el) =>
+          el.scrollIntoView({ block: "nearest", inline: "nearest" }),
+        );
+      else if (scroll) await target.scrollIntoViewIfNeeded();
       const box = await target.boundingBox();
       ensure(box, `${selector} is not visible.`);
       x = box.x + box.width / 2;
@@ -1681,7 +1687,7 @@ export class Executor {
           });
         } else await this.interact(identity, () => target.click());
       } else if (args.action === "double_click" || args.action === "drag") {
-        const start = await this.pointer(run, page, args, "start");
+        let start = await this.pointer(run, page, args, "start");
         const end =
           args.action === "drag"
             ? await this.pointer(
@@ -1691,6 +1697,9 @@ export class Executor {
                 "end",
               )
             : undefined;
+        // Scrolling to the end can move the start, so read its place again.
+        if (end && args.selector)
+          start = await this.pointer(run, page, args, "start", false);
         await this.interact(identity, () => this.movePointer(page, start, end));
       } else if (args.action === "press") {
         const { key, value } = args;
