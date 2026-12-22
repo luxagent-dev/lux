@@ -50,6 +50,28 @@ function controlTable(
   };
 }
 
+// An agent has one run and session, so its results leave them out. One open tab
+// and a request's address say what observation.url says. Saved evidence and
+// read_evidence keep every field.
+export function withoutRepeats(
+  view: Pick<
+    import("./domain.ts").Evidence,
+    "runId" | "contextId" | "phase" | "action" | "observation"
+  >,
+) {
+  const { runId: _run, contextId: _context, phase: _phase, ...rest } = view;
+  const { url, tabs } = view.observation;
+  return {
+    ...rest,
+    ...(url !== undefined && view.action.url === url
+      ? { action: { ...view.action, url: undefined } }
+      : {}),
+    observation:
+      Array.isArray(tabs) && tabs.length === 1 && tabs[0]?.url === url
+        ? { ...view.observation, tabs: undefined }
+        : view.observation,
+  };
+}
 export function shellToolText(result: {
   content?: { type: string; text?: string }[];
   isError?: boolean;
