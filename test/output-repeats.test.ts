@@ -5,7 +5,9 @@
 // result loses its address, status or a header; the evidence ID or time is
 // missing; saved evidence or read_evidence loses a field; links that carry the
 // same long page state repeat it; a link loses its path, a different or short
-// query, or says it matches a control that the same result does not show.
+// query, or says it matches a control that the same result does not show; a
+// result says that nothing was cut, blocked or left out; cut text, a blocked
+// request, a longer control list or a new window size goes unseen.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -33,6 +35,8 @@ test(
       <a id="other" href="/c${state("y")}">C</a>
       <a id="short" href="/d?page=2">D</a><a id="short2" href="/e?page=2">E</a>
       <button id="change" onclick="for (const a of document.querySelectorAll('#second,#other')) a.setAttribute('href', a.getAttribute('href').split('?')[0] + '${state("z")}')">Change</button>`;
+    const long = `<p>${"word ".repeat(3000)}</p>${"<button>Go</button>".repeat(120)}
+      <img src="https://outside.example/pixel.png">`;
     const server = createServer((req, res) =>
       res
         .writeHead(200, {
@@ -42,7 +46,9 @@ test(
         .end(
           req.url === "/designs"
             ? designs
-            : '<h1>Editor</h1><a id="open" href="/help" target="_blank">Help</a>',
+            : req.url === "/long"
+              ? long
+              : '<h1>Editor</h1><a id="open" href="/help" target="_blank">Help</a>',
         ),
     );
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -55,7 +61,11 @@ test(
     );
     const agent = store.insert(
       "agent",
-      agentSchema.parse({ projectId: project.id, maxCostCents: 100 }),
+      agentSchema.parse({
+        projectId: project.id,
+        maxCostCents: 100,
+        strictBrowserScope: true,
+      }),
     );
     const run = await runner.startRun(agent.id);
     store.update("run", run.id, { state: "running" });
@@ -99,6 +109,23 @@ test(
       const opened = await call("browser", { action: "navigate", url: origin });
       assert.equal(opened.observation.url, `${origin}/`);
       assert.equal(opened.observation.tabs, undefined, "One tab is the page");
+      const ordinary = ["bodyTruncated", "blocked", "controlRange"];
+      for (const key of ordinary) {
+        assert.equal(opened.observation[key], undefined, `${key} is ordinary`);
+        assert(key in store.get("evidence", opened.id).observation);
+      }
+      assert(opened.observation.viewport.width);
+      const stayed = await call("browser", { action: "press", key: "End" });
+      assert.equal(stayed.observation.viewport, undefined);
+      const resized = await call("browser", {
+        action: "resize",
+        width: 390,
+        height: 844,
+      });
+      assert.deepEqual(resized.observation.viewport, {
+        width: 390,
+        height: 844,
+      });
 
       await call("browser", { action: "click", selector: "#open" });
       const two = await call("browser", { action: "inspect" });
@@ -120,6 +147,15 @@ test(
       assert.equal(saved.action.url, url);
       assert.deepEqual(http.observation.headers, saved.observation.headers);
       assert.equal(http.observation.headers["x-frame-options"], "DENY");
+
+      const long = await call("browser", {
+        action: "navigate",
+        url: `${origin}/long`,
+      });
+      assert.equal(long.observation.bodyTruncated, true);
+      assert.equal(long.observation.controlRange.total, 120);
+      assert.equal(long.observation.controlRange.nextOffset, 100);
+      assert.match(long.observation.blocked.join(), /Outside scope/);
 
       const links = (table: { columns: string[]; rows: unknown[][] }) =>
         Object.fromEntries(
