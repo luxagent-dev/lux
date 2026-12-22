@@ -13,7 +13,10 @@
 // ignores the request, stops being resumable; a saved check is told to write a
 // bug report. Between scheduler ticks: a finished report waits for the next tick
 // because asking for it used up the run's one check; a report finished between two
-// looks is missed; Lux asks twice; a run that pauses keeps being polled.
+// looks is missed; Lux asks twice; a run that pauses keeps being polled. While a
+// run closes: every step reads the ended session's whole history again; a shared
+// read hides an event that arrived later, survives a failed read, carries over to
+// the next check, or keeps a history that does not show the end yet.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -42,6 +45,9 @@ class FakeSession {
   budgets: number[] = [];
   requests: string[] = [];
   statusReads = 0;
+  historyReads = 0;
+  failHistoryRead = 0;
+  hideEndFromRead = 0;
   onRequest?: () => void;
   loseNext = false;
   rejectMessages = false;
@@ -90,6 +96,7 @@ class FakeSession {
       environment_id: "env_report",
       status: this.status,
       created_at: new Date().toISOString(),
+      updated_at: new Date(1e12 + this.events.length).toISOString(),
       metadata: {},
       usage: {
         input_tokens: tokens(this.spent),
@@ -118,9 +125,18 @@ class FakeSession {
         (event) => !types.length || types.includes(event.type),
       );
       if (query.get("order") === "desc") data.reverse();
+      if (!types.length && ++this.historyReads === this.failHistoryRead)
+        return Response.json(
+          { type: "error", error: { type: "api_error", message: "Lost" } },
+          { status: 500 },
+        );
+      if (!types.length && this.historyReads === this.hideEndFromRead)
+        data.splice(-2);
+      const from = Number(query.get("page") || 0);
+      const to = from + Number(query.get("limit") || 100);
       return Response.json({
-        data: data.slice(0, Number(query.get("limit") || 100)),
-        has_more: false,
+        data: data.slice(from, to),
+        next_page: to < data.length ? String(to) : null,
       });
     }
     if (request.method === "GET") {
@@ -219,6 +235,7 @@ test(
           });
         }
         if (address.pathname.endsWith("/content")) {
+          onDownload?.();
           downloads.push(address.pathname.split("/")[3]!);
           return new Response("notes");
         }
@@ -226,7 +243,9 @@ test(
       },
     );
     const receipts: unknown[] = [];
+    const closing: unknown[] = [];
     const downloads: string[] = [];
+    let onDownload: (() => void) | undefined;
     const objects = new Map<string, Buffer>();
     const storage = createServer(async (req, res) => {
       const path = new URL(req.url!, "http://fixture").pathname;
@@ -524,11 +543,76 @@ test(
         },
       );
 
-      await t.test("a report between two scheduler ticks", async () => {
+      await t.test("closing reads the ended session once", async () => {
         await store.query(
           "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,'anthropic',$2,true)",
           [store.owner, seal("synthetic-key", `${store.owner}:anthropic`)],
         );
+        // These checks use the provider that production builds for the account.
+        const finish = async (steps: number) => {
+          const run = await start(60);
+          for (let i = 0; i < steps; i++) run.session.add("agent.thinking");
+          run.session.work(5, run.report);
+          return run;
+        };
+        const saved = async (runId: string) =>
+          (await store.forRun("evidence", runId, false)).map((e) => e.trace);
+        const long = await finish(260);
+        const id = (await long.run()).id;
+        await reconcileVanillaRun(store, id);
+        assert.equal((await long.run()).state, "completed");
+        assert.equal((await long.bugs()).length, 1);
+        assert(downloads.includes(`file_${long.session.id}`));
+        assert(
+          (await saved(id)).some(
+            (trace) =>
+              trace?.source === `provider-diagnostics:${long.session.id}` &&
+              trace.status === "completed",
+          ),
+        );
+        closing.push({
+          historyPages: 3,
+          historyRequests: long.session.historyReads,
+          statusRequests: long.session.statusReads,
+        });
+        assert.equal(long.session.historyReads, 3, "one read of three pages");
+        assert(long.session.statusReads <= 3);
+
+        // An event that arrives while Lux copies files is still saved.
+        const late = await finish(0);
+        onDownload = () => {
+          onDownload = undefined;
+          late.session.add("agent.late");
+        };
+        const lateId = (await late.run()).id;
+        await reconcileVanillaRun(store, lateId);
+        const event = late.session.events.at(-1)!;
+        assert.equal(event.type, "agent.late");
+        assert(
+          (await saved(lateId)).some(
+            (trace) => trace?.source === `item:${late.session.id}:${event.id}`,
+          ),
+        );
+
+        // A failed page is not reused, and the next check starts again.
+        const broken = await finish(260);
+        broken.session.failHistoryRead = 2;
+        const brokenId = (await broken.run()).id;
+        await assert.rejects(reconcileVanillaRun(store, brokenId));
+        await reconcileVanillaRun(store, brokenId);
+        assert.equal((await broken.run()).state, "completed");
+        assert.equal((await broken.bugs()).length, 1);
+
+        // The session has ended, but its history shows that only a moment later.
+        const behind = await finish(0);
+        behind.session.hideEndFromRead = 1;
+        await reconcileVanillaRun(store, (await behind.run()).id);
+        assert.equal((await behind.run()).state, "completed", "closes now");
+        assert.equal((await behind.bugs()).length, 1);
+        await record("closing with one read", long);
+      });
+
+      await t.test("a report between two scheduler ticks", async () => {
         await store.query(
           `UPDATE lux_records SET data=data||'{"state":"stopped"}' WHERE kind='run' AND data->>'state'='running'`,
         );
@@ -587,6 +671,7 @@ test(
               "LUX_TEST_DATABASE_URL=<disposable database> node --import ./test/offline-openai.ts --test test/report-before-limit.test.ts",
             runLimitCents: 45,
             cases: receipts,
+            closing,
           },
           null,
           2,

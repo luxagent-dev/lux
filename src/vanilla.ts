@@ -72,6 +72,7 @@ import {
 } from "./autonomous-findings.ts";
 import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
+import { withSessionCheck } from "./ended-session.ts";
 import { settleReservation } from "./account-allowances.ts";
 
 const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
@@ -1207,7 +1208,7 @@ export async function reconcileVanillaRun(
     await observe(
       "dispatch",
       { runId: run.id, state: run.state, phase: run.phase },
-      () => step(store, run, injectedAPI),
+      () => withSessionCheck(() => step(store, run, injectedAPI)),
     );
   } catch (error) {
     await recordNativeProgress(store, run.id, false);
