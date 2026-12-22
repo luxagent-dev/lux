@@ -24,6 +24,21 @@ export function compactBrowserEvidence<T extends { observation: Observation }>(
     },
   };
 }
+// Some products put the whole page state in every link. A long part after ? or #
+// is shown on the first control that has it; later ones name that control.
+function sharedLinkState(controls: Record<string, unknown>[]) {
+  const shownBy = new Map<string, unknown>();
+  return controls.map(({ href, selector }) => {
+    const start = typeof href === "string" ? href.search(/[?#]/) : -1;
+    if (typeof href !== "string" || start < 0 || href.length - start < 100)
+      return href;
+    const state = href.slice(start);
+    if (shownBy.has(state))
+      return `${href.slice(0, start + 1)}(same as ${String(shownBy.get(state))})`;
+    shownBy.set(state, selector);
+    return href;
+  });
+}
 const EMPTY: Record<string, unknown> = {
   id: "",
   focused: false,
@@ -42,14 +57,54 @@ function controlTable(
         (control) => (control[column] ?? null) !== (EMPTY[column] ?? null),
       ),
   );
+  const hrefs = sharedLinkState(controls);
   return {
     columns,
-    rows: controls.map((control) =>
-      columns.map((column) => control[column] ?? null),
+    rows: controls.map((control, index) =>
+      columns.map(
+        (column) =>
+          (column === "href" ? hrefs[index] : control[column]) ?? null,
+      ),
     ),
   };
 }
 
+// An agent has one run and session, so its results leave them out. One open tab
+// and a request's address say what observation.url says. Saved evidence and
+// read_evidence keep every field.
+export function withoutRepeats(
+  view: Pick<
+    import("./domain.ts").Evidence,
+    "runId" | "contextId" | "phase" | "action" | "observation"
+  >,
+) {
+  const { runId: _run, contextId: _context, phase: _phase, ...rest } = view;
+  const { url, tabs, bodyTruncated, blocked, controlRange } = view.observation;
+  const range = controlRange as
+    | { offset?: number; nextOffset?: number | null }
+    | undefined;
+  return {
+    ...rest,
+    ...(url !== undefined && view.action.url === url
+      ? { action: { ...view.action, url: undefined } }
+      : {}),
+    observation: {
+      ...view.observation,
+      ...(Array.isArray(tabs) && tabs.length === 1 && tabs[0]?.url === url
+        ? { tabs: undefined }
+        : {}),
+      // These matter only when text was cut, a request was blocked, or the
+      // page has more controls than this result.
+      ...(bodyTruncated === false ? { bodyTruncated: undefined } : {}),
+      ...(Array.isArray(blocked) && !blocked.length
+        ? { blocked: undefined }
+        : {}),
+      ...(range && !range.offset && range.nextOffset === null
+        ? { controlRange: undefined }
+        : {}),
+    },
+  };
+}
 export function shellToolText(result: {
   content?: { type: string; text?: string }[];
   isError?: boolean;
@@ -161,6 +216,8 @@ export class BrowserObservationPresenter {
       ].includes(action) &&
       !(action === "inspect" && previous.shortInspect)
     ) {
+      // The frame includes the window size, so it is the same as before.
+      view.observation.viewport = undefined;
       if (previous.body.value === observation.body) {
         view.observation.body = undefined;
         unchanged.body = previous.body.id;
