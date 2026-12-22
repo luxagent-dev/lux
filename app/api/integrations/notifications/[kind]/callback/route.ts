@@ -3,6 +3,7 @@ import { withWorkspaceRequest } from "../../../../../../src/workspace-request";
 import { log } from "../../../../../../src/operational-logs.ts";
 import { currentIdentity } from "../../../../../identity";
 import { NextRequest, NextResponse } from "next/server";
+import { logFailure } from "../../../../../../src/hosted-api";
 import { appOrigin } from "../../../../../../src/agent-oauth";
 import {
   chatKind,
@@ -49,7 +50,8 @@ async function execute(
       try {
         await sendTestWebhook(store, undefined, kind.data);
         result = "connected";
-      } catch {
+      } catch (error) {
+        logFailure("Chat connection test message failed", error);
         result = "unverified";
       }
     }

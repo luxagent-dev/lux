@@ -7,6 +7,7 @@ import {
 } from "./operational-logs.ts";
 import type { LogContext, LogLevel } from "./operational-logs.ts";
 import { httpFailure } from "./http-errors.ts";
+import type { ProviderId } from "./models.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
@@ -46,6 +47,7 @@ export interface TelemetryAttributes {
   attemptId?: string;
   sessionId?: string;
   requestId?: string;
+  provider?: ProviderId;
   evidenceId?: string;
   machineId?: string;
   state?: string;
@@ -109,6 +111,7 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
     ["pending", "incomplete", "estimated"].includes(input.costStatus)
   )
     result["lux.cost.status"] = input.costStatus;
+  if (input.provider) result["gen_ai.system"] = input.provider;
   // Operations are fixed names, never SQL, paths, URLs, or customer tool names.
   if (
     input.operation &&
@@ -188,6 +191,7 @@ class LimitedProcessor implements SpanProcessor {
 }
 
 export class Telemetry {
+  private exportFailed = 0;
   private context = new AsyncLocalStorage<{ span: Span; runId?: string }>();
   private provider?: BasicTracerProvider;
   private processor?: LimitedProcessor;
@@ -222,6 +226,12 @@ export class Telemetry {
           ...(options.dataset ? { "X-Axiom-Dataset": options.dataset } : {}),
         },
       });
+      const send = exporter.export.bind(exporter);
+      exporter.export = (spans, done) =>
+        send(spans, (result) => {
+          if (result.code !== 0) this.exportFailed += spans.length;
+          done(result);
+        });
       this.processor = new LimitedProcessor(
         new BatchSpanProcessor(exporter, {
           maxQueueSize: 256,
@@ -264,6 +274,7 @@ export class Telemetry {
       state: this.configuration,
       accepted: this.processor?.accepted || 0,
       dropped: this.processor?.dropped || 0,
+      exportFailed: this.exportFailed,
     };
   }
   annotate(attributes: TelemetryAttributes) {
@@ -506,3 +517,20 @@ export const annotateTelemetry = (attributes: TelemetryAttributes) =>
 export const flushTelemetry = async () => {
   await Promise.allSettled([operationalTelemetry().flush(), flushLogs()]);
 };
+// For work with no request to answer, or that continues after its answer. The
+// person sees a short message, so the cause is kept here. A refusal the account
+// can fix is a warning; anything else is a Lux problem.
+export function logFailure(
+  message: string,
+  error: unknown,
+  about?: Pick<LogContext, "owner" | "runId"> & { agentId?: string },
+) {
+  const { agentId, ...run } = about ?? {};
+  const write = () =>
+    log[httpFailure(error).status >= 500 ? "error" : "warn"](
+      message,
+      agentId ? { agentId, error } : error,
+    );
+  if (about) withLogContext(run, write);
+  else write();
+}

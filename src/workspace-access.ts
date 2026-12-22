@@ -133,6 +133,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /connections": { roles: ["admin"] },
   "DELETE /connections/{id}": { roles: ["admin"] },
   "POST /account/webhook/test": { roles: ["admin"], policy: "credentials" },
+  "GET /operator/runs": { roles: [] },
+  "GET /operator/accounts": { roles: [] },
+  "GET /operator/shared-runs": { roles: [] },
+  "GET /operator/shared-runs/{id}": { roles: [] },
   "GET /operator/accounts/{userId}/allowance": { roles: [] },
   "PUT /operator/accounts/{userId}/allowance": { roles: [] },
   "PUT /operator/accounts/{userId}/cost-reconciliation": { roles: [] },
@@ -214,6 +218,11 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     roles: ["admin"],
     policy: "credentials",
   },
+  "GET /runs/{id}/support-access": {
+    roles: ["admin", "operator", "viewer"],
+  },
+  "POST /runs/{id}/support-access": { roles: ["admin"] },
+  "DELETE /runs/{id}/support-access": { roles: ["admin"] },
   "POST /runs/{id}/continue": {
     roles: ["admin", "operator"],
     policy: "spending",

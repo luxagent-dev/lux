@@ -47,9 +47,13 @@ import type {
   TraceStep,
 } from "./domain.ts";
 import { evidenceTrace, activeTrace, traceContext } from "./traces.ts";
-import { checkedAddress, safeRequest } from "./network.ts";
+import { checkedAddress, Connections, safeRequest } from "./network.ts";
 import { blockedAction, noLabel } from "./browser-failure.ts";
-import { browserTrustHome, startBrowserProxy } from "./browser-network.ts";
+import {
+  browserTrustHome,
+  startBrowser,
+  startBrowserProxy,
+} from "./browser-network.ts";
 import type { BrowserProxy } from "./browser-network.ts";
 import { checkOpenApiResponse } from "./openapi-response.ts";
 import type { HttpResult } from "./network.ts";
@@ -129,7 +133,10 @@ interface Identity {
   proxy?: BrowserProxy;
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
+  connections: Connections;
   pending: Set<Promise<void>>;
+  // Evidence of page loads that the current action still has to wait for.
+  saving: Set<Promise<void>>;
   // Requests for page text and code that have not finished.
   loading: Set<Request>;
   // How often each request started during this wait, and the ones that repeat.
@@ -265,6 +272,18 @@ export class Executor {
     this.runChecks.set(runId, { until: Date.now() + 1000, value });
     return value;
   }
+  // The caller can hold a run it read earlier. A continued run has a later
+  // deadline than that one.
+  private async reserve(run: Run, cleanup = false) {
+    const current = await this.currentRun(
+      run.id,
+      async () =>
+        (await this.store.reserveAction(run.id, cleanup)) ??
+        this.store.get("run", run.id),
+    );
+    run.deadline = current.deadline;
+    return current;
+  }
   private loginSecrets() {
     return secretVariants([
       ...(this.login
@@ -346,11 +365,13 @@ export class Executor {
         secrets: new Map(),
         blocked: [],
         pending: new Set(),
+        saving: new Set(),
         loading: new Set(),
         started: new Map(),
         polled: new Set(),
         assets: new Map(),
         assetBytes: 0,
+        connections: new Connections(),
         redirects: 0,
         dialogs: new Map(),
       };
@@ -406,14 +427,9 @@ export class Executor {
     body = "",
   ) {
     executionSignal()?.throwIfAborted();
-    const current = await this.currentRun(
-      run.id,
-      countAction
-        ? async () =>
-            (await this.store.reserveAction(run.id, cleanup)) ??
-            this.store.get("run", run.id)
-        : undefined,
-    );
+    const current = countAction
+      ? await this.reserve(run, cleanup)
+      : await this.currentRun(run.id);
     ensure(
       cleanup
         ? current.state === "cleaning"
@@ -733,7 +749,6 @@ export class Executor {
     this.network.set(run.id, network);
     if (!identity.page) {
       if (!this.browser) {
-        const { chromium } = await import("playwright");
         // Without the trust store, pages still load; only HTTPS requests
         // Chromium sends itself fail, so the browser still starts.
         let home: string | undefined;
@@ -742,11 +757,9 @@ export class Executor {
         } catch (error) {
           console.warn(error instanceof Error ? error.message : error);
         }
-        this.browser = await chromium.launch({
-          headless: true,
-          chromiumSandbox: process.platform === "linux",
-          ...(home ? { env: { ...process.env, HOME: home } } : {}),
-        });
+        this.browser = await startBrowser(
+          home ? { env: { ...process.env, HOME: home } } : {},
+        );
       }
       executionSignal()?.throwIfAborted();
       // Chromium sends background loads, their redirects and WebSockets itself.
@@ -917,6 +930,13 @@ export class Executor {
       const handleRequest = async (route: Route) => {
         const parent = activeTrace.get(run.id);
         const request = route.request();
+        const failed = async (error: unknown) => {
+          const message = redact(
+            `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
+            this.loginSecrets(),
+          );
+          await blocked(message);
+        };
         try {
           const asset = [
             "stylesheet",
@@ -1034,6 +1054,7 @@ export class Executor {
               maxBytes: 20_000_000,
               timeoutMs: 60000,
               signal: identity.signal,
+              connections: identity.connections,
             }).catch(async (error) => {
               if (!external) await this.uncertain(run, method);
               throw error;
@@ -1050,7 +1071,9 @@ export class Executor {
               maxAge > 0 &&
               !/no-store|no-cache|private/i.test(cacheControl) &&
               !response.cookies.length &&
-              !headers.cookie &&
+              // A site that sends the same file whatever the cookie doesn't
+              // list it here. Only this customer's browser session reuses it.
+              !/\bcookie\b|\*/i.test(response.headers.vary || "") &&
               !headers.authorization &&
               identity.assetBytes + response.bytes.length <= 64_000_000
             ) {
@@ -1126,7 +1149,8 @@ export class Executor {
               url,
               response,
             );
-            await this.evidence(
+            // The page must not wait for this. The action does, before it ends.
+            const saving = this.evidence(
               run,
               "browser_network",
               { url, method },
@@ -1141,7 +1165,14 @@ export class Executor {
               identity,
               false,
               parent,
-            );
+            )
+              .then(() => undefined, failed)
+              // The action's result already lists the failure.
+              .catch(() => {});
+            for (const waiting of [identity.saving, identity.pending]) {
+              waiting.add(saving);
+              void saving.finally(() => waiting.delete(saving));
+            }
           }
           await route.fulfill(
             pageRedirect
@@ -1153,11 +1184,7 @@ export class Executor {
                 },
           );
         } catch (error) {
-          const message = redact(
-            `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
-            this.loginSecrets(),
-          );
-          await blocked(message);
+          await failed(error);
           // Route may already be handled; abort failure is harmless.
           await route.abort().catch(() => {});
         }
@@ -1792,7 +1819,7 @@ export class Executor {
       );
     } else {
       // UI inspection and tab recovery do not send a request. Routes enforce network scope.
-      await this.store.reserveAction(run.id, false);
+      await this.reserve(run);
       if (["accept_dialog", "dismiss_dialog"].includes(args.action)) {
         const dialog = identity.dialogs.get(page);
         ensure(dialog, "No browser dialog is open.");
@@ -1970,7 +1997,8 @@ export class Executor {
     if (!LOOKS.includes(args.action) && !identity.dialogs.has(page))
       await this.interact(identity, () => this.loaded(identity, older, run));
     const dialog = identity.dialogs.get(page);
-    if (dialog)
+    if (dialog) {
+      await Promise.all(identity.saving);
       return this.evidence(
         run,
         "browser",
@@ -1987,6 +2015,7 @@ export class Executor {
         },
         identity,
       );
+    }
     await this.settle(page, run);
     if (args.action === "screenshot")
       ensure(
@@ -2045,6 +2074,7 @@ export class Executor {
         await this.settle(page, run);
       }
     }
+    await Promise.all(identity.saving);
     const { controls, total, body } = observed;
     const offset = args.controlOffset || 0;
     const end = offset + controls.length;
@@ -2138,7 +2168,7 @@ export class Executor {
         Date.now() < current.deadline,
       "Run limit reached or run is paused.",
     );
-    await this.store.reserveAction(run.id, false);
+    await this.reserve(run);
     const endpoint = new URL(connection.url);
     const client = new Client({ name: "lux", version: "0.1.0" });
     const transport = new StreamableHTTPClientTransport(endpoint, {
@@ -2232,7 +2262,7 @@ export class Executor {
     const fullArgs = [...command.prefix, ...args.args];
     const surface = softwareSurface(plan, command.program, fullArgs);
     ensure(surface, "Command is outside the approved software plan.", 403);
-    await this.store.reserveAction(run.id, false);
+    await this.reserve(run);
     const identity = this.identity(run, args.identity);
     const result = await this.software.run(
       run.id,
@@ -2383,6 +2413,7 @@ export class Executor {
             force: true,
           });
         await identity.proxy?.close();
+        await identity.connections.close();
         await Promise.all(identity.pending);
         this.identities.delete(key);
       }
@@ -2393,6 +2424,7 @@ export class Executor {
       this.browser?.close(),
       ...[...this.identities.values()].flatMap((identity) => [
         ...identity.pending,
+        identity.connections.close(),
         ...(identity.proxy ? [identity.proxy.close()] : []),
       ]),
     ]);

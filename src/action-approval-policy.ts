@@ -47,6 +47,10 @@ export const approvalActions = {
   },
   "github.disconnect": { title: "Disconnect GitHub", durations: ["once"] },
   "linear.disconnect": { title: "Disconnect Linear", durations: ["once"] },
+  "support.access": {
+    title: "Let Lux support read a run",
+    durations: ["once"],
+  },
   "operator.allowance": {
     title: "Change an account's run allowance",
     durations: ["once"],

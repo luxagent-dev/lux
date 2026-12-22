@@ -14,7 +14,7 @@ import type { ApiCredentialMetadata } from "./api-credentials.ts";
 import { apiCredentialVariable, runApiTokens } from "./api-credentials.ts";
 import { runFinished } from "./run-transitions.ts";
 import { nativeBrowserToken } from "./native-browser-access.ts";
-import { log } from "./operational-logs.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import { afterResponse } from "./after-response.ts";
 import { processRunAdmissions } from "./run-admission.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
@@ -422,6 +422,9 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
         error.status < 500 &&
         error.status !== 408)
     ) {
+      withLogContext({ owner: store.owner, runId: run.id }, () =>
+        log.warn("The provider refused to start the agent", error),
+      );
       await store.query(
         "UPDATE lux_reservations SET machine_started_at=NULL,machine_stopped_at=NULL WHERE owner=$1 AND attempt_id=$2 AND worker_region IN ('openai','anthropic')",
         [store.owner, attempt],
@@ -552,6 +555,7 @@ async function finish(
         );
       } catch (error) {
         if (cleanupAttempts < 3) throw error;
+        log.error("Agent evidence was lost at cleanup", error);
         await store.event(
           run.id,
           "Some agent evidence could not be retained before sandbox cleanup.",
@@ -1129,7 +1133,8 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         "UPDATE lux_commands SET state='done' WHERE owner=$1 AND id=ANY($2::uuid[])",
         [store.owner, pending.rows.map((row) => row.id)],
       );
-    } catch {
+    } catch (error) {
+      log.error("An instruction may not have reached the agent", error);
       // Best-effort cancellation; session may already be finished.
       await api.cancel(run.sessionId).catch(() => {});
       await store.query(

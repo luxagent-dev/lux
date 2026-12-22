@@ -7,11 +7,11 @@ import {
   OAuthError,
 } from "../../../src/agent-oauth";
 import { oauthForm } from "../../../src/oauth-http";
-import { jsonBody } from "../../../src/hosted-api";
+import { jsonBody, requestDiagnostics } from "../../../src/hosted-api";
 import { requireActiveAccount } from "../../../src/customer-account";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function POST(request: Request) {
+async function execute(request: Request) {
   try {
     if (request.headers.has("authorization"))
       throw new OAuthError(
@@ -39,6 +39,9 @@ export async function POST(request: Request) {
   } catch (error) {
     return oauthFailure(error);
   }
+}
+export function POST(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
 }
 export function OPTIONS() {
   return new Response(null, {

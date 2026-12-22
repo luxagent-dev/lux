@@ -1,6 +1,6 @@
 import { billingRunRows } from "./run-attribution.ts";
 import { nativeExecution } from "./native-execution.ts";
-import { observe, annotateTelemetry } from "./observability.ts";
+import { observe, annotateTelemetry, logFailure } from "./observability.ts";
 import type { TokenUsage } from "openai/resources/beta/agents/agents";
 import { runCostLimit } from "./run-limits.ts";
 import { MODEL, ensure } from "./domain.ts";
@@ -109,8 +109,12 @@ export async function recordModelUsage(
   let estimate: ReturnType<typeof modelEstimate> = null;
   try {
     estimate = modelEstimate(usage, run.billing?.modelPrice);
-  } catch {
+  } catch (error) {
     // Metering must not make a completed provider request look uncertain.
+    logFailure("Run cost could not be estimated", error, {
+      owner: store.owner,
+      runId: run.id,
+    });
   }
   const terminal = ["completed", "cancelled", "failed", "idle"].includes(
     status,

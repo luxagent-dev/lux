@@ -56,6 +56,7 @@ const STAGES: Record<string, string> = {
   queued: "Queued runs",
   run_reconciliation: "Run reconciliation",
   stop_cleanup: "Stop and cleanup",
+  run_failures: "Runs Lux could not finish",
   schedule: "Scheduled starts",
   notification: "Notifications",
   usage_delivery: "Usage billing",

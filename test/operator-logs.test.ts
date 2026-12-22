@@ -60,6 +60,16 @@ test(
       );
       assert.equal(redirect.status, 303);
       assert.equal(redirect.headers.get("location"), "https://app.axiom.co/");
+      const status = await (
+        await hostedAPI(
+          new Request("https://lux.example.test/api/v1/operator/logs"),
+          owner,
+          access,
+          store,
+        )
+      ).json();
+      assert.equal(status.traces.state, "disabled");
+      assert.equal(status.traces.exportFailed, 0);
       const result = await hostedAPI(request(), owner, access, store);
       assert.equal(result.status, 200);
       assert.equal((await result.json()).events[0].message, "Worker failed");

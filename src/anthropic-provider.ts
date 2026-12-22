@@ -20,7 +20,7 @@ import { APIError } from "openai";
 import { AgentsAPI } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { ensure, redact } from "./domain.ts";
-import { executionSignal } from "./execution-scope.ts";
+import { providerFetch } from "./provider-request.ts";
 import {
   endedSessionRead,
   sessionChanged,
@@ -76,20 +76,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       apiKey: key,
       maxRetries: 0,
       timeout,
-      fetch: (input, init) => {
-        const signal = executionSignal();
-        return fetch(input, {
-          ...init,
-          ...(signal
-            ? {
-                signal: AbortSignal.any([
-                  signal,
-                  ...(init?.signal ? [init.signal] : []),
-                ]),
-              }
-            : {}),
-        });
-      },
+      fetch: (input, init) => providerFetch("anthropic", input, init),
       defaultHeaders: { "anthropic-beta": "managed-agents-2026-04-01" },
     });
   }
@@ -104,11 +91,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         throw APIError.generate(
           error.status,
           {
-            message: redact(`Anthropic request failed (${error.status}).`, [
-              this.apiKey,
-            ]),
-            type: "provider_error",
-            code: "anthropic_provider_error",
+            error: {
+              // Its own message can repeat the request, so only name the error.
+              message: redact(
+                `Anthropic request failed (${[error.status, error.type, error.requestID].filter(Boolean).join(", ")}).`,
+                [this.apiKey],
+              ),
+              type: "provider_error",
+              code: "anthropic_provider_error",
+            },
           },
           undefined,
           error.headers,

@@ -230,7 +230,8 @@ export function workerLifecycle(options: {
             try {
               if (["resume", "message"].includes(command.command))
                 await runner.control(runId, command.command, command.message);
-            } catch {
+            } catch (error) {
+              log.error("Control command could not be applied", error);
               await store.event(
                 runId,
                 "Control command could not be applied. Review the run state.",
