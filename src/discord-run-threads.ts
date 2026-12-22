@@ -3,6 +3,7 @@ import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Activity, Finding } from "./domain.ts";
 import { createHash } from "node:crypto";
 import { ensure, UserError } from "./domain.ts";
+import { log, withLogContext } from "./operational-logs.ts";
 import type { Run } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
@@ -567,13 +568,19 @@ export async function deliverDiscordRunThreads(
     const row = result.rows[0] as ThreadRow | undefined;
     if (!row) break;
     let error: string | undefined;
+    let failure: unknown;
     try {
       await processThread(new PostgresStore(row.owner), row, send);
     } catch (cause) {
+      failure = cause;
       error =
         cause instanceof Error ? cause.message : "Discord delivery failed.";
     }
     const status = error ? (row.attempts >= 5 ? "failed" : "pending") : "idle";
+    if (status === "failed")
+      withLogContext({ owner: row.owner, runId: row.run_id }, () =>
+        log.warn("Discord run thread could not be updated", failure),
+      );
     await database().query(
       `UPDATE lux_discord_run_threads SET status=CASE WHEN version=$2 THEN $3 ELSE 'pending' END,
          next_attempt_at=CASE WHEN version=$2 THEN now()+($4::int*interval '1 second') ELSE now() END,
