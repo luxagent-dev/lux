@@ -154,6 +154,15 @@ test(
     } finally {
       // The bridge is detached, so stop the processes started from this folder.
       await run("pkill", ["-f", directory]).catch(() => {});
+      // They still write files while closing. pgrep fails when none are left.
+      for (let i = 0; i < 100; i++) {
+        const running = await run("pgrep", ["-f", directory]).then(
+          () => true,
+          () => false,
+        );
+        if (!running) break;
+        await new Promise((done) => setTimeout(done, 100));
+      }
       await runner.close();
       store.close();
       server.closeAllConnections();
