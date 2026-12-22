@@ -78,6 +78,9 @@ export const providerRejectedKey = (
 ): error is APIError & { status: 401 | 403; headers: Headers } =>
   error instanceof APIError && (error.status === 401 || error.status === 403);
 
+// 100 files a page. A run's saved evidence has its own, smaller size limit.
+export const MAX_ARTIFACT_PAGES = 10;
+
 export class AgentsAPI {
   client: OpenAI;
   resources?: {
@@ -329,10 +332,20 @@ export class AgentsAPI {
     return this.client.beta.agents.vaults.delete(id);
   }
   async listArtifacts(id: string) {
-    const page = await this.client.beta.agents.sessions.artifacts.list(id, {
+    let page = await this.client.beta.agents.sessions.artifacts.list(id, {
       limit: 100,
     });
-    return { data: page.data, has_more: page.has_more };
+    const data = [...page.data];
+    for (let read = 1; page.has_more && read < MAX_ARTIFACT_PAGES; read++) {
+      const last = page.data.at(-1);
+      if (!last) break;
+      page = await this.client.beta.agents.sessions.artifacts.list(id, {
+        limit: 100,
+        after: last.id,
+      });
+      data.push(...page.data);
+    }
+    return { data, has_more: page.has_more };
   }
   async withTraceSnapshot<T>(_sessionId: string, capture: () => Promise<T>) {
     return capture();

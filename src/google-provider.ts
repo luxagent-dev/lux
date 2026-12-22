@@ -975,11 +975,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
           "/files/workspace/outputs?recursive=true&page_size=1000",
       ),
     );
-    ensure(
-      !page.next_page_token,
-      "Google artifact inventory exceeds the read limit.",
-      502,
-    );
     const start = turn.created ? Date.parse(turn.created) / 1000 : r.created;
     return {
       data: [
@@ -1012,7 +1007,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
             size_bytes: Number(f.size_bytes),
           })),
       ],
-      has_more: false,
+      has_more: !!page.next_page_token,
     };
   }
   override async artifactFile(
