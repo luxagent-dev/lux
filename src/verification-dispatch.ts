@@ -3,6 +3,7 @@ import type { PostgresStore } from "./postgres.ts";
 import type { Finding } from "./domain.ts";
 import { ACTIONABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
+import { logFailure } from "./observability.ts";
 import { automaticCheckCents } from "./automatic-check.ts";
 
 // Unattempted -> queued only after source cleanup, opt-in, and budget admission.
@@ -63,7 +64,11 @@ export async function enqueueAutomaticVerification(store: PostgresStore) {
         return true;
       });
       if (queued) return 1;
-    } catch {
+    } catch (error) {
+      logFailure("Automatic check could not start", error, {
+        owner: store.owner,
+        runId: candidate.runId,
+      });
       // enqueue only reserves/records work; rollback removes partial admission.
       // Persist the failed attempt separately so a cron cannot retry indefinitely.
       await store.transaction(async () => {

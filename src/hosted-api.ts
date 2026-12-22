@@ -498,11 +498,7 @@ export function failure(error: unknown) {
     },
   );
 }
-// For work that continues after its request was answered. The person sees a
-// short reply, so the cause is kept here.
-export function logFailure(message: string, error: unknown) {
-  log[httpFailure(error).status >= 500 ? "error" : "warn"](message, error);
-}
+export { logFailure } from "./observability.ts";
 // A plain-text refusal for providers, with its reason on the request's log line.
 export function refusal(message: string, status: number) {
   recordRequestFailure(new UserError(message, status));

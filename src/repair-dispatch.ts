@@ -1,3 +1,4 @@
+import { logFailure } from "./observability.ts";
 import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Finding, Run } from "./domain.ts";
@@ -58,7 +59,11 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
         findingId: finding.id,
       });
       queued++;
-    } catch {
+    } catch (error) {
+      logFailure("Automatic fix could not start", error, {
+        owner: store.owner,
+        runId: source.id,
+      });
       await store.event(
         source.id,
         "Automatic fix could not start. Review repository access, run limits, and the finding before a manual attempt.",
@@ -147,7 +152,11 @@ export async function enqueueRepairFeedback(
         feedback,
         sha: run.repairResult.commit,
       });
-    } catch {
+    } catch (error) {
+      logFailure("Requested changes could not start", error, {
+        owner: store.owner,
+        runId: run.id,
+      });
       await store.event(
         run.id,
         "Change request could not start. Review access, current PR state, and run limits before another attempt.",
