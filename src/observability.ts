@@ -143,6 +143,7 @@ function safeAttributes(input: TelemetryAttributes): Attributes {
 }
 // Includes the wait for a pooled connection, which delays the request too.
 const SLOW_QUERY_MS = 1000;
+const SLOW_REQUEST_MS = 1000;
 const bounded = (value: number | undefined, fallback: number, max: number) =>
   Number.isFinite(value) && value! >= 0 ? Math.min(value!, max) : fallback;
 
@@ -317,7 +318,12 @@ export class Telemetry {
         if (own.status !== undefined)
           detail = { ...detail, status: own.status };
       }
-      if (level === "info" && merged.operation === "heartbeat") level = "debug";
+      if (
+        level === "info" &&
+        (merged.operation === "heartbeat" ||
+          (own?.routine && Number(detail.durationMs) < SLOW_REQUEST_MS))
+      )
+        level = "debug";
       const line = () =>
         log[level](name, {
           ...safeAttributes(merged),
@@ -457,6 +463,7 @@ interface RequestLog {
   level?: LogLevel;
   status?: unknown;
   tool?: string;
+  routine?: boolean;
 }
 const requestLog = new AsyncLocalStorage<RequestLog>();
 const defined = (attributes: TelemetryAttributes) =>
@@ -484,12 +491,22 @@ export function recordRequestFailure(error: unknown) {
   return true;
 }
 // Adds what one step knows to its request's line, such as the MCP tool name.
-export function describeRequest(fields: { owner?: string; tool?: string }) {
+// A routine request comes several times a second, so it leaves a line only when
+// it fails or is slow.
+export function describeRequest(fields: {
+  owner?: string;
+  runId?: string;
+  tool?: string;
+  routine?: boolean;
+}) {
   const current = requestLog.getStore();
   if (!current) return;
   if (fields.owner)
     current.context = { ...current.context, owner: fields.owner };
+  if (fields.runId)
+    current.context = { ...current.context, runId: fields.runId };
   if (fields.tool) current.tool = fields.tool;
+  if (fields.routine) current.routine = true;
 }
 let telemetry: Telemetry | undefined;
 export function operationalTelemetry() {
