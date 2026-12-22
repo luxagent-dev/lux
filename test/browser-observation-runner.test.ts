@@ -87,6 +87,12 @@ test("worker delivery preserves errors, complete reads and repeated tool results
     assert(Array.isArray(full.data.evidence.observation.controls));
     const error = await invoke({ action: "click", selector: "#save" });
     assert.match(error.data.observation.body, /Unexpected error/);
+    const repeated = await invoke({ action: "inspect" });
+    assert.deepEqual(repeated.data.observation.unchanged, {
+      body: error.data.id,
+      controls: error.data.id,
+    });
+    assert.match(repeated.data.observation.note, /Inspect again/);
     const inspect = await invoke({ action: "inspect" });
     assert(inspect.data.observation.controls);
     assert.match(inspect.data.observation.body, /Unexpected error/);
