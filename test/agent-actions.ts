@@ -1,8 +1,13 @@
 import type { Locator, Page } from "playwright";
 
+// While the workspace streams in, React holds a hidden copy of its content
+// beside the page, so the button briefly exists twice. People see only one.
+export const createAgentButton = (page: Page) =>
+  page.locator("#new-agent").filter({ visible: true });
+
 // Follow the same create path in both empty and populated workspaces.
 export async function openManualAgentEditor(page: Page, touch = false) {
-  const create = page.locator("#new-agent");
+  const create = createAgentButton(page);
   const manual = page.getByRole("button", {
     name: "Set up manually",
     exact: true,

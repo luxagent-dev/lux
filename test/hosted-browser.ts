@@ -1,6 +1,6 @@
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
-import { openManualAgentEditor } from "./agent-actions.ts";
+import { createAgentButton, openManualAgentEditor } from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
@@ -793,7 +793,7 @@ async function verify() {
   );
   await page.unroute("**/api/integrations/notifications/slack/start?*");
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
-  await page.locator("#new-agent").waitFor();
+  await createAgentButton(page).waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
   await openManualAgentEditor(page);
   await page.getByRole("button", { name: "More options", exact: true }).click();
