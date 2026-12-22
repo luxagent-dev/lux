@@ -6,7 +6,9 @@
 // browser, so every later command fails; a browser that cannot close holds up
 // the next command; a slow page signs the customer out; a recording lost in a
 // restart blocks the next recording; a page that is slow to draw loses its
-// screenshot; a run that finished testing cannot end
+// screenshot; every click after a restart waits for an element on an empty tab;
+// a new tab that is still opening is taken for an empty one;
+// a run that finished testing cannot end
 // because its browser session is already gone or its browser is frozen.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -44,7 +46,11 @@ test("testing continues after a page or the browser gets stuck", async () => {
       "content-type": "text/html",
       ...(request.url === "/sign-in" ? { "set-cookie": "session=kept" } : {}),
     });
-    response.end(`<h1>Cookie: ${request.headers.cookie || "none"}</h1>`);
+    const page = `<h1>Cookie: ${request.headers.cookie || "none"}</h1>
+      <a id="open" href="/late" target="_blank" rel="noopener">Open</a>
+      <button id="write" onclick="const tab = window.open(); setTimeout(() => { tab.document.body.innerHTML = '<button id=late>Late</button>'; }, 500)">Write</button>
+      <button id="late">Late</button>`;
+    setTimeout(() => response.end(page), request.url === "/late" ? 700 : 0);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const address = server.address();
@@ -112,10 +118,26 @@ test("testing continues after a page or the browser gets stuck", async () => {
       assert.rejects(() => act("screenshot", {}, 1000)),
     );
     assert(stopped < 15000, `Stopping took ${stopped} ms`);
+    const empty = await timed("click on the empty tab after a restart", () =>
+      assert.rejects(
+        () => act("click", { selector: "#open" }),
+        /no page is open in this tab.*navigate/i,
+      ),
+    );
+    assert(empty < 4000, `The click took ${empty} ms`);
     await timed("next page after a frozen browser", async () => {
       const seen = await act("navigate", { url: `${origin}/account` });
       assert.match(seen.observation.body || "", /Cookie:/);
     });
+    for (const [step, opener] of [
+      ["click in a new tab that is still opening", "#open"],
+      ["click in a new tab that a page fills in", "#write"],
+    ] as const) {
+      await act("click", { selector: opener });
+      await act("tab", { value: "1" });
+      await timed(step, () => act("click", { selector: "#late" }));
+      await act("close_tab");
+    }
     await act("start_recording");
     const saved = await act("save_recording");
     assert(saved.observation.recording);

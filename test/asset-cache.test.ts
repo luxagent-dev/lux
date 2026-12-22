@@ -1,5 +1,7 @@
 // Failures: expired bytes remain pinned; refreshed assets never cache again;
-// replacing an entry inflates the byte budget; private responses stay cached.
+// replacing an entry inflates the byte budget; private responses stay cached;
+// a site that sets any cookie downloads every file again on each page; a file
+// that depends on the cookie is reused after the cookie changes.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -98,6 +100,84 @@ test("browser refreshes expired assets and caches the replacement", async () => 
         remainingCacheBytes: identity.assetBytes,
       }) + "\n",
     );
+  } finally {
+    await executor.close();
+    store.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("browser keeps shared assets on a site that sets a cookie", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-asset-cookie-"));
+  const store = new Store(directory);
+  const downloads: Record<string, number> = {};
+  const server = createServer((request, response) => {
+    const path = request.url!;
+    downloads[path] = (downloads[path] || 0) + 1;
+    if (path.endsWith(".js")) {
+      response.writeHead(200, {
+        "Content-Type": "text/javascript",
+        "Cache-Control": "public, max-age=60",
+        ...(path === "/shared.js" ? {} : { Vary: "Accept-Encoding, Cookie" }),
+      });
+      return response.end(
+        path === "/shared.js"
+          ? 'window.shared = "ready";'
+          : `window.visitor = ${JSON.stringify(request.headers.cookie)};`,
+      );
+    }
+    response.writeHead(200, {
+      "Content-Type": "text/html",
+      "Set-Cookie": `visit=${downloads[path]}`,
+    });
+    response.end(
+      '<html><body>Cookies<script src="/shared.js"></script><script src="/visitor.js"></script></body></html>',
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const project = store.insert(
+    "project",
+    projectSchema.parse({ origin, allowLocal: true }),
+  );
+  const agent = store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Cookie cache check",
+      task: "Read cached assets",
+      maxCostCents: 25,
+    }),
+  );
+  const run = store.insert("run", {
+    agentId: agent.id,
+    snapshot: { project, agent },
+    state: "running",
+    phase: "explore",
+    deadline: Date.now() + 60000,
+    actions: 0,
+    verifierSessionIds: [],
+  });
+  const executor = new Executor(store);
+  try {
+    const { page } = await executor.page(run, "cache");
+    for (const visit of [1, 2, 3]) {
+      await page.goto(origin);
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const { shared, visitor } = window as unknown as {
+            shared: string;
+            visitor: string;
+          };
+          return { shared, visitor };
+        }),
+        { shared: "ready", visitor: `visit=${visit}` },
+      );
+    }
+    assert.equal(downloads["/shared.js"], 1);
+    assert.equal(downloads["/visitor.js"], 3);
   } finally {
     await executor.close();
     store.close();

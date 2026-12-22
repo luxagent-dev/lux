@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
@@ -20,6 +21,10 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 //    private address that is not the project's own.
 // 5. Background requests the browser sends itself leave no evidence.
 // 6. In the hosted sandbox, Chromium rejects the egress proxy's certificate.
+// 7. Every file of a page opens a new connection, which makes pages load slowly.
+// 8. A file is lost because the site closed the connection it was sent on.
+// 9. A write is sent on a kept connection, so Lux can't tell if it arrived.
+// 10. Connections stay open after the run ends.
 test("live pages work while browser traffic stays within the project's limits", async () => {
   const hits: string[] = [];
   const other = createServer((req, res) => {
@@ -177,6 +182,86 @@ test("live pages work while browser traffic stays within the project's limits", 
     other.closeAllConnections();
     site.close();
     other.close();
+  }
+});
+
+test("the files of a page share connections", async () => {
+  const served = new Map<Socket, number>();
+  const requests: { path: string; kept: boolean }[] = [];
+  const site = createServer((req, res) => {
+    const path = new URL(req.url!, "http://site").pathname;
+    const kept = served.has(req.socket);
+    requests.push({ path, kept });
+    served.set(req.socket, (served.get(req.socket) || 0) + 1);
+    // A site may close a kept connection just as the next request arrives.
+    if (path === "/8.js" && kept) return void req.socket.destroy();
+    const file = Number(/^\/(\d+)\.js$/.exec(path)?.[1]);
+    if (file) {
+      res.setHeader("content-type", "text/javascript");
+      return res.end(
+        file < 12
+          ? `import "/${file + 1}.js";`
+          : `fetch("/save", { method: "POST" }).then(() => { result.textContent = "Every file loaded"; });`,
+      );
+    }
+    res.setHeader("content-type", "text/html");
+    res.end(
+      '<p id="result">Waiting</p><script type="module" src="/1.js"></script>',
+    );
+  });
+  const open = new Set<Socket>();
+  site.on("connection", (socket) => {
+    open.add(socket);
+    socket.on("close", () => open.delete(socket));
+  });
+  await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const store = new Store(await mkdtemp(join(tmpdir(), "lux-connections-")));
+  const runner = new Runner(store);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin, allowLocal: true }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({
+        mode: "first",
+        projectId: project.id,
+        name: "Files",
+        task: "Load the page.",
+        rules: [{ path: "/*", methods: ["GET", "POST"], purpose: "test" }],
+      }),
+    );
+    const run = await runner.startRun(agent.id);
+    store.update("run", run.id, { state: "running" });
+    run.state = "running";
+    const page = await runner.executor.browserAction(run, {
+      identity: "browser",
+      action: "navigate",
+      url: origin + "/",
+    });
+    assert.match(String(page.observation.body), /Every file loaded/);
+    const files = requests.filter(({ path }) => path.endsWith(".js"));
+    // The page, the closed connection and the write each need a new one.
+    assert.equal(files.length, 13, "Only the lost file is requested again");
+    assert(
+      served.size <= 4,
+      `${requests.length} requests opened ${served.size} connections`,
+    );
+    assert.deepEqual(
+      requests.filter(({ path }) => path === "/save"),
+      [{ path: "/save", kept: false }],
+    );
+    assert(open.size, "A connection is kept for the next page");
+    await runner.executor.closeRun(run.id);
+    for (let n = 0; open.size && n < 50; n++)
+      await new Promise((done) => setTimeout(done, 20));
+    assert.equal(open.size, 0, "Ending the run closes its connections");
+  } finally {
+    await runner.executor.browser?.close();
+    site.closeAllConnections();
+    site.close();
   }
 });
 

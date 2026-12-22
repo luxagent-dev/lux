@@ -11,9 +11,9 @@ import {
 import { oauthForm } from "../../../src/oauth-http";
 import { requireActiveAccount } from "../../../src/customer-account";
 import { PostgresStore } from "../../../src/postgres";
-import { csrf } from "../../../src/hosted-api";
+import { csrf, requestDiagnostics } from "../../../src/hosted-api";
 export const runtime = "nodejs";
-export async function POST(request: Request) {
+async function execute(request: Request) {
   try {
     const identity = await currentIdentity();
     if (!identity || request.headers.get("origin") !== appOrigin())
@@ -54,4 +54,8 @@ export async function POST(request: Request) {
   } catch (error) {
     return oauthFailure(error);
   }
+}
+
+export function POST(request: Request) {
+  return requestDiagnostics(request, () => execute(request));
 }
