@@ -135,6 +135,8 @@ interface Identity {
   assetBytes: number;
   connections: Connections;
   pending: Set<Promise<void>>;
+  // Evidence of page loads that the current action still has to wait for.
+  saving: Set<Promise<void>>;
   // Requests for page text and code that have not finished.
   loading: Set<Request>;
   // How often each request started during this wait, and the ones that repeat.
@@ -363,6 +365,7 @@ export class Executor {
         secrets: new Map(),
         blocked: [],
         pending: new Set(),
+        saving: new Set(),
         loading: new Set(),
         started: new Map(),
         polled: new Set(),
@@ -927,6 +930,13 @@ export class Executor {
       const handleRequest = async (route: Route) => {
         const parent = activeTrace.get(run.id);
         const request = route.request();
+        const failed = async (error: unknown) => {
+          const message = redact(
+            `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
+            this.loginSecrets(),
+          );
+          await blocked(message);
+        };
         try {
           const asset = [
             "stylesheet",
@@ -1139,7 +1149,8 @@ export class Executor {
               url,
               response,
             );
-            await this.evidence(
+            // The page must not wait for this. The action does, before it ends.
+            const saving = this.evidence(
               run,
               "browser_network",
               { url, method },
@@ -1154,7 +1165,14 @@ export class Executor {
               identity,
               false,
               parent,
-            );
+            )
+              .then(() => undefined, failed)
+              // The action's result already lists the failure.
+              .catch(() => {});
+            for (const waiting of [identity.saving, identity.pending]) {
+              waiting.add(saving);
+              void saving.finally(() => waiting.delete(saving));
+            }
           }
           await route.fulfill(
             pageRedirect
@@ -1166,11 +1184,7 @@ export class Executor {
                 },
           );
         } catch (error) {
-          const message = redact(
-            `${request.method()} ${new URL(request.url()).origin}${new URL(request.url()).pathname}: ${error instanceof Error ? error.message : "Request failed"}`,
-            this.loginSecrets(),
-          );
-          await blocked(message);
+          await failed(error);
           // Route may already be handled; abort failure is harmless.
           await route.abort().catch(() => {});
         }
@@ -1983,7 +1997,8 @@ export class Executor {
     if (!LOOKS.includes(args.action) && !identity.dialogs.has(page))
       await this.interact(identity, () => this.loaded(identity, older, run));
     const dialog = identity.dialogs.get(page);
-    if (dialog)
+    if (dialog) {
+      await Promise.all(identity.saving);
       return this.evidence(
         run,
         "browser",
@@ -2000,6 +2015,7 @@ export class Executor {
         },
         identity,
       );
+    }
     await this.settle(page, run);
     if (args.action === "screenshot")
       ensure(
@@ -2058,6 +2074,7 @@ export class Executor {
         await this.settle(page, run);
       }
     }
+    await Promise.all(identity.saving);
     const { controls, total, body } = observed;
     const offset = args.controlOffset || 0;
     const end = offset + controls.length;
