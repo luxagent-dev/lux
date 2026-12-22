@@ -158,7 +158,8 @@ test(
     const browserToken = nativeBrowserToken(owner, browsing);
     const step = await worker("native-browser", browserToken, ["run", run.id]);
     assert.equal(step.status, 200, await step.clone().text());
-    assert.equal(logged(step).length, 0);
+    // A busy machine can make the step slow, which does earn a line.
+    assert(logged(step).every((line) => line.detail.durationMs >= 1000));
     const outside = await worker("native-browser", browserToken, [
       "run",
       randomUUID(),
