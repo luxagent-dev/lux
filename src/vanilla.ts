@@ -20,7 +20,7 @@ import {
   saveNativeCheck,
 } from "./native-execution.ts";
 import { retainNativeArtifacts } from "./native-artifacts.ts";
-import { repairPayloadSchema } from "./repair-plan.ts";
+import { repairRunPayloadSchema } from "./repair-plan.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import * as z from "zod";
 import {
@@ -380,7 +380,11 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
             ? { reportSchema: previewReportSchema }
             : {}),
         ...(run.repair
-          ? { repairSchema: z.toJSONSchema(repairPayloadSchema) }
+          ? {
+              repairSchema: z.toJSONSchema(
+                repairRunPayloadSchema(run.id, run.repair.workspace),
+              ),
+            }
           : {}),
         mcps: run.snapshot.project.mcps,
         mcpTools: run.snapshot.agent.mcpTools,
@@ -1065,9 +1069,24 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         )
       )
         throw error;
+      const reason = redact(
+        error instanceof UserError
+          ? error.message
+          : error instanceof ZodError
+            ? error.issues
+                .map(
+                  (issue) =>
+                    `${issue.path.join(".") || "report"}: ${issue.message}`,
+                )
+                .join("; ")
+            : run.repair
+              ? "The fix or its report is not valid JSON."
+              : "The final report is not valid JSON.",
+        secrets,
+      ).slice(0, 1000);
       reportError = run.repair
-        ? "The agent did not produce a validated repair. Review its report."
-        : `The agent report could not be saved: ${redact(error instanceof UserError ? error.message : error instanceof ZodError ? error.issues.map((issue) => `${issue.path.join(".") || "report"}: ${issue.message}`).join("; ") : "The final report is not valid JSON.", secrets).slice(0, 1000)}`;
+        ? `Lux did not publish this fix: ${reason}`
+        : `The agent report could not be saved: ${reason}`;
     }
   }
   const stopping = await store.update("run", run.id, {
