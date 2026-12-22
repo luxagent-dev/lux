@@ -24366,11 +24366,19 @@
       "number": 1288,
       "head": "07793e5121040982aab496294875b88d43b8a393",
       "devSha": "07793e5121040982aab496294875b88d43b8a393",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-22T18:07:03.331Z",
       "requestedAt": "2026-12-22T18:06:48.000Z",
       "separateRelease": false,
-      "checkId": 157903676367
+      "checkId": 157903676367,
+      "base": "3c5785c50fb62c1f0b8464c4faf11534b121e224",
+      "candidate": {
+        "sha": "e058f7a27187263a954dff2fc89b4f5a38ec2286",
+        "tree": "a641022806e055bdde4d924ce273fc09721c8daa",
+        "base": "3c5785c50fb62c1f0b8464c4faf11534b121e224",
+        "head": "07793e5121040982aab496294875b88d43b8a393",
+        "branch": "lux-queue/candidate/1288-07793e512104-3c5785c50fb6"
+      }
     }
   ],
   "release": null,
