@@ -42,6 +42,16 @@ function countingQuery<T extends (...args: never[]) => unknown>(
     return result;
   }) as T;
 }
+// One connection runs one statement at a time, and pg 9 refuses overlapping
+// calls. Callers may still start reads together: each waits for the one before.
+function oneAtATime(query: PoolClient["query"]) {
+  let previous: Promise<unknown> = Promise.resolve();
+  return ((...args: Parameters<PoolClient["query"]>) => {
+    const result = previous.then(() => query(...args));
+    previous = result.catch(() => {});
+    return result;
+  }) as PoolClient["query"];
+}
 // A statement on the pool commits when it finishes. Statements on a checked-out
 // client count when the client is released, after its transaction ends.
 export function countChangedRows(pool: Pool) {
@@ -60,9 +70,12 @@ export async function withDatabaseClient<T>(
   let changed = 0;
   // A transaction reports its rows when it ends, so leave out bookkeeping
   // statements as they finish.
-  client.query = countingQuery(client.query.bind(client), (rows) => {
-    if (!bookkeeping()) changed += rows;
-  });
+  client.query = countingQuery(
+    oneAtATime(client.query.bind(client)),
+    (rows) => {
+      if (!bookkeeping()) changed += rows;
+    },
+  );
   let disconnected: Error | undefined;
   let failed = false;
   const onError = (error: Error) => {
