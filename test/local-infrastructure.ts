@@ -831,7 +831,7 @@ try {
         (await store.forRun("evidence", continuedRun.id)).some(
           (e) => e.observation.screenshot,
         ),
-      WORKER_WAIT,
+      WORKER_FINISH,
       "Initial worker did not save browser evidence.",
     );
     await command(store, continuedRun.id, "stop");
