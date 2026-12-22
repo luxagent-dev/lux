@@ -727,7 +727,7 @@ export const customerGuide = {
       "POST",
       "/operator/logs/search",
       "observe",
-      "Search platform logs by time, text, runId, requestId, level, service or environment. Maximum 24 hours and 200 events per query; default is 15 minutes. Requires a platform operator and observe scope. Results can be partial. Inspect returned event fields and follow run/evidence IDs using their authorized APIs.",
+      "Search platform logs by time, text, runId, requestId, level, service or environment. Maximum 7 days and 200 events per query; default is 15 minutes. An empty events list means that no saved log matched. Requires a platform operator and observe scope. Results can be partial. Inspect returned event fields and follow run/evidence IDs using their authorized APIs.",
     ],
     [
       "GET",
