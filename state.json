@@ -20770,7 +20770,7 @@
       "number": 1228,
       "head": "8e79df4d86445223b3d383bae1d5746b0e2bbf01",
       "devSha": "8e79df4d86445223b3d383bae1d5746b0e2bbf01",
-      "phase": "testing",
+      "phase": "merging",
       "queuedAt": "2026-12-22T02:17:47.684Z",
       "requestedAt": "2026-12-22T02:17:35.000Z",
       "separateRelease": false,
@@ -20782,7 +20782,9 @@
         "base": "bb188028db2e0f682ce5899a4d7d8d7b7b0eeb67",
         "head": "8e79df4d86445223b3d383bae1d5746b0e2bbf01",
         "branch": "lux-queue/candidate/1228-8e79df4d8644-bb188028db2e"
-      }
+      },
+      "integrationRunId": 50952620453,
+      "integrationConclusion": "success"
     }
   ],
   "release": null,
