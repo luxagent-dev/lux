@@ -74,10 +74,10 @@ test("an action that can't be done says why, after one wait", async () => {
     const run = await runner.startRun(agent.id);
     store.update("run", run.id, { state: "running" });
     run.state = "running";
-    const browser = async (action: string, args = {}) =>
+    const browser = async (action: string, args = {}, identity = "browser") =>
       (
         await runner.executor.browserAction(run, {
-          identity: "browser",
+          identity,
           action,
           ...args,
         })
@@ -86,7 +86,7 @@ test("an action that can't be done says why, after one wait", async () => {
     const refused = async (name: string, action: string, args: object) => {
       const from = Date.now();
       let message = "";
-      await assert.rejects(browser(action, args), (error: Error) => {
+      await assert.rejects(browser(action, args, name), (error: Error) => {
         message = error.message;
         return true;
       });
@@ -100,31 +100,40 @@ test("an action that can't be done says why, after one wait", async () => {
     const late = await browser("click", { selector: "#late" });
     assert.match(String(late.body), /Late worked/, "waits until it appears");
 
-    const missing = await refused("missing", "click", { selector: "#gone" });
-    const disabled = await refused("disabled", "click", { selector: "#off" });
-    const covered = await refused("covered", "click", { selector: "#under" });
-    const hidden = await refused("hidden", "hover", { selector: "#ghost" });
-    const typed = await refused("disabled field", "fill", {
-      selector: "#locked",
-      value: "typed-text-1234",
-    });
-    const unclear = await refused("unclear", "click", { selector: ".twin" });
-    const noTab = await refused("no new tab", "click", { selector: "#tab" });
-    await browser("click", { selector: "#open" });
-    const behind = await refused("behind a dialog", "click", {
-      selector: "#open",
-    });
-    await runner.executor
-      .browser!.contexts()[0]!
-      .pages()[0]!
-      .evaluate(() =>
-        document
-          .querySelector("#portal [role=dialog]")!
-          .setAttribute("data-private", ""),
-      );
-    const unnamed = await refused("behind a private dialog", "click", {
-      selector: "#open",
-    });
+    // Each case waits several seconds. In browser sessions of their own, the
+    // cases wait at the same time.
+    const cases = [
+      ["missing", "click", { selector: "#gone" }],
+      ["disabled", "click", { selector: "#off" }],
+      ["covered", "click", { selector: "#under" }],
+      ["hidden", "hover", { selector: "#ghost" }],
+      ["typed", "fill", { selector: "#locked", value: "typed-text-1234" }],
+      ["unclear", "click", { selector: ".twin" }],
+      ["noTab", "click", { selector: "#tab" }],
+      ["behind", "click", { selector: "#open" }],
+      ["unnamed", "click", { selector: "#open" }],
+    ] as const;
+    for (const [name] of cases) {
+      await browser("navigate", { url: origin + "/" }, name);
+      if (name === "behind" || name === "unnamed")
+        await browser("click", { selector: "#open" }, name);
+      if (name === "unnamed")
+        await runner.executor
+          .browser!.contexts()
+          .at(-1)!
+          .pages()[0]!
+          .evaluate(() =>
+            document
+              .querySelector("#portal [role=dialog]")!
+              .setAttribute("data-private", ""),
+          );
+    }
+    const messages: Record<string, string> = {};
+    await Promise.all(
+      cases.map(async ([name, action, args]) => {
+        messages[name] = await refused(name, action, args);
+      }),
+    );
     await mkdir("test-results", { recursive: true });
     await writeFile(
       "test-results/browser-blocked-actions.json",
@@ -137,18 +146,21 @@ test("an action that can't be done says why, after one wait", async () => {
         2,
       ),
     );
-    assert.match(missing, /#gone.*nothing on the page matches/i);
-    assert.match(disabled, /#off.*disabled/i);
-    assert.match(covered, /#under.*covered by.*Cookie notice/i);
-    assert.match(behind, /#open.*open dialog "Project settings"/);
-    assert.match(unnamed, /#open.*an open dialog/);
-    assert.doesNotMatch(unnamed, /Project settings/);
-    assert.match(hidden, /#ghost.*not visible/i);
-    assert.match(typed, /#locked.*disabled/i);
-    assert.doesNotMatch(typed, /typed-text-1234/);
-    assert.match(noTab, /popup/);
-    assert.doesNotMatch(noTab, /not found|disabled|covered|visible/);
-    assert.match(unclear, /strict mode violation[\s\S]*One[\s\S]*Two/);
+    assert.match(messages.missing!, /#gone.*nothing on the page matches/i);
+    assert.match(messages.disabled!, /#off.*disabled/i);
+    assert.match(messages.covered!, /#under.*covered by.*Cookie notice/i);
+    assert.match(messages.behind!, /#open.*open dialog "Project settings"/);
+    assert.match(messages.unnamed!, /#open.*an open dialog/);
+    assert.doesNotMatch(messages.unnamed!, /Project settings/);
+    assert.match(messages.hidden!, /#ghost.*not visible/i);
+    assert.match(messages.typed!, /#locked.*disabled/i);
+    assert.doesNotMatch(messages.typed!, /typed-text-1234/);
+    assert.match(messages.noTab!, /popup/);
+    assert.doesNotMatch(messages.noTab!, /not found|disabled|covered|visible/);
+    assert.match(
+      messages.unclear!,
+      /strict mode violation[\s\S]*One[\s\S]*Two/,
+    );
     for (const { case: name, ms, message } of results) {
       assert(ms < 11000, `${name} took ${ms} ms`);
       if (name !== "unclear")
