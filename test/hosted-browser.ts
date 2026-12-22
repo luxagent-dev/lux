@@ -427,7 +427,10 @@ async function verify() {
   await page.getByRole("link", { name: "Lux home", exact: true }).click();
   await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
   await page
-    .getByRole("heading", { name: "Find bugs in your web app.", exact: true })
+    .getByRole("heading", {
+      name: "Lux finds bugs in your web app.",
+      exact: true,
+    })
     .waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
