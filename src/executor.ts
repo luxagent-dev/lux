@@ -1486,7 +1486,7 @@ export class Executor {
                 type: "jpeg",
                 quality: 80,
                 fullPage: false,
-                timeout: 5000,
+                timeout: 15000,
                 animations: "disabled",
                 mask: [
                   ...secretVariants(this.traceSecrets(run)).map((value) =>
