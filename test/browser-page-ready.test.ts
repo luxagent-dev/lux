@@ -1,0 +1,123 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Store } from "./sqlite-store.ts";
+import { Runner } from "../src/runner.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+
+// Ways reading a page after an action can mislead an agent or slow it down:
+// 1. The page is read while it still says "Loading", or shows the old value.
+// 2. Data that needs a second request, made after the first one, is missed.
+// 3. A click that opens another page is answered with the page it left.
+// 4. A request that never ends, such as a long poll, holds up every action.
+// 5. A picture that loads slowly holds up the text.
+// 6. A page that never stops changing holds up the action.
+// 7. A message box that opens once the data arrives blocks the wait.
+// 8. A new page is read while its scripts still run, before they ask for data.
+// 9. A new page that is still blank is taken as the finished page.
+// 10. Looking at a page again, without acting on it, waits too.
+const show = `const show = async (id, path) => {
+  const out = document.getElementById(id); out.textContent = "Loading " + id;
+  out.textContent = await (await fetch(path)).text(); };`;
+const pages: Record<string, string> = {
+  "/": `<p id="first"></p><p id="second"></p>
+    <button id="rename" onclick="show('first', '/slow?renamed')">Rename</button>
+    <button id="ask" onclick="fetch('/slow?ask').then(() => alert('Saved'))">Ask</button>
+    <a id="next" href="/next">Next</a>
+    <script>${show} show("first", "/slow?one").then(() => show("second", "/slow?two"));</script>`,
+  "/next": `<p id="only"></p><script>${show} setTimeout(() => show("only", "/slow?next"), 120);</script>`,
+  "/blank": `<p id="late"></p><script>setTimeout(() => { late.textContent = "Drawn late"; }, 700);</script>`,
+  "/busy": `<p id="text"></p><p id="clock"></p><img src="/never.png">
+    <button id="reload" onclick="show('text', '/slow?again')">Reload</button>
+    <script>${show} fetch("/never"); show("text", "/slow?busy");
+      let n = 0; setInterval(() => { clock.textContent = "tick " + n++; }, 5);</script>`,
+};
+
+test("agents see a page after its data has loaded", async () => {
+  const site = createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://site");
+    if (url.pathname.startsWith("/never")) return;
+    if (url.pathname === "/slow")
+      return void setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`Loaded ${url.search.slice(1)}`);
+      }, 300);
+    const body = pages[url.pathname];
+    res.writeHead(body ? 200 : 404, { "content-type": "text/html" });
+    res.end(`<!doctype html><html><body>${body || ""}</body></html>`);
+  });
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const store = new Store(await mkdtemp(join(tmpdir(), "lux-page-ready-")));
+  const runner = new Runner(store);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin, allowLocal: true }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({
+        mode: "first",
+        projectId: project.id,
+        name: "Reader",
+        task: "Read the page.",
+        rules: [{ path: "/*", methods: ["GET"] }],
+      }),
+    );
+    const run = await runner.startRun(agent.id);
+    store.update("run", run.id, { state: "running" });
+    run.state = "running";
+    const act = async (action: string, args = {}) => {
+      const from = Date.now();
+      const { observation } = await runner.executor.browserAction(run, {
+        identity: "browser",
+        action,
+        ...args,
+      });
+      return {
+        body: String(observation.body),
+        dialog: observation.dialog as { message: string } | undefined,
+        ms: Date.now() - from,
+      };
+    };
+    await act("inspect");
+
+    const opened = await act("navigate", { url: origin + "/" });
+    assert.match(opened.body, /Loaded one\s+Loaded two/);
+    assert.match(
+      (await act("click", { selector: "#rename" })).body,
+      /Loaded renamed/,
+    );
+    assert.equal(
+      (await act("click", { selector: "#ask" })).dialog?.message,
+      "Saved",
+    );
+    await act("accept_dialog");
+    assert.match(
+      (await act("click", { selector: "#next" })).body,
+      /Loaded next/,
+    );
+
+    assert.match(
+      (await act("navigate", { url: origin + "/blank" })).body,
+      /Drawn late/,
+    );
+
+    const busy = await act("navigate", { url: origin + "/busy" });
+    assert.match(busy.body, /Loaded busy/);
+    assert(busy.ms < 6000, `opening a busy page took ${busy.ms} ms`);
+    const again = await act("click", { selector: "#reload" });
+    assert.match(again.body, /Loaded again/);
+    assert(again.ms < 2000, `an old request held up a click: ${again.ms} ms`);
+    const look = await act("inspect");
+    assert(look.ms < 1000, `looking at the page took ${look.ms} ms`);
+  } finally {
+    await runner.executor.browser?.close();
+    site.closeAllConnections();
+    site.close();
+  }
+});

@@ -129,6 +129,8 @@ interface Identity {
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
   pending: Set<Promise<void>>;
+  // Requests for page text and code that have not finished.
+  loading: Set<Request>;
   // Page redirects in a row, so a redirect loop stops.
   redirects: number;
   dialogs: Map<Page, Dialog>;
@@ -159,6 +161,10 @@ async function settledWithin(
 ) {
   await within(ms, Promise.allSettled(work));
 }
+const LOADS_CONTENT = ["document", "script", "stylesheet", "fetch", "xhr"];
+const CONTENT_WAIT_MS = 3000;
+// These only look at the page, so nothing new has to load.
+const LOOKS = ["inspect", "accessibility", "screenshot", "clipboard"];
 // Separates the frames on the way to a control: `#game >>> #start`.
 const FRAME_STEP = " >>> ";
 const PAGE_CONTROLS = 100;
@@ -317,6 +323,7 @@ export class Executor {
         secrets: new Map(),
         blocked: [],
         pending: new Set(),
+        loading: new Set(),
         assets: new Map(),
         assetBytes: 0,
         redirects: 0,
@@ -764,6 +771,7 @@ export class Executor {
           : {}),
       });
       identity.context = context;
+      identity.loading.clear();
       // Video can't use screenshot masks, so hide secret fields while recording.
       if (identity.recordingDirectory)
         await context.addInitScript((selector) => {
@@ -860,7 +868,15 @@ export class Executor {
           // The page or run closed before the response could be read.
         }
       };
+      context.on("request", (request) => {
+        if (LOADS_CONTENT.includes(request.resourceType()))
+          identity.loading.add(request);
+      });
+      context.on("requestfailed", (request) =>
+        identity.loading.delete(request),
+      );
       context.on("requestfinished", (request) => {
+        identity.loading.delete(request);
         const pending = record(request);
         identity.pending.add(pending);
         void pending.finally(() => identity.pending.delete(pending));
@@ -1170,6 +1186,48 @@ export class Executor {
         .catch(() => true);
       if (!redirecting) return;
       await page.waitForTimeout(50);
+    }
+  }
+  // Pages often load their data after an action. Wait for the requests that the
+  // action started, and for the page to show the result. Older requests do not
+  // count, because a long poll never ends.
+  private async loaded(identity: Identity, older: Set<Request>, run: Run) {
+    const until = Math.min(Date.now() + CONTENT_WAIT_MS, run.deadline);
+    const loading = () =>
+      [...identity.loading].some((request) => !older.has(request));
+    while (Date.now() < until && !identity.dialogs.has(identity.page!)) {
+      if (!loading()) {
+        // Fails when the page is replaced; the next round waits for the new one.
+        const still = await within(
+          1000,
+          identity.page!.evaluate(
+            () =>
+              new Promise<boolean>((resolve) => {
+                // A new page runs scripts before it asks for its data.
+                const isNew = performance.now() < 2000;
+                const quiet = isNew ? 200 : 50;
+                const done = () => {
+                  observer.disconnect();
+                  const blank = !document.body?.innerText.trim();
+                  resolve(!blank || performance.now() >= 2000);
+                };
+                let timer = setTimeout(done, quiet);
+                const observer = new MutationObserver(() => {
+                  clearTimeout(timer);
+                  timer = setTimeout(done, quiet);
+                });
+                observer.observe(document, {
+                  childList: true,
+                  characterData: true,
+                  subtree: true,
+                });
+                setTimeout(done, isNew ? 600 : 300);
+              }),
+          ),
+        );
+        if (still && !loading()) return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }
   private async interact(identity: Identity, action: () => Promise<unknown>) {
@@ -1619,6 +1677,7 @@ export class Executor {
       return this.recording(run, args.identity, args.action);
     let { page, identity } = await this.page(run, args.identity);
     identity.blocked = [];
+    const older = new Set(identity.loading);
     ensure(
       !identity.dialogs.has(page) ||
         [
@@ -1847,13 +1906,7 @@ export class Executor {
         await this.load(identity, page, () =>
           page.reload({ waitUntil: "domcontentloaded" }),
         );
-      else
-        ensure(
-          ["inspect", "accessibility", "screenshot", "clipboard"].includes(
-            args.action,
-          ),
-          "Unsupported browser action.",
-        );
+      else ensure(LOOKS.includes(args.action), "Unsupported browser action.");
     }
     if (identity.page !== page) {
       page = identity.page!;
@@ -1862,6 +1915,8 @@ export class Executor {
           page.waitForLoadState("domcontentloaded"),
         );
     }
+    if (!LOOKS.includes(args.action) && !identity.dialogs.has(page))
+      await this.interact(identity, () => this.loaded(identity, older, run));
     const dialog = identity.dialogs.get(page);
     if (dialog)
       return this.evidence(
