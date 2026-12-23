@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { createServer } from "node:http";
-import { writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { bridgeConfigPath as configPath } from "./sandbox-browser-bridge-config.ts";
 export async function serveBridge() {
@@ -73,9 +73,12 @@ export async function serveBridge() {
   const address = server.address();
   if (!address || typeof address === "string")
     throw new Error("Browser bridge did not start");
-  await writeFile(configPath, JSON.stringify({ port: address.port, token }), {
+  // Commands can read this file while a restarted server replaces it.
+  const ready = `${configPath}.${process.pid}`;
+  await writeFile(ready, JSON.stringify({ port: address.port, token }), {
     mode: 0o600,
   });
+  await rename(ready, configPath);
   const stop = () => {
     server.close();
     void client.close().finally(() => process.exit(0));
