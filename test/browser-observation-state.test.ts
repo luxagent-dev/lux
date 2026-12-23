@@ -4,6 +4,9 @@
 // Inspecting right after an action: part of the page is left out, so the agent
 // must ask twice; the next action no longer refers to the inspected page.
 // Leaving out empty columns: a disabled, focused or named control loses it.
+// Repeated steps on one page: the agent is not told; reloading, a new identity
+// or another query hides the repetition; a fix check or another page gets the
+// note; the note replaces page content, comes with every step, or is saved.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -220,4 +223,32 @@ test("a control table leaves out only columns that say nothing", () => {
     ]).columns,
     ["selector", "focused", "tag", "name", "label", "disabled", "text"],
   );
+});
+
+test("an exploring agent is told each time it has spent 25 steps on one page", () => {
+  const presenter = new BrowserObservationPresenter();
+  const visit = (path: string, change: Partial<Evidence> = {}) => {
+    const evidence = observation(change);
+    evidence.observation.url = `https://example.test${path}`;
+    const before = JSON.stringify(evidence);
+    const view = presenter.present(evidence);
+    assert.equal(JSON.stringify(evidence), before);
+    return view;
+  };
+  const noted: number[] = [];
+  for (let step = 1; step <= 50; step++) {
+    const view = visit(`/rush?round=${step}`, {
+      contextId: `identity-${step % 3}`,
+      action: { action: step % 5 ? "click" : "navigate" },
+    });
+    if (view.note) {
+      noted.push(step);
+      assert.match(view.note, new RegExp(`${step} browser steps`));
+      assert.equal(view.id !== undefined, true);
+    }
+    if (step < 25) assert.equal(visit("/other").note, undefined);
+  }
+  assert.deepEqual(noted, [25, 50]);
+  for (let step = 0; step < 60; step++)
+    assert.equal(visit("/check", { phase: "verify" }).note, undefined);
 });
