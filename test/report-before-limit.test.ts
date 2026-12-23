@@ -22,7 +22,11 @@
 // money to test; it is sent back forever; the moment before it restarts ends the
 // run; a lost response loses the request; a refusal loses the report; its first
 // empty report is saved at the limit in place of its later work; files that it
-// saved before it was sent back are lost.
+// saved before it was sent back are lost. One small area the agent could not
+// test: the whole run is marked blocked; the hunt ends early with money left; the
+// gap is not shown; a run that could not sign in is marked finished, even if the
+// agent says that it was not stopped; a session
+// that started before Lux asked the question loses its report.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -353,11 +357,17 @@ test(
           blockers: [],
           coverage: { tested: ["Editing states"], notTested: ["Phone size"] },
         });
-        const nothing = (notTested = ["Phone size"], blockers: string[] = []) =>
+        const nothing = (
+          notTested = ["Phone size"],
+          blockers: string[] = [],
+          blockersStoppedTesting?: boolean,
+          tested = ["Editing states"],
+        ) =>
           JSON.stringify({
             findings: [],
             blockers,
-            coverage: { tested: ["Editing states"], notTested },
+            blockersStoppedTesting,
+            coverage: { tested, notTested },
           });
         const api = new AnthropicAgentsAPI("synthetic-report-key");
         return {
@@ -644,6 +654,40 @@ test(
         assert.equal((await blocked.check()).state, "blocked");
         assert.equal(blocked.session.requests.length, 0);
         await record("blocked", blocked);
+        const noLogin = await start();
+        noLogin.session.work(
+          2,
+          noLogin.nothing(["Saved diagrams"], ["No login"], true),
+        );
+        assert.equal((await noLogin.check()).state, "blocked");
+        assert.equal(noLogin.session.requests.length, 0);
+        await record("could not sign in", noLogin);
+        const wrongAnswer = await start();
+        wrongAnswer.session.work(
+          2,
+          wrongAnswer.nothing(["Saved diagrams"], ["No login"], false, []),
+        );
+        assert.equal((await wrongAnswer.check()).state, "blocked");
+        await record("tested nothing, but answered no", wrongAnswer);
+      });
+
+      await t.test("a small gap does not block the run", async () => {
+        const refused = "Lux refused the address /a%2Fb";
+        const early = await start();
+        early.session.work(2, early.nothing([refused], [refused], false));
+        assert.equal((await early.check()).state, "running");
+        assert.equal(early.session.requests.length, 1);
+        await record("small gap, sent back", early);
+
+        const late = await start(34, { deadline: Date.now() + 4 * 60000 });
+        late.session.work(2, late.nothing([refused], [refused], false));
+        const current = await late.check();
+        assert.equal(current.state, "completed");
+        assert.equal(current.error, undefined);
+        assert.equal(current.stopReason, "Agent finished task");
+        assert.match(current.vanillaResult!, /Could not test: Lux refused/);
+        assert.doesNotMatch(current.vanillaResult!, /Blocked:/);
+        await record("small gap, finished", late);
       });
 
       await t.test("the first empty report is not the last word", async () => {

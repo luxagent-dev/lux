@@ -68,6 +68,7 @@ import {
   saveAutonomousFindings,
   parseAutonomousReport,
   huntReportSchema,
+  testingBlockers,
   previewReportSchema,
   autonomousReportText,
 } from "./autonomous-findings.ts";
@@ -787,7 +788,7 @@ function stoppedEarly(
   return (
     "coverage" in report &&
     report.coverage.notTested.length > 0 &&
-    !report.blockers.length &&
+    !testingBlockers(report).length &&
     report.findings.every(
       (finding) => "duplicateOf" in finding && finding.duplicateOf,
     )
@@ -1197,7 +1198,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           run.agentReportVersion,
           !!run.pullRequest,
         );
-        blockers = report.blockers;
+        blockers = testingBlockers(report);
         if ("coverage" in report)
           await store.update("run", run.id, { coverage: report.coverage });
         if ("tested" in report)
