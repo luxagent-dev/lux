@@ -22,6 +22,9 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 // 11. Treating that repeated request as unimportant also skips the data that
 //     an action asked for.
 // 12. Looking at a page again, without acting on it, waits too.
+// 13. A page that is busy drawing is said to have no text, or its
+//     accessibility tree fails, because reading it gets as little time as a
+//     missing button.
 const show = `const show = async (id, path) => {
   const out = document.getElementById(id); out.textContent = "Loading " + id;
   out.textContent = await (await fetch(path)).text(); };`;
@@ -37,6 +40,10 @@ const pages: Record<string, string> = {
     <button id="reload" onclick="show('text', '/slow?again')">Reload</button>
     <script>${show} fetch("/never"); show("text", "/slow?busy");
       let n = 0; setInterval(() => { clock.textContent = "tick " + n++; }, 5);</script>`,
+  "/drawing": `<p>Drawing the chart</p><script>
+    const draw = () => { const from = performance.now();
+      while (performance.now() - from < 2300); setTimeout(draw); };
+    setTimeout(draw, 50);</script>`,
   "/polling": `<p id="text"></p>
     <button id="save" onclick="show('text', '/slow?saved' + n++)">Save</button>
     <script>${show} let n = 0; setInterval(() => fetch("/slow?poll"), 200);</script>`,
@@ -136,6 +143,12 @@ test("agents see a page after its data has loaded", async () => {
       /Loaded again/,
     );
     assert(again < 2000, `an old request held up a click: ${again} ms`);
+
+    const drawing = await act("navigate", {
+      url: origin + "/drawing",
+      identity: "drawing",
+    });
+    assert.match(drawing.body, /Drawing the chart/);
 
     await act("navigate", { url: origin + "/polling" });
     await act("click", { selector: "#save" });

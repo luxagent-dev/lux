@@ -192,6 +192,8 @@ const CONTROL_WAIT_MS = 2000;
 // click. A click waits for the page it opens.
 const PAGE_WAIT_MS = 30000;
 const NEW_TAB_MS = 8000;
+// A page that is busy drawing answers late, but its content is there.
+const PAGE_READ_MS = 15000;
 const POLL_REPEATS = 3;
 const requestKey = (request: Request) =>
   `${request.method()} ${request.url()} ${request.postData() ?? ""}`;
@@ -1691,8 +1693,10 @@ export class Executor {
       );
     const result: PageText = {
       body: accessibility
-        ? await section.ariaSnapshot()
-        : await section.innerText().catch(() => "Page has no readable body."),
+        ? await section.ariaSnapshot({ timeout: PAGE_READ_MS })
+        : await section
+            .innerText({ timeout: PAGE_READ_MS })
+            .catch(() => "Lux could not read the text of this page."),
       controls: found.controls.map((control) => ({
         ...control,
         selector: path + control.selector,
