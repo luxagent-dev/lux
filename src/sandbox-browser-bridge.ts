@@ -3,6 +3,7 @@
 // is in its own file.
 import { shellToolText } from "./browser-observation.ts";
 import { bridgeConfigPath as configPath } from "./sandbox-browser-bridge-config.ts";
+import { restartServer } from "./sandbox-browser-restart.ts";
 import { request } from "node:http";
 import { readFile, rm, writeFile } from "node:fs/promises";
 // A fixed name lets an agent take a screenshot and open it in the same turn.
@@ -40,7 +41,8 @@ function post(
 }
 async function main() {
   if (!["serve", "http"].includes(process.argv[2] || "")) {
-    const config = JSON.parse(await readFile(configPath, "utf8"));
+    const saved = await readFile(configPath, "utf8");
+    const config = JSON.parse(saved);
     const operation = process.argv[2];
     const args = JSON.parse(process.argv[3] || "{}");
     const screenshot = operation === "browser" && args.action === "screenshot";
@@ -53,7 +55,15 @@ async function main() {
         name: operation,
         arguments: args,
       }),
-    );
+    ).catch(async (error: NodeJS.ErrnoException) => {
+      // Nothing listens there, so the command did not run.
+      if (error.code !== "ECONNREFUSED") throw error;
+      throw new Error(
+        (await restartServer(saved))
+          ? "The sandbox restarted, so Lux started its browser again and did not run this command. Navigate again to continue, then repeat it. Sign-in, saved browser data and any recording in progress are gone."
+          : "The sandbox restarted and Lux could not start its browser again. Report this as a blocker.",
+      );
+    });
     if (response.status === 504)
       throw new Error(
         "This command took longer than 55 seconds, so Lux stopped it. If it used the browser, Lux restarted the browser: navigate again to continue. Sign-in, saved browser data and any recording in progress are gone.",
