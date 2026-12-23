@@ -7,7 +7,10 @@
 // agent runs loads the server's libraries again, which more than doubles its
 // start; a long result is cut off; a failed command looks like a success; an
 // agent can't open a screenshot in the turn that takes it, because its name is
-// not known yet; a failed screenshot leaves an older one in its place.
+// not known yet; a failed screenshot leaves an older one in its place; a
+// sandbox restart ends the server and the agent gives up with budget left; two
+// commands that fail together start two browsers; a command that never ran looks
+// as if it did; the new server lacks the settings that only startup had.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -141,6 +144,34 @@ test(
         )![1]!;
         assert.deepEqual(await readFile(latest), await readFile(saved));
         assert(runtime.instructions.includes("/workspace/screenshot.jpg"));
+        const serving = async () =>
+          (
+            await run("pgrep", ["-f", `${bridge} serve`]).catch(() => ({
+              stdout: "",
+            }))
+          ).stdout
+            .split("\n")
+            .filter(Boolean);
+        const [server] = await serving();
+        // A sandbox restart ends every process and leaves the files.
+        process.kill(Number(server), "SIGKILL");
+        while ((await serving()).length)
+          await new Promise((done) => setTimeout(done, 50));
+        const lost = await Promise.allSettled([screenshot(), screenshot()]);
+        for (const result of lost) {
+          assert.equal(result.status, "rejected");
+          assert.match(
+            String((result.reason as { stderr?: string }).stderr),
+            /did not run.*navigate again/is,
+          );
+        }
+        assert.equal((await serving()).length, 1, "One server replaced it");
+        await run(process.execPath, [
+          bridge,
+          "browser",
+          '{"action":"navigate","url":"/again"}',
+        ]);
+        await screenshot();
         store.update("run", active.id, { state: "paused" });
         await assert.rejects(screenshot());
         await assert.rejects(readFile(latest), /ENOENT/);

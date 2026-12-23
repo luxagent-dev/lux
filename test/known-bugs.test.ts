@@ -10,7 +10,8 @@
 // the bugs had no second check; separating a bug hides it or claims it was
 // verified; every run covers the same areas, because it cannot tell what
 // earlier runs reached; it follows notes from another test or an older task;
-// long notes fill its context; pull request runs change contract.
+// long notes fill its context; pull request runs change contract; an area that
+// one run touched, or that has a known bug, is never looked at again.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -196,6 +197,9 @@ test(
           informed.input.indexOf("Checkout"),
       );
       assert.doesNotMatch(informed.input, /Another test's|old task's/);
+      assert.match(informed.input, /areas they tested/i);
+      assert.doesNotMatch(informed.input, /nothing else is left/i);
+      assert.match(second.input, /known bug often has others/i);
       const pullRequest = await start({
         pullRequest: {
           repository: "shop/web",
