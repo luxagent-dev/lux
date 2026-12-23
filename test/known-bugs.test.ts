@@ -255,6 +255,7 @@ test(
           })),
           blockers: [],
           coverage: { tested: ["Brand filter"], notTested: [] },
+          blockersStoppedTesting: false,
         });
         second.access!.reportSchema!.parse(JSON.parse(answer));
         parseAutonomousReport(answer, 2);
