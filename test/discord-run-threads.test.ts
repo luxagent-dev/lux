@@ -167,7 +167,7 @@ test(
           if (body.flags === 1 << 15) {
             assert.match(
               JSON.stringify(body.components),
-              /activity|bug found|Couldn’t test|Blocked|Worker could not recover/,
+              /activity|bugs? found|Couldn’t test|Blocked|Worker could not recover/,
             );
           } else {
             assert.equal(body.components[0].components[0].label, "View run");
@@ -494,6 +494,48 @@ test(
         ).rows[0].count,
         1,
       );
+      // A blocked run can have found bugs first. The channel shows only the
+      // headline, so it must name them.
+      const blockedWithBugs = await store.insert("run", {
+        agentId,
+        source: "discord",
+        snapshot: run.snapshot,
+        state: "running",
+        phase: "explore",
+        actions: 108,
+        deadline: Date.now() + 600000,
+        verifierSessionIds: [],
+        cleanPasses: 0,
+        discoveryVersion: 0,
+      });
+      for (const title of ["Saved theme is lost", "Copy skips a color"])
+        await store.insert("finding", {
+          projectId,
+          runId: blockedWithBugs.id,
+          title,
+          status: "suspected",
+          severity: "medium",
+          surface: "https://1sc.dev/compare",
+          impact: "The visitor loses the theme they made.",
+          suggestedFix: "Save the theme before leaving the page.",
+          expected: "The theme is kept.",
+          actual: "The theme is gone.",
+          steps: "Make a theme, open Compare and go back.",
+          basis: "Autonomous report",
+          fingerprint: randomUUID(),
+          evidenceIds: [randomUUID()],
+        });
+      await store.update("run", blockedWithBugs.id, {
+        state: "blocked",
+        error: "The browser crashed once while loading /compare.",
+        completedAt: new Date().toISOString(),
+      });
+      assert.equal(await deliverDiscordRunThreads(1, send), 1);
+      const root = messages.get(channel)![0]!;
+      const bugsCard = JSON.stringify(messages.get(root.id)![0]!.components);
+      assert.match(root.content, /2 bugs found before testing stopped/);
+      assert.match(bugsCard, /2 bugs found before testing stopped/);
+      assert.match(bugsCard, /The browser crashed once/);
     } finally {
       await pool.query("DELETE FROM lux_discord_run_threads WHERE owner=$1", [
         owner,
