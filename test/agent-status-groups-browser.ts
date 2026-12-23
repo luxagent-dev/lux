@@ -24,6 +24,7 @@ import {
 // The Agents list groups agents by status. Failures this journey catches:
 // - an agent lands in the wrong group, or none, for a run state, regression
 //   result, queued start, schedule error or planned schedule stop;
+// - a run that found bugs before it was blocked reads as a run without any;
 // - a suspected report the Fixes feed shows is not counted as a finding, or
 //   one without evidence is;
 // - Postgres ordering or counting disagrees with the TypeScript rules;
@@ -121,6 +122,14 @@ const specs: Spec[] = [
     label: "1 finding",
     action: "Review",
     marks: F,
+  },
+  {
+    name: "Blocked after two findings",
+    runs: ["completed", ["blocked", 2]],
+    group: "findings",
+    label: "2 findings",
+    action: "Review",
+    marks: [P, F].join(),
   },
   {
     name: "Single-session report",
