@@ -60,7 +60,7 @@ test("an action that can't be done says why, after one wait", async () => {
   const site = createServer((req, res) => {
     const send = (body: string) =>
       res.writeHead(200, { "content-type": "text/html" }).end(body);
-    if (req.url === "/slow") setTimeout(() => send("Your orders"), 5500);
+    if (req.url === "/slow") setTimeout(() => send("Your orders"), 9000);
     else send(page(other));
   });
   const ad = createServer((_req, res) => {
