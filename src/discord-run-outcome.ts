@@ -13,6 +13,8 @@ export function discordRunOutcome(run: Run, findings?: Finding[]) {
     return count
       ? `${count} ${count === 1 ? "bug" : "bugs"} found`
       : "No bugs found in this run";
+  if (["failed", "blocked"].includes(run.state) && count)
+    return `${count} ${count === 1 ? "bug" : "bugs"} found before testing stopped`;
   if (["failed", "blocked"].includes(run.state))
     return run.actions ? "Testing couldn’t finish" : "Couldn’t test";
   return run.state.charAt(0).toUpperCase() + run.state.slice(1);

@@ -477,18 +477,18 @@ async function processThread(
     );
   }
   if (run.state === "blocked" && !row.blocked_sent) {
+    const report = await threadReport(store, run, activity);
     await request(
       `/channels/${channel}/messages/${root}`,
       "PATCH",
       {
-        content: discordRunRootContent("outcome", run, origin),
+        content: discordRunRootContent("outcome", run, origin, report.findings),
         flags: 1 << 2,
         allowed_mentions: { parse: [] },
       },
       send,
     );
     const mention = hook.mention_id || undefined;
-    const report = await threadReport(store, run, activity);
     await sendNativeOnce(
       thread,
       run,

@@ -65,6 +65,17 @@ export const huntReportSchema = knownBugsReportSchema.extend({
   coverage: z
     .object({ tested: z.array(flow).max(20), notTested: z.array(flow).max(20) })
     .strict(),
+  // Agents list small gaps as blockers whatever the wording says, and a run
+  // that could not sign in still lists areas as tested. So Lux asks.
+  blockersStoppedTesting: z
+    .boolean()
+    .describe(
+      "True only if the blockers kept you from testing most of the task, such as a failed sign-in. False if you tested most of it, or there are no blockers.",
+    ),
+});
+// Sessions that started before the question was added do not answer it.
+const receivedHuntReportSchema = huntReportSchema.partial({
+  blockersStoppedTesting: true,
 });
 
 // A preview run also says what it covered, for the pull request comment.
@@ -100,7 +111,7 @@ type Report =
   | z.infer<typeof previewReportSchema>
   | z.infer<typeof evidenceReportSchema>
   | z.infer<typeof knownBugsReportSchema>
-  | z.infer<typeof huntReportSchema>;
+  | z.infer<typeof receivedHuntReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
@@ -143,13 +154,23 @@ export function parseAutonomousReport(
   if (preview) return parseShortened(previewReportSchema, json);
   // Only a hunt has coverage. Checking its own contract names the wrong field.
   if (typeof json === "object" && json && "coverage" in json)
-    return parseShortened(huntReportSchema, json);
+    return parseShortened(receivedHuntReportSchema, json);
   const hosted = z.union([evidenceReportSchema, knownBugsReportSchema]);
   if (version === 2) return hosted.parse(json);
   return z.union([hosted, autonomousReportSchema]).parse(json);
 }
 
+// The problems that stopped the testing. Small gaps do not block a run. A
+// report that tested nothing was blocked, whatever it answers.
+export const testingBlockers = (report: Report) =>
+  "coverage" in report &&
+  report.blockersStoppedTesting === false &&
+  report.coverage.tested.length
+    ? []
+    : report.blockers;
+
 export function autonomousReportText(report: Report) {
+  const blocked = testingBlockers(report).length > 0;
   const findings = report.findings.filter(worthwhileAssessment);
   return [
     ...(findings.length
@@ -158,7 +179,9 @@ export function autonomousReportText(report: Report) {
             `${finding.title}\n${finding.impact}\nSuggested fix: ${finding.suggestedFix}`,
         )
       : ["No suggested fixes found."]),
-    ...report.blockers.map((blocker) => `Blocked: ${blocker}`),
+    ...report.blockers.map(
+      (blocker) => `${blocked ? "Blocked" : "Could not test"}: ${blocker}`,
+    ),
     ...("coverage" in report
       ? [
           ["Tested", report.coverage.tested] as const,

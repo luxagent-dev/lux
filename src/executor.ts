@@ -188,8 +188,10 @@ const CONTENT_WAIT_MS = 3000;
 // Actions return a loaded page, so a control that is not usable soon after
 // will rarely become usable. Agents can use wait for one that needs longer.
 const CONTROL_WAIT_MS = 2000;
-// A click also waits for the page it opens to answer.
-const CLICK_MS = 8000;
+// A page gets the same time to answer, whether it is opened by address or by a
+// click. A click waits for the page it opens.
+const PAGE_WAIT_MS = 30000;
+const NEW_TAB_MS = 8000;
 const POLL_REPEATS = 3;
 const requestKey = (request: Request) =>
   `${request.method()} ${request.url()} ${request.postData() ?? ""}`;
@@ -1221,11 +1223,11 @@ export class Executor {
           return;
         }
         popup.setDefaultTimeout(CONTROL_WAIT_MS);
-        popup.setDefaultNavigationTimeout(30000);
+        popup.setDefaultNavigationTimeout(PAGE_WAIT_MS);
         identity.page = popup;
       });
       page.setDefaultTimeout(CONTROL_WAIT_MS);
-      page.setDefaultNavigationTimeout(30000);
+      page.setDefaultNavigationTimeout(PAGE_WAIT_MS);
     }
     return { page: identity.page, identity };
   }
@@ -1880,12 +1882,12 @@ export class Executor {
         const click = async () => {
           // Check that the click can be done, without doing it.
           await target.click({ trial: true });
-          await target.click({ timeout: CLICK_MS });
+          await target.click({ timeout: PAGE_WAIT_MS });
         };
         if (linkOpensTab) {
           await this.interact(identity, async () => {
             const [popup] = await Promise.all([
-              page.waitForEvent("popup", { timeout: CLICK_MS }),
+              page.waitForEvent("popup", { timeout: NEW_TAB_MS }),
               click(),
             ]);
             identity.page = popup;

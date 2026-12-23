@@ -31,7 +31,9 @@ export function runOutcome(run: RunOutcomeFacts): RunOutcome {
   if (run.regressionResult === "failed") return "findings";
   if (run.regressionResult === "passed") return "passed";
   if (run.regressionResult === "blocked") return "failed";
-  const ended = ["completed", "stopped", "failed"].includes(run.state);
+  const ended = ["completed", "stopped", "failed", "blocked"].includes(
+    run.state,
+  );
   if (ended && (run.newBugs ?? 0) + (run.repeatBugs ?? 0) > 0)
     return "findings";
   if (run.state === "failed" || run.state === "blocked") return "failed";
@@ -85,7 +87,7 @@ export const runOutcomeSql = (run: string, findings: string) => `CASE
       AND COALESCE(${run}.data->>'uncertainWrite','false') IN ('false','null')
       THEN CASE WHEN ${run}.data#>>'{fixResult,status}'='fixed' THEN 'passed' ELSE 'findings' END
     ELSE 'failed' END
-  WHEN ${run}.data->>'state' IN ('completed','stopped','failed') AND ${findings} THEN 'findings'
+  WHEN ${run}.data->>'state' IN ('completed','stopped','failed','blocked') AND ${findings} THEN 'findings'
   WHEN ${run}.data->>'state' IN ('failed','blocked') THEN 'failed'
   WHEN ${run}.data->>'state'='completed' THEN 'passed'
   WHEN ${run}.data->>'state'='stopped' THEN 'stopped'
