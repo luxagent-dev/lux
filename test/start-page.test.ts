@@ -7,7 +7,10 @@
 // agent runs loads the server's libraries again, which more than doubles its
 // start; a long result is cut off; a failed command looks like a success; an
 // agent can't open a screenshot in the turn that takes it, because its name is
-// not known yet; a failed screenshot leaves an older one in its place.
+// not known yet; a failed screenshot leaves an older one in its place; a
+// sandbox that restarts stops the browser server, and the rest of the run has
+// no browser; commands sent together start several servers; the agent is not
+// told that its page is gone; a server that cannot start is tried for ever.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -17,6 +20,7 @@ import {
   mkdir,
   readFile,
   realpath,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -141,6 +145,37 @@ test(
         )![1]!;
         assert.deepEqual(await readFile(latest), await readFile(saved));
         assert(runtime.instructions.includes("/workspace/screenshot.jpg"));
+        // A restarted sandbox keeps its files and loses its processes.
+        const folder = join(root, "workspace/lux-browser");
+        const stopServer = () => run("pkill", ["-9", "-f", `${bridge} serve`]);
+        const browser = (args: object) =>
+          run(process.execPath, [bridge, "browser", JSON.stringify(args)]);
+        const restarted = (error: { stderr?: string }) =>
+          /sandbox restarted.*navigate again/i.test(error.stderr ?? "");
+        await stopServer();
+        await Promise.all(
+          [1, 2, 3].map(() =>
+            assert.rejects(browser({ action: "inspect" }), restarted),
+          ),
+        );
+        const servers = await run("pgrep", ["-f", `${bridge} serve`]);
+        assert.equal(servers.stdout.trim().split("\n").length, 1);
+        const opened = await browser({ action: "navigate", url: "/" });
+        assert.match(opened.stdout, /Model explorer/);
+        await screenshot();
+
+        await stopServer();
+        const program = join(folder, "bridge-server.cjs");
+        await rename(program, program + ".off");
+        const failed = Date.now();
+        for (let i = 0; i < 2; i++)
+          await assert.rejects(
+            browser({ action: "inspect" }),
+            (error: { stderr?: string }) =>
+              /could not start its browser again/i.test(error.stderr ?? ""),
+          );
+        assert(Date.now() - failed < 10000, "It does not keep trying");
+        await assert.rejects(run("pgrep", ["-f", `${bridge} serve`]));
         store.update("run", active.id, { state: "paused" });
         await assert.rejects(screenshot());
         await assert.rejects(readFile(latest), /ENOENT/);
@@ -154,7 +189,7 @@ test(
         const { stdout, instructions } = await start("explore", true);
         assert.match(stdout, /Model explorer/);
         assert.match(stdout, /deepseek-ai/);
-        assert.equal(visits, 1);
+        assert.equal(visits, 2, "The start page, then after the restart");
         assert.match(instructions, /start page/i);
       });
       await t.test("a start page that cannot open", async () => {
@@ -162,12 +197,12 @@ test(
           { path: "/docs", methods: ["GET"] },
         ]);
         assert.doesNotMatch(stdout, /Model explorer/);
-        assert.equal(visits, 1);
+        assert.equal(visits, 2);
       });
       await t.test("a saved check", async () => {
         const { stdout, instructions } = await start("check", false);
         assert.doesNotMatch(stdout, /Model explorer/);
-        assert.equal(visits, 1);
+        assert.equal(visits, 2);
         assert.doesNotMatch(instructions, /start page/i);
       });
       const bridge = await readFile("dist/sandbox-browser-bridge.cjs");
