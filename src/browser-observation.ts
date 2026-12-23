@@ -150,10 +150,40 @@ function controlChanges(before: Control[], after: Control[]) {
   if ((changed.length + removed.length) * 2 > after.length) return;
   return { changed, removed };
 }
+const STEPS_BEFORE_NOTE = 25;
 export class BrowserObservationPresenter {
   private previous = new Map<string, BrowserBaseline>();
+  private steps = new Map<string, number>();
 
-  present(evidence: import("./domain.ts").Evidence) {
+  present(evidence: import("./domain.ts").Evidence): ReturnType<
+    BrowserObservationPresenter["presentPage"]
+  > & {
+    note?: string;
+  } {
+    const view = this.presentPage(evidence);
+    const note = this.repeatedStepsNote(evidence);
+    return note ? { ...view, note } : view;
+  }
+
+  // An agent waiting for a random entry, or finishing a long task by hand, does
+  // not notice how much of its run that takes. Reloads and new identities count
+  // towards the same page. A fix check has a set path, so it gets no note.
+  private repeatedStepsNote(evidence: import("./domain.ts").Evidence) {
+    if (evidence.phase !== "explore" || !evidence.observation.url) return;
+    const key = JSON.stringify([
+      evidence.runId,
+      page(evidence.observation.url),
+    ]);
+    const steps = (this.steps.get(key) || 0) + 1;
+    this.steps.delete(key);
+    this.steps.set(key, steps);
+    if (this.steps.size > 1000)
+      this.steps.delete(this.steps.keys().next().value!);
+    if (steps % STEPS_BEFORE_NOTE) return;
+    return `You have used ${steps} browser steps on this page. If you are repeating similar steps, or waiting for a certain entry to come up by chance, stop now and test a feature you have not tried. If each step still tests something different, carry on.`;
+  }
+
+  private presentPage(evidence: import("./domain.ts").Evidence) {
     const view = compactBrowserEvidence(evidence);
     const observation = evidence.observation;
     const action = String(evidence.action.action);
