@@ -1,5 +1,5 @@
 import { MAX_RUN_SESSIONS, MAX_RUN_MINUTES } from "./run-limits.ts";
-import { screenshotSchema } from "./finding-report.ts";
+import { MAX_EVIDENCE_BODY, screenshotSchema } from "./finding-report.ts";
 import * as z from "zod";
 import {
   assertionSchema,
@@ -38,7 +38,7 @@ export const workerRecords = {
           screenshot: screenshotSchema.optional(),
           status: z.number().int().min(100).max(599).optional(),
           url: z.string().max(4000).optional(),
-          body: z.string().max(30000).optional(),
+          body: z.string().max(MAX_EVIDENCE_BODY).optional(),
           blocked: z.array(line).max(100).optional(),
         })
         .passthrough(),
