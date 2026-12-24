@@ -47,7 +47,7 @@ The specification names a different one:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/AuthenticationInfo'
+            $ref: "#/components/schemas/AuthenticationInfo"
 ```
 
 Ask the server for the schema called `string` and it says there is no such thing.
