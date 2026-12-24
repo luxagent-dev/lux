@@ -5,6 +5,7 @@ import plistlib
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 REPOSITORY = "luxagent-dev/lux"
@@ -45,6 +46,36 @@ def guest(script):
     if result.returncode:
         raise RuntimeError(result.stderr[-2000:] or result.stdout[-2000:])
     return result.stdout
+
+
+def compress_swap():
+    """Compress memory pages before they go to the swap disk.
+
+    A release needs more memory than the VM has, and used to write about 16 GB
+    to swap. The shrinker stays off because it moves compressed pages to disk
+    long before the pool is full. These settings use no disk and need no restart.
+    Undo: systemctl disable --now lux-compressed-swap.service
+    """
+    guest("""
+cat > /etc/systemd/system/lux-compressed-swap.service <<'UNIT'
+[Unit]
+Description=Compress memory pages before they reach the swap disk
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/sys/module/zswap/parameters
+ExecStart=/bin/sh -ec 'modprobe lz4; echo lz4 > compressor; echo zsmalloc > zpool; echo 30 > max_pool_percent; echo N > shrinker_enabled; echo Y > enabled'
+ExecStop=/bin/sh -c 'echo N > enabled'
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable lux-compressed-swap.service
+systemctl restart lux-compressed-swap.service
+cd /sys/module/zswap/parameters
+test "$(cat enabled compressor zpool shrinker_enabled | tr '\\n' ' ')" = "Y lz4 zsmalloc N "
+""")
+    print("Configured compressed swap")
 
 
 def main():
@@ -126,6 +157,7 @@ grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$servi
                        stdout=subprocess.DEVNULL)
         print(f"Configured {name}: {', '.join(labels)}")
     guest("rm /var/cache/lux-actions/runner.tar.gz")
+    compress_swap()
     install_build_runner()
     configure_autostart()
 
@@ -232,4 +264,5 @@ systemctl enable --now lux-build-runner.service
 
 
 if __name__ == "__main__":
-    main()
+    # "swap" applies only the swap setting and leaves the runners alone.
+    compress_swap() if sys.argv[1:] == ["swap"] else main()
