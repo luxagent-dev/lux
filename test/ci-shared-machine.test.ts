@@ -1,10 +1,12 @@
 // Failures: Lux starts beside another project's job that holds the shared
 // machine; Lux waits forever; Lux keeps the machine after its work ends; the
 // keeper releases before the next Lux job starts; a machine without the shared
-// slot blocks Lux; the release cannot tell when it got the machine.
+// slot blocks Lux; the release cannot tell when it got the machine. Memory: Lux
+// starts while the Mac is critically short of memory; it gives the machine away
+// while it waits; it waits forever; an old or missing report blocks it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -31,6 +33,7 @@ test(
     const root = await mkdtemp(join(tmpdir(), "lux-shared-machine-"));
     const lock = join(root, "build.lock");
     const output = join(root, "output");
+    const line = join(root, "line");
     const marker = `lux-shared-machine-work-${process.pid}`;
     await writeFile(lock, "");
     await writeFile(output, "");
@@ -42,6 +45,7 @@ test(
       LUX_CI_MACHINE_GRACE_SECONDS: "1",
       LUX_CI_MACHINE_HOLD_SECONDS: "60",
       LUX_CI_MACHINE_WAIT_SECONDS: "30",
+      LUX_CI_MACHINE_LINE: line,
       GITHUB_OUTPUT: output,
     };
     const children: ReturnType<typeof spawn>[] = [];
@@ -102,7 +106,7 @@ test(
       assert(await until(() => free(lock), 5));
 
       // Work that never ends cannot keep the machine past the hard limit.
-      start("bash", ["-c", `exec -a ${marker} sleep 30`]);
+      const endless = start("bash", ["-c", `exec -a ${marker} sleep 30`]);
       const capped = spawnSync("bash", [script], {
         env: { ...env, LUX_CI_MACHINE_HOLD_SECONDS: "3" },
         encoding: "utf8",
@@ -110,6 +114,40 @@ test(
       assert.equal(capped.status, 0);
       assert.equal(free(lock), false);
       assert(await until(() => free(lock), 8), "The hard limit releases it.");
+      stop(endless);
+
+      // Lux keeps the machine but starts nothing while the Mac is critically
+      // short of memory, then starts once it recovers.
+      await writeFile(line, "hold\njob example 20\n");
+      const short = start("bash", [script]);
+      let recovered: number | null | undefined;
+      short.on("exit", (code) => (recovered = code));
+      assert(await until(() => !free(lock), 5));
+      await setTimeout(1500);
+      assert.equal(recovered, undefined, "Lux must wait for memory.");
+      assert.equal(free(lock), false, "Lux keeps its turn while it waits.");
+      await writeFile(line, "go\n");
+      assert(await until(() => recovered !== undefined, 8));
+      assert.equal(recovered, 0);
+      assert(await until(() => free(lock), 5));
+
+      // The wait is limited, and a report that is no longer updated is ignored.
+      const started = Date.now();
+      await writeFile(line, "hold\n");
+      const limited = spawnSync("bash", [script], {
+        env: { ...env, LUX_CI_MACHINE_MEMORY_SECONDS: "2" },
+        encoding: "utf8",
+      });
+      assert.equal(limited.status, 0);
+      assert.match(limited.stdout, /Still short of memory/);
+      assert(Date.now() - started >= 2000);
+      assert(await until(() => free(lock), 5));
+      const old = new Date(Date.now() - 600_000);
+      await utimes(line, old, old);
+      const stale = spawnSync("bash", [script], { env, encoding: "utf8" });
+      assert.equal(stale.status, 0);
+      assert.doesNotMatch(stale.stdout, /short of memory/);
+      assert(await until(() => free(lock), 5));
 
       // A machine without the shared slot does not block Lux.
       await writeFile(output, "");

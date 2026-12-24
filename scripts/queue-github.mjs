@@ -97,6 +97,11 @@ export class GithubQueue {
       throw error;
     }
     if (response.status === 404 && missing) return null;
+    // GitHub answers 422, not 404, when the branch to delete is already gone.
+    if (response.status === 422 && missing && method === "DELETE") {
+      const reply = await response.json().catch(() => null);
+      if (reply?.message === "Reference does not exist") return null;
+    }
     if (!response.ok)
       throw Object.assign(
         Error(`GitHub ${method} ${path} failed (${response.status}).`),
