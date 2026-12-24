@@ -2,8 +2,7 @@ import type { SummaryDays } from "../src/summary-days.ts";
 import type { UsageLedger } from "../src/domain.ts";
 import { centsText } from "../src/pricing.ts";
 
-// What the home page's 30-day charts draw. It has no other dependencies, so
-// the homepage demo's static copy can redraw them for the visitor's clock.
+// What the home page's 30-day charts draw.
 
 export const shortDay = (day: string) =>
   new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
