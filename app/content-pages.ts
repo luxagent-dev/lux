@@ -1,0 +1,12 @@
+// The public evidence pages and guides. Each page's words and data live in one
+// Markdown file under content/, which agents can read at the page's address
+// plus ".md". The pages are built from these files, so a file that a page can't
+// read stops the build.
+export const contentPages = {
+  bugs: "Bugs Lux found",
+  accuracy: "How often Lux is right",
+  "guides/test-mcp-server": "Test an MCP server",
+  "guides/preview-deployments": "Test preview deployments",
+  "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",
+} as const;
+export type ContentPath = keyof typeof contentPages;

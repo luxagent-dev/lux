@@ -15,7 +15,7 @@ import { defaultWorkflow } from "../../src/finding-workflow.ts";
 import { pageFor, type DemoPage } from "./demo-pages.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
 
-// The homepage demo keeps one workspace in memory. Every record uses the same
+// The demo keeps one workspace in memory. Every record uses the same
 // shapes as the hosted API, so the real dashboard renders it unchanged.
 
 export type DemoEvidence = Evidence & { page?: DemoPage };

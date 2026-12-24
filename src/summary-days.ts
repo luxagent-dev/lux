@@ -1,5 +1,4 @@
-// Counts per calendar day for the workspace summary. It has no other
-// dependencies, so the homepage demo's static copy can run it too.
+// Counts per calendar day for the workspace summary.
 
 export const SUMMARY_DAYS = 30;
 

@@ -11,8 +11,10 @@ const TOKEN_FILE = "web/style.css";
 const ICON_MODULE = "web/icons.tsx";
 // Only these files may render native form controls without a reason.
 const COMPONENT_MODULE = "web/ui.tsx";
-// The marketing homepage keeps its own art direction and controls.
-const OWN_CONTROLS = /^app\/homepage[\w-]*\.tsx$/;
+// The marketing homepage keeps its own art direction: its styles, controls,
+// icons, and drawings. landing.css scopes every rule to that page, and
+// test/homepage-browser.ts checks that none of them reach another one.
+const OWN_DESIGN = /^app\/homepage\//;
 // Illustrations and charts, not icons, may draw their own SVG.
 const ILLUSTRATIONS = new Set([
   "web/admin-overview.tsx",
@@ -164,7 +166,7 @@ function checkTsx(file) {
         match.index,
         `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
       );
-  if (file === COMPONENT_MODULE || OWN_CONTROLS.test(file)) return;
+  if (file === COMPONENT_MODULE) return;
   for (const match of source.matchAll(
     /<(button|input|select|textarea)\b([^>]*)/g,
   )) {
@@ -196,9 +198,9 @@ function checkTsx(file) {
 }
 
 for (const file of [...files("web", /\.css$/), ...files("app", /\.css$/)])
-  checkCss(file);
+  if (!OWN_DESIGN.test(file)) checkCss(file);
 for (const file of [...files("web", /\.tsx$/), ...files("app", /\.tsx$/)])
-  checkTsx(file);
+  if (!OWN_DESIGN.test(file)) checkTsx(file);
 
 if (problems.length) {
   console.error(problems.join("\n"));

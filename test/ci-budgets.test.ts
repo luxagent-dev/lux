@@ -1,5 +1,6 @@
-// Failures: a job timeout replaces the end-to-end budget; queue waits disappear;
-// a retry resets the clock; late healthy releases become failed queue leases;
+// Failures: a job timeout replaces the end-to-end budget; queue waits disappear
+// from the report, or fail a pull request that did nothing wrong; rerunning a
+// check can never pass; a release retry resets the clock; late healthy releases become failed queue leases;
 // wrong-owner or missing receipts are accepted; failed validation looks healthy.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -29,7 +30,7 @@ test("CI budgets measure waiting through completion and retain failed receipts",
       ["dev", 120, "github-hosted"],
       ["integration", 240, "github-hosted"],
       ["production", 600, "github-hosted"],
-      ["dev", 120, "self-hosted"],
+      ["dev", 240, "self-hosted"],
       ["integration", 1200, "self-hosted"],
       ["production", 1500, "self-hosted"],
     ] as const)
@@ -138,6 +139,38 @@ test("CI budgets measure waiting through completion and retain failed receipts",
         assert.equal(receipt.correctnessPassed, valid);
         assert.equal(receipt.timingEnforced, false);
       }
+    }
+    // A pull request check asked for an hour ago, either in a line or on its
+    // first attempt, is measured from when a machine started it.
+    for (const [worked, succeeds] of [
+      [60, true],
+      [241, false],
+    ] as const) {
+      const check = promisify(execFile)(
+        process.execPath,
+        ["--import", hook, resolve("scripts/ci-budget.mjs"), "dev"],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            RUNNER_ENVIRONMENT: "self-hosted",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
+            GITHUB_RUN_ID: "123",
+            CI_HEAD_SHA: "a".repeat(40),
+            CI_VALIDATION_RESULT: "success",
+            LUX_CI_ADMITTED_AT: new Date(now - worked * 1000).toISOString(),
+            START: new Date(now - 3600_000).toISOString(),
+          },
+          timeout: 10000,
+        },
+      );
+      if (succeeds) await check;
+      else await assert.rejects(check);
+      const receipt = JSON.parse(
+        await readFile(join(root, "test-results/ci-budget.json"), "utf8"),
+      );
+      assert.equal(receipt.elapsedSeconds, worked);
+      assert.equal(receipt.waitedSeconds, 3600 - worked);
     }
     // A development exception cannot relax the production release deadline.
     await assert.rejects(
