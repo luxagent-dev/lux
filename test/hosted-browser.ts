@@ -428,7 +428,7 @@ async function verify() {
   await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
   await page
     .getByRole("heading", {
-      name: "Lux finds bugs in your web app.",
+      name: "Fix everything wrong with your app before you ship",
       exact: true,
     })
     .waitFor();
