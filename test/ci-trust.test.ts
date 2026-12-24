@@ -58,6 +58,7 @@ async function approve(
       [resolve("scripts/ci-trust.mjs")],
       {
         env: {
+          NODE_ENV: "test",
           PATH: process.env.PATH,
           GITHUB_API_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
           GITHUB_REPOSITORY: "luxagent-dev/lux",
