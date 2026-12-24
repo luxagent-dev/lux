@@ -1,3 +1,4 @@
+import { MAX_EVIDENCE_BYTES } from "./evidence-bucket.ts";
 import {
   RUN_SCREENSHOT_BUDGET_BYTES,
   SCREENSHOT_BUDGET_MESSAGE,
@@ -1006,9 +1007,9 @@ export async function workerAPI(
   const input = requestSchema.parse(
     await jsonBody(
       request,
-      // Store and browser writes can carry one screenshot of up to 2 MB.
+      // Store and browser writes can carry a screenshot or a recording.
       ["repair", "store", "native-browser"].includes(operation)
-        ? 3_500_000
+        ? MAX_EVIDENCE_BYTES
         : 256000,
     ),
   );
