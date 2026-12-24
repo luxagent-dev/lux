@@ -19,7 +19,9 @@ import { promisify } from "node:util";
 // The hash covers the JSON text, so compression does not change saved hashes.
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
-const MAX_EVIDENCE_BYTES = 4_256_000;
+// Holds the largest recording as text, 4 MB, with its details. Requests that
+// carry evidence share this limit; Vercel refuses bodies above 4.5 MB.
+export const MAX_EVIDENCE_BYTES = 4_256_000;
 // JSON text never starts with the gzip header, so older objects saved as
 // plain JSON stay readable.
 const compressed = (bytes: Uint8Array) =>
