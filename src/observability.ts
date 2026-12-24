@@ -200,8 +200,17 @@ export class Telemetry {
   private provider?: BasicTracerProvider;
   private processor?: LimitedProcessor;
   private configuration: "disabled" | "enabled" | "invalid" = "disabled";
+  private missing: string[] = [];
   constructor(options: Options = {}) {
-    if (!options.endpoint) return;
+    const missing = [
+      ...(options.endpoint ? [] : ["LUX_OTLP_ENDPOINT"]),
+      ...(options.token ? [] : ["AXIOM_TOKEN"]),
+      ...(options.dataset ? [] : ["AXIOM_DATASET"]),
+    ];
+    if (!options.endpoint) {
+      this.missing = missing;
+      return;
+    }
     try {
       const url = new URL(options.endpoint);
       const local =
@@ -215,7 +224,10 @@ export class Telemetry {
         url.hash
       )
         throw Error();
-      if (!local && (!options.token || !options.dataset)) return;
+      if (!local && missing.length) {
+        this.missing = missing;
+        return;
+      }
       if (options.dataset && !/^[a-zA-Z0-9_-]{1,128}$/.test(options.dataset))
         throw Error();
       const exporter = new OTLPTraceExporter({
@@ -276,6 +288,8 @@ export class Telemetry {
   status() {
     return {
       state: this.configuration,
+      // The settings to add before traces can leave this process.
+      ...(this.missing.length ? { missing: this.missing } : {}),
       accepted: this.processor?.accepted || 0,
       dropped: this.processor?.dropped || 0,
       exportFailed: this.exportFailed,
