@@ -32,13 +32,7 @@ const components: Components = {
   img({ src, alt, title }) {
     const [width, height] = (title ?? "1120x700").split("x").map(Number);
     return (
-      <img
-        src={src as string}
-        alt={alt}
-        width={width}
-        height={height}
-        loading="lazy"
-      />
+      <img src={src} alt={alt} width={width} height={height} loading="lazy" />
     );
   },
 };

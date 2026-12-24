@@ -300,5 +300,5 @@ try {
   if (failed.length) throw new AggregateError(failed, "Some checks failed");
 } finally {
   await browser.close();
-  await app.close();
+  app.close();
 }
