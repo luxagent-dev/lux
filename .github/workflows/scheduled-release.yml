@@ -44,6 +44,7 @@ jobs:
           BATCH_RETRY: ${{ inputs.retry || false }}
           BATCH_VALIDATE_WHILE_HELD: ${{ inputs.validate_while_held || false }}
           LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
+          QUEUE_BRANCH_SWEEP_ENABLED: ${{ vars.QUEUE_BRANCH_SWEEP_ENABLED }}
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}
           QUEUE_INSTALLATION_ID: ${{ vars.QUEUE_INSTALLATION_ID }}
           QUEUE_APP_PRIVATE_KEY: ${{ secrets.QUEUE_APP_PRIVATE_KEY }}
