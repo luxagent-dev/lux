@@ -1,0 +1,296 @@
+// Failures: the homepage scrolls sideways, logs errors, or loses its fonts; a
+// link goes nowhere or to the wrong page; the demo console, its menus, or the
+// links that open it stop working; the page needs scripts to be read; its
+// styles or fonts reach another page, or the product's reach it; a workspace
+// link stops leading to sign-in; search engines and link previews lose the
+// title, address, structured data, or picture; or an agent that reads the
+// homepage can't find llms.txt, or finds one that lacks the facts it needs.
+//
+//   bun run build && node test/homepage-browser.ts
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { chromium, type BrowserContextOptions } from "playwright";
+import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { startProductionApp } from "./production-app.ts";
+
+const output = "test-results/homepage";
+await mkdir(output, { recursive: true });
+const app = await startProductionApp();
+const browser = await chromium.launch(
+  process.platform === "darwin" ? { channel: "chrome" } : {},
+);
+const checks: string[] = [];
+const HEADLINE = "Fix everything wrong with your app before you ship";
+const desktop = { viewport: { width: 1440, height: 900 } };
+const phone = {
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true,
+};
+
+// Where each link must lead. Links to a part of the page start with "#".
+const LINKS: Record<string, string> = {
+  "Get started": "/sign-up",
+  "See what a test costs": "/pricing",
+  "Use your own key": "/sign-up",
+  "Sign in": "/sign-in",
+  Website: "/",
+  "For agents": "/llms.txt",
+  Support: "/support",
+  Privacy: "/privacy",
+  Terms: "/terms",
+};
+
+async function homepage(options: BrowserContextOptions, path = "/") {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("response", (response) => {
+    if (response.status() >= 400)
+      errors.push(`${response.status()} ${response.url()}`);
+  });
+  await page.goto(app.origin + path);
+  await page.waitForLoadState("networkidle");
+  return { context, page, errors };
+}
+
+try {
+  for (const [name, options] of Object.entries({ desktop, phone })) {
+    const { context, page, errors } = await homepage(options);
+    await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
+    await page.screenshot({ path: `${output}/${name}.png` });
+    await page
+      .getByRole("navigation", { name: "Primary" })
+      .getByRole("link", { name: "Sign in", exact: true })
+      .click({ trial: true });
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth,
+      ),
+      false,
+      "The page must not scroll sideways.",
+    );
+    // An unloaded font falls back in silence, so ask which files arrived.
+    const fonts = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const root = document.querySelector(".landing")!;
+      const family = (element: Element) =>
+        getComputedStyle(element).fontFamily.split(",")[0]!;
+      const loaded = [...document.fonts]
+        .filter((font) => font.status === "loaded")
+        .map((font) => font.family);
+      return [root, root.querySelector("h1")!, root.querySelector(".nav-link")!]
+        .map(family)
+        .map((used) => [used, loaded.includes(used)] as const);
+    });
+    assert.equal(new Set(fonts.map(([used]) => used)).size, 3);
+    assert.ok(
+      fonts.every(([, loaded]) => loaded),
+      JSON.stringify(fonts),
+    );
+    checks.push(`${name}: fits the screen and loads its three fonts`);
+
+    if (name === "phone") {
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.equal(
+          await page
+            .locator(".nav-track")
+            .evaluate((track) => track.scrollWidth - track.clientWidth),
+          0,
+          `The top bar must fit at ${width} px.`,
+        );
+      }
+    }
+
+    // Scrolling loads the code for each demo further down.
+    const product = page.getByRole("region", { name: "Product" });
+    await product.scrollIntoViewIfNeeded();
+    await product.getByRole("button", { name: "Filter" }).last().click();
+    const menu = page.getByRole("menu", { name: "Filter" });
+    await menu.waitFor();
+    assert.ok(
+      await menu.evaluate(
+        (element) =>
+          !!element.closest(".landing") &&
+          getComputedStyle(element).backgroundColor === "rgb(23, 23, 23)",
+      ),
+      "A menu must open inside the page's root, where its styles apply.",
+    );
+    await page.screenshot({ path: `${output}/${name}-menu.png` });
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "See the test run" }).click();
+    await product
+      .getByText("Open the same link as someone else", { exact: true })
+      .waitFor();
+    assert.equal(new URL(page.url()).hash, "#console");
+    checks.push(`${name}: the console, its menus, and links into it work`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  {
+    const { context, page } = await homepage(desktop);
+    for (const [label, path] of Object.entries(LINKS))
+      // The top bar repeats Sign in and Get started.
+      assert.deepEqual(
+        await page
+          .getByRole("link", { name: label, exact: true })
+          .evaluateAll((links) => [
+            ...new Set(links.map((link) => link.getAttribute("href"))),
+          ]),
+        [path],
+        label,
+      );
+    // The navigation moves to the pricing section; the footer opens the page.
+    assert.deepEqual(
+      await page
+        .getByRole("link", { name: "Pricing", exact: true })
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
+      ["#pricing", "/pricing"],
+    );
+    const links = await page
+      .locator("a")
+      .evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    for (const href of new Set(links)) {
+      assert.ok(href && href !== "#", "Every link needs a destination.");
+      if (href.startsWith("#"))
+        assert.equal(await page.locator(href).count(), 1, `No part ${href}.`);
+      else {
+        const response = await fetch(new URL(href, app.origin));
+        assert.equal(response.status, 200, href);
+      }
+    }
+    checks.push(`links: all ${links.length} lead to a real page or part`);
+
+    const meta = (selector: string, name: string) =>
+      page.locator(selector).first().getAttribute(name);
+    assert.equal(await page.title(), `Lux: ${HEADLINE}`);
+    const description = await meta('meta[name="description"]', "content");
+    assert.ok(description);
+    assert.equal(
+      new URL((await meta('link[rel="canonical"]', "href"))!).pathname,
+      "/",
+    );
+    assert.match(
+      (await meta('link[rel="alternate"][type="text/plain"]', "href"))!,
+      /\/llms\.txt$/,
+    );
+    assert.equal(await page.locator('meta[name="robots"]').count(), 0);
+    const image = (await meta('meta[property="og:image"]', "content"))!;
+    // The address is fixed at build time, so only its path is this server's.
+    const picture = await fetch(app.origin + new URL(image).pathname);
+    assert.equal(picture.headers.get("content-type"), "image/jpeg");
+    const data = JSON.parse(
+      await page.locator('script[type="application/ld+json"]').innerText(),
+    );
+    assert.equal(data["@type"], "SoftwareApplication");
+    assert.equal(data.description, description);
+    checks.push("search: title, address, structured data, and picture");
+    await context.close();
+  }
+
+  {
+    const { context, page } = await homepage({
+      ...desktop,
+      javaScriptEnabled: false,
+    });
+    for (const text of [
+      HEADLINE,
+      "Bank check drops the discount",
+      "You set your own limits",
+      "Use your own AI key",
+    ])
+      assert.ok(
+        (await page.locator("main").innerText())
+          .replace(/\s+/g, " ")
+          .includes(text),
+        text,
+      );
+    checks.push("no scripts: the whole page can be read");
+    await context.close();
+  }
+
+  {
+    // Other pages must look the same whether or not the homepage exists.
+    const context = await browser.newContext(desktop);
+    const page = await context.newPage();
+    for (const path of ["/pricing", "/terms", "/sign-in", "/demo"]) {
+      const response = await page.goto(app.origin + path);
+      assert.doesNotMatch(
+        (await response!.text()).replace(/<body[\s\S]*/, ""),
+        /\.landing|InstrumentSans|LuxDisplay/,
+        `${path} must not carry the homepage's styles or fonts.`,
+      );
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          return [
+            root.fontSize,
+            root.getPropertyValue("--text-xs"),
+            root.getPropertyValue("--radius-md"),
+          ];
+        }),
+        ["16px", "12px", "6px"],
+        path,
+      );
+    }
+    checks.push("other pages: no homepage styles, fonts, or root size");
+    await context.close();
+  }
+
+  {
+    const context = await browser.newContext(desktop);
+    const page = await context.newPage();
+    const target = "/#finding/example";
+    await page.goto(app.origin + target);
+    await page.waitForURL((url) => url.pathname === "/sign-in");
+    assert.equal(new URL(page.url()).searchParams.get("redirect_url"), target);
+    const invite = await fetch(`${app.origin}/?workspaceInvite=example`, {
+      redirect: "manual",
+    });
+    assert.match(invite.headers.get("location") ?? "", /^[^?]*\/sign-in\?/);
+    checks.push("workspace and invitation links lead to sign-in and back");
+    await context.close();
+  }
+
+  {
+    // The path an agent takes: read the homepage, then follow its link.
+    const response = await fetch(`${app.origin}/llms.txt`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^text\/plain/);
+    const text = await response.text();
+    await writeFile(`${output}/llms.txt`, text);
+    for (const fact of [
+      "## Good fit",
+      "## Not a good fit",
+      "## What to set up first",
+      `${DEFAULT_TEST.maxMinutes} minutes`,
+      `$${(DEFAULT_TEST.maxCostCents / 100).toFixed(2)}`,
+      `usage plus ${HOSTED_MARKUP_PERCENT}%`,
+      "/mcp",
+      "/demo): the Lux dashboard",
+    ])
+      assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
+    assert.doesNotMatch(text, /undefined|NaN|\[object/);
+    checks.push("agents: llms.txt has the facts");
+  }
+} finally {
+  await writeFile(
+    `${output}/receipt.json`,
+    JSON.stringify(
+      {
+        command: "bun run build && node test/homepage-browser.ts",
+        browser: browser.version(),
+        checks,
+      },
+      null,
+      2,
+    ),
+  );
+  await browser.close();
+  app.close();
+}
+console.log(`Homepage: ${checks.length} checks passed. See ${output}/.`);

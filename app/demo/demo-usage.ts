@@ -1,8 +1,7 @@
 import type { Run, UsageLedger } from "../../src/domain.ts";
 import { runFinished } from "../../src/run-transitions.ts";
 
-// The demo's monthly spend. It has no other dependencies, so the homepage
-// demo's static copy can show the same amount for the visitor's clock.
+// The demo's monthly spend.
 
 export const ACTIVE = [
   "queued",

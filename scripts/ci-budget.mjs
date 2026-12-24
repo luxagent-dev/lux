@@ -115,14 +115,16 @@ try {
   let correctnessPassed = process.env.CI_VALIDATION_RESULT
     ? process.env.CI_VALIDATION_RESULT === "success"
     : null;
-  // Another project's CI can hold the shared machine first. Measure from when
-  // this run got the machine; the time cannot precede the request or be ahead.
-  if (mode === "integration" && process.env.LUX_CI_ADMITTED_AT) {
+  // Other CI can hold the machine first, and a rerun keeps its first request
+  // time. Measure from when this run got the machine; the time cannot precede
+  // the request or be ahead. The wait stays in the receipt.
+  if (mode !== "production" && process.env.LUX_CI_ADMITTED_AT) {
     const admitted = Date.parse(process.env.LUX_CI_ADMITTED_AT);
     assert(
       admitted >= Date.parse(startedAt) && admitted <= Date.now(),
       "The shared machine admission time is invalid.",
     );
+    receipt.waitedSeconds = (admitted - Date.parse(startedAt)) / 1000;
     startedAt = new Date(admitted).toISOString();
     startSource = "machine-admission";
   }

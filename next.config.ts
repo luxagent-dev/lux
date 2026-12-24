@@ -2,13 +2,20 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false, inlineCss: true },
+  // Only the homepage uses Tailwind. Every other stylesheet skips it.
+  turbopack: {
+    rules: {
+      "**/homepage/landing.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
   deploymentId: process.env.LUX_DEPLOYMENT_ID,
   typescript: { tsconfigPath: "tsconfig.production.json" },
   outputFileTracingIncludes: {
     "/*": ["./dist/native-browser.cjs"],
     "/api/release/migrate": ["./migrations/*.sql"],
-    // The homepage demo's static copy, read when the homepage renders.
-    "/": ["./app/demo/demo-snapshot.html"],
   },
   outputFileTracingExcludes: { "/*": ["./.env*", "./test-results/**"] },
   // Missing keys must not provision an unclaimed Clerk application.
@@ -31,17 +38,6 @@ const config: NextConfig = {
           {
             key: "Content-Security-Policy",
             value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
-          },
-        ],
-      },
-      {
-        // The homepage shows the demo workspace in a frame from this site.
-        source: "/demo",
-        headers: [
-          { key: "X-Frame-Options", value: "SAMEORIGIN" },
-          {
-            key: "Content-Security-Policy",
-            value: "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
           },
         ],
       },

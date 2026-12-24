@@ -1,5 +1,4 @@
-// How full a spend meter is. It has no other dependencies, so the homepage
-// demo's static copy can draw the same meter.
+// How full a spend meter is.
 export function spendMeterFill(spent: number, limit: number) {
   const percent =
     limit > 0 ? Math.min(100, (Math.max(0, spent) / limit) * 100) : 0;

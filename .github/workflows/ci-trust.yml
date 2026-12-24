@@ -1,0 +1,27 @@
+name: Approve trusted contributors
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+concurrency:
+  group: lux-ci-trust
+  cancel-in-progress: false
+jobs:
+  approve:
+    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main'
+    # Free for a public repository, and keeps the Mac mini for tests.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-trust.mjs
+          sparse-checkout-cone-mode: false
+      - run: node scripts/ci-trust.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
