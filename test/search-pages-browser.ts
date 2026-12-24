@@ -116,7 +116,7 @@ async function replays() {
     reducedMotion: "reduce",
   });
   const bugs = page.locator("article, section").filter({
-    has: page.getByRole("button", { name: /^Play:/ }),
+    has: page.getByRole("button", { name: /^(Play|Play the fix|Play again):/ }),
   });
   const names = await page
     .getByRole("button", { name: /^Play:/ })

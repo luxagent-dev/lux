@@ -677,12 +677,14 @@
 }
 .traceId {
   position: relative;
-  /* Keeps the mark behind the text, but inside the card. */
-  z-index: 0;
+  isolation: isolate;
   display: inline-block;
   border-bottom: 1px solid var(--text-subtle);
 }
 .traceId input {
+  /* Above the mark. */
+  position: relative;
+  z-index: 1;
   box-sizing: content-box;
   border: 0;
   padding: 0;
@@ -697,7 +699,6 @@
 .traceFound {
   position: absolute;
   inset: 0 auto 0 0;
-  z-index: -1;
   border-radius: var(--radius-xs);
   background: var(--code-wrong);
   box-shadow: 0 0 0 2px var(--wrong);
