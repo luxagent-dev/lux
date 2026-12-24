@@ -348,7 +348,7 @@ if (process.argv[2] === "cleanup") {
       assert(
         observed.observation.body
           .replace(/\s+/g, " ")
-          .includes("Fix everything wrong with your app before you ship"),
+          .includes("Find what’s broken in your app before you ship"),
         "The saved observation has no homepage heading.",
       );
       assert.equal(

@@ -21,7 +21,7 @@ const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
 const checks: string[] = [];
-const HEADLINE = "Fix everything wrong with your app before you ship";
+const HEADLINE = "Find what’s broken in your app before you ship";
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = {
   viewport: { width: 390, height: 844 },
@@ -32,7 +32,7 @@ const phone = {
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "See what Lux finds": "/sign-up",
+  "See what a test costs": "/pricing",
   "Use your own key": "/sign-up",
   "Sign in": "/sign-in",
   Website: "/",
@@ -61,6 +61,10 @@ try {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
     await page.screenshot({ path: `${output}/${name}.png` });
+    await page
+      .getByRole("navigation", { name: "Primary" })
+      .getByRole("link", { name: "Sign in", exact: true })
+      .click({ trial: true });
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth > innerWidth,
@@ -88,6 +92,19 @@ try {
     );
     checks.push(`${name}: fits the screen and loads its three fonts`);
 
+    if (name === "phone") {
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.equal(
+          await page
+            .locator(".nav-track")
+            .evaluate((track) => track.scrollWidth - track.clientWidth),
+          0,
+          `The top bar must fit at ${width} px.`,
+        );
+      }
+    }
+
     // Scrolling loads the code for each demo further down.
     const product = page.getByRole("region", { name: "Product" });
     await product.scrollIntoViewIfNeeded();
@@ -105,7 +122,9 @@ try {
     await page.screenshot({ path: `${output}/${name}-menu.png` });
     await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "See the test run" }).click();
-    await product.getByText("Made for this change").waitFor();
+    await product
+      .getByText("Open the same link as someone else", { exact: true })
+      .waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
@@ -115,11 +134,14 @@ try {
   {
     const { context, page } = await homepage(desktop);
     for (const [label, path] of Object.entries(LINKS))
-      assert.equal(
+      // The top bar repeats Sign in and Get started.
+      assert.deepEqual(
         await page
           .getByRole("link", { name: label, exact: true })
-          .getAttribute("href"),
-        path,
+          .evaluateAll((links) => [
+            ...new Set(links.map((link) => link.getAttribute("href"))),
+          ]),
+        [path],
         label,
       );
     // The navigation moves to the pricing section; the footer opens the page.
