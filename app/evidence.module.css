@@ -7,7 +7,7 @@
   --fixed: #6fd3a0;
   --mark-ground: #0a0b0fcc;
   --stage-line: #ffffff24;
-  --stage-control: #0a0b0fd9;
+  --stage-control: #14151a;
   --pointer-shadow: 0 1px 6px #00000099;
   --code-wrong: #f6566f24;
   --code-right: #6fd3a024;
@@ -678,7 +678,7 @@
 .traceId {
   position: relative;
   /* Keeps the mark behind the text, but inside the card. */
-  isolation: isolate;
+  z-index: 0;
   display: inline-block;
   border-bottom: 1px solid var(--text-subtle);
 }
