@@ -144,8 +144,8 @@ const checkedBrowserBuild =
     [
       "test/design-explorer-browser.ts",
       "test/theme-switch-browser.ts",
-      "test/demo-cover-browser.ts",
-      "test/homepage-ask-browser.ts",
+      "test/demo-page-browser.ts",
+      "test/homepage-browser.ts",
     ].includes(file),
   );
 if (

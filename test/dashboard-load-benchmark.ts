@@ -1,5 +1,5 @@
-// Measures how long a first-time visitor waits for the homepage dashboard
-// demo to look finished, on a throttled phone and a desktop.
+// Measures how long a first-time visitor to /demo waits for the dashboard to
+// look finished, on a throttled phone and a desktop.
 //
 //   node test/dashboard-load-benchmark.ts                 local production build
 //   node test/dashboard-load-benchmark.ts --url https://luxagent.dev
@@ -20,7 +20,7 @@ import { relative } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { chromium, type Browser } from "playwright";
 import sharp from "sharp";
-import { startProductionApp } from "../scripts/demo-snapshot.ts";
+import { startProductionApp } from "./production-app.ts";
 import { freePort } from "../scripts/local.ts";
 
 type Scenario = {
@@ -84,23 +84,9 @@ const saveBaseline = args.includes("--save-baseline");
 const OUTPUT = "artifacts/dashboard-load";
 const BASELINE = `${OUTPUT}/baseline`;
 
-type Region = { x: number; y: number; width: number; height: number };
-
-// A region of a screenshot, reduced for comparison.
-async function reduce(image: Buffer, region?: Region) {
-  let picture = sharp(image);
-  if (region) {
-    const { width = 1, height = 1 } = await picture.metadata();
-    const left = Math.min(Math.round(region.x), width - 1);
-    const top = Math.min(Math.round(region.y), height - 1);
-    picture = sharp(image).extract({
-      left,
-      top,
-      width: Math.max(1, Math.min(Math.round(region.width), width - left)),
-      height: Math.max(1, Math.min(Math.round(region.height), height - top)),
-    });
-  }
-  return picture
+// A screenshot, reduced for comparison.
+async function reduce(image: Buffer) {
+  return sharp(image)
     .resize({ width: COMPARE_SIZE, height: COMPARE_SIZE, fit: "fill" })
     .greyscale()
     .raw()
@@ -180,7 +166,6 @@ async function sample(browser: Browser, origin: string, scenario: Scenario) {
     uploadThroughput: scenario.upload,
   });
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: scenario.cpu });
-  // Requests from the same-origin demo frame arrive on this session too.
   // Inline documents and data URLs are reported as requests but use no network.
   const network = new Set<string>();
   let bytes = 0;
@@ -210,24 +195,12 @@ async function sample(browser: Browser, origin: string, scenario: Scenario) {
     everyNthFrame: 1,
   });
   const start = Date.now();
-  // #demo scrolls the dashboard into view, so its lazy frame loads at once.
-  await page.goto(`${origin}/#demo`, { waitUntil: "load", timeout: 60_000 });
-  // The real dashboard must have drawn itself, whatever covered it meanwhile.
-  const demo = page.locator('#demo iframe[src^="/demo"]');
-  const frame = await (
-    await demo.elementHandle({ timeout: 60_000 })
-  )?.contentFrame();
-  assert(frame, "The demo frame did not load.");
-  // A build that covers the demo with a copy says when the real dashboard has
-  // drawn. Older builds draw it directly, so the screen shows when they finish.
-  let settled: number | undefined;
-  if (await page.locator('#demo iframe[aria-hidden="true"]').count()) {
-    await frame.waitForFunction(() => "luxDemoSettled" in window, undefined, {
-      timeout: 60_000,
-    });
-    settled = Date.now();
-  } else await frame.waitForLoadState("load", { timeout: 60_000 });
-  // Either way, the screen must then stay still for three seconds.
+  await page.goto(`${origin}/demo`, { waitUntil: "load", timeout: 60_000 });
+  await page.waitForFunction(() => "luxDemoSettled" in window, undefined, {
+    timeout: 60_000,
+  });
+  const settled = Date.now();
+  // The screen must then stay still for three seconds.
   const quietFrom = Date.now();
   const deadline = Date.now() + 60_000;
   while (
@@ -236,33 +209,20 @@ async function sample(browser: Browser, origin: string, scenario: Scenario) {
   )
     await page.waitForTimeout(250);
   await cdp.send("Page.stopScreencast");
-  const box = await demo.boundingBox();
-  assert(box, "The demo frame is not on screen.");
   const last = frames.at(-1);
   assert(last, "The screen recording captured nothing.");
-  const scale = scenario.deviceScaleFactor;
-  const region = {
-    x: Math.max(0, box.x) * scale,
-    y: Math.max(0, box.y) * scale,
-    width:
-      Math.min(box.width, scenario.viewport.width - Math.max(0, box.x)) * scale,
-    height:
-      Math.min(box.height, scenario.viewport.height - Math.max(0, box.y)) *
-      scale,
-  };
   // Walk back from the end to the first frame that already looked final.
-  const final = await reduce(last.image, region);
+  const final = await reduce(last.image);
   let complete = last.time;
   for (const frame of frames.toReversed()) {
-    if (changed(await reduce(frame.image, region), final) > CHANGED_FRACTION)
-      break;
+    if (changed(await reduce(frame.image), final) > CHANGED_FRACTION) break;
     complete = frame.time;
   }
-  const look = await demo.screenshot({ animations: "disabled" });
+  const look = await page.screenshot({ animations: "disabled" });
   await context.close();
   return {
     visuallyComplete: Math.max(0, Math.round(complete - start)),
-    interactive: settled === undefined ? undefined : settled - start,
+    interactive: settled - start,
     bytes,
     requests,
     look,
@@ -280,7 +240,7 @@ const median = (values: number[]) => {
 type Summary = {
   medianMs: number;
   samplesMs: number[];
-  interactiveMs?: number;
+  interactiveMs: number;
   medianKiB: number;
   requests: number;
   lookDifference: number;
@@ -323,9 +283,7 @@ try {
       samples.push(result);
       console.log(
         `${scenario.name} #${index + 1}: ${result.visuallyComplete} ms, ` +
-          (result.interactive === undefined
-            ? ""
-            : `real dashboard drawn at ${result.interactive} ms, `) +
+          `drawn at ${result.interactive} ms, ` +
           `${Math.round(result.bytes / 1024)} KiB in ${result.requests} requests`,
       );
     }
@@ -339,9 +297,7 @@ try {
     const summary: Summary = {
       medianMs: median(samples.map((item) => item.visuallyComplete)),
       samplesMs: samples.map((item) => item.visuallyComplete),
-      interactiveMs: samples.every((item) => item.interactive !== undefined)
-        ? median(samples.map((item) => item.interactive!))
-        : undefined,
+      interactiveMs: median(samples.map((item) => item.interactive)),
       medianKiB: Math.round(median(samples.map((item) => item.bytes)) / 1024),
       requests: median(samples.map((item) => item.requests)),
       lookDifference: Number(lookDifference.toFixed(4)),
