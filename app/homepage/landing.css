@@ -1,0 +1,989 @@
+/*
+ * Styles for the signed-out homepage only. It shares the root layout, and so
+ * web/style.css, with the product, so both directions are closed off here:
+ *
+ * - Every rule sits under .landing, the page's root element. Names that are
+ *   global by nature (keyframes, registered properties) start with "landing-".
+ * - Tailwind's theme is read for its values and never written to :root, where
+ *   its names (--text-xs, --radius-md) would replace the product's.
+ * - Weight decides what wins, lightest first: web/style.css, the reset
+ *   (.landing), utilities (.landing + class), this page's own rules
+ *   (.landing.landing).
+ */
+@import "tailwindcss/theme" theme(reference inline);
+
+@theme reference inline {
+  --font-sans:
+    var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-ui: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-lux-display), ui-serif, Georgia, serif;
+
+  --color-page: #040404;
+  --color-card: #0a0a0a;
+  --color-raised: #0f0f0f;
+  --color-line: #1d1d1d;
+  --color-line-strong: #1f1f1f;
+  --color-cream: #f3efe6;
+  --color-ink: #f4f4f2;
+  --color-soft: #d2d2d0;
+  --color-muted: #949494;
+  --color-dim: #626262;
+  /* What a color means. Nothing else on the page has one. */
+  --color-success: #4cb862; /* passing, added lines, an open pull request */
+  --color-danger: #f0565f; /* failing, removed lines, a closed pull request */
+  --color-warning: #e08f35; /* needs a look, but is not broken */
+  --color-merged: #ab7df8; /* a merged pull request */
+  --color-accent: #5fb4e3; /* brand blue: keyboard focus, and the hero */
+  --color-highlight: #edc26b; /* brand gold: one small highlight in a section, never a status */
+}
+
+/* The page sizes everything in rem from the window, and owns the canvas. */
+html:has(.landing) {
+  background: #040404;
+  color-scheme: dark;
+  scrollbar-color: #333 transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+html:has(.landing) > body {
+  background: #040404;
+}
+/* Set once the page has loaded, see nav.tsx. */
+html[data-smooth]:has(.landing) {
+  scroll-behavior: smooth;
+}
+/*
+ * On desktop the root size follows the window, but only halfway and never
+ * below 13px, so browser zoom still makes the text larger.
+ */
+@media (min-width: 1024px) {
+  html:has(.landing) {
+    font-size: clamp(81.25%, 40.625% + min(0.5556vw, 0.78125svh), 150%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-smooth]:has(.landing) {
+    scroll-behavior: auto;
+  }
+}
+
+.landing {
+  /* The tokens this page's own rules and drawings read as variables. */
+  --font-sans:
+    var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-ui: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-lux-display), ui-serif, Georgia, serif;
+  --color-cream: #f3efe6;
+  --color-danger: #f0565f;
+  --color-accent: #5fb4e3;
+  --color-highlight: #edc26b;
+  background: #040404;
+  color: #f4f4f2;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  letter-spacing: normal;
+  tab-size: 4;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tailwind's reset, for this page's elements only. */
+.landing {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  h5 {
+    color: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+  }
+  a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+  code,
+  kbd,
+  pre {
+    font-family:
+      ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+      "Courier New", monospace;
+    font-size: 1em;
+  }
+  pre {
+    max-width: none;
+    overflow: visible;
+    border-radius: 0;
+    background: none;
+    line-height: inherit;
+    white-space: pre;
+    word-break: normal;
+  }
+  ol,
+  ul {
+    list-style: none;
+  }
+  img,
+  svg,
+  canvas {
+    display: block;
+    vertical-align: middle;
+  }
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-feature-settings: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    border-radius: 0;
+    background-color: transparent;
+    opacity: 1;
+  }
+  button {
+    appearance: button;
+  }
+  textarea {
+    resize: vertical;
+  }
+  ::placeholder {
+    opacity: 1;
+    color: color-mix(in oklab, currentcolor 50%, transparent);
+  }
+  [hidden]:where(:not([hidden="until-found"])) {
+    display: none !important;
+  }
+}
+
+.landing {
+  @tailwind utilities source(".");
+}
+
+.landing.landing {
+  ::selection {
+    background: rgb(255 255 255 / 0.22);
+  }
+
+  a,
+  button {
+    outline-offset: 3px;
+  }
+
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--color-accent);
+  }
+
+  /* Display voice: light, tightly tracked, small flared serifs. */
+  .serif {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    letter-spacing: -0.05em;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  li,
+  blockquote {
+    text-wrap: pretty;
+  }
+
+  .hero-sub {
+    text-wrap: balance;
+  }
+
+  /* The small logo wordmark needs a touch more weight. */
+  .wordmark {
+    -webkit-text-stroke: 0.02em currentColor;
+  }
+
+  /*
+   * Every size is in rem. On desktop the root size follows the window, but only halfway and never
+   * below 13px, so browser zoom still makes the text larger.
+   */
+  @media (min-width: 1024px) {
+    /* The first screen fits exactly, with no floor: 1u is one design pixel. */
+    .hero {
+      --u: min(100vw / 1440, 100svh / 1024);
+      --lift: calc((100svh - 1024 * var(--u)) * 0.42);
+      height: 100svh;
+    }
+    .hero-stage {
+      top: var(--lift);
+      width: calc(1440 * var(--u));
+    }
+    .hero-copy {
+      padding: calc(478 * var(--u) + var(--lift)) 0 0;
+    }
+    .hero-title {
+      font-size: calc(74.6 * var(--u));
+      line-height: calc(76.6 * var(--u));
+      letter-spacing: -0.036em;
+      word-spacing: -0.025em;
+    }
+    .hero-sub {
+      margin-top: calc(18.5 * var(--u));
+      max-width: calc(680 * var(--u));
+      font-size: calc(20 * var(--u));
+      line-height: calc(27 * var(--u));
+    }
+    .hero-cta {
+      margin-top: calc(35 * var(--u));
+      min-width: calc(196 * var(--u));
+      padding: 0 calc(34 * var(--u));
+      white-space: nowrap;
+      height: calc(60 * var(--u));
+      font-size: calc(18 * var(--u));
+    }
+  }
+
+  /* A phone on its side: the headline, the text and the button fit under the least the drawing needs. */
+  @media (max-width: 1023px) and (max-height: 500px) {
+    .hero > .hero-copy {
+      padding-top: 11.5rem;
+      padding-bottom: 0.75rem;
+    }
+    .hero-copy > .hero-title {
+      font-size: 2.25rem;
+    }
+    .hero-copy > .hero-sub {
+      margin-top: 0.5rem;
+      max-width: 44rem;
+      font-size: 1rem;
+      line-height: 1.5rem;
+    }
+    .hero-copy > .hero-cta {
+      margin-top: 0.625rem;
+      height: 2.75rem;
+    }
+  }
+
+  /* ---------- Navigation ---------- */
+
+  /*
+   * Two pills that join into one bar. Nothing changes size between the two states: the pills
+   * only move toward each other and the bar behind them fades in, so the change can be
+   * interrupted at any point and text never reflows. Keep it to transform and opacity.
+   */
+  .nav {
+    --gap: 0.5rem;
+    --move: 0.42s cubic-bezier(0.32, 0.72, 0.2, 1);
+    position: fixed;
+    inset: 1rem 0 auto;
+    z-index: 50;
+    display: flex;
+    justify-content: center;
+    padding: 0 0.75rem;
+    pointer-events: none;
+    transition: transform var(--move);
+  }
+
+  .nav-bar {
+    position: relative;
+    display: flex;
+    max-width: 100%;
+    align-items: center;
+    gap: var(--gap);
+    pointer-events: auto;
+  }
+
+  .nav-plate {
+    position: absolute;
+    inset: 0 calc(var(--gap) / 2);
+    border-radius: 0.625rem;
+    background: #151515;
+    box-shadow:
+      inset 0 0 0 1px #262626,
+      0 0.75rem 2.5rem rgb(0 0 0 / 0.55);
+    opacity: 0;
+    transition: opacity var(--move);
+  }
+
+  .nav-pill {
+    position: relative;
+    display: flex;
+    height: 3rem;
+    align-items: center;
+    border-radius: 0.625rem;
+    transition: transform var(--move);
+  }
+
+  /* the pill's own background, on a layer that can fade */
+  .nav-pill::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid #1f1f1f;
+    border-radius: inherit;
+    background: #151515;
+    transition: opacity 0.1s linear;
+  }
+
+  .nav-logo {
+    flex-shrink: 0;
+    padding: 0 0.875rem;
+  }
+
+  .nav-logo > * {
+    position: relative;
+  }
+
+  .nav-word {
+    display: none;
+    padding-left: 0.5rem;
+    color: #ececea;
+    font-size: 1.1875rem;
+    line-height: 1.5;
+  }
+
+  .nav-word > .wordmark {
+    letter-spacing: -0.035em;
+  }
+
+  .nav-links {
+    min-width: 0;
+  }
+
+  .nav-track {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 0 0.375rem;
+    scrollbar-width: none;
+  }
+
+  .nav-link {
+    position: relative;
+    display: flex;
+    height: 2.3125rem;
+    flex-shrink: 0;
+    align-items: center;
+    border-radius: 0.4375rem;
+    padding: 0 0.4375rem;
+    font: 500 0.78rem/1 var(--font-ui);
+    color: #b2b2b2;
+    transition: color 0.2s ease;
+  }
+
+  .nav-link[data-lit] {
+    color: #fff;
+  }
+
+  /* it fades in on the first section, and out again above it */
+  .nav-track[data-glide-ready]:not([data-glide-still]) > .glide {
+    transition-property: transform, width, height, opacity;
+  }
+
+  .nav-link:active {
+    color: #d8d8d8;
+  }
+
+  .nav-link:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .nav[data-docked] .nav-plate {
+    opacity: 1;
+  }
+
+  .nav[data-docked] .nav-logo {
+    transform: translateX(calc(var(--gap) / 2));
+  }
+
+  .nav[data-docked] .nav-links {
+    transform: translateX(calc(var(--gap) / -2));
+  }
+
+  /* leaves only once the bar is in, so the page never shows through */
+  .nav[data-docked] .nav-pill::before {
+    opacity: 0;
+    transition: opacity 0.15s linear 0.3s;
+  }
+
+  .nav-skip {
+    position: absolute;
+    top: -6rem;
+    border-radius: 0.5rem;
+    background: var(--color-cream);
+    padding: 0.75rem 1rem;
+    color: #141414;
+    font-weight: 500;
+    pointer-events: auto;
+  }
+
+  .nav-skip:focus {
+    top: 0;
+    z-index: 1;
+  }
+
+  /* small phones: all four links fit without scrolling the bar */
+  @media (max-width: 359px) {
+    .nav {
+      --gap: 0.25rem;
+      padding: 0 0.5rem;
+    }
+    .nav-logo {
+      padding: 0 0.5rem;
+    }
+    .nav-track {
+      padding: 0 0.125rem;
+    }
+    .nav-link {
+      padding: 0 0.3125rem;
+      font-size: 0.75rem;
+    }
+  }
+
+  @media (min-width: 380px) {
+    .nav-link {
+      padding: 0 0.46875rem;
+      font-size: 0.8125rem;
+    }
+  }
+
+  @media (min-width: 640px) {
+    .nav-link {
+      padding: 0 1.125rem;
+      font-size: 1rem;
+    }
+    .nav-word {
+      display: block;
+    }
+  }
+
+  @media (min-width: 768px) {
+    .nav {
+      --gap: 1rem;
+      top: 2rem;
+    }
+    .nav-logo {
+      padding: 0 1.125rem 0 1.0625rem;
+    }
+    .nav[data-docked] {
+      transform: translateY(-1rem);
+    }
+  }
+
+  @media (min-width: 768px) and (max-width: 1023px) and (max-height: 500px) {
+    /* the headline is one line here */
+    .hero > .hero-copy {
+      padding-top: 15.5rem;
+    }
+    .nav,
+    .nav[data-docked] {
+      top: 0.75rem;
+      transform: none;
+    }
+  }
+
+  /* The shared sliding highlight (see useGlide). */
+  .glide {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: var(--glide-w, 0);
+    height: var(--glide-h, 0);
+    transform: translate(var(--glide-x, 0), var(--glide-y, 0));
+    opacity: 0;
+  }
+
+  /* Until the highlight has been placed, the selected item paints it itself. */
+  :not([data-glide-ready]) > [data-glide][aria-checked="true"],
+  :not([data-glide-ready]) > [data-glide]:has(> [aria-pressed="true"]) {
+    background: #222;
+  }
+
+  [data-glide-ready][data-glide-on] > .glide {
+    opacity: 1;
+  }
+
+  [data-glide-ready]:not([data-glide-still]) > .glide {
+    transition:
+      transform 0.4s cubic-bezier(0.3, 0.9, 0.25, 1),
+      width 0.4s cubic-bezier(0.3, 0.9, 0.25, 1),
+      height 0.4s cubic-bezier(0.3, 0.9, 0.25, 1);
+  }
+
+  .glow {
+    transition:
+      --landing-gx 0.7s cubic-bezier(0.2, 0.8, 0.3, 1),
+      --landing-gy 0.7s cubic-bezier(0.2, 0.8, 0.3, 1),
+      border-color 0.25s ease;
+  }
+
+  .pop {
+    animation: landing-pop 0.4s ease-out;
+  }
+
+  .live-dot {
+    animation: landing-live-dot 2s ease-in-out infinite;
+  }
+
+  .spin {
+    animation: landing-spin 0.7s linear infinite;
+  }
+
+  .anchor {
+    scroll-margin-top: 6.5rem;
+  }
+
+  .anchor:target {
+    animation: landing-arrived 1.8s ease-out;
+  }
+
+  /* ---------- Light behind a panel ---------- */
+
+  /*
+   * A lamp behind the top edge of the console and the replay: a pool of gray light, with grain so the
+   * slow fade shows no bands. Everything here is still.
+   * The section around it needs `isolate overflow-x-clip`: the light is wider than the page.
+   */
+  .lit {
+    --light: 0.075;
+    --surface: #0c0c0c;
+    position: relative;
+    border-radius: 1.25rem;
+    box-shadow: 0 2.5rem 5rem -1rem rgb(0 0 0 / 0.75);
+  }
+
+  .lit::before,
+  .lit::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .lit::before {
+    z-index: -1;
+    top: -17rem;
+    left: calc(50% - 72rem);
+    width: 144rem;
+    height: 38rem;
+    background:
+      url("/landing/grain.png"),
+      radial-gradient(
+        50% 50%,
+        rgb(196 203 214 / var(--light)) 0%,
+        rgb(196 203 214 / calc(var(--light) * 0.975)) 8.3%,
+        rgb(196 203 214 / calc(var(--light) * 0.902)) 16.7%,
+        rgb(196 203 214 / calc(var(--light) * 0.792)) 25%,
+        rgb(196 203 214 / calc(var(--light) * 0.66)) 33.3%,
+        rgb(196 203 214 / calc(var(--light) * 0.521)) 41.7%,
+        rgb(196 203 214 / calc(var(--light) * 0.389)) 50%,
+        rgb(196 203 214 / calc(var(--light) * 0.273)) 58.3%,
+        rgb(196 203 214 / calc(var(--light) * 0.179)) 66.7%,
+        rgb(196 203 214 / calc(var(--light) * 0.107)) 75%,
+        rgb(196 203 214 / calc(var(--light) * 0.056)) 83.3%,
+        rgb(196 203 214 / calc(var(--light) * 0.022)) 91.7%,
+        rgb(196 203 214 / 0) 100%
+      );
+    mask: radial-gradient(50% 50%, #000 60%, transparent);
+  }
+
+  /* the edge that catches the light */
+  .lit::after {
+    top: 0;
+    left: 1.25rem;
+    right: 1.25rem;
+    height: 1px;
+    background: linear-gradient(
+      to right,
+      transparent,
+      rgb(214 220 230 / calc(var(--light) * 3.4)),
+      transparent
+    );
+    transition: opacity 0.3s ease;
+  }
+
+  /* the red edge of a failure has the top line to itself */
+  .lit:has(.fault)::after {
+    opacity: 0;
+  }
+
+  .lit .bg-card {
+    background-color: var(--surface);
+  }
+
+  /* ---------- Stacked cards ---------- */
+
+  /*
+   * By default a plain list. Where a whole card fits under the nav with room to spare, each card
+   * sticks there and the next one slides over it, leaving the top edges showing.
+   * The same condition is in components/Stack.tsx.
+   */
+  .stack {
+    --stack-top: 5.25rem;
+    --stack-edge: 0.875rem;
+  }
+
+  .stack-mark {
+    scroll-margin-top: 6.5rem;
+  }
+
+  .stack-mark:not(:first-child) {
+    margin-top: 1rem;
+  }
+
+  .stack-face {
+    position: relative;
+    transform-origin: 50% 0;
+  }
+
+  @media (min-width: 1024px) and (min-height: 640px) {
+    .stack-card {
+      position: sticky;
+      top: var(--stack-top);
+    }
+    .stack-mark {
+      scroll-margin-top: var(--stack-top);
+    }
+    [data-card="1"] {
+      top: calc(var(--stack-top) + var(--stack-edge));
+    }
+    [data-mark="1"] {
+      scroll-margin-top: calc(var(--stack-top) + var(--stack-edge));
+    }
+    [data-card="2"] {
+      top: calc(var(--stack-top) + 2 * var(--stack-edge));
+    }
+    [data-mark="2"] {
+      scroll-margin-top: calc(var(--stack-top) + 2 * var(--stack-edge));
+    }
+  }
+
+  /* Covered cards shrink and dim a little, driven by the scroll itself. Browsers without it just stack. */
+  @supports (animation-timeline: view()) {
+    @media (min-width: 1024px) and (min-height: 640px) and (prefers-reduced-motion: no-preference) {
+      .stack {
+        timeline-scope: --card-1, --card-2;
+      }
+      [data-mark="1"] {
+        view-timeline: --card-1 block;
+      }
+      [data-mark="2"] {
+        view-timeline: --card-2 block;
+      }
+      .stack-face::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: #000;
+        opacity: 0;
+        pointer-events: none;
+      }
+      [data-card="0"] > .stack-face {
+        animation: landing-tuck linear both;
+        animation-timeline: --card-1;
+      }
+      [data-card="1"] > .stack-face {
+        animation: landing-tuck linear both;
+        animation-timeline: --card-2;
+      }
+      [data-card="0"] > .stack-face::after {
+        animation: landing-shade linear both;
+        animation-timeline: --card-1;
+      }
+      [data-card="1"] > .stack-face::after {
+        animation: landing-shade linear both;
+        animation-timeline: --card-2;
+      }
+      /* from the next card touching this one's lower edge until it is in place */
+      [data-card="0"] > .stack-face,
+      [data-card="0"] > .stack-face::after,
+      [data-card="1"] > .stack-face,
+      [data-card="1"] > .stack-face::after {
+        animation-range: cover calc(100% - var(--stack-top) - 24.5rem) cover
+          calc(100% - var(--stack-top) - var(--stack-edge));
+      }
+    }
+  }
+
+  /* ---------- Replay timeline ---------- */
+
+  .scrub {
+    appearance: none;
+    width: 100%;
+    height: 2.75rem;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+
+  .scrub:focus {
+    outline: none;
+  }
+
+  .scrub:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 5px;
+  }
+
+  .scrub:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 5px;
+  }
+
+  .scrub::-webkit-slider-runnable-track {
+    height: 0.25rem;
+    border-radius: 1rem;
+    background: linear-gradient(to right, #d6d6d4 var(--at), #2c2c2c var(--at));
+  }
+
+  .scrub::-moz-range-track {
+    height: 0.25rem;
+    border-radius: 1rem;
+    background: linear-gradient(to right, #d6d6d4 var(--at), #2c2c2c var(--at));
+  }
+
+  .scrub::-webkit-slider-thumb {
+    appearance: none;
+    width: 1rem;
+    height: 1rem;
+    margin-top: -0.375rem;
+    border-radius: 50%;
+    background: var(--color-cream);
+    box-shadow: 0 0 0 0.25rem #0c0c0c;
+  }
+
+  .scrub::-moz-range-thumb {
+    width: 1rem;
+    height: 1rem;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-cream);
+    box-shadow: 0 0 0 0.25rem #0c0c0c;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition-duration: 0.01ms !important;
+      transition-delay: 0s !important;
+    }
+  }
+
+  .cursor-tag {
+    animation: landing-tag-in 0.75s ease-out;
+  }
+
+  /* The console's scrolling views. At either end the page scrolls on. */
+  .console-main {
+    scrollbar-width: thin;
+    scrollbar-color: #2c2c2c transparent;
+  }
+
+  .run-ring {
+    stroke-dasharray: 65 100;
+    animation: landing-run-ring 14s linear forwards;
+  }
+
+  .fault {
+    opacity: 0.55;
+    box-shadow:
+      inset 0 0 0 1px var(--color-danger, #f0565f),
+      inset 0 0 2.75rem -0.5rem
+        color-mix(in srgb, var(--color-danger, #f0565f) 60%, transparent);
+    animation: landing-fault 2.6s ease-in-out;
+  }
+
+  /* The console's menus grow out of the button that opened them. */
+  .menu {
+    transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+    animation: landing-menu-in 110ms ease-out;
+  }
+
+  .menu[data-state="closed"] {
+    animation: landing-menu-out 80ms ease-in forwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .menu,
+    .menu[data-state="closed"] {
+      animation: none;
+    }
+  }
+
+  .console-dialog[open] {
+    animation: landing-menu-in 130ms ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .console-dialog[open] {
+      animation: none;
+    }
+  }
+
+  /* A name for buttons that only have an icon, after a short wait. */
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    top: calc(100% + 0.375rem);
+    right: 0;
+    z-index: 30;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 0.375rem;
+    background: #171717;
+    color: #d0d0ce;
+    font-size: max(0.75rem, 12px);
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  @media (hover: hover) {
+    [data-tip]:hover::after {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 100ms 500ms;
+    }
+  }
+
+  [data-tip]:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  [data-tip][data-state="open"]::after {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* ---------- Small moving parts ---------- */
+
+@property --landing-gx {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+
+@property --landing-gy {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 50%;
+}
+
+@keyframes landing-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes landing-live-dot {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes landing-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes landing-draw-line {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* Arriving at a card from a link: mark it briefly. */
+@keyframes landing-arrived {
+  0%,
+  45% {
+    box-shadow: inset 0 0 0 1px rgb(243 239 230 / 0.55);
+  }
+}
+
+@keyframes landing-tuck {
+  to {
+    transform: scale(0.97);
+  }
+}
+
+@keyframes landing-shade {
+  to {
+    opacity: 0.4;
+  }
+}
+
+/* The name on the replay's pointer is gone while the pointer travels, and back where it rests. */
+@keyframes landing-tag-in {
+  0%,
+  80% {
+    opacity: 0;
+  }
+}
+
+/* A run under way: the ring fills until the run is done. */
+@keyframes landing-run-ring {
+  from {
+    stroke-dasharray: 15 100;
+  }
+  to {
+    stroke-dasharray: 96 100;
+  }
+}
+
+/* The replay stopped on the problem: the edge of the stage glows red, twice, slowly, then stays faint. */
+@keyframes landing-fault {
+  0%,
+  50% {
+    opacity: 0.1;
+  }
+  25%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes landing-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes landing-menu-out {
+  to {
+    opacity: 0;
+  }
+}

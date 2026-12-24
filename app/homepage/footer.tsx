@@ -1,0 +1,74 @@
+import { footer, site } from "./content/site.ts";
+import { ActionLink } from "./action-link.tsx";
+import { PhotoScene, type Photo } from "./photo-scene.tsx";
+import { Container, LogoMark } from "./ui.tsx";
+
+/** Photograph by Mark mc neill, Unsplash License: https://unsplash.com/photos/DtX6BlrJE6c */
+const southStack: Photo = {
+  image: "/landing/footer/south-stack",
+  aspect: 5000 / 3333,
+  phoneCrop: [0.16, 0.2, 0.86, 1],
+  lamp: [0.4805, 0.549],
+  foot: 0.61,
+  wide: { width: 1.24, height: 2.05, at: [0.56, 0.5] },
+  phone: { width: 2.3, height: 0, px: 980, at: [0.52, -17.75] },
+  night: 0.66,
+  lit: 2.2,
+  own: 0.75,
+  beam: 0.75,
+  lean: [0.42, 0.26],
+  edges: [0.1, 0.05, 0.1, 0],
+};
+const grain = { size: 4, depth: 0.28 };
+
+/** The words sit over the dark upper part of the photograph, which opens up below them. */
+export function Footer() {
+  return (
+    <footer className="relative isolate overflow-hidden bg-page lg:h-svh lg:min-h-[44rem]">
+      <PhotoScene photo={southStack} grain={grain} />
+      <Container className="pt-16 sm:pt-20 lg:pt-[6.25rem]">
+        <div data-scene-text>
+          <div className="grid gap-11 lg:grid-cols-[1fr_auto] lg:gap-16">
+            <div>
+              <a href="#top" className="inline-flex items-center gap-3">
+                <LogoMark size={38} />
+                <span className="serif wordmark -mt-1 text-[1.75rem] leading-7 text-[#e6e6e4]">
+                  {site.brand}
+                </span>
+              </a>
+              <p className="mt-[1.125rem] max-w-[19.375rem] text-[1.125rem] font-medium leading-[1.625rem] text-[#a6a6a4]">
+                {footer.text}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-4 lg:gap-x-14">
+              {footer.columns.map(({ title, links }) => (
+                <nav key={title} aria-label={title}>
+                  <h3 className="text-[1rem] font-medium leading-6 text-[#a0a09e]">
+                    {title}
+                  </h3>
+                  <ul className="mt-1">
+                    {links.map((l) => (
+                      <li key={l.label}>
+                        <ActionLink
+                          to={l}
+                          className="inline-block whitespace-nowrap text-[1.125rem] font-medium leading-10 text-[#dededc] transition-colors hover:text-white active:text-white/70 lg:leading-9"
+                        >
+                          {l.label}
+                        </ActionLink>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              ))}
+            </div>
+          </div>
+          <div className="mt-10 border-t border-white/10 pt-5 text-[1rem] font-medium text-[#a6a6a4] lg:mt-9">
+            <p>{footer.copyright}</p>
+          </div>
+        </div>
+      </Container>
+      {/* room for the picture under the links, on phones and tablets */}
+      <div aria-hidden="true" className="h-[28rem] sm:h-[36rem] lg:hidden" />
+    </footer>
+  );
+}

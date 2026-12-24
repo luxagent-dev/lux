@@ -1,0 +1,175 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useGlide } from "./motion.tsx";
+import { LogoMark } from "./ui.tsx";
+
+type Section = { id: string; nav?: string };
+
+/** Where the pills join on the way down and part on the way up. Far apart, so a small wobble never flips them. */
+const JOIN = 120;
+const PART = 24;
+
+/** Two pills that join into one bar once the page is scrolled, and part again at the top. */
+export function Nav({
+  brand,
+  sections,
+}: {
+  brand: string;
+  sections: Section[];
+}) {
+  const items = sections.filter((s) => s.nav);
+  const [docked, setDocked] = useState(false);
+  /** Nothing is lit until one of the sections is what the visitor is looking at. */
+  const [current, setCurrent] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const links = useRef<HTMLDivElement>(null);
+  // while a click is scrolling the page, sections passed on the way do not light up
+  const travelling = useRef(0);
+  const here = useRef(current);
+
+  useGlide(links, preview ?? current);
+
+  // Smooth scrolling starts only once the page has settled. During a reload it would carry the page off
+  // to the address's #section, over the place the browser had just put back.
+  useEffect(() => {
+    const smooth = () =>
+      window.setTimeout(
+        () => document.documentElement.setAttribute("data-smooth", ""),
+        300,
+      );
+    if (document.readyState === "complete") {
+      const timer = smooth();
+      return () => clearTimeout(timer);
+    }
+    window.addEventListener("load", smooth, { once: true });
+    return () => window.removeEventListener("load", smooth);
+  }, []);
+
+  useEffect(() => {
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      const y = window.scrollY;
+      setDocked((d) => (d ? y > PART : y > JOIN));
+    };
+    const onScroll = () => {
+      raf ||= requestAnimationFrame(read);
+    };
+    onScroll();
+    const arrive = () => {
+      clearTimeout(travelling.current);
+      travelling.current = 0;
+      setCurrent(here.current);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scrollend", arrive);
+    // A section without a link of its own keeps the one before it lit. Above and below the sections nothing is.
+    const lights = new Map<string, string | null>();
+    let last: string | null = null;
+    for (const s of sections) {
+      if (s.nav) last = s.id;
+      lights.set(s.id, last);
+    }
+    // the section that crosses a line two fifths down the window
+    const crossing = new Set<string>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) crossing.add(e.target.id);
+          else crossing.delete(e.target.id);
+        }
+        const id = [...crossing].at(-1);
+        here.current = id ? (lights.get(id) ?? null) : null;
+        if (!travelling.current) setCurrent(here.current);
+      },
+      { rootMargin: "-40% 0px -59% 0px" },
+    );
+    for (const id of lights.keys()) {
+      const el = document.getElementById(id);
+      if (el) io.observe(el);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scrollend", arrive);
+      io.disconnect();
+    };
+  }, [sections]);
+
+  // If there are more links than fit, keep the active one in view.
+  useEffect(() => {
+    const box = links.current;
+    const el = box?.querySelector<HTMLElement>(`[data-glide="${current}"]`);
+    if (!box || !el || box.scrollWidth <= box.clientWidth) return;
+    box.scrollTo({
+      left: el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2,
+      behavior: "smooth",
+    });
+  }, [current]);
+
+  const choose = (id: string | null) => {
+    setPreview(null);
+    setCurrent(id);
+    clearTimeout(travelling.current);
+    // normally "scrollend" clears this; the timer is for browsers without it
+    travelling.current = window.setTimeout(() => {
+      travelling.current = 0;
+      setCurrent(here.current);
+    }, 1600);
+  };
+
+  return (
+    <header className="nav" data-docked={docked || undefined}>
+      <a href="#content" className="nav-skip">
+        Skip to content
+      </a>
+      <nav aria-label="Primary" className="nav-bar">
+        <span className="nav-plate" aria-hidden="true" />
+        <a
+          href="#top"
+          aria-label={`${brand}, back to top`}
+          onClick={() => choose(null)}
+          className="nav-pill nav-logo"
+        >
+          <LogoMark size={28} />
+          <span className="nav-word" aria-hidden="true">
+            <span className="serif wordmark">{brand}</span>
+          </span>
+        </a>
+        <div className="nav-pill nav-links">
+          <div
+            ref={links}
+            className="nav-track"
+            onPointerLeave={() => setPreview(null)}
+            onBlur={() => setPreview(null)}
+          >
+            <span
+              className="glide rounded-[0.4375rem] bg-[#232323]"
+              aria-hidden="true"
+            />
+            {items.map(({ id, nav }) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                data-glide={id}
+                data-lit={(preview ?? current) === id || undefined}
+                aria-current={current === id ? "true" : undefined}
+                onPointerEnter={(e) =>
+                  e.pointerType === "mouse" && setPreview(id)
+                }
+                onFocus={(e) =>
+                  e.currentTarget.matches(":focus-visible") && setPreview(id)
+                }
+                onClick={() => choose(id)}
+                className="nav-link"
+              >
+                {nav}
+              </a>
+            ))}
+          </div>
+        </div>
+      </nav>
+    </header>
+  );
+}

@@ -5,7 +5,7 @@ import styles from "./auth-page.module.css";
 import AuthProvider from "./auth-provider";
 import { identityKind } from "../src/identity.ts";
 
-// Matches the homepage palette in homepage.module.css.
+// Dark, like the homepage.
 export const authAppearance = {
   variables: {
     colorPrimary: "#f7f8fb",
