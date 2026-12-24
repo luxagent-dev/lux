@@ -183,7 +183,7 @@ export function obsoleteWorkerImages(
 // or pulled worker image stays on the machine until something removes it.
 // Local copies follow the registry's retention rule.
 export function pruneLocalWorkerImages(protectedImages) {
-  const repository = imageRepository("worker");
+  const imageName = imageRepository("worker");
   const podman = (args) =>
     execFileSync("podman", args, {
       encoding: "utf8",
@@ -193,12 +193,7 @@ export function pruneLocalWorkerImages(protectedImages) {
     });
   try {
     const images = JSON.parse(
-      podman([
-        "images",
-        "--filter",
-        `reference=${repository}`,
-        "--format=json",
-      ]),
+      podman(["images", "--filter", `reference=${imageName}`, "--format=json"]),
     );
     const versions = images.map((image) => ({
       id: image.Id,
@@ -215,11 +210,11 @@ export function pruneLocalWorkerImages(protectedImages) {
           // Validation jobs pull by digest, which leaves no tag. Any other name,
           // such as a running job's own tag, stays unrecognized and is kept.
           tags: (image.Names || []).map((name) => {
-            if (name.startsWith(`${repository}:`))
-              return name.slice(repository.length + 1);
+            if (name.startsWith(`${imageName}:`))
+              return name.slice(imageName.length + 1);
             const revision =
               image.Labels?.["org.opencontainers.image.revision"];
-            return name.startsWith(`${repository}@`) && revision
+            return name.startsWith(`${imageName}@`) && revision
               ? `sha-${revision}`
               : name;
           }),
@@ -277,7 +272,7 @@ export async function buildImage(kind) {
   assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert.equal(identity.sha, process.env.CANDIDATE);
   execFileSync("git", ["diff", "--exit-code", "HEAD"]);
-  const repository = imageRepository(kind),
+  const imageName = imageRepository(kind),
     inputs = await imageInputs(kind);
   const token = process.env.GH_TOKEN;
   assert(token, "The image registry credential is required.");
@@ -295,11 +290,11 @@ export async function buildImage(kind) {
         "--username",
         owner,
         "--password-stdin",
-        repository.split("/")[0],
+        imageName.split("/")[0],
       ],
       token,
     );
-    const tag = `${repository}:sha-${identity.sha}`;
+    const tag = `${imageName}:sha-${identity.sha}`;
     const args = [
       "build",
       "--layers",
@@ -320,7 +315,7 @@ export async function buildImage(kind) {
     let cacheHit = false;
     let dependencyImage;
     if (kind === "worker") {
-      const dependencyTag = `${repository}:deps-${inputs}`;
+      const dependencyTag = `${imageName}:deps-${inputs}`;
       const result =
         process.env.LUX_CI_COLD_CACHE === "true"
           ? null
@@ -364,7 +359,7 @@ export async function buildImage(kind) {
         command(["image", "inspect", dependencyTag]),
       );
       const base = dependency.RepoDigests.find((value) =>
-        value.startsWith(repository + "@sha256:"),
+        value.startsWith(imageName + "@sha256:"),
       );
       assert(base, "Worker dependency digest is missing.");
       dependencyImage = base;
@@ -386,7 +381,7 @@ export async function buildImage(kind) {
       kind,
       inputs,
       platform: "linux/amd64",
-      image: `${repository}@${digest}`,
+      image: `${imageName}@${digest}`,
       cacheHit,
     };
     validateImageReceipt(receipt, {
@@ -394,7 +389,7 @@ export async function buildImage(kind) {
       kind,
       inputs,
       platform: "linux/amd64",
-      repository,
+      repository: imageName,
     });
     await mkdir("test-results", { recursive: true });
     await writeFile(
