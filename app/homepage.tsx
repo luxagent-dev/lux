@@ -1,8 +1,8 @@
-import PublicLinks from "./public-links";
 import styles from "./homepage.module.css";
 import HomepageAsk from "./homepage-ask";
 import HomepageDemo from "./homepage-demo";
 import HomepageEye from "./homepage-eye";
+import { SiteFooter, SiteHeader } from "./site-frame";
 import { siteOrigin } from "./site-origin";
 
 const description =
@@ -33,19 +33,7 @@ export default function Homepage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: structuredData }}
       />
-      <header className={styles.topBar}>
-        <a className={styles.logo} href="/" aria-label="Lux home">
-          <img src="/logo.png" alt="" width={28} height={28} />
-          Lux
-        </a>
-        <nav className={styles.topNav} aria-label="Main navigation">
-          <a href="/pricing">Pricing</a>
-          <a href="/sign-in">Sign in</a>
-          <a className={styles.topAction} href="/sign-up">
-            Create an agent
-          </a>
-        </nav>
-      </header>
+      <SiteHeader />
 
       <section className={styles.hero} id="home" aria-labelledby="hero-title">
         <HomepageEye />
@@ -61,13 +49,7 @@ export default function Homepage() {
         <HomepageDemo />
       </section>
 
-      <footer className={styles.footer}>
-        <span className={styles.copyright}>
-          <img src="/logo.png" alt="" width={16} height={16} />©{" "}
-          {new Date().getFullYear()} Lux
-        </span>
-        <PublicLinks />
-      </footer>
+      <SiteFooter />
     </main>
   );
 }

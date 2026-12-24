@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { contentPages } from "./app/content-pages.ts";
 const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false, inlineCss: true },
@@ -20,6 +21,13 @@ const config: NextConfig = {
       "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
+  // Agents can read each evidence page and guide as Markdown.
+  async rewrites() {
+    return Object.keys(contentPages).map((path) => ({
+      source: `/${path}.md`,
+      destination: `/markdown/${path}`,
+    }));
+  },
   async headers() {
     return [
       {

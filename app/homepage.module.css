@@ -305,6 +305,11 @@
 .footer nav {
   font-size: var(--text-xs);
 }
+.footerLinks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
 .copyright {
   display: inline-flex;
   align-items: center;
