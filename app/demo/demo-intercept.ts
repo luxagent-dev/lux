@@ -202,11 +202,9 @@ async function open(url: URL, download: boolean) {
   window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }
 
-export const demoClock = () => server.clock();
-
 // Calls settled once, after the first answered request, when no request is
 // pending, every image is decoded, and the page has not changed for three
-// frames. Chrome draws a decoded image a frame later, so the copy waits too.
+// frames. Chrome draws a decoded image a frame later, so this waits too.
 export function whenSettled(settled: () => void) {
   let quiet = 0;
   const observer = new MutationObserver(() => (quiet = 0));

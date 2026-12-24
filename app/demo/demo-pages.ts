@@ -1,4 +1,4 @@
-// Sample pages for screenshots in the homepage demo. Each one is drawn as an
+// Sample pages for screenshots in the demo. Each one is drawn as an
 // SVG, so the demo needs no stored images and never loads a real site.
 
 export type DemoPage =

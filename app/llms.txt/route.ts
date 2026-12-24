@@ -5,6 +5,8 @@ import {
 } from "../../src/pricing.ts";
 import { COST_LIMIT_OVERAGE } from "../../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../../src/test-defaults.ts";
+import { contentPages, type ContentPath } from "../content-pages.ts";
+import { readPage } from "../content.ts";
 import { EXAMPLE, exampleCost, usd, withMarkup } from "../pricing-example.ts";
 import { siteOrigin } from "../site-origin.ts";
 
@@ -17,6 +19,12 @@ export function GET() {
   const total = cost.tokens + cost.browser;
   const credits = (cents: number) =>
     `$${(cents / 100).toLocaleString("en-US")}`;
+  const evidence = (Object.keys(contentPages) as ContentPath[])
+    .map(
+      (path) =>
+        `- [${contentPages[path]}](${siteOrigin}/${path}.md): ${readPage(path).description}`,
+    )
+    .join("\n");
   const text = `# Lux
 
 > Lux runs scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs. Each agent stays inside the scope and limits you set. Each finding includes its evidence: requests, screenshots, recordings, and reproduction steps.
@@ -78,7 +86,9 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 
 ## Pages
 
-- [Home](${siteOrigin}/): what Lux does, with a demo workspace
+- [Home](${siteOrigin}/): what Lux does, with its screens on sample data
+- [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
+${evidence}
 - [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
 - [Privacy](${siteOrigin}/privacy): what Lux stores and which providers process it
 - [Terms](${siteOrigin}/terms)

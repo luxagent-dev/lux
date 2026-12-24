@@ -21,7 +21,6 @@ import { findingVerificationLabel } from "../../src/finding-reading.ts";
 import { workflowSchema } from "../../src/finding-workflow.ts";
 import {
   summarizeWorkspace,
-  summaryBugs,
   workspaceSummaryQuerySchema,
 } from "../../src/workspace-summary.ts";
 import {
@@ -61,20 +60,11 @@ import {
   type RunHooks,
 } from "./demo-runs.ts";
 import { screenshotSvg, type DemoPage } from "./demo-pages.ts";
-import { ACTIVE, demoUsage, type UsageRun } from "./demo-usage.ts";
-import type { SummaryBug } from "../../src/summary-days.ts";
-
-export type DemoClock = {
-  now: number;
-  bugs: SummaryBug[];
-  runStarts: string[];
-  runs: UsageRun[];
-  limits: { monthly_cents: number; concurrent_runs: number };
-};
+import { ACTIVE, demoUsage } from "./demo-usage.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
 import { DEFAULT_TEST } from "../../src/test-defaults.ts";
 
-// The homepage demo's stand-in for the hosted API. It answers the same routes
+// The demo's stand-in for the hosted API. It answers the same routes
 // with the same shapes, from memory. Nothing here reaches a network.
 
 export class DemoError extends Error {
@@ -2729,27 +2719,7 @@ export function createServer(db: Db, onChange: () => void) {
     return undefined;
   }
 
-  // What the home page's 30-day charts and spend are drawn from. The
-  // homepage's static copy of the demo redraws them for the visitor's clock.
-  function clock(): DemoClock {
-    return {
-      now: Date.now(),
-      bugs: summaryBugs(db.findings.map(resolution), closedStates()),
-      runStarts: db.runs
-        .filter((run) => !run.repair)
-        .map((run) => run.createdAt),
-      runs: db.runs.map((run) => ({
-        createdAt: run.createdAt,
-        state: run.state,
-        completedAt: run.completedAt,
-        actions: run.actions,
-        snapshot: { agent: { maxCostCents: run.snapshot.agent.maxCostCents } },
-      })),
-      limits: db.limits,
-    };
-  }
-
-  return { handle, connect, db, clock };
+  return { handle, connect, db };
 }
 
 export type DemoServer = ReturnType<typeof createServer>;

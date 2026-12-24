@@ -1,7 +1,8 @@
 {
   "dev": {
     "targetSeconds": 60,
-    "maximumSeconds": 120
+    "maximumSeconds": 120,
+    "selfHostedMaximumSeconds": 240
   },
   "integration": {
     "targetSeconds": 180,

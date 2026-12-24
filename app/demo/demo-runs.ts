@@ -9,7 +9,7 @@ import {
 } from "./demo-store.ts";
 import type { DemoPage } from "./demo-pages.ts";
 
-// Scripted runs for the homepage demo. A run plays recorded-looking steps on a
+// Scripted runs for the demo. A run plays recorded-looking steps on a
 // timer; nothing calls a model or opens the target site.
 
 export type Bug = Pick<
