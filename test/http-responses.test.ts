@@ -3,7 +3,9 @@
 // Failures: one long response fills the agent's context and spends its budget;
 // a shortened response cannot be parsed or searched; the full text loses its
 // end; a secret in the response reaches the file; the saved evidence shrinks;
-// a short response needs a second step to read; another run's files are read.
+// a short response needs a second step to read; another run's files are read;
+// hiding secrets makes a long response longer than Lux accepts, so the whole
+// response is refused.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -40,7 +42,11 @@ test(
         .writeHead(200, { "content-type": "application/json" })
         .end(
           JSON.stringify(
-            request.url === "/short" ? { ok: true } : { data: models },
+            request.url === "/short"
+              ? { ok: true }
+              : request.url === "/callbacks"
+                ? { data: Array.from({ length: 4000 }, () => "/back?code=1") }
+                : { data: models },
           ),
         ),
     );
@@ -106,6 +112,15 @@ test(
       assert.equal(saved.observation.bodyFile, undefined);
       const read = await call("read_evidence", { evidenceId: saved.id });
       assert.equal(read.evidence.observation.body, saved.observation.body);
+
+      const hidden = await call("http_request", {
+        url: "/callbacks",
+        method: "GET",
+      });
+      const kept = store.get("evidence", hidden.evidence.id).observation;
+      assert.equal(String(kept.body).length, 30000);
+      assert(!String(kept.body).includes("code=1"));
+      assert.equal(kept.bodyTruncated, true);
 
       const short = await call("http_request", {
         url: "/short",
