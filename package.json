@@ -19,6 +19,7 @@
     "queue:audit-release": "node scripts/queue.mjs audit",
     "queue:reconcile-release": "node scripts/queue.mjs reconcile",
     "queue:status": "node scripts/queue.mjs status",
+    "queue:branches": "node scripts/queue.mjs branches",
     "start": "next start",
     "dev": "node scripts/local.ts up",
     "start:local": "node scripts/local.ts up",
