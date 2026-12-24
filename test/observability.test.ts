@@ -133,12 +133,24 @@ test("bounded OTLP export preserves run identity and failures without content", 
 });
 
 // Failure mode: Axiom refuses every trace, for example after a token expires,
-// and the status still looks healthy.
+// and the status still looks healthy. Or traces are off because one of the three
+// settings is missing, and the status does not say which.
 test("telemetry is disabled without complete configuration and caps failed spans", async () => {
   const disabled = new Telemetry({
     endpoint: "https://example.test/v1/traces",
   });
-  assert.equal(disabled.status().state, "disabled");
+  assert.deepEqual(disabled.status(), {
+    state: "disabled",
+    missing: ["AXIOM_TOKEN", "AXIOM_DATASET"],
+    accepted: 0,
+    dropped: 0,
+    exportFailed: 0,
+  });
+  assert.deepEqual(new Telemetry().status().missing, [
+    "LUX_OTLP_ENDPOINT",
+    "AXIOM_TOKEN",
+    "AXIOM_DATASET",
+  ]);
   assert.equal(await disabled.observe("dispatch", {}, async () => 7), 7);
   await disabled.shutdown();
   const telemetry = new Telemetry({
