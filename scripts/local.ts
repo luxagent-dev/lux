@@ -35,6 +35,18 @@ const validationSuites: Record<string, { suite: string; worker: boolean }> = {
 const configPath = resolve(directory, "config.json");
 // Release tags are resolved to local immutable image IDs before each worker starts.
 const postgresImage = "docker.io/library/postgres:17.6-bookworm";
+// CI deletes its database after each job, and most test files create their own.
+// Waiting for the disk there only slows them down. A stopped or killed container
+// still keeps its data; only a crash of the whole machine can lose it.
+const disposableDatabase = process.env.GITHUB_ACTIONS === "true";
+const unsavedPostgres = [
+  "-c",
+  "fsync=off",
+  "-c",
+  "synchronous_commit=off",
+  "-c",
+  "full_page_writes=off",
+];
 const storageImage =
   "ghcr.io/coollabsio/minio@sha256:a4938f37f1be1841b8e7b627ad0207b265345fd0d063e42d7410c78af0e63e68"; // RELEASE.2025-04-22T22-12-26Z
 interface Config {
@@ -375,6 +387,7 @@ export async function services(saved: Config) {
     role: string,
     args: string[],
     env: Record<string, string | undefined>,
+    cpus = "1",
   ) => {
     const name = `${instance}-${role}`;
     const rows = JSON.parse(await podman(["ps", "-a", "--format", "json"])) as {
@@ -401,7 +414,7 @@ export async function services(saved: Config) {
           `lux_role=${role}`,
           "--restart=no",
           "--cpus",
-          "1",
+          cpus,
           "--memory",
           "768m",
           "--pids-limit",
@@ -430,12 +443,14 @@ export async function services(saved: Config) {
           "-e",
           "POSTGRES_DB",
           postgresImage,
+          ...(disposableDatabase ? unsavedPostgres : []),
         ],
         {
           POSTGRES_USER: "lux",
           POSTGRES_PASSWORD: saved.password,
           POSTGRES_DB: "lux_local",
         },
+        disposableDatabase ? "4" : "1",
       );
       const pool = new Pool({
         connectionString: process.env.LUX_MIGRATION_DATABASE_URL,
