@@ -15,14 +15,14 @@ test("a dev merge uses only the approval on its own merged pull request head", (
   const pull = {
     merge_commit_sha: sha,
     merged_at: "2026-12-01T00:00:00Z",
-    base: { ref: "dev", repo: { full_name: "gholtzap/lux" } },
+    base: { ref: "dev", repo: { full_name: "luxagent-dev/lux" } },
     head: { sha: head },
   };
   assert.equal(mergedSecurityHead([pull], sha), head);
   for (const change of [
     { merge_commit_sha: "c".repeat(40) },
     { merged_at: null },
-    { base: { ref: "main", repo: { full_name: "gholtzap/lux" } } },
+    { base: { ref: "main", repo: { full_name: "luxagent-dev/lux" } } },
   ])
     assert.throws(() => mergedSecurityHead([{ ...pull, ...change }], sha));
   assert.throws(() => mergedSecurityHead([pull, pull], sha));

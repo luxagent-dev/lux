@@ -16,11 +16,11 @@ test("only the production release workflow can migrate its exact staged source",
     keys: [{ ...(await exportJWK(pair.publicKey)), kid: "fixture" }],
   });
   const claims = {
-    repository: "gholtzap/lux",
+    repository: "luxagent-dev/lux",
     repository_id: "1366859612",
-    repository_owner_id: "100532011",
+    repository_owner_id: "373232872",
     workflow_ref:
-      "gholtzap/lux/.github/workflows/queue-release.yml@refs/heads/main",
+      "luxagent-dev/lux/.github/workflows/queue-release.yml@refs/heads/main",
     ref: "refs/heads/main",
     environment: "Production",
     event_name: "workflow_dispatch",
@@ -34,19 +34,19 @@ test("only the production release workflow can migrate its exact staged source",
       .setIssuer("https://token.actions.githubusercontent.com")
       .setAudience(`https://luxagent.dev/release-migrations/${sha}`)
       .setSubject(
-        "repo:gholtzap@100532011/lux@1366859612:environment:Production",
+        "repo:luxagent-dev@373232872/lux@1366859612:environment:Production",
       )
       .setExpirationTime(expires)
       .sign(pair.privateKey);
   const token = await sign();
   assert.equal((await verifyReleaseIdentity(token, sha, keys)).run_id, "123");
   for (const changed of [
-    { repository: "gholtzap/another" },
+    { repository: "luxagent-dev/another" },
     { repository_id: "1" },
     { repository_owner_id: "1" },
     {
       workflow_ref:
-        "gholtzap/lux/.github/workflows/queue-integration.yml@refs/heads/main",
+        "luxagent-dev/lux/.github/workflows/queue-integration.yml@refs/heads/main",
     },
     { ref: "refs/heads/dev" },
     { environment: "Preview" },

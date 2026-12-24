@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "repository": "gholtzap/lux",
+  "repository": "luxagent-dev/lux",
   "submit": "bun run queue:submit -- <pull-request-number>",
   "status": "bun run queue:status",
   "mergeOwner": "Dedicated GitHub App",

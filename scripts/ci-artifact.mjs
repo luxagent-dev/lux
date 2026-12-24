@@ -4,6 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import { mkdir, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { get, list } from "./ci-store.mjs";
+import { repository } from "../src/repository.ts";
 
 // waiting + no output + running producer -> waiting
 // waiting + unique output + healthy producer -> available -> caller verifies receipt
@@ -42,7 +43,7 @@ export function artifactState(artifacts, producer, expected) {
 }
 export async function waitForArtifact(kind) {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert.match(process.env.CANDIDATE || "", /^[a-f0-9]{40}$/);
   const runId = Number(process.env.GITHUB_RUN_ID),
     attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
@@ -59,7 +60,7 @@ export async function waitForArtifact(kind) {
     JSON.parse(
       execFileSync(
         "gh",
-        ["api", `repos/gholtzap/lux/actions/runs/${runId}/${path}`],
+        ["api", `repos/${repository}/actions/runs/${runId}/${path}`],
         { encoding: "utf8", timeout: 15000 },
       ),
     );

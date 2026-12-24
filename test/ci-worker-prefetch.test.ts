@@ -45,7 +45,7 @@ if(args[0]==='pull'&&process.env.PREFETCH_ERROR){const once=process.env.PREFETCH
             PREFETCH_CALLS: calls,
             GH_TOKEN: "synthetic-registry-token",
             GITHUB_ACTIONS: "true",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             GITHUB_REF: "refs/heads/main",
             CANDIDATE: sha,
             LUX_CI_COLD_CACHE: "false",
@@ -65,7 +65,7 @@ if(args[0]==='pull'&&process.env.PREFETCH_ERROR){const once=process.env.PREFETCH
     );
     assert.match(
       commands[1].at(-1),
-      /^ghcr.io\/gholtzap\/lux-ci-worker:deps-[a-f0-9]{64}$/,
+      /^ghcr.io\/luxagent-dev\/lux-ci-worker:deps-[a-f0-9]{64}$/,
     );
     const recovered = await run({
       PREFETCH_ERROR:

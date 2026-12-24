@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { repository as expectedRepository } from "../src/repository.ts";
 const run = promisify(execFile);
 const [mode, source, ...extra] = process.argv.slice(2);
 assert(
@@ -80,8 +81,8 @@ else {
   ).stdout.trim();
   assert.equal(
     repository,
-    "gholtzap/lux",
-    "This recovery command only supports gholtzap/lux.",
+    expectedRepository,
+    `This recovery command only supports ${expectedRepository}.`,
   );
   const branch = `rollback/${source.slice(0, 12)}-${randomUUID().slice(0, 8)}`,
     worktree = join(root, branch.replaceAll("/", "-"));

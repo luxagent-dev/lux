@@ -9,6 +9,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
+import { owner, ownerId, repository } from "../src/repository.ts";
 
 export function validateImageReceipt(receipt, expected) {
   for (const key of [
@@ -89,7 +90,7 @@ async function pullImage(image, authfile) {
 }
 export function imageRepository(kind) {
   assert.equal(kind, "worker");
-  return "ghcr.io/gholtzap/lux-ci-worker";
+  return `ghcr.io/${owner}/lux-ci-worker`;
 }
 export function dependencyCacheHit(result) {
   if (result === null) return false;
@@ -105,7 +106,7 @@ export function dependencyCacheHit(result) {
 }
 export async function prefetchWorkerDependencies() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assertBuildRef();
   assert.equal(process.platform, "linux");
   const started = Date.now();
@@ -126,7 +127,7 @@ export async function prefetchWorkerDependencies() {
         "--authfile",
         authfile,
         "--username",
-        "gholtzap",
+        owner,
         "--password-stdin",
         "ghcr.io",
       ],
@@ -179,7 +180,7 @@ export function obsoleteWorkerImages(
     });
 }
 async function retainWorkerImages(protectedDigests) {
-  const base = "users/gholtzap/packages/container/lux-ci-worker";
+  const base = `orgs/${owner}/packages/container/lux-ci-worker`;
   const api = (path, method = "GET") => {
     const result = execFileSync("gh", ["api", `/${path}`, "--method", method], {
       encoding: "utf8",
@@ -194,12 +195,12 @@ async function retainWorkerImages(protectedDigests) {
     "CI images must remain private.",
   );
   assert.equal(metadata.name, "lux-ci-worker");
-  assert.equal(metadata.owner.login, "gholtzap");
-  assert.equal(metadata.owner.id, 100532011);
+  assert.equal(metadata.owner.login, owner);
+  assert.equal(String(metadata.owner.id), ownerId);
   // Scoped package responses may omit the linked private repository. Cleanup
   // remains restricted to this exact owner's private CI package and managed tags.
   if (metadata.repository)
-    assert.equal(metadata.repository.full_name, "gholtzap/lux");
+    assert.equal(metadata.repository.full_name, repository);
   const versions = [];
   for (let page = 1; page <= 2; page++) {
     const next = api(`${base}/versions?per_page=100&page=${page}`);
@@ -214,7 +215,7 @@ export async function buildImage(kind) {
   const identity = productionBuildIdentity();
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
-  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert.equal(identity.sha, process.env.CANDIDATE);
   execFileSync("git", ["diff", "--exit-code", "HEAD"]);
   const repository = imageRepository(kind),
@@ -233,7 +234,7 @@ export async function buildImage(kind) {
         "--authfile",
         authfile,
         "--username",
-        "gholtzap",
+        owner,
         "--password-stdin",
         repository.split("/")[0],
       ],
@@ -251,7 +252,7 @@ export async function buildImage(kind) {
       "--label",
       `org.opencontainers.image.revision=${identity.sha}`,
       "--label",
-      "org.opencontainers.image.source=https://github.com/gholtzap/lux",
+      `org.opencontainers.image.source=https://github.com/${repository}`,
       "-f",
       `Dockerfile.${kind}`,
       "-t",
@@ -276,7 +277,7 @@ export async function buildImage(kind) {
           "--target",
           "dependencies",
           "--label",
-          "org.opencontainers.image.source=https://github.com/gholtzap/lux",
+          `org.opencontainers.image.source=https://github.com/${repository}`,
           "-f",
           "Dockerfile.worker",
           "-t",
@@ -369,7 +370,7 @@ export async function loadWorkerImage() {
         "--authfile",
         authfile,
         "--username",
-        "gholtzap",
+        owner,
         "--password-stdin",
         "ghcr.io",
       ],

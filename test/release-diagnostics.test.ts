@@ -47,7 +47,7 @@ for (const known of [true, false])
           env: {
             ...process.env,
             GH_TOKEN: "test-token",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             RELEASE_DIAGNOSTIC_RUN_ID: id,
             LUX_RELEASE_API_TOKEN: "lux_test_diagnostic_only",
           },

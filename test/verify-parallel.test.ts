@@ -440,7 +440,7 @@ test("manual main validation cannot check another branch or bypass queued candid
   );
   const env = {
     ...process.env,
-    GITHUB_REPOSITORY: "gholtzap/lux",
+    GITHUB_REPOSITORY: "luxagent-dev/lux",
     GITHUB_REF: "refs/heads/main",
     GITHUB_SHA: "a".repeat(40),
     CANDIDATE: "a".repeat(40),

@@ -67,7 +67,7 @@ jobs:
           import {execFileSync} from 'node:child_process';
           assert.match(process.env.CANDIDATE,/^[a-f0-9]{40}$/);
           assert.match(process.env.QUEUE_ATTEMPT,/^[12]$/);
-          assert.equal(process.env.GITHUB_REPOSITORY,'gholtzap/lux');
+          assert.equal(process.env.GITHUB_REPOSITORY,'luxagent-dev/lux');
           if(process.env.DIAGNOSTIC==='true') {
             assert.equal(process.env.GITHUB_EVENT_NAME,'workflow_dispatch');
             assert.match(process.env.GITHUB_REF,/^refs\/heads\/ci\/diagnostic\/[a-z0-9-]+$/);
@@ -81,7 +81,7 @@ jobs:
           }
           // The queue keeps every release, so its file outgrows both the default 1 MiB
           // output buffer and the encoded form of this API. Read it raw.
-          const state=JSON.parse(execFileSync('gh',['api','-H','Accept: application/vnd.github.raw+json','repos/gholtzap/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8',maxBuffer:64*1024*1024}));
+          const state=JSON.parse(execFileSync('gh',['api','-H','Accept: application/vnd.github.raw+json','repos/luxagent-dev/lux/contents/state.json?ref=lux-queue-state'],{encoding:'utf8',maxBuffer:64*1024*1024}));
           assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE && (e.attempts||1)===Number(process.env.QUEUE_ATTEMPT)),'The candidate is not admitted to the queue');
           JS
       - &a2
