@@ -451,6 +451,8 @@ export function redactToolResult(result: unknown, secrets: string[]) {
 }
 
 // Redact text, but preserve validated image bytes. Text replacement corrupts JPEG data.
+// The longest page or response text one evidence record keeps.
+export const MAX_EVIDENCE_BODY = 30000;
 export function redactEvidence<T extends { observation: Observation }>(
   evidence: T,
   secrets: string[] = [],
@@ -459,6 +461,12 @@ export function redactEvidence<T extends { observation: Observation }>(
   const clean = redactRecord({ ...evidence, observation }, secrets);
   if (recording !== undefined)
     clean.observation.recording = recordingSchema.parse(recording);
+  // Hiding a short secret makes the text longer, so cut it again.
+  const { body } = clean.observation;
+  if (typeof body === "string" && body.length > MAX_EVIDENCE_BODY) {
+    clean.observation.body = body.slice(0, MAX_EVIDENCE_BODY);
+    clean.observation.bodyTruncated = true;
+  }
   if (observation.url !== undefined)
     clean.observation.url = redactRecordUrl(observation.url, secrets) as string;
   if (screenshot !== undefined)

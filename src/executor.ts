@@ -6,6 +6,7 @@ import {
 import { executionSignal } from "./execution-scope.ts";
 import {
   screenshotSchema,
+  MAX_EVIDENCE_BODY,
   redactEvidence,
   redactRecord,
 } from "./finding-report.ts";
@@ -728,8 +729,8 @@ export class Executor {
       {
         status: response.status,
         url,
-        body: body.slice(0, 30000),
-        bodyTruncated: body.length > 30000,
+        body: body.slice(0, MAX_EVIDENCE_BODY),
+        bodyTruncated: body.length > MAX_EVIDENCE_BODY,
         headers: response.headers,
         ...(contractChecks.length ? { contractChecks } : {}),
       },
@@ -2246,8 +2247,8 @@ export class Executor {
         "mcp",
         args,
         {
-          body: body.slice(0, 30000),
-          bodyTruncated: body.length > 30000,
+          body: body.slice(0, MAX_EVIDENCE_BODY),
+          bodyTruncated: body.length > MAX_EVIDENCE_BODY,
           url: `mcp:${connection.name}/${args.tool || "discovery"}`,
         },
         identity,
