@@ -7,8 +7,9 @@ import { setTimeout } from "node:timers/promises";
 import { emptyState } from "./queue-core.mjs";
 import { batchSource } from "./batch-release.mjs";
 import { get, list } from "./ci-store.mjs";
+import { repository } from "../src/repository.ts";
 
-export const repository = "gholtzap/lux";
+export { repository };
 const root = `/repos/${repository}`;
 // The state branch holds no app. Without this file, Vercel starts a preview
 // build for every state update, and each one fails.

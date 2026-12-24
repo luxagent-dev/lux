@@ -107,7 +107,7 @@ try {
         assert.equal(url.searchParams.get("redirect_url"), destination);
         assert.equal(url.searchParams.get("reason"), "session-ended");
       };
-      const destination = "/reviews/gholtzap/lux?tab=activity";
+      const destination = "/reviews/luxagent-dev/lux?tab=activity";
       for (const json of [true, false]) {
         await page.route("**/api/state*", (route) =>
           route.fulfill({
@@ -195,7 +195,7 @@ try {
         await page.goto(app.origin + destination);
         await page.getByText(message, { exact: true }).waitFor();
         assert.equal(await page.locator(".session-notice").count(), 0);
-        assert.equal(new URL(page.url()).pathname, "/reviews/gholtzap/lux");
+        assert.equal(new URL(page.url()).pathname, "/reviews/luxagent-dev/lux");
         await page.unroute("**/api/state*");
       }
       await context.close();

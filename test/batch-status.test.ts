@@ -92,7 +92,7 @@ for (const exhausted of [false, true])
       );
       assert.equal(
         diagnosis.runUrl,
-        "https://github.com/gholtzap/lux/actions/runs/42",
+        "https://github.com/luxagent-dev/lux/actions/runs/42",
       );
       assert.equal(
         diagnosis.partitions[0].focused.environment.LUX_TEST_SEED,

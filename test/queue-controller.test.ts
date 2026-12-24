@@ -21,7 +21,7 @@ test("the real controller drains admitted work when its waiting queue is full", 
     Object.assign(GithubQueue.prototype,{
       load:async()=>state,save:async()=>{},status:async()=>{},
       api:async()=>[{number:51,head:{sha:'new'},labels:[{name:'queue:ready'}]}],
-      pull:async(number)=>({number,head:'new',state:number===51?'open':'closed',draft:false,base:'main',repository:'gholtzap/lux',files:[]})
+      pull:async(number)=>({number,head:'new',state:number===51?'open':'closed',draft:false,base:'main',repository:'luxagent-dev/lux',files:[]})
     });
   `,
   );
@@ -35,7 +35,7 @@ test("the real controller drains admitted work when its waiting queue is full", 
           ...process.env,
           GITHUB_ACTIONS: "true",
           GITHUB_EVENT_NAME: "workflow_dispatch",
-          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_REPOSITORY: "luxagent-dev/lux",
           GITHUB_REF: "refs/heads/main",
           GITHUB_EVENT_PATH: join(dir, "event.json"),
         },

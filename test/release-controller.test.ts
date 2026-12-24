@@ -60,7 +60,7 @@ test("the protected controller reconciles success, blocks unknown cleanup, and r
      artifacts:async()=>${JSON.stringify(scenario === "success" ? [{ name: "queue-production-123-1", runId: 123, createdAt: "2026-10-27T00:00:00Z", expired: false }] : [])},
      api:async(path)=>{
       if(path.startsWith('/pulls?'))return [];
-      assert.equal(path,'/actions/runs/123');return {status:'completed',run_attempt:2,event:'workflow_dispatch',path:'.github/workflows/queue-release.yml',head_branch:'main',head_repository:{full_name:'gholtzap/lux'}};
+      assert.equal(path,'/actions/runs/123');return {status:'completed',run_attempt:2,event:'workflow_dispatch',path:'.github/workflows/queue-release.yml',head_branch:'main',head_repository:{full_name:'luxagent-dev/lux'}};
      },
      downloadRelease:async()=>({receipt:{...state.release,queueOwner:'123',checkRunId:10,promoted:true,canonicalVerified:true},acceptance:{sha:state.release.sha,runId:'original-paid-run',passed:true,cleanupComplete:true,recordsRemoved:true,chargeStable:true}})
     });`,
@@ -79,7 +79,7 @@ test("the protected controller reconciles success, blocks unknown cleanup, and r
             ...process.env,
             GITHUB_ACTIONS: "true",
             GITHUB_EVENT_NAME: "workflow_dispatch",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             GITHUB_REF: "refs/heads/main",
             GITHUB_EVENT_PATH: join(dir, "event.json"),
             QUEUE_RELEASE_ENABLED: "true",

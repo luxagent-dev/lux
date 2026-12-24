@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { externalCheckResults } from "./ci-required-checks.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
+import { repository } from "../src/repository.ts";
 
 export function mergedSecurityHead(pulls, mergeSha) {
   assert.match(mergeSha, /^[a-f0-9]{40}$/);
@@ -13,7 +14,7 @@ export function mergedSecurityHead(pulls, mergeSha) {
       pull.merge_commit_sha === mergeSha &&
       pull.merged_at &&
       pull.base.ref === "dev" &&
-      pull.base.repo.full_name === "gholtzap/lux",
+      pull.base.repo.full_name === repository,
   );
   assert.equal(
     merged.length,
@@ -83,7 +84,7 @@ if (
     JSON.parse(
       execFileSync(
         "gh",
-        ["api", "-H", `Accept: ${accept}`, `repos/gholtzap/lux/${path}`],
+        ["api", "-H", `Accept: ${accept}`, `repos/${repository}/${path}`],
         { encoding: "utf8", timeout: 15000, maxBuffer: 64 * 1024 * 1024 },
       ),
     );

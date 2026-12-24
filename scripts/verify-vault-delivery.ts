@@ -207,13 +207,16 @@ if (qualifyClis && !cleanupOnly) {
     githubToken,
     "A repository-only read token is required for gh qualification.",
   );
-  const response = await fetch("https://api.github.com/repos/gholtzap/lux", {
-    headers: {
-      authorization: `Bearer ${githubToken}`,
-      accept: "application/vnd.github+json",
+  const response = await fetch(
+    "https://api.github.com/repos/luxagent-dev/lux",
+    {
+      headers: {
+        authorization: `Bearer ${githubToken}`,
+        accept: "application/vnd.github+json",
+      },
+      signal: AbortSignal.timeout(10000),
     },
-    signal: AbortSignal.timeout(10000),
-  });
+  );
   assert(response.ok, "Trusted GitHub metadata check failed.");
   githubId = (await response.json()).id;
   assert(Number.isSafeInteger(githubId));
@@ -223,10 +226,10 @@ const cliProof = `const assert=require('node:assert/strict'),fs=require('node:fs
 const result={passed:false,step:'placeholder'},hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 try {
 assert(process.env.GH_TOKEN);assert.notEqual(hash(process.env.GH_TOKEN),'${githubHash}');
-const ghArgs=['api','repos/gholtzap/lux','--jq','.id'];
+const ghArgs=['api','repos/luxagent-dev/lux','--jq','.id'];
 const gh=cp.execFileSync('/workspace/lux-cli/bin/gh',ghArgs,{encoding:'utf8',timeout:25000,maxBuffer:8000});
 assert.equal(Number(gh.trim()),${githubId});
-result.github={command:'gh api repos/gholtzap/lux --jq .id',exitCode:0,output:gh.trim(),placeholderOnly:true};
+result.github={command:'gh api repos/luxagent-dev/lux --jq .id',exitCode:0,output:gh.trim(),placeholderOnly:true};
 result.step='stripe';
 const stripeArgs=['--api-key','sk_test_lux_placeholder','get','/v1/balance','--request-header','Authorization: Bearer '+process.env.${variable}];
 const stripe=cp.spawnSync('/workspace/lux-cli/bin/stripe',stripeArgs,{encoding:'utf8',timeout:25000,maxBuffer:50000});

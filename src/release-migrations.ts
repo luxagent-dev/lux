@@ -6,6 +6,7 @@ import { migrationDatabase } from "./postgres.ts";
 import { withDatabaseClient } from "./database-client.ts";
 import { applyDatabaseMigrations } from "./database-migrations.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
+import { owner, ownerId, repository, repositoryId } from "./repository.ts";
 import { log } from "./operational-logs.ts";
 import { checkEvidenceStorage } from "./evidence-storage-check.ts";
 
@@ -41,11 +42,10 @@ export async function verifyReleaseIdentity(
     ],
   });
   for (const [claim, expected] of Object.entries({
-    repository: "gholtzap/lux",
-    repository_id: "1366859612",
-    repository_owner_id: "100532011",
-    workflow_ref:
-      "gholtzap/lux/.github/workflows/queue-release.yml@refs/heads/main",
+    repository,
+    repository_id: repositoryId,
+    repository_owner_id: ownerId,
+    workflow_ref: `${repository}/.github/workflows/queue-release.yml@refs/heads/main`,
     ref: "refs/heads/main",
     environment: "Production",
     event_name: "workflow_dispatch",
@@ -53,8 +53,8 @@ export async function verifyReleaseIdentity(
     assert.equal(payload[claim], expected);
   assert(
     [
-      "repo:gholtzap/lux:environment:Production",
-      "repo:gholtzap@100532011/lux@1366859612:environment:Production",
+      `repo:${repository}:environment:Production`,
+      `repo:${owner}@${ownerId}/lux@${repositoryId}:environment:Production`,
     ].includes(payload.sub || ""),
   );
   assert.match(String(payload.run_id), /^\d+$/);

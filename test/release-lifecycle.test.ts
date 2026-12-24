@@ -75,7 +75,7 @@ function fixture() {
       event: "workflow_dispatch",
       path: ".github/workflows/queue-release.yml",
       head_branch: "main",
-      head_repository: { full_name: "gholtzap/lux" },
+      head_repository: { full_name: "luxagent-dev/lux" },
     }),
     downloadRelease: async (_id: string, name: string) => bundles.get(name),
   };
@@ -262,7 +262,7 @@ test("a first-attempt failure before paid acceptance releases ownership with its
     event: "workflow_dispatch",
     path: ".github/workflows/queue-release.yml",
     head_branch: "main",
-    head_repository: { full_name: "gholtzap/lux" },
+    head_repository: { full_name: "luxagent-dev/lux" },
   });
   f.bundles.set("queue-production-123-1", {
     outcome: {
@@ -375,7 +375,7 @@ test("a hold applied after selection defers work only when GitHub proves the fir
           event: "workflow_dispatch",
           path: ".github/workflows/queue-release.yml",
           head_branch: "main",
-          head_repository: { full_name: "gholtzap/lux" },
+          head_repository: { full_name: "luxagent-dev/lux" },
         };
   assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "deferred");
   assert.equal(f.state.release, null);

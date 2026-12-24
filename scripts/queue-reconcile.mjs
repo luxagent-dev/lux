@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { repository } from "../src/repository.ts";
 
 // selected -> running while its workflow is live. On completion, exact success
 // evidence -> verified; confirmed failed cleanup -> failed; unknown -> blocked.
@@ -252,7 +253,7 @@ export async function reconcileRelease(
   assert.equal(run.event, "workflow_dispatch");
   assert.equal(run.path, ".github/workflows/queue-release.yml");
   assert.equal(run.head_branch, "main");
-  assert.equal(run.head_repository.full_name, "gholtzap/lux");
+  assert.equal(run.head_repository.full_name, repository);
   const bundles = await releaseBundles(cloud, release);
   let setupFailure;
   if (run.run_attempt === 1 && bundles.length === 0) {

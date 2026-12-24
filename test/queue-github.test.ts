@@ -27,7 +27,7 @@ test("pinned releases enumerate every file within a bounded API limit", async ()
             ref: scenario.batch
               ? `lux-queue/batch/${scenario.forged ? "b".repeat(40) : sha}`
               : "fix/example",
-            repo: { full_name: "gholtzap/lux" },
+            repo: { full_name: "luxagent-dev/lux" },
           },
           base: { ref: "main" },
           changed_files: scenario.count,
@@ -153,7 +153,7 @@ test("an integration retry dispatches a new queue attempt", async () => {
         {
           display_title: "Integrate candidate",
           head_branch: "main",
-          head_repository: { full_name: "gholtzap/lux" },
+          head_repository: { full_name: "luxagent-dev/lux" },
           id: 1,
           event: "workflow_dispatch",
           status: "completed",
@@ -251,7 +251,7 @@ test("a diagnostic validation cannot authorize a production merge", async () => 
       {
         display_title: "Validate main candidate",
         head_branch: "main",
-        head_repository: { full_name: "gholtzap/lux" },
+        head_repository: { full_name: "luxagent-dev/lux" },
         id: 123,
         event: "workflow_dispatch",
         status: "completed",
@@ -286,7 +286,7 @@ test("failed integration diagnostics are bound to the exact candidate and attemp
       {
         display_title: "Integrate candidate attempt 2",
         head_branch: "main",
-        head_repository: { full_name: "gholtzap/lux" },
+        head_repository: { full_name: "luxagent-dev/lux" },
         event: "workflow_dispatch",
         id: 123,
         run_attempt: 1,
