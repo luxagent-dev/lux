@@ -13,10 +13,36 @@ concurrency:
   group: lux-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  test:
-    runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || (vars.LUX_FEEDBACK_RUNNER || 'lux-mini-feedback') }}
-    timeout-minutes: ${{ vars.LUX_CI_RELEASE_TIMEOUT_OVERRIDE == 'true' && 5 || 3 }}
+  # The Mac mini runs these checks. GitHub's machines take one only when the Mac
+  # mini already has a line. If this job can't run, the Mac mini is used.
+  route:
+    if: github.server_url == 'https://github.com' && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    continue-on-error: true
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-route.mjs
+          sparse-checkout-cone-mode: false
+      - id: route
+        run: node scripts/ci-route.mjs
+        env:
+          FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER }}
+          GH_TOKEN: ${{ github.token }}
+  test:
+    needs: route
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || needs.route.outputs.runner || 'lux-mini-feedback' }}
+    timeout-minutes: 6
+    steps:
+      # The time limit covers the work, not the wait for a machine or an earlier
+      # attempt. The wait is recorded in the report.
+      - id: start
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -42,6 +68,7 @@ jobs:
         env:
           CI_VALIDATION_RESULT: ${{ job.status }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LUX_CI_ADMITTED_AT: ${{ steps.start.outputs.at }}
           GH_TOKEN: ${{ github.token }}
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'

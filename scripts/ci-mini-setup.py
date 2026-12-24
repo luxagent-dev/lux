@@ -24,6 +24,9 @@ ACCOUNTS = {
     "lux-mini-control": "lux-actions",
     "lux-mini-app-build": "lux-app-build",
 }
+# Pull request checks and release control are short, and someone is waiting for
+# them. They come before release tests when the machine is busy.
+FAST = ["lux-mini-feedback", "lux-mini-control"]
 # CI artifacts stay on this machine instead of GitHub's monthly artifact quota.
 # Every Lux runner account joins one group that owns the shared store.
 STORE = "/srv/lux-ci-store"
@@ -65,6 +68,15 @@ apt-get update -qq
 apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
 getent group {STORE_GROUP} >/dev/null || groupadd --system {STORE_GROUP}
 install -d -o root -g {STORE_GROUP} -m 2770 {STORE}
+cat > /etc/systemd/system/luxfast.slice <<'SLICE'
+[Unit]
+Description=Lux pull request checks and release control
+[Slice]
+CPUWeight=1000
+IOWeight=1000
+MemoryLow=1536M
+SLICE
+systemctl daemon-reload
 """)
     for name, labels in RUNNERS.items():
         account = ACCOUNTS.get(name, "lux-validation")
@@ -104,6 +116,8 @@ pid=$(systemctl show -p MainPID --value "$service")
 gid=$(getent group {STORE_GROUP} | cut -d: -f3)
 grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
 """)
+        if name in FAST:
+            use_fast_lane(name, directory)
         registered = github(f"repos/{REPOSITORY}/actions/runners")["runners"]
         runner = next(item for item in registered if item["name"] == name)
         subprocess.run(["gh", "api", "-X", "PUT",
@@ -114,6 +128,24 @@ grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$servi
     guest("rm /var/cache/lux-actions/runner.tar.gz")
     install_build_runner()
     configure_autostart()
+
+
+def use_fast_lane(name, directory):
+    """Move one runner into the fast lane. A running job is never interrupted."""
+    print(guest(f"""
+service=$(cat {directory}/.service)
+install -d "/etc/systemd/system/$service.d"
+printf '[Service]\\nSlice=luxfast.slice\\n' > "/etc/systemd/system/$service.d/lane.conf"
+systemctl daemon-reload
+if test "$(systemctl show -p ControlGroup --value "$service")" = "/luxfast.slice/$service"; then
+  echo "{name} is in the fast lane"
+elif pgrep -f "^{directory}/bin/Runner.Worker" >/dev/null; then
+  echo "{name} is busy; run setup again to move it to the fast lane"
+else
+  systemctl restart "$service"
+  echo "Moved {name} to the fast lane"
+fi
+""").strip())
 
 
 def configure_autostart():
