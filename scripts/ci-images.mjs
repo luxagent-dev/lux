@@ -179,6 +179,60 @@ export function obsoleteWorkerImages(
       );
     });
 }
+// Self-hosted runners keep their container storage between jobs, so every built
+// or pulled worker image stays on the machine until something removes it.
+// Local copies follow the registry's retention rule.
+export function pruneLocalWorkerImages(protectedImages) {
+  const imageName = imageRepository("worker");
+  const podman = (args) =>
+    execFileSync("podman", args, {
+      encoding: "utf8",
+      timeout: 60000,
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  try {
+    const images = JSON.parse(
+      podman(["images", "--filter", `reference=${imageName}`, "--format=json"]),
+    );
+    const versions = images.map((image) => ({
+      id: image.Id,
+      // Podman can record both a local and a registry digest for one image.
+      name: (
+        image.RepoDigests?.find((digest) => protectedImages.includes(digest)) ||
+        image.Id
+      )
+        .split("@")
+        .at(-1),
+      created_at: new Date(image.Created * 1000).toISOString(),
+      metadata: {
+        container: {
+          // Validation jobs pull by digest, which leaves no tag. Any other name,
+          // such as a running job's own tag, stays unrecognized and is kept.
+          tags: (image.Names || []).map((name) => {
+            if (name.startsWith(`${imageName}:`))
+              return name.slice(imageName.length + 1);
+            const revision =
+              image.Labels?.["org.opencontainers.image.revision"];
+            return name.startsWith(`${imageName}@`) && revision
+              ? `sha-${revision}`
+              : name;
+          }),
+        },
+      },
+    }));
+    const obsolete = obsoleteWorkerImages(versions, protectedImages);
+    // Without --force, Podman refuses to remove an image that a container uses.
+    // Other jobs share this storage and may remove the same image first.
+    if (obsolete.length)
+      podman(["rmi", "--ignore", ...obsolete.map((version) => version.id)]);
+  } catch (error) {
+    // The image is already checked. Disk cleanup must not decide its result.
+    console.warn(
+      `Old local worker images were not all removed. ${(error.stderr || error.message).slice(-1500)}`,
+    );
+  }
+}
 async function retainWorkerImages(protectedDigests) {
   const base = `orgs/${owner}/packages/container/lux-ci-worker`;
   const api = (path, method = "GET") => {
@@ -218,7 +272,7 @@ export async function buildImage(kind) {
   assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert.equal(identity.sha, process.env.CANDIDATE);
   execFileSync("git", ["diff", "--exit-code", "HEAD"]);
-  const repository = imageRepository(kind),
+  const imageName = imageRepository(kind),
     inputs = await imageInputs(kind);
   const token = process.env.GH_TOKEN;
   assert(token, "The image registry credential is required.");
@@ -236,11 +290,11 @@ export async function buildImage(kind) {
         "--username",
         owner,
         "--password-stdin",
-        repository.split("/")[0],
+        imageName.split("/")[0],
       ],
       token,
     );
-    const tag = `${repository}:sha-${identity.sha}`;
+    const tag = `${imageName}:sha-${identity.sha}`;
     const args = [
       "build",
       "--layers",
@@ -261,7 +315,7 @@ export async function buildImage(kind) {
     let cacheHit = false;
     let dependencyImage;
     if (kind === "worker") {
-      const dependencyTag = `${repository}:deps-${inputs}`;
+      const dependencyTag = `${imageName}:deps-${inputs}`;
       const result =
         process.env.LUX_CI_COLD_CACHE === "true"
           ? null
@@ -305,7 +359,7 @@ export async function buildImage(kind) {
         command(["image", "inspect", dependencyTag]),
       );
       const base = dependency.RepoDigests.find((value) =>
-        value.startsWith(repository + "@sha256:"),
+        value.startsWith(imageName + "@sha256:"),
       );
       assert(base, "Worker dependency digest is missing.");
       dependencyImage = base;
@@ -327,7 +381,7 @@ export async function buildImage(kind) {
       kind,
       inputs,
       platform: "linux/amd64",
-      image: `${repository}@${digest}`,
+      image: `${imageName}@${digest}`,
       cacheHit,
     };
     validateImageReceipt(receipt, {
@@ -335,15 +389,17 @@ export async function buildImage(kind) {
       kind,
       inputs,
       platform: "linux/amd64",
-      repository,
+      repository: imageName,
     });
     await mkdir("test-results", { recursive: true });
     await writeFile(
       `${kind}-image.json`,
       JSON.stringify(receipt, null, 2) + "\n",
     );
-    if (kind === "worker")
+    if (kind === "worker") {
       await retainWorkerImages([receipt.image, dependencyImage]);
+      pruneLocalWorkerImages([receipt.image, dependencyImage]);
+    }
     console.log(
       `Prepared ${kind} image ${receipt.image}; dependencies ${cacheHit ? "reused" : "built"}.`,
     );
@@ -395,6 +451,7 @@ export async function loadWorkerImage() {
       image.Id,
       process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
     ]);
+    pruneLocalWorkerImages([receipt.image]);
     return image.Id;
   } finally {
     await rm(directory, { recursive: true, force: true });
