@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   # The Mac mini runs these checks. GitHub's machines take one only when the Mac
-  # mini already has a line. If this job can't run, the Mac mini is used.
+  # mini already has a line or is testing a release. If this job can't run, the
+  # Mac mini is used.
   route:
     if: github.server_url == 'https://github.com' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
