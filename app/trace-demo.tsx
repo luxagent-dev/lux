@@ -40,7 +40,7 @@ export function TraceDemo({ trace }: { trace: Trace }) {
             The log line. You can edit the ID.
           </span>
           <code className={styles.traceCode}>
-            {trace.before}
+            <span>{trace.before}</span>
             <span className={styles.traceId}>
               {/* design-system: native input: one word inside a line of code. */}
               <input
@@ -62,7 +62,7 @@ export function TraceDemo({ trace }: { trace: Trace }) {
                 />
               )}
             </span>
-            {trace.after.slice(0, -trace.status.length)}
+            <span>{trace.after.slice(0, -trace.status.length)}</span>
             <span data-found={!wrong || undefined}>{trace.status}</span>
           </code>
         </label>
