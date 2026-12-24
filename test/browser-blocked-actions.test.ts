@@ -14,6 +14,8 @@
 // 10. A failed wait can't be told apart: missing, hidden or still there.
 // 11. A control that can't be used is waited for long after the page is ready.
 // 12. A click that opens a slow page is called blocked, although it worked.
+// 13. A link that is on the page fails with a raw timeout, because a busy page
+//     took over two seconds to answer while Lux checked if it opens a new tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -37,6 +39,7 @@ const page = (other: string) => `<!doctype html><title>Shop</title>
   </div>
  <a id="slow" href="/slow">Orders</a>
   <a id="tab" href="/tab" target="_blank" onclick="event.preventDefault()">Help</a>
+  <a id="busy" href="/help" target="_blank">Busy help</a>
   <button id="open" onclick="portal.hidden = false">Edit</button>
   <div id="portal" hidden>
     <div role="presentation" aria-hidden="true" style="position:fixed;inset:0;background:#0008"></div>
@@ -61,6 +64,7 @@ test("an action that can't be done says why, after one wait", async () => {
     const send = (body: string) =>
       res.writeHead(200, { "content-type": "text/html" }).end(body);
     if (req.url === "/slow") setTimeout(() => send("Your orders"), 9000);
+    else if (req.url === "/help") send("Help page");
     else send(page(other));
   });
   const ad = createServer((_req, res) => {
@@ -122,6 +126,21 @@ test("an action that can't be done says why, after one wait", async () => {
     assert.match(String(soon.body), /Sent/, "waits until it is enabled");
     const late = await browser("click", { selector: "#late" });
     assert.match(String(late.body), /Late worked/, "waits until it appears");
+    await browser("navigate", { url: origin + "/" }, "busy");
+    await runner.executor
+      .browser!.contexts()
+      .at(-1)!
+      .pages()[0]!
+      .evaluate(() => {
+        // The page answers only between its five one-second tasks.
+        const work = (left: number) => {
+          for (const end = Date.now() + 1000; Date.now() < end;);
+          if (left > 1) setTimeout(work, 0, left - 1);
+        };
+        setTimeout(work, 0, 5);
+      });
+    const helped = await browser("click", { selector: "#busy" }, "busy");
+    assert.match(String(helped.body), /Help page/, "waits for a busy page");
 
     // Each case waits several seconds. In browser sessions of their own, the
     // cases wait at the same time.
