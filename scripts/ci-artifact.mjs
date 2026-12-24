@@ -64,8 +64,9 @@ export async function waitForArtifact(kind) {
         { encoding: "utf8", timeout: 15000 },
       ),
     );
+  // Both producers may run for five minutes. A failed producer ends the wait early.
   const started = Date.now(),
-    deadline = started + 180000;
+    deadline = started + 300000;
   let producer,
     readError,
     lastJobsAt = 0;
