@@ -244,6 +244,28 @@ test("accepted batches remove both owned temporary source branches", async () =>
   ]);
 });
 
+// Failure cases: GitHub already deleted a merged branch and answers 422, so a
+// verified release fails; another 422 is hidden and a branch is left behind.
+test("release cleanup accepts a branch GitHub already deleted and no other refusal", async (t) => {
+  const cloud = new GithubQueue();
+  cloud.token = async () => "test";
+  const entries = [
+    { devSha: "b".repeat(40), candidate: { sha: "c".repeat(40) } },
+  ];
+  let message = "Reference does not exist";
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    requests.push(`${init.method} ${new URL(url).pathname}`);
+    return Response.json({ message, status: "422" }, { status: 422 });
+  });
+  await cloud.cleanupRelease(entries);
+  assert.deepEqual(requests, [
+    `DELETE /repos/luxagent-dev/lux/git/refs/heads/lux-queue/batch/${"b".repeat(40)}`,
+  ]);
+  message = "Validation Failed";
+  await assert.rejects(cloud.cleanupRelease(entries), /failed \(422\)/);
+});
+
 test("a diagnostic validation cannot authorize a production merge", async () => {
   const cloud = new GithubQueue();
   cloud.api = async () => ({
