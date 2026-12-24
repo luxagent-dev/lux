@@ -41,6 +41,7 @@ jobs:
       - run: node scripts/queue.mjs "$QUEUE_OPERATION"
         env:
           LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}
+          QUEUE_BRANCH_SWEEP_ENABLED: ${{ vars.QUEUE_BRANCH_SWEEP_ENABLED }}
           QUEUE_OPERATION: ${{ inputs.operation || 'controller' }}
           QUEUE_RETRY_RELEASE_OWNER: ${{ inputs.release_run_id }}
           QUEUE_APP_ID: ${{ vars.QUEUE_APP_ID }}

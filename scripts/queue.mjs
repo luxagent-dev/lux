@@ -10,6 +10,7 @@ import { reconcileRelease, closeAuditedRelease } from "./queue-reconcile.mjs";
 import { batchSource, scheduleBatch } from "./batch-release.mjs";
 import { Queue } from "./queue-core.mjs";
 import { GithubQueue, repository } from "./queue-github.mjs";
+import { readBranchSweep, sweepBranches } from "./queue-branches.mjs";
 
 const mode = process.argv[2];
 if (mode === "release-now") {
@@ -252,6 +253,18 @@ if (
   }
   process.exit(0);
 }
+if (mode === "branches") {
+  // The read token rejects every request that would change GitHub.
+  const cloud = new GithubQueue({
+    readToken: execFileSync("gh", ["auth", "token"], {
+      encoding: "utf8",
+    }).trim(),
+  });
+  console.log(
+    JSON.stringify(await readBranchSweep(cloud, await cloud.load()), null, 2),
+  );
+  process.exit(0);
+}
 assert.equal(
   process.env.GITHUB_ACTIONS,
   "true",
@@ -285,8 +298,9 @@ const admission = queue.batchOnly
   ? batchReleaseAdmission(state)
   : releaseAdmission();
 if (admission.state === "held") console.log(`::notice::${admission.reason}`);
+let reconciled;
 if (["controller", "schedule"].includes(mode)) {
-  await reconcileRelease(cloud, queue, state);
+  reconciled = await reconcileRelease(cloud, queue, state);
   if (mode === "schedule") {
     assert.equal(
       process.env.LUX_BATCH_RELEASE_ENABLED,
@@ -404,13 +418,13 @@ if (["controller", "schedule"].includes(mode)) {
       `selected=${!!selected}\nsha=${selected?.sha || ""}\nmainSha=${selected?.mainSha || ""}\nintegrationRunId=${selected?.integrationRunId || ""}\nliveAcceptance=${selected?.liveAcceptance !== false}\n`,
     );
 } else if (mode === "finish-release") {
-  const result = await reconcileRelease(cloud, queue, state, {
+  reconciled = await reconcileRelease(cloud, queue, state, {
     finishingOwner: process.env.GITHUB_RUN_ID,
   });
-  if (result === "blocked") process.exitCode = 1;
+  if (reconciled === "blocked") process.exitCode = 1;
 } else if (mode === "reconcile-release") {
-  const result = await reconcileRelease(cloud, queue, state);
-  if (result === "blocked") process.exitCode = 1;
+  reconciled = await reconcileRelease(cloud, queue, state);
+  if (reconciled === "blocked") process.exitCode = 1;
 } else if (mode === "close-audited-release") {
   assert.equal(process.env.GITHUB_WORKFLOW, "Recover production release");
   assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
@@ -436,6 +450,10 @@ if (["controller", "schedule"].includes(mode)) {
   });
 } else
   throw Error(
-    "Choose controller, schedule, release-now, release-status, init, select-release, finish-release, reconcile-release, submit, or status.",
+    "Choose controller, schedule, release-now, release-status, init, select-release, finish-release, reconcile-release, submit, branches, or status.",
   );
 await writeFile("queue-receipt.json", JSON.stringify(state, null, 2) + "\n");
+if (reconciled === "verified")
+  await sweepBranches(cloud, state, {
+    enabled: process.env.QUEUE_BRANCH_SWEEP_ENABLED === "true",
+  });
