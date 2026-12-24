@@ -212,6 +212,8 @@ export const footer = {
     {
       title: "Resources",
       links: [
+        { label: "Accuracy", href: "/accuracy" },
+        { label: "Bugs found", href: "/bugs" },
         { label: "Website", href: "/" },
         { label: "For agents", href: "/llms.txt" },
       ],

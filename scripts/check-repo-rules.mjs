@@ -54,6 +54,7 @@ for (const file of [
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/llms.txt/route.ts": "Static text.",
+  "app/markdown/[...path]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
   "app/api/health/route.ts": "Fixed liveness answer.",
   "app/design/screens.json/route.ts": "Static design data.",
@@ -93,7 +94,8 @@ const listed = execFileSync(
   .split("\n")
   .filter(Boolean);
 for (const file of listed)
-  if (!MARKDOWN.has(file))
+  // The public evidence pages and guides are built from these files.
+  if (!MARKDOWN.has(file) && !file.startsWith("content/"))
     problems.push(
       `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
     );
