@@ -284,7 +284,7 @@ html[data-smooth]:has(.landing) {
   /* ---------- Navigation ---------- */
 
   /*
-   * Two pills that join into one bar. Nothing changes size between the two states: the pills
+   * Three pills that join into one bar. Nothing changes size between the two states: the pills
    * only move toward each other and the bar behind them fades in, so the change can be
    * interrupted at any point and text never reflows. Keep it to transform and opacity.
    */
@@ -312,7 +312,7 @@ html[data-smooth]:has(.landing) {
 
   .nav-plate {
     position: absolute;
-    inset: 0 calc(var(--gap) / 2);
+    inset: 0 var(--gap);
     border-radius: 0.625rem;
     background: #151515;
     box-shadow:
@@ -367,6 +367,32 @@ html[data-smooth]:has(.landing) {
     min-width: 0;
   }
 
+  .nav-account {
+    flex-shrink: 0;
+    padding: 0 0.375rem;
+  }
+
+  .nav-account > .nav-link:hover {
+    color: #fff;
+  }
+
+  .nav-start {
+    position: relative;
+    display: none;
+    height: 2.3125rem;
+    align-items: center;
+    border-radius: 0.4375rem;
+    background: var(--color-cream);
+    padding: 0 0.9375rem;
+    font: 500 1rem/1 var(--font-ui);
+    color: #141414;
+    transition: background-color 0.2s ease;
+  }
+
+  .nav-start:hover {
+    background: #fff;
+  }
+
   .nav-track {
     position: relative;
     display: flex;
@@ -411,11 +437,11 @@ html[data-smooth]:has(.landing) {
   }
 
   .nav[data-docked] .nav-logo {
-    transform: translateX(calc(var(--gap) / 2));
+    transform: translateX(var(--gap));
   }
 
-  .nav[data-docked] .nav-links {
-    transform: translateX(calc(var(--gap) / -2));
+  .nav[data-docked] .nav-account {
+    transform: translateX(calc(var(--gap) * -1));
   }
 
   /* leaves only once the bar is in, so the page never shows through */
@@ -440,8 +466,15 @@ html[data-smooth]:has(.landing) {
     z-index: 1;
   }
 
-  /* small phones: all four links fit without scrolling the bar */
-  @media (max-width: 359px) {
+  /* on phones the first section is right below the hero, and Sign in takes its place */
+  @media (max-width: 639px) {
+    .nav-link[data-section="product"] {
+      display: none;
+    }
+  }
+
+  /* small phones: every link fits without scrolling the bar */
+  @media (max-width: 379px) {
     .nav {
       --gap: 0.25rem;
       padding: 0 0.5rem;
@@ -458,16 +491,22 @@ html[data-smooth]:has(.landing) {
     }
   }
 
+  @media (max-width: 339px) {
+    .nav-link {
+      padding: 0 0.1875rem;
+    }
+  }
+
   @media (min-width: 380px) {
     .nav-link {
-      padding: 0 0.46875rem;
+      padding: 0 0.375rem;
       font-size: 0.8125rem;
     }
   }
 
   @media (min-width: 640px) {
     .nav-link {
-      padding: 0 1.125rem;
+      padding: 0 0.75rem;
       font-size: 1rem;
     }
     .nav-word {
@@ -485,6 +524,15 @@ html[data-smooth]:has(.landing) {
     }
     .nav[data-docked] {
       transform: translateY(-1rem);
+    }
+  }
+
+  @media (min-width: 900px) {
+    .nav-link {
+      padding: 0 1.125rem;
+    }
+    .nav-start {
+      display: flex;
     }
   }
 

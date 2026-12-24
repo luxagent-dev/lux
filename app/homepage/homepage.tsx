@@ -4,7 +4,7 @@ import type { ComponentType } from "react";
 import { siteOrigin } from "../site-origin.ts";
 import { Bento } from "./bento.tsx";
 import { Console } from "./console.tsx";
-import { sections, site } from "./content/site.ts";
+import { hero, sections, signIn, site } from "./content/site.ts";
 import type { SectionId } from "./content/types.ts";
 import { Footer } from "./footer.tsx";
 import { Hero } from "./hero.tsx";
@@ -37,7 +37,7 @@ const picture = {
   url: "/landing/opengraph-image.jpg",
   width: 1200,
   height: 630,
-  alt: "Fix everything wrong with your app before you ship",
+  alt: hero.title.join(" "),
 };
 
 // "/" and "/home" show the same page, so both point search engines at "/".
@@ -91,7 +91,12 @@ export default function Homepage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: structuredData }}
       />
-      <Nav brand={site.brand} sections={sections} />
+      <Nav
+        brand={site.brand}
+        sections={sections}
+        signIn={signIn}
+        start={hero.cta}
+      />
       <main>
         <Hero />
         {sections.map(({ id }) => {

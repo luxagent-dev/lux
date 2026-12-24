@@ -5,18 +5,24 @@ import { useGlide } from "./motion.tsx";
 import { LogoMark } from "./ui.tsx";
 
 type Section = { id: string; nav?: string };
+type Action = { label: string; href: string };
 
 /** Where the pills join on the way down and part on the way up. Far apart, so a small wobble never flips them. */
 const JOIN = 120;
 const PART = 24;
 
-/** Two pills that join into one bar once the page is scrolled, and part again at the top. */
+/** Three pills that join into one bar once the page is scrolled, and part again at the top. */
 export function Nav({
   brand,
   sections,
+  signIn,
+  start,
 }: {
   brand: string;
   sections: Section[];
+  signIn: Action;
+  /** Only where there is room for it. */
+  start: Action;
 }) {
   const items = sections.filter((s) => s.nav);
   const [docked, setDocked] = useState(false);
@@ -153,6 +159,7 @@ export function Nav({
                 key={id}
                 href={`#${id}`}
                 data-glide={id}
+                data-section={id}
                 data-lit={(preview ?? current) === id || undefined}
                 aria-current={current === id ? "true" : undefined}
                 onPointerEnter={(e) =>
@@ -168,6 +175,14 @@ export function Nav({
               </a>
             ))}
           </div>
+        </div>
+        <div className="nav-pill nav-account">
+          <a href={signIn.href} className="nav-link">
+            {signIn.label}
+          </a>
+          <a href={start.href} className="nav-start">
+            {start.label}
+          </a>
         </div>
       </nav>
     </header>
