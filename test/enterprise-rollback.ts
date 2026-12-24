@@ -56,7 +56,7 @@ try {
   await git("update-ref", "refs/remotes/origin/dev", sha);
   await writeFile(
     join(bin, "gh"),
-    `#!/bin/sh\nif [ "$1" = repo ]; then echo gholtzap/lux; else echo https://github.com/gholtzap/lux/pull/123; fi\n`,
+    `#!/bin/sh\nif [ "$1" = repo ]; then echo luxagent-dev/lux; else echo https://github.com/luxagent-dev/lux/pull/123; fi\n`,
     { mode: 0o700 },
   );
   // Push to a local bare remote, with origin/dev remaining the reviewed base.

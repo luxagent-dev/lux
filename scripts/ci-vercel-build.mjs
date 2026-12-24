@@ -26,6 +26,7 @@ import {
   validateProductionBuild,
 } from "./ci-production-build.mjs";
 import { get as getArtifact } from "./ci-store.mjs";
+import { repository } from "../src/repository.ts";
 
 const run = (command, args, options = {}) =>
   execFileSync(command, args, {
@@ -301,7 +302,7 @@ export async function verifyProductionEnvironment(receipt) {
 }
 export async function restoreDeployableBuild(expected) {
   const workflow = JSON.parse(
-    run("gh", ["api", `repos/gholtzap/lux/actions/runs/${expected.runId}`]),
+    run("gh", ["api", `repos/${repository}/actions/runs/${expected.runId}`]),
   );
   assert.equal(
     workflow.conclusion,

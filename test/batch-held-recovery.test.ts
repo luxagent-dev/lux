@@ -38,14 +38,14 @@ for (const mode of [
       Object.assign(GithubQueue.prototype,{
         load:async()=>state, save:async()=>writeFileSync('saved.json',JSON.stringify(state)),status:async()=>{},releaseAlert:async()=>{},
         main:async()=>a,tree:async id=>(id===a?'1':id===d?'3':'2').repeat(40),ready:async()=>true,
-        pull:async n=>({number:n,head:n===2?e:b,headRef:'lux-queue/batch/'+(n===2?e:b),state:'open',draft:false,base:'main',repository:'gholtzap/lux',files:[]}),
+        pull:async n=>({number:n,head:n===2?e:b,headRef:'lux-queue/batch/'+(n===2?e:b),state:'open',draft:false,base:'main',repository:'luxagent-dev/lux',files:[]}),
         candidate:async(n,base,head)=>({sha:c,tree:'2'.repeat(40),base,head}),
         dispatch:async entry=>{dispatched.push(entry.candidate);writeFileSync('dispatched.json',JSON.stringify(dispatched));},
         integration:async()=>null,
         artifacts:async()=>[],
         dispatchRelease:async()=>{throw Error('Validation admitted paid production');},
         api:async(path,method='GET',body)=>{
-          if(path==='/actions/runs/123')return{status:'completed',event:'workflow_dispatch',path:'.github/workflows/queue-release.yml',head_branch:'main',head_repository:{full_name:'gholtzap/lux'},run_attempt:1};
+          if(path==='/actions/runs/123')return{status:'completed',event:'workflow_dispatch',path:'.github/workflows/queue-release.yml',head_branch:'main',head_repository:{full_name:'luxagent-dev/lux'},run_attempt:1};
           if(path.includes('/attempts/1/jobs?'))return{jobs:[{name:'deploy',conclusion:'failure'}]};
           if(path==='/git/ref/heads/dev')return{object:{sha:b}};
           if(path.startsWith('/git/ref/heads/lux-queue/batch/'))return null;
@@ -72,7 +72,7 @@ for (const mode of [
           env: {
             ...process.env,
             GITHUB_ACTIONS: "true",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             GITHUB_REF: "refs/heads/main",
             GITHUB_EVENT_NAME: scheduled ? "schedule" : "workflow_dispatch",
             GITHUB_EVENT_PATH: join(dir, "event.json"),
@@ -187,7 +187,7 @@ test("real batch selection shares one reservation for the newest checked pending
         env: {
           ...process.env,
           GITHUB_ACTIONS: "true",
-          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_REPOSITORY: "luxagent-dev/lux",
           GITHUB_REF: "refs/heads/main",
           GITHUB_EVENT_PATH: join(dir, "event.json"),
           GITHUB_RUN_ID: "12345",

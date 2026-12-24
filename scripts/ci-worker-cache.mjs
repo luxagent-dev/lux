@@ -10,7 +10,9 @@ import { get, list } from "./ci-store.mjs";
 
 const directory = "test-results/worker-cache";
 const statePath = "test-results/ci-worker-cache.json";
-const repository = "gholtzap/lux";
+// The dependency-free inventory step copies scripts without src, so this file
+// cannot import src/repository.ts.
+const repository = "luxagent-dev/lux";
 const execute = (command, args, options = {}) =>
   execFileSync(command, args, {
     encoding: "utf8",

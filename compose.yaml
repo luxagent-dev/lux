@@ -1,7 +1,7 @@
 # Self-hosted Lux: the app, PostgreSQL, and MinIO for test evidence.
 #
 # 1. Create the settings file. It holds new random secrets:
-#      podman run --rm ghcr.io/gholtzap/lux:latest node scripts/serve.ts env > .env
+#      podman run --rm ghcr.io/luxagent-dev/lux:latest node scripts/serve.ts env > .env
 # 2. In .env, set APP_ORIGIN to the public https:// address of this server,
 #    and LUX_OWNER_EMAIL to your email. Model providers run tests in their own
 #    cloud and call back to APP_ORIGIN. Keep LUX_OWNER_PASSWORD or replace it
@@ -25,7 +25,7 @@ name: lux
 
 services:
   lux:
-    image: ${LUX_IMAGE:-ghcr.io/gholtzap/lux:latest}
+    image: ${LUX_IMAGE:-ghcr.io/luxagent-dev/lux:latest}
     restart: unless-stopped
     depends_on:
       database:

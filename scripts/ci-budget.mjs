@@ -3,6 +3,7 @@ import { setTimeout } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { repository } from "../src/repository.ts";
 
 const mode = process.argv[2] || "integration";
 const budgets = JSON.parse(
@@ -39,7 +40,7 @@ const forgejo = server !== "https://github.com";
 function api(path) {
   if (!forgejo)
     return JSON.parse(
-      execFileSync("gh", ["api", `repos/gholtzap/lux${path}`], {
+      execFileSync("gh", ["api", `repos/${repository}${path}`], {
         encoding: "utf8",
         timeout: 15000,
       }),
@@ -53,7 +54,7 @@ function api(path) {
         "15",
         "-K",
         "-",
-        `${server}/api/v1/repos/gholtzap/lux${path}`,
+        `${server}/api/v1/repos/${repository}${path}`,
       ],
       {
         encoding: "utf8",
@@ -75,7 +76,7 @@ const receipt = {
   passed: false,
 };
 try {
-  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert(Number.isSafeInteger(receipt.runId) && receipt.runId > 0);
   const run = workflowRun(receipt.runId);
   assert.match(run.head_sha, /^[a-f0-9]{40}$/);

@@ -11,11 +11,12 @@ import {
 } from "./ci-vercel-build.mjs";
 import { migrateStagedDeployment } from "./release-migrate.mjs";
 import { checkRestoreWindow } from "./restore-window.mjs";
+import { repository } from "../src/repository.ts";
 
 const mode = process.argv[2];
 assert(["prepare", "promote"].includes(mode), "Choose prepare or promote.");
 assert.equal(process.env.GITHUB_ACTIONS, "true");
-assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+assert.equal(process.env.GITHUB_REPOSITORY, repository);
 const sha = process.env.RELEASE_SHA;
 assert.match(sha, /^[a-f0-9]{40}$/);
 assert.equal(

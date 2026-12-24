@@ -8,6 +8,7 @@ import {
   preAcceptanceCheckpoint,
   rejectedAcceptanceSetup,
 } from "./queue-reconcile.mjs";
+import { repository } from "../src/repository.ts";
 
 /** @typedef {{sha:string,tree:string,base:string,head:string,branch?:string}} Candidate */
 /** @typedef {{sha?:string,runId?:string,passed?:boolean,cleanupComplete?:boolean,recordsRemoved?:boolean,chargeStable?:boolean,testNotCreated?:boolean,estimatedMicros?:number,error?:string}} Acceptance */
@@ -67,7 +68,7 @@ export class Queue {
       pr.state === "open" &&
         !pr.draft &&
         pr.base === "main" &&
-        pr.repository === "gholtzap/lux",
+        pr.repository === repository,
       "Submit a ready Lux pull request to main.",
     );
     const devSha = batchSource(pr);
@@ -165,7 +166,7 @@ export class Queue {
         entry.integrationFailure = checked.integrationFailure;
       assert(
         checked.conclusion === "success",
-        `Integration checks failed. Inspect https://github.com/gholtzap/lux/actions/runs/${checked.runId} and bun run release:diagnose before retrying.`,
+        `Integration checks failed. Inspect https://github.com/${repository}/actions/runs/${checked.runId} and bun run release:diagnose before retrying.`,
       );
       assert(
         checked.sha === entry.candidate.sha &&

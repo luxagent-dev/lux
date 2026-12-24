@@ -46,7 +46,7 @@ test("worker cache retention is bounded and preserves current or recent images",
 // Local failures: images pulled by digest have no tag and accumulate forever;
 // cleanup removes an image that a job named or is using, or another project's
 // image; one undeletable image fails a checked build.
-const repository = "ghcr.io/gholtzap/lux-ci-worker";
+const repository = "ghcr.io/luxagent-dev/lux-ci-worker";
 const day = 86400;
 const hex = (value: number, length: number) =>
   value.toString(16).padStart(length, "0");

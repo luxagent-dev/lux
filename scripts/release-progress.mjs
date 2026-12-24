@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import { repository } from "../src/repository.ts";
 const phase = process.argv[2];
 const phases = ["selected", "preparing", "promoting", "accepting"];
 assert(phases.includes(phase));
-assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+assert.equal(process.env.GITHUB_REPOSITORY, repository);
 const selection = JSON.parse(await readFile("release-selection.json", "utf8"));
 assert.equal(selection.owner, process.env.GITHUB_RUN_ID);
 assert.equal(selection.sha, process.env.RELEASE_SHA);

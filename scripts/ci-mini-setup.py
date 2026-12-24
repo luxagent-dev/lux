@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-REPOSITORY = "gholtzap/lux"
+REPOSITORY = "luxagent-dev/lux"
 VM = "l9-ci"
 RUNNERS = {
     "lux-mini-control": ["lux-mini-control"],
