@@ -21,7 +21,7 @@ const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
 const checks: string[] = [];
-const HEADLINE = "Find what’s broken in your app before you ship";
+const HEADLINE = "Fix everything wrong with your app before you ship";
 const desktop = { viewport: { width: 1440, height: 900 } };
 const phone = {
   viewport: { width: 390, height: 844 },

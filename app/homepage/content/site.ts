@@ -10,7 +10,7 @@ import type { FeatureCell, Heading, LinkTo, SectionId } from "./types.ts";
  */
 
 /** The main line and the sentence under it. The page title and description use them too. */
-const HEADLINE = ["Find what’s broken in", "your app before you ship"];
+const HEADLINE = ["Fix everything wrong with", "your app before you ship"];
 const PITCH = `${NAME} sends an AI agent through your app to hunt down bugs, broken layouts, and dead ends.`;
 
 export const site = {
