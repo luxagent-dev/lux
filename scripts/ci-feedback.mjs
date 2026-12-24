@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dependencyPlan, testInventory } from "./ci-plan.mjs";
 
+// Stop stuck tests at the check's own limit, so a busy machine can't fail tests
+// that still have time left.
+const { dev } = JSON.parse(
+  readFileSync(new URL("ci-budgets.json", import.meta.url), "utf8"),
+);
+const limitSeconds =
+  process.env.RUNNER_ENVIRONMENT === "self-hosted"
+    ? dev.selfHostedMaximumSeconds
+    : dev.maximumSeconds;
 const started = performance.now();
 const receipt = { state: "planning", sourceSha: null, base: null, files: [] };
 const git = (...args) =>
@@ -56,7 +65,12 @@ try {
         "unit",
         ...files,
       ],
-      { stdio: "inherit", timeout: 90000 },
+      { stdio: "inherit", timeout: limitSeconds * 1000 },
+    );
+    assert.notEqual(
+      result.error?.code,
+      "ETIMEDOUT",
+      `The tests did not finish in ${limitSeconds} seconds and were stopped.`,
     );
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, "Affected PR tests failed.");
