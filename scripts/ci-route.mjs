@@ -1,7 +1,9 @@
 // Chooses the machine for one pull request check. The Mac mini is the primary
 // machine. GitHub's machines take a check only when another one is already
-// waiting for the Mac mini, or when the one it is running is stuck. A Mac mini
-// that is off leaves its first check waiting, so later checks go to GitHub.
+// waiting for the Mac mini, when the one it is running is stuck, or while a
+// release is tested there: together they run out of memory and both slow down.
+// A Mac mini that is off leaves its first check waiting, so later checks go to
+// GitHub.
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -26,9 +28,13 @@ async function api(path) {
 }
 
 export async function route(now = Date.now()) {
-  const { workflow_runs: runs } = await api(
-    "/actions/workflows/check.yml/runs?event=pull_request&per_page=30",
-  );
+  const [{ workflow_runs: runs }, { workflow_runs: releases }] =
+    await Promise.all([
+      api("/actions/workflows/check.yml/runs?event=pull_request&per_page=30"),
+      api("/actions/workflows/queue-integration.yml/runs?per_page=10"),
+    ]);
+  if (releases.some(({ status }) => status !== "completed"))
+    return [GITHUB, "The Mac mini is testing a release."];
   const others = runs.filter(
     ({ id, status }) =>
       status !== "completed" && String(id) !== process.env.GITHUB_RUN_ID,

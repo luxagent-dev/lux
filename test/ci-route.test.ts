@@ -2,7 +2,8 @@
 // one waiting; a check that is stuck keeps later ones behind it; an offline Mac
 // mini collects every check; this run, a finished run, or another workflow's job
 // counts as work ahead; a GitHub API failure stops the check instead of using
-// the Mac mini; or a setting that names another machine is ignored.
+// the Mac mini; a setting that names another machine is ignored; a check runs
+// beside a release's tests, which slows both; or a finished release sends checks away.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
@@ -26,6 +27,7 @@ async function route(
   runs: { id: number; status: string }[],
   jobs: Record<number, ReturnType<typeof job>[]>,
   env: Record<string, string> = {},
+  releases: { id: number; status: string }[] = [],
 ) {
   const server = createServer((request, response) => {
     const id = /runs\/(\d+)\/jobs/.exec(request.url!)?.[1];
@@ -33,7 +35,13 @@ async function route(
     if (env.BROKEN) response.statusCode = 503;
     response.end(
       JSON.stringify(
-        id ? { jobs: jobs[Number(id)] ?? [] } : { workflow_runs: runs },
+        id
+          ? { jobs: jobs[Number(id)] ?? [] }
+          : {
+              workflow_runs: request.url!.includes("/queue-integration.yml/")
+                ? releases
+                : runs,
+            },
       ),
     );
   });
@@ -101,6 +109,19 @@ test("only other unfinished work on the Mac mini counts as a line", async () => 
       3: [job("queued", 5, GITHUB), job("completed", 5)],
     }),
     MINI,
+  );
+});
+test("checks leave the Mac mini to a release that is being tested", async () => {
+  assert.equal(await route([], {}, {}, [run(9)]), GITHUB, "being tested");
+  assert.equal(
+    await route([], {}, {}, [run(9, "queued")]),
+    GITHUB,
+    "about to be tested",
+  );
+  assert.equal(
+    await route([], {}, {}, [run(9, "completed"), run(8, "completed")]),
+    MINI,
+    "finished",
   );
 });
 test("a GitHub failure falls back to the Mac mini, and a setting wins", async () => {
