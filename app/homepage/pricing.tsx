@@ -1,9 +1,9 @@
 import { pricing } from "./content/site.ts";
 import { PillButton, Section, SectionHeading } from "./ui.tsx";
 
-/** Two ways to pay, as two equal cards. */
+/** Who bills you, and how you limit it, as two equal cards. */
 export function Pricing() {
-  const { ways, href } = pricing;
+  const { ways } = pricing;
   return (
     <Section id="pricing" label={pricing.label}>
       <SectionHeading heading={pricing} layout="left" />
@@ -20,12 +20,12 @@ export function Pricing() {
               {way.text}
             </p>
             <PillButton
-              href={href}
+              href={way.button.href}
               variant={i ? "dark" : "cream"}
               chevron
               className="w-full sm:w-[15rem]"
             >
-              {way.button}
+              {way.button.label}
             </PillButton>
           </article>
         ))}

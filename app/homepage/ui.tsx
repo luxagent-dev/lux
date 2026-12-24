@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import type { Heading, Tag } from "./content/types.ts";
-import { TAG_ICON } from "./events.ts";
+import type { Heading } from "./content/types.ts";
 import { Icon } from "./icons.tsx";
 
 /** The Lux drawing from luxagent.dev. */
@@ -103,16 +102,6 @@ export function SectionHeading({
         </p>
       )}
     </div>
-  );
-}
-
-/** What kind of finding it is. Quiet on purpose: red is for something failing, not for the word Bug. */
-export function TagMark({ tag }: { tag: Tag }) {
-  return (
-    <span className="inline-flex items-center gap-[0.4em] whitespace-nowrap text-[#a8a8a6]">
-      <Icon name={TAG_ICON[tag]} className="size-[1.1em] shrink-0" />
-      {tag}
-    </span>
   );
 }
 

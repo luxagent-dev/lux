@@ -2,80 +2,80 @@ import type { ComponentType, ReactNode } from "react";
 import type {
   Finding,
   FindingStatus,
+  Fixed,
+  FixState,
   LogRow,
   Project,
   Run,
-  Tag,
+  Severity,
 } from "./content/types.ts";
-import { KINDS, TAG_ICON } from "./events.ts";
+import { KINDS } from "./events.ts";
 import { Icon, type IconName } from "./icons.tsx";
-import { TagMark } from "./ui.tsx";
 
-/** Where the console is: "inbox", "inbox/SUN-66", "fixes", "fixes/SUN-66", "runs", "runs/R-48", "flows/cart", "settings/usage". */
+/** Where the console is: "findings", "findings/SUN-66", "agents/cart", "reviews", "reviews/SUN-58", "runs/R-48", "settings/usage". */
 export type Place = string;
 export type Go = (place: Place) => void;
 
 export type ConsoleState = {
   /** The full diff of a fix, once it has arrived. */
-  Diffs?: ComponentType<{ finding: Finding }>;
+  Diffs?: ComponentType<{ finding: Fixed }>;
   findings: Finding[];
   runs: Run[];
   go: Go;
   back: () => void;
-  /** The one decision: approve and merge. The rest follows by itself. */
-  merge: (id: string) => void;
-  /** Sends the fix back to Lux with a note. */
-  revise: (id: string, note: string) => void;
-  dismiss: (id: string) => void;
+  /** Moves a finding to another state. */
+  move: (id: string, status: FindingStatus) => void;
+  /** Findings marked fixed, until Lux has checked them. */
+  waiting: string[];
+  markFixed: (id: string, on: boolean) => void;
+  /** Issues made in Linear, by finding. */
+  issues: Record<string, string>;
+  makeIssue: (id: string) => void;
+  /** What happens to the pull request of a draft fix. */
+  decide: (id: string, state: FixState, note?: string) => void;
+  /** What was asked to change in it. */
   notes: Record<string, string>;
-  /** Fixes merged here, newest first, and whether the run after the merge is through. */
-  rechecks: { id: string; done: boolean }[];
   /** True while the run is still going. */
   running: (run: Run) => boolean;
+  /** Starts the one agent that can be started here, or shows its run. */
+  start: () => void;
   projects: Project[];
   workspace: string;
   rename: (name: string) => void;
   /** What was just decided or saved, for a few seconds. */
   notice: ReactNode;
   say: (text: string) => void;
-  /** The default limits for a run. */
+  /** The limits of each agent, by agent and limit, where someone changed them. */
   values: Record<string, number>;
   setValue: (id: string, value: number) => void;
 };
 
 export const STATUS: Record<FindingStatus, string> = {
-  open: "To review",
-  merging: "Merging",
-  revising: "Lux is revising",
-  done: "Merged",
-  dismissed: "Dismissed",
+  triage: "Triage",
+  planned: "Planned",
+  progress: "In progress",
+  fixed: "Fixed",
+  invalid: "Invalid",
+  duplicate: "Duplicate",
 };
-/** Still on someone's desk: yours, or Lux's. */
 export const pending = (s: FindingStatus) =>
-  s === "open" || s === "merging" || s === "revising";
+  s === "triage" || s === "planned" || s === "progress";
 
-/** An open ring, a turning ring, a half ring, a filled check, a crossed ring. */
+/** An open ring, a half ring for work under way, a filled check, a crossed ring. */
 export function StatusMark({ status }: { status: FindingStatus }) {
-  if (status === "merging")
-    return (
-      <span
-        className="spin size-[0.9375rem] shrink-0 rounded-full border-[0.125rem] border-[#2c2c2c] border-t-merged"
-        aria-hidden="true"
-      />
-    );
   const color =
-    status === "done"
+    status === "fixed"
       ? "text-success"
-      : status === "dismissed"
-        ? "text-[#6f6f6f]"
-        : "text-[#a4a4a2]";
+      : pending(status)
+        ? "text-[#a4a4a2]"
+        : "text-[#6f6f6f]";
   return (
     <svg
       viewBox="0 0 14 14"
       className={`size-[0.9375rem] shrink-0 ${color}`}
       aria-hidden="true"
     >
-      {status === "done" ? (
+      {status === "fixed" ? (
         <>
           <circle cx="7" cy="7" r="7" fill="currentColor" />
           <path
@@ -97,10 +97,10 @@ export function StatusMark({ status }: { status: FindingStatus }) {
             stroke="currentColor"
             strokeWidth="1.5"
           />
-          {status === "revising" && (
+          {status === "progress" && (
             <path d="M7 3.5a3.5 3.5 0 0 1 0 7Z" fill="currentColor" />
           )}
-          {status === "dismissed" && (
+          {!pending(status) && (
             <path
               d="M4.5 7h5"
               stroke="currentColor"
@@ -111,6 +111,27 @@ export function StatusMark({ status }: { status: FindingStatus }) {
         </>
       )}
     </svg>
+  );
+}
+
+const LEVELS: Severity[] = ["Low", "Medium", "High", "Critical"];
+
+/** Quiet on purpose: red is for something failing, not for a word. */
+export function SeverityMark({ level }: { level: Severity }) {
+  return (
+    <span className="inline-flex items-center gap-[0.45em] whitespace-nowrap text-[#a8a8a6]">
+      <span aria-hidden="true" className="flex items-end gap-[0.125em]">
+        {LEVELS.map((x, i) => (
+          <span
+            key={x}
+            className={`w-[0.1875em] rounded-[0.0625em] ${i <= LEVELS.indexOf(level) ? "bg-current" : "bg-white/[0.16]"}`}
+            style={{ height: `${0.3 + i * 0.17}em` }}
+          />
+        ))}
+      </span>
+      {level}
+      <span className="sr-only"> severity</span>
+    </span>
   );
 }
 
@@ -146,7 +167,7 @@ export function PullMark({ state }: { state: PullState }) {
   );
 }
 
-/** What started the run: a pull request, in its own state, or the clock. A ring as long as it is running. */
+/** What started the run: a pull request, in its own state, the clock, or a person. A ring as long as it is running. */
 export function RunMark({ run, running }: { run: Run; running: boolean }) {
   if (running)
     return (
@@ -168,41 +189,25 @@ export function RunMark({ run, running }: { run: Run; running: boolean }) {
             pathLength="100"
             className="run-ring"
             style={{
-              animationDuration: run.live ? "14s" : run.checks ? "9s" : "4s",
+              animationDuration: run.live ? "14s" : "4s",
             }}
           />
         </svg>
         <span className="sr-only">Running</span>
       </span>
     );
-  if (run.kind !== "scheduled") return <PullMark state={run.kind} />;
+  if (run.kind !== "scheduled" && run.kind !== "manual")
+    return <PullMark state={run.kind} />;
+  const scheduled = run.kind === "scheduled";
   return (
     <span className="flex shrink-0 text-[#9a9a9a]">
-      <Icon name="scheduled" className="size-[1.0625rem]" />
-      <span className="sr-only">Scheduled run</span>
-    </span>
-  );
-}
-
-const TAG_ORDER: Tag[] = ["Bug", "UI", "UX"];
-
-/** What a run found, by label: its icon and a count for each. */
-export function Tally({ tags }: { tags: Tag[] }) {
-  return (
-    <span className="inline-flex gap-[0.8em]">
-      {TAG_ORDER.map((t) => ({ t, n: tags.filter((x) => x === t).length })).map(
-        ({ t, n }) =>
-          n > 0 && (
-            <span
-              key={t}
-              className="inline-flex items-center gap-[0.35em] tabular-nums text-[#a8a8a6]"
-            >
-              <Icon name={TAG_ICON[t]} className="size-[1.1em]" />
-              {n}
-              <span className="sr-only">{t}</span>
-            </span>
-          ),
-      )}
+      <Icon
+        name={scheduled ? "scheduled" : "play"}
+        className="size-[1.0625rem]"
+      />
+      <span className="sr-only">
+        {scheduled ? "Scheduled run" : "Started by hand"}
+      </span>
     </span>
   );
 }
@@ -214,12 +219,12 @@ export function outcome(run: Run, findings: Finding[], running: boolean) {
   if (run.stopped) return { text: "Did not finish", more: 0, loud: true };
   if (run.checks)
     return {
-      text: `Fix check for “${title(run.checks)}”`,
+      text: `Fixed: ${title(run.checks)}`,
       more: 0,
       loud: false,
     };
   if (!run.findings.length)
-    return { text: "No findings", more: 0, loud: false };
+    return { text: "No bugs found", more: 0, loud: false };
   return {
     text: title(run.findings[0]!) ?? "",
     more: run.findings.length - 1,
@@ -249,7 +254,7 @@ export function Author({ name }: { name: string }) {
  */
 const row =
   "grid w-full cursor-pointer items-center gap-x-[0.75em] border-b border-white/[0.045] px-4 text-left transition-colors duration-100 hover:bg-white/[0.045] focus-visible:-outline-offset-2 active:bg-white/[0.07] max-lg:grid-cols-[1rem_minmax(0,1fr)_auto] max-lg:py-[0.6875rem] lg:h-[2.5rem] lg:whitespace-nowrap";
-const cols = "lg:grid-cols-[1.35em_3.9em_minmax(0,1fr)_4em_9em_5.2em_2.4em]";
+const cols = "lg:grid-cols-[1.35em_3.9em_minmax(0,1fr)_9em_9.5em_2.4em]";
 const colsRun =
   "lg:grid-cols-[1.35em_2.7em_8.6em_minmax(0,1fr)_3.6em_5.3em] min-[73.75rem]:grid-cols-[1.35em_2.7em_8.6em_minmax(0,1fr)_3.6em_5.4em_5.3em]";
 const small = "text-[#858585]";
@@ -257,37 +262,22 @@ const wide = `max-lg:hidden ${small}`;
 const under = `max-lg:col-start-2 max-lg:row-start-2 ${small}`;
 const age = `text-right tabular-nums ${small}`;
 
-export const caughtBy = (f: Finding) =>
-  f.by === "thought"
-    ? "An AI tester"
-    : f.by === "request"
-      ? "Request check"
-      : "UI measurement";
-
 /** The fix's own pull request follows the decision on it. */
-const FIX_STATE: Record<FindingStatus, PullState> = {
-  open: "open",
-  merging: "open",
-  revising: "draft",
-  done: "merged",
-  dismissed: "closed",
+const FIX: Record<FixState, { mark: PullState; name: string }> = {
+  draft: { mark: "draft", name: "Draft" },
+  revising: { mark: "draft", name: "Changes requested" },
+  ready: { mark: "open", name: "Ready to merge" },
+  merged: { mark: "merged", name: "Merged" },
+  closed: { mark: "closed", name: "Closed" },
 };
+export const fixName = (state: FixState) => FIX[state].name;
 
-export function FixMark({ status }: { status: FindingStatus }) {
-  if (status !== "merging") return <PullMark state={FIX_STATE[status]} />;
-  return (
-    <span className="flex shrink-0">
-      <span
-        className="spin size-[1rem] rounded-full border-[0.125rem] border-[#2c2c2c] border-t-merged"
-        aria-hidden="true"
-      />
-      <span className="sr-only">Merging</span>
-    </span>
-  );
-}
+export const FixMark = ({ state }: { state: FixState }) => (
+  <PullMark state={FIX[state].mark} />
+);
 
 /** All the lines a fix adds and removes. */
-export const sum = (f: Finding) =>
+export const sum = (f: Fixed) =>
   f.fix.files.reduce(
     (all, x) => ({ add: all.add + x.add, del: all.del + x.del }),
     { add: 0, del: 0 },
@@ -318,31 +308,23 @@ export const DIFF_LOOK = {
   " ": "text-[#8f8f8d]",
 };
 
-export function FixRow({ finding: f, go }: { finding: Finding; go: Go }) {
-  const steps = f.fix.checks.length;
+export function FixRow({ finding: f, go }: { finding: Fixed; go: Go }) {
   const files = f.fix.files.length;
   return (
     <button
       type="button"
       data-row={f.id}
-      onClick={() => go(`fixes/${f.id}`)}
+      onClick={() => go(`reviews/${f.id}`)}
       className={`${row} ${cols}`}
     >
-      <FixMark status={f.status} />
+      <FixMark state={f.fix.state} />
       <span className={`tabular-nums ${wide}`}>{f.fix.pr}</span>
       <span className="font-medium text-[#f2f2f0]">{f.fix.title}</span>
-      <TagMark tag={f.tag} />
       <span className={under}>
         <span className="lg:hidden">{f.fix.pr} · </span>
         {files} {files === 1 ? "file" : "files"} <Counts {...sum(f)} quiet />
       </span>
-      <span className={wide}>
-        {f.status === "open"
-          ? `${steps}/${steps} pass`
-          : f.status === "revising"
-            ? "Revising"
-            : STATUS[f.status]}
-      </span>
+      <span className={wide}>{fixName(f.fix.state)}</span>
       <span className={`max-lg:col-start-3 max-lg:row-start-2 ${age}`}>
         {f.age}
       </span>
@@ -506,7 +488,7 @@ export function Log({
             </span>
             {found ? (
               <span className="flex items-center gap-2 whitespace-nowrap">
-                <TagMark tag={found.tag} />
+                <SeverityMark level={found.severity} />
                 <Icon name="chevron" className="size-4 text-[#858585]" />
               </span>
             ) : (
@@ -525,7 +507,7 @@ export function Log({
               <button
                 type="button"
                 data-row={found.id}
-                onClick={() => go(`inbox/${found.id}`)}
+                onClick={() => go(`findings/${found.id}`)}
                 className={`${look} cursor-pointer transition-colors duration-100 hover:bg-white/[0.035] focus-visible:-outline-offset-2 active:bg-white/[0.06]`}
               >
                 {inner}

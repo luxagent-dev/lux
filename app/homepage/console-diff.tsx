@@ -2,11 +2,11 @@
 
 import { useState, type ReactNode } from "react";
 import { diffs } from "./content/fixes.ts";
-import type { Finding } from "./content/types.ts";
+import type { Fixed } from "./content/types.ts";
 import { Counts, DIFF_LOOK } from "./console-parts.tsx";
 import { Icon } from "./icons.tsx";
 
-/* The diffs of every fix. They are heavy, so they arrive after the rest of the console. */
+/* The diffs of the draft fixes. They are heavy, so they arrive after the rest of the console. */
 
 type Row = {
   was?: number;
@@ -137,7 +137,7 @@ function FileDiff({
 }
 
 /** Every changed file, in full. The counts come from the finding, the lines from here. */
-export function Diffs({ finding: f }: { finding: Finding }) {
+export function Diffs({ finding: f }: { finding: Fixed }) {
   /** Only small screens fold the code away. */
   const [open, setOpen] = useState(false);
   return (

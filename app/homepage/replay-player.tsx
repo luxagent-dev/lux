@@ -9,13 +9,18 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { replayDemo } from "./content/demo.ts";
-import type { EventKind, ReplayRun, ReplayStep } from "./content/types.ts";
+import { findings, replayDemo, runs as tests } from "./content/demo.ts";
+import type {
+  EventKind,
+  Finding,
+  ReplayRun,
+  ReplayStep,
+} from "./content/types.ts";
 import { ActionLink } from "./action-link.tsx";
 import { KINDS } from "./events.ts";
 import { Icon } from "./icons.tsx";
 import { useGlide, useOnScreen, useReducedMotion } from "./motion.tsx";
-import { TagMark } from "./ui.tsx";
+import { SeverityMark } from "./console-parts.tsx";
 
 const {
   length: LENGTH,
@@ -48,7 +53,7 @@ const typedBy = (text: string, done: number, t: number) =>
 
 type Panel = { title: string; text: string; action?: string };
 
-/** Everything on screen follows from the time and the draft fix, so scrubbing backwards just works. */
+/** Everything on screen follows from the time and the fix, so scrubbing backwards just works. */
 function screenAt(run: ReplayRun, t: number, fixed: boolean) {
   const past = (does: ReplayStep["does"], after = 0) =>
     t >= time(run, does) + after;
@@ -102,7 +107,7 @@ function screenAt(run: ReplayRun, t: number, fixed: boolean) {
         : typedBy(german.old, time(run, "expiry"), t),
     error,
     covered: error && !fixed,
-    measured: past("measure") && error ? (fixed ? "0 px" : "38 px") : null,
+    measured: past("measure") && error ? (fixed ? "In view" : "Covered") : null,
     left: !fixed && past("leave"),
   };
 }
@@ -186,6 +191,8 @@ export function ReplayPlayer() {
   const [id, setId] = useState(runs[0]!.id);
   const [fixed, setFixed] = useState(false);
   const run = runs.find((r) => r.id === id) as ReplayRun;
+  const finding = findings.find((f) => f.id === run.finding) as Finding;
+  const pull = tests.find((r) => r.id === finding.run)?.pr;
   const failed = fixed ? -1 : failure(run);
 
   const [t, setT] = useState(() => failsAt(runs[0]!));
@@ -257,7 +264,7 @@ export function ReplayPlayer() {
   const phone = run.device === "Phone";
   const says = (s: ReplayStep) => (fixed && s.fixed) || s.text;
 
-  /** Another finding, or the same one with the draft fix. With reduced motion it opens on the moment that matters. */
+  /** Another finding, or the same one with the fix. With reduced motion it opens on the moment that matters. */
   const open = (next: ReplayRun, withFix: boolean) => {
     setId(next.id);
     setFixed(withFix);
@@ -603,7 +610,7 @@ export function ReplayPlayer() {
               key={`${id}-${target}`}
               className={`cursor-tag absolute w-fit rounded-[0.375rem] bg-highlight px-[0.4375rem] text-[max(0.75rem,12px)] font-semibold leading-5 text-[#1a1408] ${REST[target].tag}`}
             >
-              {run.as}
+              Lux
             </span>
           </span>
         </div>
@@ -660,7 +667,7 @@ export function ReplayPlayer() {
             type="single"
             value={fixed ? "after" : "before"}
             onValueChange={(v) => v && open(run, v === "after")}
-            aria-label="Draft fix"
+            aria-label="Fix"
             className="relative flex h-10 shrink-0 items-center rounded-[0.625rem] max-sm:w-full border border-line-strong bg-[#111] px-[0.1875rem] text-[max(0.875rem,12px)] font-medium"
           >
             <span
@@ -703,10 +710,10 @@ export function ReplayPlayer() {
               key={r.id}
               value={r.id}
               data-glide={r.id}
-              aria-label={`${r.tag}: ${r.title}`}
+              aria-label={r.title}
               className={`relative flex h-9 flex-1 cursor-pointer items-center justify-center rounded-[0.4375rem] transition-colors active:text-white/70 ${id === r.id ? "text-ink" : "text-[#8f8f8f] hover:text-white"}`}
             >
-              {r.tag}
+              {r.tab}
             </ToggleGroup.Item>
           ))}
         </ToggleGroup.Root>
@@ -721,13 +728,13 @@ export function ReplayPlayer() {
                 Fixed
               </span>
             ) : (
-              <TagMark tag={run.tag} />
+              <SeverityMark level={finding.severity} />
             )}
           </span>
         </div>
         <p className="mt-1 flex items-center gap-[0.375rem] text-[max(0.875rem,12px)] leading-5 text-[#8a8a8a]">
           <Icon name={phone ? "phone" : "laptop"} className="size-4" />
-          {run.as}, an AI tester on a {run.device.toLowerCase()}
+          {finding.page}, {phone ? "360 px wide" : "1440 px wide"}
         </p>
         <ol className="mt-3 flex flex-col gap-1">
           {run.steps.map((s, i) => {
@@ -777,15 +784,12 @@ export function ReplayPlayer() {
           </p>
           <p className="mt-2 flex items-center justify-between gap-2 text-[max(0.875rem,12px)]">
             <span className="flex min-w-0 items-center gap-2 font-medium text-[#dcdcda]">
-              <Icon
-                name="terminal"
-                className="size-4 shrink-0 text-[#8a8a8a]"
-              />
-              {run.line}
+              <Icon name="pull" className="size-4 shrink-0 text-[#8a8a8a]" />
+              Pull request {pull}
             </span>
             {fixed ? (
               <ActionLink
-                to={{ href: "#console", view: `inbox/${run.finding}` }}
+                to={{ href: "#console", view: `findings/${run.finding}` }}
                 className={chip}
               >
                 {replayDemo.fixLink}

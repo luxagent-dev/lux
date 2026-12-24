@@ -1,18 +1,18 @@
 import type { ReactNode } from "react";
-import type { Finding, LogRow, Run, ShotBlock } from "./content/types.ts";
+import type { Finding, Fixed, Run, ShotBlock } from "./content/types.ts";
 import {
-  caughtBy,
   Counts,
   FixMark,
+  fixName,
   Log,
-  StatusMark,
+  pending,
+  SeverityMark,
   STATUS,
+  StatusMark,
   sum,
   type ConsoleState,
 } from "./console-parts.tsx";
-import { TagMark } from "./ui.tsx";
-import { Decision } from "./console-decision.tsx";
-import { KINDS } from "./events.ts";
+import { FindingActions, FixActions } from "./console-decision.tsx";
 import { Icon } from "./icons.tsx";
 
 export function Jump({
@@ -35,7 +35,7 @@ export function Jump({
   );
 }
 
-/** A saved view of the page, with what was measured marked on it. */
+/** A screenshot of the page, with the part it is about marked on it. */
 export function Shot({
   address,
   phone,
@@ -94,17 +94,6 @@ export function Shot({
   );
 }
 
-/** The three or four recorded moments that tell the story. */
-function moments(f: Finding): LogRow[] {
-  const at = f.log.findIndex((r) => r.bad);
-  const before = f.log.slice(0, at).findLast((r) => r.kind === "click");
-  const thought = f.log.find((r) => r.kind === "thought" && !r.bad);
-  const again = before ? undefined : f.log.slice(at + 1).find((r) => r.bad);
-  return f.log.filter(
-    (r) => r === before || r === f.log[at] || r === thought || r === again,
-  );
-}
-
 function Head({ children, note }: { children: ReactNode; note?: ReactNode }) {
   return (
     <h4 className="mb-1 flex items-center justify-between gap-3 font-ui font-medium text-[#ededeb]">
@@ -114,28 +103,31 @@ function Head({ children, note }: { children: ReactNode; note?: ReactNode }) {
   );
 }
 
-function Checked({ title, rows }: { title: string; rows: string[] }) {
-  if (!rows.length) return null;
+const title =
+  "font-sans text-[1.625rem] font-[650] leading-[2rem] tracking-[-0.01em] text-ink outline-none";
+/** What can be done stays in reach, however long the page is. */
+const actions =
+  "sticky bottom-0 z-10 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-7 lg:px-7";
+
+function BeforeAndNow({ finding: f }: { finding: Finding }) {
   return (
-    <div className="flex gap-4 border-t border-white/[0.05] py-[0.5rem]">
-      <h5 className="w-[7em] shrink-0 font-ui text-[#858585]">{title}</h5>
-      <ul className="flex flex-wrap gap-x-5 gap-y-1">
-        {rows.map((r) => (
-          <li key={r} className="flex items-center gap-2 text-[#c4c4c2]">
-            <Icon
-              name="check"
-              className="size-4 shrink-0 text-success"
-              stroke={2.2}
-            />
-            {r}
-          </li>
-        ))}
-      </ul>
+    <div className="mt-6 grid gap-x-3 gap-y-5 sm:grid-cols-2">
+      {[
+        { name: "Before", blocks: f.shot.blocks },
+        { name: "After", blocks: f.shot.fixed, good: true },
+      ].map(({ name, ...shot }) => (
+        <section key={name} className="flex flex-col">
+          <Head>{name}</Head>
+          <div className="mt-1 grow">
+            <Shot address={f.shot.address} phone={f.shot.phone} {...shot} />
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
 
-/** A finding with its whole fix, the same in the inbox and in Fixes: what broke, the proof, every changed line, what was checked. */
+/** A finding, as Lux reports it: what broke, the proof, how to see it again, and what may fix it. */
 export function FindingPane({
   finding: f,
   app,
@@ -145,25 +137,25 @@ export function FindingPane({
 }) {
   const run = app.runs.find((r) => r.id === f.run) as Run;
   const [expected, happened] = f.versus;
-  const { files, checks, also } = f.fix;
-  const line =
-    "grid grid-cols-[2.4em_1.2em_minmax(0,1fr)] items-baseline gap-x-[0.75em] border-t border-white/[0.05] py-[0.375rem]";
+  const later = app.runs.find((r) => r.checks === f.id);
+  const says = app.waiting.includes(f.id)
+    ? "Waiting for deploy. Lux checks the fix after the next production deploy."
+    : (f.closed ??
+      (run.pr && pending(f.status)
+        ? `Lux checks this again on the next commit to pull request ${run.pr}.`
+        : undefined));
   return (
     <article className="px-4 pt-5 lg:px-7 lg:pt-4">
-      <h3
-        data-title
-        tabIndex={-1}
-        className="font-sans text-[1.625rem] font-[650] leading-[2rem] tracking-[-0.01em] text-ink outline-none"
-      >
+      <h3 data-title tabIndex={-1} className={title}>
         {f.title}
       </h3>
       <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[#a8a8a6]">
-        <TagMark tag={f.tag} />
+        <SeverityMark level={f.severity} />
         <span className="inline-flex items-center gap-[0.4375rem]">
           <StatusMark status={f.status} />
           {STATUS[f.status]}
         </span>
-        <span>{f.severity} severity</span>
+        {f.checked && <span>Reproduced by a second agent</span>}
       </p>
       <p className="mt-2 max-w-[44rem] leading-[1.5] text-[#b4b4b2]">
         {f.impact}
@@ -196,86 +188,119 @@ export function FindingPane({
         ))}
       </dl>
 
-      <section className="mt-4">
-        <Head>Evidence</Head>
-        <ol>
-          {moments(f).map((r, i) => (
-            <li key={i} className={line}>
-              <span className="tabular-nums text-[#858585]">{r.time}</span>
-              <Icon
-                name={KINDS[r.kind].icon}
-                className={`size-[1.15em] self-center ${r.bad ? "text-danger" : "text-[#9a9a9a]"}`}
-              />
-              <span
-                className={
-                  r.bad ? "font-medium text-[#f0f0ee]" : "text-[#bcbcba]"
-                }
-              >
-                {r.text}
-              </span>
-            </li>
-          ))}
-          <li className={line}>
-            <span aria-hidden="true" />
-            <Icon
-              name="terminal"
-              className="size-[1.15em] self-center text-[#9a9a9a]"
-            />
-            <span className="flex flex-wrap justify-between gap-x-4">
-              <code className="min-w-0 break-words font-mono text-[1em] text-[#f0f0ee]">
-                {f.code}
-              </code>
-              <span className="text-[#858585]">
-                {f.file}, line {f.line}
-              </span>
-            </span>
-          </li>
-        </ol>
-        <p className="mt-2 leading-[1.5] text-[#a4a4a2]">
-          <span className="text-[#858585]">Why the tests missed it: </span>
-          {f.missed}
+      {says && (
+        <p className="mt-5 flex gap-2 leading-[1.5] text-[#c4c4c2]">
+          <Icon
+            name={f.closed ? "check" : "recheck"}
+            className={`mt-[0.1875rem] size-4 shrink-0 ${f.closed ? "text-success" : "text-[#9a9a9a]"}`}
+            stroke={f.closed ? 2.2 : undefined}
+          />
+          <span>
+            {says}{" "}
+            {later && (
+              <Jump quiet onClick={() => app.go(`runs/${later.id}`)}>
+                See the run
+              </Jump>
+            )}
+          </span>
         </p>
-      </section>
+      )}
 
-      <section className="mt-6">
-        <Head
-          note={
-            <span className="flex items-center gap-2">
-              <FixMark status={f.status} />
-              {f.fix.pr}
-            </span>
-          }
-        >
-          {f.fix.title}
-        </Head>
-        <p className="max-w-[44rem] leading-[1.5] text-[#b4b4b2]">
-          {f.fix.cause}
+      {f.closed ? (
+        <BeforeAndNow finding={f} />
+      ) : (
+        <section className="mt-6">
+          <Head>Screenshot</Head>
+          <div className="mt-1">
+            <Shot
+              address={f.shot.address}
+              phone={f.shot.phone}
+              blocks={f.shot.blocks}
+            />
+          </div>
+        </section>
+      )}
+
+      <section className="mt-7">
+        <Head>Evidence</Head>
+        <div className="mt-2">
+          <Log rows={f.log} />
+        </div>
+        <p className="mt-3 text-[#858585]">
+          Found in{" "}
+          <Jump quiet onClick={() => app.go(`runs/${run.id}`)}>
+            {run.pr ? `the test of pull request ${run.pr}` : `${run.title}`}
+          </Jump>
+          , {run.when} ago
         </p>
-        <p className="mt-3 flex justify-between gap-3 text-[#858585]">
-          {files.length} {files.length === 1 ? "file" : "files"} changed
-          <Counts {...sum(f)} />
-        </p>
-        {app.Diffs && <app.Diffs finding={f} />}
       </section>
 
       <section className="mt-7">
-        <Head note={`${checks.length} of ${checks.length} steps pass`}>
-          Checked with the fix
-        </Head>
+        <Head>Steps to reproduce</Head>
+        <ol className="mt-2 flex list-decimal flex-col gap-[0.375rem] pl-5 leading-[1.5] text-[#c4c4c2] marker:text-[#858585]">
+          {f.steps.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="mt-7">
+        <Head>Suggested fix</Head>
+        <p className="max-w-[44rem] leading-[1.5] text-[#b4b4b2]">
+          {f.suggestion}
+        </p>
+      </section>
+
+      <div className={actions}>
+        {app.notice && <div className="mb-2 lg:hidden">{app.notice}</div>}
+        <FindingActions finding={f} app={app} />
+      </div>
+    </article>
+  );
+}
+
+/** A draft fix, as its pull request shows it: the cause, before and after, every changed line, what was checked. */
+export function FixPane({
+  finding: f,
+  app,
+}: {
+  finding: Fixed;
+  app: ConsoleState;
+}) {
+  const { files, checks, state } = f.fix;
+  return (
+    <article className="px-4 pt-5 lg:px-7 lg:pt-6">
+      <h3 data-title tabIndex={-1} className={title}>
+        {f.fix.title}
+      </h3>
+      <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[#a8a8a6]">
+        <span className="inline-flex items-center gap-[0.4375rem]">
+          <FixMark state={state} />
+          {fixName(state)}
+        </span>
+        <span>
+          {app.projects.find((x) => x.name === f.project)?.repo} {f.fix.pr}
+        </span>
+        <Jump quiet onClick={() => app.go(`findings/${f.id}`)}>
+          {f.title}
+        </Jump>
+      </p>
+      <p className="mt-3 max-w-[44rem] leading-[1.5] text-[#b4b4b2]">
+        {f.fix.cause}
+      </p>
+
+      <BeforeAndNow finding={f} />
+
+      <section className="mt-7">
+        <Head>Checked before you see it</Head>
         <ul>
           {checks.map((c) => (
             <li
               key={c.text}
-              className="grid grid-cols-[1rem_minmax(0,1fr)_auto_auto] items-center gap-x-3 border-t border-white/[0.05] py-[0.5rem]"
+              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 border-t border-white/[0.05] py-[0.5rem]"
             >
-              <Icon
-                name={KINDS[c.kind].icon}
-                className="size-4 text-[#9a9a9a]"
-              />
               <span className="text-[#dcdcda]">{c.text}</span>
-              <span className="text-[#858585]">
-                {c.was === c.now ? "" : c.was}
-              </span>
+              <span className="text-[#858585]">{c.was}</span>
               <span className="flex min-w-[6rem] items-center justify-end gap-[0.375rem] text-right font-medium text-[#ededeb]">
                 {c.now}
                 <Icon
@@ -287,58 +312,16 @@ export function FindingPane({
             </li>
           ))}
         </ul>
-        <Checked title="Flows" rows={also.flows} />
-        <Checked title="UI checks" rows={also.rules} />
-        <Checked title="Tests" rows={[also.tests]} />
       </section>
 
-      <div className="mt-7 grid gap-x-3 gap-y-5 sm:grid-cols-2">
-        {[
-          { title: "Before", blocks: f.shot.blocks },
-          { title: "After", blocks: f.shot.fixed, good: true },
-        ].map(({ title, ...shot }) => (
-          <section key={title} className="flex flex-col">
-            <Head>{title}</Head>
-            <div className="mt-1 grow">
-              <Shot address={f.shot.address} phone={f.shot.phone} {...shot} />
-            </div>
-          </section>
-        ))}
-      </div>
       <section className="mt-7">
-        <Head>Steps to reproduce</Head>
-        <ol className="mt-2 flex list-decimal flex-col gap-[0.375rem] pl-5 leading-[1.5] text-[#c4c4c2] marker:text-[#858585]">
-          {f.steps.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ol>
-        <p className="mt-3 flex gap-2 leading-[1.5] text-[#c4c4c2]">
-          <Icon
-            name="check"
-            className="mt-[0.125rem] size-4 shrink-0 text-success"
-            stroke={2.2}
-          />
-          {f.confirmed}
-        </p>
-      </section>
-      <section className="mt-7">
-        <Head>Recorded steps</Head>
-        <div className="mt-2">
-          <Log rows={f.log} />
-        </div>
-        <p className="mt-4 text-[#858585]">
-          Caught by: {caughtBy(f)}, in{" "}
-          <Jump quiet onClick={() => app.go(`runs/${run.id}`)}>
-            run {run.pr}
-          </Jump>
-          , {run.when} ago
-        </p>
+        <Head note={<Counts {...sum(f)} />}>{files.length} files changed</Head>
+        {app.Diffs && <app.Diffs finding={f} />}
       </section>
 
-      {/* the decision stays in reach, however long the fix is */}
-      <div className="sticky bottom-0 z-10 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-7 lg:px-7">
+      <div className={actions}>
         {app.notice && <div className="mb-2 lg:hidden">{app.notice}</div>}
-        <Decision finding={f} app={app} />
+        <FixActions finding={f} app={app} />
       </div>
     </article>
   );

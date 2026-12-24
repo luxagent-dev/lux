@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useId,
   useState,
   type Dispatch,
   type ReactNode,
@@ -9,22 +8,20 @@ import {
 } from "react";
 import {
   agentAccess,
+  allowance,
   integrations,
-  limits,
   logins,
   members,
   providers,
-  purchase,
-  purchases,
-  scopes,
+  roles,
   settingsPages,
-  tokens,
   type SettingsPage,
 } from "./content/settings.ts";
 import type { Run } from "./content/types.ts";
 import { Dialog, field, Field, Options } from "./console-dialog.tsx";
 import { Menu, MenuChoices, MenuItem } from "./console-menu.tsx";
 import { Author, Button, type ConsoleState } from "./console-parts.tsx";
+import { Block, line, List, Row, small } from "./console-rows.tsx";
 import { Icon } from "./icons.tsx";
 import { Mark } from "./marks.tsx";
 
@@ -32,7 +29,6 @@ import { Mark } from "./marks.tsx";
 
 /** What can be changed here. The console keeps it, so it is still there after a look elsewhere. */
 const START = {
-  prefix: "SUN",
   members: members.map((m) => ({ ...m, invited: false })),
   links: Object.fromEntries(
     integrations.map((x) => [x.id, { on: x.on, where: x.where }]),
@@ -42,11 +38,6 @@ const START = {
     string,
     string
   >,
-  tokens,
-  purchases,
-  /** Spent in all, in cents, when the first of the connected keys was added, and what earlier keys paid for. */
-  keySince: null as number | null,
-  onKeys: 0,
 };
 export type Prefs = typeof START;
 
@@ -58,72 +49,6 @@ type Page = {
   ask: Dispatch<SetStateAction<ReactNode>>;
   done: () => void;
 };
-
-const small = "text-[#858585]";
-const line = "border-t border-white/[0.05] first:border-t-0";
-
-function Block({
-  title,
-  note,
-  action,
-  children,
-}: {
-  title?: string;
-  note?: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="mt-7 first:mt-0">
-      {title && (
-        <div className="mb-2 flex min-h-[2.125rem] items-center justify-between gap-3">
-          <h4 className="font-ui font-medium text-[#ededeb]">
-            {title}
-            {note && (
-              <span className="ml-2 font-normal text-[#858585]">{note}</span>
-            )}
-          </h4>
-          {action}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-const List = ({ children }: { children: ReactNode }) => (
-  <ul className="border-y border-white/[0.06]">{children}</ul>
-);
-
-/** A line of a settings page: what it is, something about it, and its control. */
-function Row({
-  icon,
-  name,
-  does,
-  children,
-}: {
-  icon?: ReactNode;
-  name: ReactNode;
-  does?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <li
-      className={`flex min-h-[3.25rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 py-[0.625rem] ${line}`}
-    >
-      <span className="flex min-w-0 items-center gap-3">
-        {icon}
-        <span className="min-w-0 leading-[1.45]">
-          <span className="block font-medium text-[#ededeb]">{name}</span>
-          {does && <span className="block text-[#8f8f8d]">{does}</span>}
-        </span>
-      </span>
-      {children && (
-        <span className="ml-auto flex items-center gap-3">{children}</span>
-      )}
-    </li>
-  );
-}
 
 /** Saved when you leave the field or press Enter. */
 function TextSetting({
@@ -162,67 +87,6 @@ function TextSetting({
       }}
       className={`${field} ${className}`}
     />
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step,
-  unit,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  onChange: (v: number) => void;
-}) {
-  const id = useId();
-  const set = (v: number) =>
-    Number.isFinite(v) && onChange(Math.min(max, Math.max(min, v)));
-  const nudge =
-    "flex h-full w-8 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:text-white disabled:cursor-default disabled:text-[#4a4a4a] focus-visible:-outline-offset-2 max-lg:w-10";
-  return (
-    <span className="flex items-center gap-2">
-      <span className="flex h-[2.125rem] items-center rounded-[0.5rem] border border-white/[0.1] bg-white/[0.03] transition-colors focus-within:border-white/[0.4] max-lg:h-10">
-        <button
-          type="button"
-          aria-label={`Lower ${label}`}
-          disabled={value <= min}
-          onClick={() => set(value - step)}
-          className={nudge}
-        >
-          −
-        </button>
-        <input
-          id={id}
-          type="number"
-          inputMode="decimal"
-          aria-label={label}
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onChange={(e) => set(e.target.valueAsNumber)}
-          className="h-full w-[2.75em] bg-transparent text-center tabular-nums text-ink outline-none [appearance:textfield] max-lg:text-[16px] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-        />
-        <button
-          type="button"
-          aria-label={`Raise ${label}`}
-          disabled={value >= max}
-          onClick={() => set(value + step)}
-          className={nudge}
-        >
-          +
-        </button>
-      </span>
-      <span className={`w-[4.5em] ${small}`}>{unit}</span>
-    </span>
   );
 }
 
@@ -294,10 +158,10 @@ function Invite({
   onClose: () => void;
 }) {
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState("Member");
+  const [role, setRole] = useState("Operator");
   return (
     <Dialog
-      title="Invite a member"
+      title="Invite people"
       confirm="Send invite"
       ready={/^\S+@\S+\.\S+$/.test(email)}
       onConfirm={() => onInvite(email, role)}
@@ -310,12 +174,7 @@ function Invite({
         onChange={(e) => setEmail(e.target.value)}
         placeholder="name@company.com"
       />
-      <Options
-        label="Role"
-        value={role}
-        options={["Admin", "Member"]}
-        onChange={setRole}
-      />
+      <Options label="Role" value={role} options={roles} onChange={setRole} />
     </Dialog>
   );
 }
@@ -335,20 +194,6 @@ function Workspace({ app, prefs, set, ask, done }: Page) {
                 app.rename(v);
                 app.say("Name saved");
               }}
-            />
-          </Row>
-          <Row name="ID prefix" does="Used for new findings">
-            <TextSetting
-              label="ID prefix"
-              value={prefs.prefix}
-              className="!w-[6rem]"
-              clean={(v) =>
-                v
-                  .toUpperCase()
-                  .replace(/[^A-Z]/g, "")
-                  .slice(0, 5)
-              }
-              onSave={(prefix) => set({ prefix }, "ID prefix saved")}
             />
           </Row>
         </List>
@@ -389,13 +234,13 @@ function Workspace({ app, prefs, set, ask, done }: Page) {
               name={m.name}
               does={m.invited ? "Invited" : undefined}
             >
-              {m.role === "Owner" ? (
-                <span className="px-2 text-[#8f8f8d]">Owner</span>
+              {m === prefs.members[0] ? (
+                <span className="px-2 text-[#8f8f8d]">{m.role}</span>
               ) : (
                 <Pick
                   label={`Role of ${m.name}`}
                   value={m.role}
-                  options={["Admin", "Member"]}
+                  options={roles}
                   onChange={(role) =>
                     set(
                       {
@@ -424,24 +269,6 @@ const total = (runs: Run[]) => runs.reduce((sum, r) => sum + cents(r), 0);
 /** Runs that have finished, so what they cost is known. */
 const finished = (app: ConsoleState) => app.runs.filter((r) => !app.running(r));
 
-/** Runs use a connected key first. This keeps what they cost while it was connected apart from the credits. */
-function withKeys(
-  app: ConsoleState,
-  prefs: Prefs,
-  id: string,
-  ends: string,
-): Partial<Prefs> {
-  const keys = { ...prefs.keys, [id]: ends };
-  const spent = total(finished(app));
-  const connected = Object.values(keys).some(Boolean);
-  if (connected) return { keys, keySince: prefs.keySince ?? spent };
-  return {
-    keys,
-    keySince: null,
-    onKeys: prefs.onKeys + spent - (prefs.keySince ?? spent),
-  };
-}
-
 function Bar({ share, label }: { share: number; label: string }) {
   return (
     <span
@@ -457,103 +284,38 @@ function Bar({ share, label }: { share: number; label: string }) {
   );
 }
 
-function BuyCredits({
-  onBuy,
-  onClose,
-}: {
-  onBuy: (n: number) => void;
-  onClose: () => void;
-}) {
-  const [text, setText] = useState("10");
-  const amount = Number(text);
-  const fine =
-    /^\d+(\.\d{1,2})?$/.test(text) &&
-    amount >= purchase.min &&
-    amount <= purchase.max;
-  return (
-    <Dialog
-      title="Buy Lux credits"
-      confirm={fine ? `Buy ${dollars(amount * 100)}` : "Buy"}
-      ready={fine}
-      onConfirm={() => onBuy(amount)}
-      onClose={onClose}
-    >
-      <Field
-        label="Amount in dollars"
-        inputMode="decimal"
-        value={text}
-        onChange={(e) => setText(e.target.value.trim())}
-        error={
-          text && !fine
-            ? `Enter an amount from $${purchase.min} to $${purchase.max}.`
-            : undefined
-        }
-      />
-      <div className="flex gap-2">
-        {purchase.presets.map((n) => (
-          <Button key={n} onClick={() => setText(String(n))}>
-            ${n}
-          </Button>
-        ))}
-      </div>
-    </Dialog>
-  );
-}
-
-function Usage({ app, prefs, set, ask, done }: Page) {
-  const [today] = useState(() => new Date());
-  const day = (ago: number) =>
-    new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate() - ago,
-    ).toLocaleDateString("en-US", {
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    });
+function Usage({ app, prefs }: Page) {
   const runs = finished(app);
   const spent = total(runs);
-  const bought = prefs.purchases.reduce((sum, p) => sum + p.amount * 100, 0);
-  const left = bought - ((prefs.keySince ?? spent) - prefs.onKeys);
   const own = providers.filter((p) => prefs.keys[p.id]).map((p) => p.name);
+  const active = app.runs.filter((r) => app.running(r)).length;
   const items = "grid items-center gap-4 py-[0.6875rem]";
+  const most = allowance.monthly * 100;
   return (
     <>
       <Block>
         <List>
-          <Row
-            name="Lux credits"
-            does={own.length ? "Used when no AI key is connected" : undefined}
-          >
-            <span className="text-[1.125em] font-medium tabular-nums text-ink">
-              {dollars(left)}
+          <li className={`py-[0.8125rem] ${line}`}>
+            <p className="mb-3 flex justify-between gap-4">
+              <span className="font-medium text-[#ededeb]">
+                Monthly spending
+              </span>
+              <span className="tabular-nums text-[#c4c4c2]">
+                {dollars(spent)} / {dollars(most)}
+              </span>
+            </p>
+            <Bar
+              share={(spent / most) * 100}
+              label={`${Math.round((spent / most) * 100)} percent of the limit`}
+            />
+          </li>
+          <Row name="Active runs">
+            <span className="tabular-nums text-[#c4c4c2]">
+              {active} / {allowance.atOnce}
             </span>
-            <Button
-              onClick={() =>
-                ask(
-                  <BuyCredits
-                    onClose={done}
-                    onBuy={(amount) =>
-                      set(
-                        {
-                          purchases: [
-                            { daysAgo: 0, amount },
-                            ...prefs.purchases,
-                          ],
-                        },
-                        `${dollars(amount * 100)} added`,
-                      )
-                    }
-                  />,
-                )
-              }
-            >
-              Buy credits
-            </Button>
           </Row>
           <Row
-            name="Your own AI key"
+            name="AI provider keys"
             does={
               own.length
                 ? `${own.join(" and ")} ${own.length > 1 ? "bill" : "bills"} you directly`
@@ -566,24 +328,7 @@ function Usage({ app, prefs, set, ask, done }: Page) {
           </Row>
         </List>
       </Block>
-      <Block title="Default limits for each run">
-        <List>
-          {limits.map((l) => (
-            <Row key={l.id} name={l.name} does={l.does}>
-              <NumberField
-                label={`${l.name.toLowerCase()} limit`}
-                value={app.values[l.id]!}
-                min={l.min}
-                max={l.max}
-                step={l.step}
-                unit={l.unit}
-                onChange={(v) => app.setValue(l.id, v)}
-              />
-            </Row>
-          ))}
-        </List>
-      </Block>
-      <Block title="Spent by project" note={`${dollars(spent)} in total`}>
+      <Block title="Use by project">
         <List>
           {app.projects.map((p) => {
             const cost = total(runs.filter((r) => r.project === p.name));
@@ -603,7 +348,7 @@ function Usage({ app, prefs, set, ask, done }: Page) {
           })}
         </List>
       </Block>
-      <Block title="Spent by run">
+      <Block title="Use by run">
         <List>
           {app.runs.map((r) => (
             <li key={r.id} className={line}>
@@ -618,21 +363,6 @@ function Usage({ app, prefs, set, ask, done }: Page) {
                   {app.running(r) ? "Running" : r.cost}
                 </span>
               </button>
-            </li>
-          ))}
-        </List>
-      </Block>
-      <Block title="Credits bought">
-        <List>
-          {prefs.purchases.map((p, i) => (
-            <li
-              key={prefs.purchases.length - i}
-              className={`${items} grid-cols-[minmax(0,1fr)_auto] ${line}`}
-            >
-              <span className="text-[#dcdcda]">{day(p.daysAgo)}</span>
-              <span className="tabular-nums text-[#c4c4c2]">
-                {dollars(p.amount * 100)}
-              </span>
             </li>
           ))}
         </List>
@@ -691,7 +421,7 @@ function Connections({ prefs, set, ask, done }: Page) {
                           title={`Disconnect ${x.name}?`}
                           text={
                             x.id === "github"
-                              ? "Lux can no longer review pull requests or open fixes."
+                              ? "Lux can no longer test pull requests or open draft fixes."
                               : `Nothing more is sent to ${x.name}.`
                           }
                           confirm="Disconnect"
@@ -738,7 +468,7 @@ function AddLogin({
   const [project, setProject] = useState(projects[0]);
   return (
     <Dialog
-      title="Add a login"
+      title="Add a test login"
       text="Use a test account, not a real customer."
       confirm="Add login"
       ready={Boolean(name.trim() && user.trim() && secret)}
@@ -776,7 +506,7 @@ function AddLogin({
 function Credentials({ app, prefs, set, ask, done }: Page) {
   return (
     <Block
-      title="Login profiles"
+      title="Test logins"
       action={
         <Button
           onClick={() =>
@@ -786,7 +516,7 @@ function Credentials({ app, prefs, set, ask, done }: Page) {
                 onClose={done}
                 onAdd={(name, project) =>
                   set(
-                    { logins: [...prefs.logins, { name, project, used: "" }] },
+                    { logins: [...prefs.logins, { name, project }] },
                     "Login added",
                   )
                 }
@@ -800,11 +530,7 @@ function Credentials({ app, prefs, set, ask, done }: Page) {
     >
       <List>
         {prefs.logins.map((l) => (
-          <Row
-            key={l.name}
-            name={l.name}
-            does={`${l.project}. ${l.used ? `Last used in ${l.used}` : "Not used yet"}`}
-          >
+          <Row key={l.name} name={l.name} does={l.project}>
             <span
               className={`tracking-[0.1em] max-sm:hidden ${small}`}
               aria-label="Password hidden"
@@ -875,9 +601,9 @@ function AddKey({
   );
 }
 
-function Keys({ app, prefs, set, ask, done }: Page) {
+function Keys({ prefs, set, ask, done }: Page) {
   const save = (id: string, ends: string, said: string) =>
-    set(withKeys(app, prefs, id, ends), said);
+    set({ keys: { ...prefs.keys, [id]: ends } }, said);
   return (
     <Block>
       <List>
@@ -901,13 +627,7 @@ function Keys({ app, prefs, set, ask, done }: Page) {
                     ends ? (
                       <Dialog
                         title={`Remove the ${p.name} key?`}
-                        text={
-                          providers.some(
-                            (x) => x.id !== p.id && prefs.keys[x.id],
-                          )
-                            ? "Runs use your other key."
-                            : "Runs use your Lux credits."
-                        }
+                        text="Agents that use it can no longer run."
                         confirm="Remove"
                         onConfirm={() =>
                           save(p.id, "", `${p.name} key removed`)
@@ -934,122 +654,8 @@ function Keys({ app, prefs, set, ask, done }: Page) {
         })}
       </List>
       <p className={`mt-3 leading-[1.5] ${small}`}>
-        With your own key, your AI provider bills you directly.
+        Your AI provider bills you directly. Lux adds no markup.
       </p>
-    </Block>
-  );
-}
-
-/* API tokens */
-
-function NewToken({
-  taken,
-  onCreate,
-  onClose,
-}: {
-  taken: string[];
-  onCreate: (name: string, scope: string) => void;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState(scopes[0]);
-  const used = taken.includes(name.trim());
-  return (
-    <Dialog
-      title="Create a token"
-      confirm="Create token"
-      ready={Boolean(name.trim()) && !used}
-      onConfirm={() => onCreate(name.trim(), scope!)}
-      onClose={onClose}
-    >
-      <Field
-        label="Name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Nightly export"
-        error={used ? "There is already a token with this name." : undefined}
-      />
-      <Options
-        label="Scope"
-        value={scope!}
-        options={scopes}
-        onChange={setScope}
-      />
-    </Dialog>
-  );
-}
-
-function Tokens({ prefs, set, ask, done }: Page) {
-  return (
-    <Block
-      title="Tokens"
-      action={
-        <Button
-          onClick={() =>
-            ask(
-              <NewToken
-                taken={prefs.tokens.map((t) => t.name)}
-                onClose={done}
-                onCreate={(name, scope) =>
-                  set(
-                    {
-                      tokens: [
-                        ...prefs.tokens,
-                        {
-                          name,
-                          scope,
-                          used: "",
-                          ends: (4096 + prefs.tokens.length * 733).toString(16),
-                        },
-                      ],
-                    },
-                    "Token created",
-                  )
-                }
-              />,
-            )
-          }
-        >
-          Create token
-        </Button>
-      }
-    >
-      <List>
-        {prefs.tokens.map((t) => (
-          <Row
-            key={t.name}
-            name={t.name}
-            does={`${t.scope}. ${t.used ? `Last used ${t.used}` : "Not used yet"}`}
-          >
-            <span className={`font-mono text-[0.95em] max-sm:hidden ${small}`}>
-              lux_...{t.ends}
-            </span>
-            <Button
-              onClick={() =>
-                ask(
-                  <Dialog
-                    title={`Revoke ${t.name}?`}
-                    text="Anything that uses this token stops working right away."
-                    confirm="Revoke"
-                    onConfirm={() =>
-                      set(
-                        { tokens: prefs.tokens.filter((x) => x !== t) },
-                        "Token revoked",
-                      )
-                    }
-                    onClose={done}
-                  />,
-                )
-              }
-            >
-              Revoke<span className="sr-only"> {t.name}</span>
-            </Button>
-          </Row>
-        ))}
-      </List>
-      {!prefs.tokens.length && (
-        <p className={`py-4 ${small}`}>No tokens yet.</p>
-      )}
     </Block>
   );
 }
@@ -1126,7 +732,6 @@ const PAGES: Record<SettingsPage, (p: Page) => ReactNode> = {
   connections: Connections,
   credentials: Credentials,
   keys: Keys,
-  tokens: Tokens,
   agents: Agents,
 };
 

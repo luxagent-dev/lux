@@ -131,7 +131,7 @@ export function Session() {
 
 const STEPS = proof.steps;
 
-/** Card 3: the draft fix, and the same steps with it or without it. */
+/** Card 3: the fix, and the same steps with it or without it. */
 export function Proof() {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);

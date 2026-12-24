@@ -1,6 +1,5 @@
-import { runs } from "./content/demo.ts";
 import { features } from "./content/site.ts";
-import type { FeatureCell, Run } from "./content/types.ts";
+import type { FeatureCell } from "./content/types.ts";
 import { ActionLink } from "./action-link.tsx";
 import { Icon } from "./icons.tsx";
 import { Section, SectionHeading } from "./ui.tsx";
@@ -32,7 +31,7 @@ function Rows({
   );
 }
 
-/** The case under a card's point. People are read from the workspace the console shows. */
+/** The case under a card's point. */
 function Case({ cell }: { cell: FeatureCell }) {
   switch (cell.kind) {
     case "rows":
@@ -41,14 +40,6 @@ function Case({ cell }: { cell: FeatureCell }) {
           <p className={lead}>{cell.lead}</p>
           <Rows rows={cell.rows} />
         </>
-      );
-    case "people":
-      return (
-        <Rows
-          rows={(runs.find((r) => r.id === cell.run) as Run).people.map(
-            (p) => ({ name: p.name, value: p.who }),
-          )}
-        />
       );
     case "list":
       return (

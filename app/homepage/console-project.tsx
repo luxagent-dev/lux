@@ -24,8 +24,8 @@ export function NewProject({
     /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(address.trim());
   return (
     <Dialog
-      title="New project"
-      confirm="Create project"
+      title="Add project"
+      confirm="Add project"
       ready={ready}
       onConfirm={() => onCreate({ name: name.trim(), repo: repo.trim() })}
       onClose={onClose}

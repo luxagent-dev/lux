@@ -13,13 +13,20 @@ import {
   consoleDemo,
   findings as FINDINGS,
   runs as RUNS,
+  agents as AGENTS,
 } from "./content/demo.ts";
-import { RUN_COST_LIMIT } from "./content/settings.ts";
 import { settingsPages } from "./content/settings.ts";
-import type { Finding, FindingStatus, Project, Run } from "./content/types.ts";
+import type {
+  Finding,
+  FindingStatus,
+  Fixed,
+  FixState,
+  Project,
+  Run,
+} from "./content/types.ts";
 import { takeAskedView, VIEW_EVENT } from "./action-link.tsx";
 import { Chips, Filter, type FilterGroup } from "./console-filter.tsx";
-import { FindingPane } from "./console-finding.tsx";
+import { FindingPane, FixPane } from "./console-finding.tsx";
 import { Menu, MenuChoices, MenuItem, MenuLine } from "./console-menu.tsx";
 import {
   Button,
@@ -27,46 +34,44 @@ import {
   Group,
   outcome,
   pending,
-  PullMark,
   RunRow,
+  SeverityMark,
+  STATUS,
   StatusMark,
   type ConsoleState,
   type Place,
 } from "./console-parts.tsx";
 import type { Prefs } from "./console-settings.tsx";
-import { TagMark } from "./ui.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { useOnScreen } from "./motion.tsx";
 
 /* Not needed for the first look: runs and search come once the console is in view, the rest when it is opened. */
 const details = () => import("./console-details.tsx");
 const diffs = () => import("./console-diff.tsx");
-const flowViews = () => import("./console-flows.tsx");
+const agentViews = () => import("./console-agents.tsx");
 const settings = () => import("./console-settings.tsx");
 const newProject = () => import("./console-project.tsx");
 type Load<T extends () => Promise<unknown>> = Awaited<ReturnType<T>> | null;
 
 const VIEWS: { id: string; name: string; icon: IconName }[] = [
-  { id: "inbox", name: "Inbox", icon: "inbox" },
-  { id: "fixes", name: "Fixes", icon: "pull" },
+  { id: "findings", name: "Findings", icon: "bug" },
+  { id: "agents", name: "Agents", icon: "bolt" },
+  { id: "reviews", name: "Reviews", icon: "pull" },
   { id: "runs", name: "Runs", icon: "clock" },
-  { id: "flows", name: "Flows", icon: "flow" },
 ];
-const LIMITS = { minutes: 120, cost: RUN_COST_LIMIT, findings: 10 };
-
-const TYPES = { name: "Type", options: ["Bug", "UI", "UX"] };
+const TYPES = {
+  name: "Severity",
+  options: ["Critical", "High", "Medium", "Low"],
+};
 const RUN_FILTERS = [
   { name: "Show", options: ["Found bugs", "Did not finish"] },
 ];
-/** A merge waits this long, and can be undone until then. The next finding opens a moment after the click. */
-const MERGE_WAIT = 6000;
-const MOVE_ON = 900;
-/** How long the run that follows a merge takes. */
-const RECHECK_TIME = 9000;
-const UNDO_TIME = 7000;
 const START = Object.fromEntries(
   FINDINGS.map((f) => [f.id, f.status]),
 ) as Record<string, FindingStatus>;
+const FIXES = Object.fromEntries(
+  FINDINGS.flatMap((f) => (f.fix ? [[f.id, f.fix.state]] : [])),
+) as Record<string, FixState>;
 
 const tool =
   "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#9a9a9a] transition-colors hover:bg-white/[0.06] hover:text-white max-lg:size-10";
@@ -116,47 +121,14 @@ const clock = (date: Date) =>
 /** Where the console is, and the project it is narrowed to, if any. */
 type Stop = { place: Place; only: string | null };
 
-/** After a merge Lux goes through the recorded steps once more, on the merged code. */
-function recheckOf(f: Finding): Run {
-  const flow = RUNS.find((r) => r.id === f.run) as Run;
-  return {
-    id: `after-${f.id}`,
-    project: f.project,
-    pr: f.fix.pr,
-    title: f.fix.title,
-    kind: "merged",
-    checks: f.id,
-    branch: `lux/${f.id.toLowerCase()}`,
-    author: "Lux",
-    change: `The steps that found “${f.title}”, run again after the merge.`,
-    when: "now",
-    tested: flow.tested,
-    actions: f.fix.checks.length,
-    minutes: 1,
-    cost: "$0.05",
-    limit: flow.limit,
-    covered: [
-      1,
-      f.fix.checks.filter((c) => c.kind === "request").length,
-      f.fix.checks.filter((c) => c.kind === "measure").length,
-    ],
-    people: [],
-    findings: [],
-    timeline: f.fix.checks.map((c, i) => ({
-      time: `0:0${i * 2 + 2}`,
-      kind: c.kind,
-      text: c.text,
-      result: c.now,
-    })),
-  };
-}
-
 export function ConsoleDemo() {
   const frame = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(frame);
 
-  const [trail, setTrail] = useState<Stop[]>([{ place: "inbox", only: null }]);
+  const [trail, setTrail] = useState<Stop[]>([
+    { place: "findings", only: null },
+  ]);
   const [status, setStatuses] = useState(START);
   /** Set in the browser, before anything that shows a time is opened. */
   const [now, setNow] = useState(0);
@@ -164,7 +136,6 @@ export function ConsoleDemo() {
   const [picked, setPicked] = useState<string[]>([]);
   const [runQuery, setRunQuery] = useState("");
   const [runProject, setRunProject] = useState("");
-  const [doneOpen, setDoneOpen] = useState(true);
   const [projects, setProjects] = useState<Project[]>(consoleDemo.projects);
   const [workspace, setWorkspace] = useState<string>(consoleDemo.workspace);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
@@ -174,17 +145,15 @@ export function ConsoleDemo() {
   const [live, setLive] = useState(true);
   const [said, setSaid] = useState("");
   const [notes, setNotes] = useState<Record<string, string>>({});
-  /** The last decision, which can be taken back for a few seconds. */
-  const [toast, setToast] = useState<{ id?: string; text: string } | null>(
-    null,
-  );
-  const merges = useRef<Record<string, number[]>>({});
-  /** The run after each merge, newest first. */
-  const [rechecks, setRechecks] = useState<{ id: string; done: boolean }[]>([]);
-  const [values, setValues] = useState<Record<string, number>>(LIMITS);
+  const [fixes, setFixes] = useState(FIXES);
+  const [waiting, setWaiting] = useState<string[]>([]);
+  const [issues, setIssues] = useState<Record<string, string>>({});
+  /** What was just done, for a few seconds. */
+  const [toast, setToast] = useState<string | null>(null);
+  const [values, setValues] = useState<Record<string, number>>({});
   const [inner, setInner] = useState<Load<typeof details>>(null);
   const [fix, setFix] = useState<Load<typeof diffs>>(null);
-  const [flowing, setFlowing] = useState<Load<typeof flowViews>>(null);
+  const [crew, setCrew] = useState<Load<typeof agentViews>>(null);
   const [setup, setSetup] = useState<Load<typeof settings>>(null);
   const [creator, setCreator] = useState<Load<typeof newProject>>(null);
   const [creating, setCreating] = useState(false);
@@ -212,7 +181,9 @@ export function ConsoleDemo() {
       const within =
         kind === "runs"
           ? RUNS.find((r) => r.id === item)?.project
-          : FINDINGS.find((f) => f.id === item)?.project;
+          : kind === "agents"
+            ? AGENTS.find((a) => a.id === item)?.project
+            : FINDINGS.find((f) => f.id === item)?.project;
       // a project stays open only for what is inside it, and behind the settings
       setTrail((t) => [
         ...t.slice(-30),
@@ -239,7 +210,7 @@ export function ConsoleDemo() {
     moved.current = { keep };
     setTrail((t) => [
       ...t.slice(0, -1),
-      { place: `inbox/${fid}`, only: project },
+      { place: `findings/${fid}`, only: project },
     ]);
   };
   /** From the sidebar: a fresh start for that view, and focus stays on the sidebar. */
@@ -297,8 +268,8 @@ export function ConsoleDemo() {
     };
     const to = place.split("/")[0];
     const load =
-      to === "flows"
-        ? flowViews().then(setFlowing)
+      to === "agents"
+        ? agentViews().then(setCrew)
         : to === "settings"
           ? settings().then(setSetup)
           : to === "runs" && place.includes("/")
@@ -326,19 +297,12 @@ export function ConsoleDemo() {
     if (started !== "running") return;
     const timer = window.setTimeout(() => {
       setStarted("done");
-      setSaid("Review completed. No findings.");
+      setSaid("Run completed. No bugs found.");
     }, 4000);
     return () => clearTimeout(timer);
   }, [started]);
 
-  const findings = FINDINGS.map((f) => ({ ...f, status: status[f.id]! }));
-  const again = rechecks.map(({ id: fid }) =>
-    recheckOf(FINDINGS.find((f) => f.id === fid) as Finding),
-  );
-  const runs = [
-    ...again,
-    ...RUNS.filter((r) => !r.starts || started !== "no"),
-  ].map((r) =>
+  const runs = RUNS.filter((r) => !r.starts || started !== "no").map((r) =>
     // the nightly run is always at the same hour, so how long ago it was depends on the time now
     r.kind === "scheduled"
       ? {
@@ -347,23 +311,29 @@ export function ConsoleDemo() {
         }
       : r,
   );
+  const nightly = runs.find((r) => r.kind === "scheduled");
+  const findings: Finding[] = FINDINGS.map((f) => ({
+    ...f,
+    status: status[f.id]!,
+    age: nightly?.findings.includes(f.id) ? nightly.when : f.age,
+    // moved by hand, it is no longer closed for the reason Lux gave
+    closed: status[f.id] === f.status ? f.closed : undefined,
+    fix: f.fix && { ...f.fix, state: fixes[f.id]! },
+  }));
+  const drafts = findings.filter((f): f is Fixed => Boolean(f.fix));
   const running = (r: Run) =>
-    r.live
-      ? live
-      : r.starts
-        ? started === "running"
-        : rechecks.some((x) => !x.done && r.id === `after-${x.id}`);
-  const open = findings.filter((f) => f.status === "open");
+    r.live ? live : Boolean(r.starts) && started === "running";
+  const open = findings.filter((f) => pending(f.status));
   const names = projects.map((p) => p.name);
   const any = (options: string[], value: string) =>
     !options.some((o) => picked.includes(o)) || picked.includes(value);
   const matching = findings.filter(
     (f) =>
-      any(TYPES.options, f.tag) &&
+      any(TYPES.options, f.severity) &&
       any(names, f.project) &&
       (!project || f.project === project),
   );
-  /** The inbox holds what still needs a decision. A project shows everything found in it. */
+  /** The list holds what is open. A project shows everything found in it. */
   const list = project ? matching : matching.filter((f) => pending(f.status));
 
   const chosen = findings.find((f) => f.id === id);
@@ -381,118 +351,37 @@ export function ConsoleDemo() {
           .findLast((el) => el.offsetParent)
           ?.focus({ preventScroll: true });
     });
-  /** Out of the inbox, and on to the next one that needs a decision. */
+  /** Out of the list, and on to the next one that is open. */
   const leave = (fid: string) => {
-    if (view !== "inbox" || shown?.id !== fid) return;
+    if (view !== "findings" || shown?.id !== fid || project) return;
     const at = list.findIndex((f) => f.id === fid);
-    const rest = [
-      ...list.slice(at + 1),
-      ...list.slice(0, Math.max(at, 0)),
-    ].filter((f) => f.status === "open");
+    const rest = [...list.slice(at + 1), ...list.slice(0, Math.max(at, 0))];
     moved.current = {};
     setTrail(
-      (rest.length ? ["inbox", `inbox/${rest[0]!.id}`] : ["inbox"]).map(
-        (p) => ({ place: p, only: project }),
-      ),
+      (rest.length
+        ? ["findings", `findings/${rest[0]!.id}`]
+        : ["findings"]
+      ).map((p) => ({ place: p, only: project })),
     );
-  };
-  const settle = (fid: string, next: FindingStatus, text: string) => {
-    setStatuses((s) => ({ ...s, [fid]: next }));
-    setToast({ id: fid, text });
-    setSaid(text);
   };
   const say = (text: string) => {
-    setToast({ text });
+    setToast(text);
     setSaid(text);
   };
-  /** The timer outlives the render it was set in, so it finishes through this. */
-  const later = useRef<Record<"moveOn" | "finish", (fid: string) => void>>({
-    moveOn: () => {},
-    finish: () => {},
-  });
-  useEffect(() => {
-    later.current = {
-      moveOn: (fid) => {
-        leave(fid);
-        catchFocus();
-      },
-      finish: (fid) => {
-        delete merges.current[fid];
-        setStatuses((s) => ({ ...s, [fid]: "done" }));
-        setRechecks((all) => [{ id: fid, done: false }, ...all]);
-        const text = `Merged ${FINDINGS.find((f) => f.id === fid)?.fix.pr}`;
-        setSaid(text);
-        // a newer decision keeps its own notice
-        setToast((now) => (!now || now.id === fid ? { text } : now));
-        catchFocus();
-      },
-    };
-  });
-  useEffect(() => {
-    if (!rechecks.some((x) => !x.done)) return;
-    const timer = window.setTimeout(
-      () => setRechecks((all) => all.map((x) => ({ ...x, done: true }))),
-      RECHECK_TIME,
-    );
-    return () => clearTimeout(timer);
-  }, [rechecks]);
-  useEffect(() => {
-    const timers = merges.current;
-    return () => Object.values(timers).flat().forEach(clearTimeout);
-  }, []);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(
-      () => setToast(null),
-      toast.id ? UNDO_TIME : 2500,
-    );
+    const timer = window.setTimeout(() => setToast(null), 3500);
     return () => clearTimeout(timer);
   }, [toast]);
-  const merge = (fid: string) => {
-    if (status[fid] !== "open") return;
-    const text = `Merging ${FINDINGS.find((f) => f.id === fid)?.fix.pr}`;
-    setStatuses((s) => ({ ...s, [fid]: "merging" }));
-    setToast({ id: fid, text });
-    setSaid(text);
-    merges.current[fid] = [
-      window.setTimeout(() => later.current.moveOn(fid), MOVE_ON),
-      window.setTimeout(() => later.current.finish(fid), MERGE_WAIT),
-    ];
-    catchFocus();
-  };
-  const undo = () => {
-    const fid = toast?.id;
-    if (!fid) return;
-    merges.current[fid]?.forEach(clearTimeout);
-    delete merges.current[fid];
-    setStatuses((s) => ({ ...s, [fid]: "open" }));
-    setSaid("Undone.");
-    setToast(null);
-    if (view === "inbox") {
-      moved.current = {};
-      setTrail(
-        ["inbox", `inbox/${fid}`].map((p) => ({ place: p, only: project })),
-      );
-    }
-    catchFocus();
-  };
 
   const notice = toast && (
     <p className="pop flex min-h-10 items-center justify-between gap-2 rounded-[0.625rem] border border-white/[0.12] bg-[#1a1a1a] py-1 pl-3 pr-1.5 leading-[1.4] text-[#dcdcda]">
-      {toast.text}
-      {toast.id && (
-        <button
-          type="button"
-          onClick={undo}
-          className="h-7 cursor-pointer rounded-[0.4375rem] px-2 font-medium text-white transition-colors hover:bg-white/[0.08] max-lg:h-9"
-        >
-          Undo
-        </button>
-      )}
+      {toast}
     </p>
   );
   /** On a phone an open finding shows the notice above its buttons. */
-  const paneOpen = (view === "inbox" || view === "fixes") && Boolean(chosen);
+  const paneOpen =
+    (view === "findings" || view === "reviews") && Boolean(chosen);
 
   const app: ConsoleState = {
     notice,
@@ -502,19 +391,44 @@ export function ConsoleDemo() {
     go: (place) =>
       place.startsWith("settings/") ? openSettings(place.slice(9)) : go(place),
     back,
-    merge,
     notes,
     running,
-    rechecks,
     values,
-    revise: (fid, note) => {
-      setNotes((n) => ({ ...n, [fid]: note }));
-      settle(fid, "revising", "Sent back to Lux");
+    waiting,
+    issues,
+    start: () => {
+      if (started === "no") setStarted("running");
+      go(`runs/${newRun.id}`);
+    },
+    move: (fid, to) => {
+      if (status[fid] === to) return;
+      setStatuses((all) => ({ ...all, [fid]: to }));
+      setWaiting((all) => all.filter((x) => x !== fid));
+      say(`Moved to ${STATUS[to]}`);
+      if (!pending(to)) leave(fid);
       catchFocus();
     },
-    dismiss: (fid) => {
-      settle(fid, "dismissed", "Finding dismissed");
-      leave(fid);
+    markFixed: (fid, on) => {
+      setWaiting((all) => (on ? [...all, fid] : all.filter((x) => x !== fid)));
+      say(on ? "Marked fixed" : "Undone");
+    },
+    makeIssue: (fid) => {
+      const issue = `SHOP-${212 + Object.keys(issues).length}`;
+      setIssues((all) => ({ ...all, [fid]: issue }));
+      say("Linear issue created");
+      catchFocus();
+    },
+    decide: (fid, to, note) => {
+      const pr = FINDINGS.find((f) => f.id === fid)?.fix?.pr;
+      setFixes((all) => ({ ...all, [fid]: to }));
+      if (note) setNotes((all) => ({ ...all, [fid]: note }));
+      say(
+        to === "merged"
+          ? `Merged pull request ${pr} to main`
+          : to === "closed"
+            ? `Closed pull request ${pr}`
+            : "Changes requested",
+      );
       catchFocus();
     },
     setValue: (key, value) => setValues((v) => ({ ...v, [key]: value })),
@@ -532,17 +446,17 @@ export function ConsoleDemo() {
   const reset = () => {
     setStatuses(START);
     setStarted("no");
-    Object.values(merges.current).flat().forEach(clearTimeout);
-    merges.current = {};
-    setRechecks([]);
+    setFixes(FIXES);
+    setWaiting([]);
+    setIssues({});
     setNotes({});
     setToast(null);
-    setValues(LIMITS);
+    setValues({});
     setPrefs(null);
     setProjects(consoleDemo.projects);
     setWorkspace(consoleDemo.workspace);
-    setSaid("Inbox refreshed.");
-    visit("inbox");
+    setSaid("Refreshed.");
+    visit("findings");
   };
 
   const needle = runQuery.trim().toLowerCase();
@@ -553,12 +467,9 @@ export function ConsoleDemo() {
       (r) =>
         (!runProject || r.project === runProject) &&
         (!picked.length ||
-          (picked.includes("Found bugs") &&
-            r.findings.some(
-              (x) => findings.find((f) => f.id === x)?.tag === "Bug",
-            )) ||
+          (picked.includes("Found bugs") && r.findings.length > 0) ||
           (picked.includes("Did not finish") && r.stopped)) &&
-        `${r.pr} ${r.tested} ${r.title} ${outcome(r, findings, running(r)).text}`
+        `${r.pr ?? ""} ${r.tested} ${r.title} ${outcome(r, findings, running(r)).text}`
           .toLowerCase()
           .includes(needle),
     )
@@ -570,12 +481,9 @@ export function ConsoleDemo() {
   const newRun = RUNS.find((r) => r.id === consoleDemo.newRun) as Run;
   const viewName = VIEWS.find((v) => v.id === view)?.name ?? "";
   const crumb =
-    view === "fixes"
-      ? chosen?.fix.pr
-      : (run?.pr ??
-        (id
-          ? id[0]!.toUpperCase() + id.slice(1).replaceAll("-", " ")
-          : undefined));
+    view === "reviews"
+      ? chosen?.fix?.pr
+      : (run?.pr ?? run?.title ?? AGENTS.find((a) => a.id === id)?.name);
 
   const search = () => {
     opener.current = document.activeElement as HTMLElement;
@@ -587,7 +495,7 @@ export function ConsoleDemo() {
   };
 
   const pick = (e: MouseEvent, fid: string) => {
-    if (!isWide()) return go(`inbox/${fid}`);
+    if (!isWide()) return go(`findings/${fid}`);
     swap(fid, true);
     // Enter on a row goes into the finding, a click only opens it
     if (e.detail === 0)
@@ -609,7 +517,7 @@ export function ConsoleDemo() {
     if (!frame.current?.contains(target)) return;
     if (e.key === "Escape") {
       if (searching) close();
-      else if (trail.length > 1 || (id && (view !== "inbox" || !isWide())))
+      else if (trail.length > 1 || (id && (view !== "findings" || !isWide())))
         back();
       else if (shown)
         frame.current
@@ -620,7 +528,7 @@ export function ConsoleDemo() {
     if (searching || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     // with the finding's title focused, the arrows still move through the inbox
     const inbox =
-      view === "inbox" &&
+      view === "findings" &&
       isWide() &&
       (target.hasAttribute("data-title") || target.closest("[data-inbox]"));
     const group = inbox
@@ -714,14 +622,14 @@ export function ConsoleDemo() {
         tabIndex={-1}
         className="serif mt-5 text-[2rem] leading-[1.1] text-ink outline-none"
       >
-        All reviewed
+        Nothing open
       </h3>
       <p className="mt-2 max-w-[22rem] leading-[1.5] text-[#9a9a98]">
-        New findings land here with the next pull request.
+        New findings land here with the next run.
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">
-        <Button onClick={reset}>Refresh inbox</Button>
-        <Button strong onClick={() => go("fixes")}>
+        <Button onClick={reset}>Refresh</Button>
+        <Button strong onClick={() => go("reviews")}>
           See the fixes
         </Button>
       </div>
@@ -816,7 +724,7 @@ export function ConsoleDemo() {
         {noRuns(project)}
       </>
     );
-  else if (view === "inbox")
+  else if (view === "findings")
     body = (
       <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(22.5em,1fr)_minmax(0,2fr)]">
         <div
@@ -828,7 +736,7 @@ export function ConsoleDemo() {
               tabIndex={-1}
               className="truncate font-ui font-medium text-[#ededeb] outline-none"
             >
-              {project ?? "Inbox"}
+              {project ?? "Findings"}
             </h3>
             {filter(
               project ? [TYPES] : [TYPES, { name: "Project", options: names }],
@@ -866,8 +774,7 @@ export function ConsoleDemo() {
                       <Icon name="chevron" className="size-4 lg:hidden" />
                     </span>
                     <span className="col-start-2 col-end-4 flex flex-wrap items-center gap-x-[0.7em] text-[#858585]">
-                      <span className="tabular-nums">{f.id}</span>
-                      <TagMark tag={f.tag} />
+                      <SeverityMark level={f.severity} />
                       <span>{f.page}</span>
                     </span>
                   </button>
@@ -893,7 +800,7 @@ export function ConsoleDemo() {
                   name="chevron"
                   className="size-[0.8125rem] text-[#5e5e5e]"
                 />
-                <span className="font-medium text-[#ededeb]">{shown.id}</span>
+                <span className="font-medium text-[#ededeb]">{shown.page}</span>
               </p>
             </div>
           )}
@@ -913,14 +820,15 @@ export function ConsoleDemo() {
   else {
     let rows: ReactNode = null; // the inner screens may still be on their way
     if (id) {
-      if (view === "fixes" && chosen)
-        rows = <FindingPane key={id} finding={chosen} app={app} />;
+      const fix = drafts.find((f) => f.id === id);
+      if (view === "reviews" && fix)
+        rows = <FixPane key={id} finding={fix} app={app} />;
       else if (inner && run)
         rows = <inner.RunView key={id} run={run} app={app} />;
-      else if (flowing && view === "flows")
-        rows = <flowing.FlowView key={id} id={id} app={app} />;
-    } else if (view === "flows")
-      rows = flowing && <flowing.FlowsView app={app} />;
+      else if (crew && view === "agents")
+        rows = <crew.AgentView key={id} id={id} app={app} />;
+    } else if (view === "agents")
+      rows = crew && <crew.AgentsView app={app} only={project} />;
     else if (view === "runs")
       rows = days.size
         ? [...days].map(([day, some]) => (
@@ -941,27 +849,27 @@ export function ConsoleDemo() {
           ? empty("No run matches.")
           : noRuns(runProject);
     else {
-      const [review, done] = [
-        findings.filter((f) => pending(f.status)),
-        findings.filter((f) => !pending(f.status)),
-      ];
+      // a pull request stands where its latest commit does
+      const pulls = runs.filter(
+        (r, i) => r.pr && runs.findIndex((x) => x.pr === r.pr) === i,
+      );
       rows = (
         <>
-          {review.length > 0 && (
-            <Group title="To review" count={review.length}>
-              {review.map((f) => (
-                <FixRow key={f.id} finding={f} go={go} />
-              ))}
-            </Group>
-          )}
-          <Group
-            title="Done"
-            count={done.length}
-            open={doneOpen}
-            onToggle={() => setDoneOpen((v) => !v)}
-          >
-            {done.map((f) => (
+          <Group title="Fixes" count={drafts.length}>
+            {drafts.map((f) => (
               <FixRow key={f.id} finding={f} go={go} />
+            ))}
+          </Group>
+          <Group title="Tests" count={pulls.length}>
+            {pulls.map((r) => (
+              <RunRow
+                key={r.id}
+                run={r}
+                findings={findings}
+                running={running(r)}
+                time={r.when}
+                go={go}
+              />
             ))}
           </Group>
         </>
@@ -1098,10 +1006,10 @@ export function ConsoleDemo() {
               Settings
             </MenuItem>
             <MenuItem icon="add" onSelect={startProject}>
-              New project
+              Add project
             </MenuItem>
             <MenuItem icon="recheck" onSelect={reset}>
-              Refresh inbox
+              Refresh
             </MenuItem>
             <div className="max-lg:hidden">
               <MenuLine />
@@ -1125,14 +1033,14 @@ export function ConsoleDemo() {
             <Icon name="search" className="size-[1.0625rem]" />
           </button>
           <Menu
-            label="New review"
+            label="Run an agent"
             align="start"
             keepFocus={false}
             trigger={
               <button
                 type="button"
-                aria-label="New review"
-                data-tip="New review"
+                aria-label="Run an agent"
+                data-tip="Run an agent"
                 className={`relative ${tool}`}
               >
                 <Icon name="new" className="size-[1.0625rem]" />
@@ -1140,19 +1048,13 @@ export function ConsoleDemo() {
             }
           >
             <p className="px-2 pb-1 pt-[0.375rem] text-[#858585]">
-              {started === "no"
-                ? "Pick a pull request to review"
-                : "Already reviewed"}
+              {started === "no" ? "Pick an agent to run" : "Already started"}
             </p>
-            <MenuItem
-              onSelect={() => {
-                if (started === "no") setStarted("running");
-                go(`runs/${newRun.id}`);
-              }}
-            >
-              <PullMark state="open" />
+            <MenuItem icon="bolt" onSelect={() => app.start()}>
               {newRun.title}
-              <span className="ml-auto pl-4 text-[#858585]">{newRun.pr}</span>
+              <span className="ml-auto pl-4 text-[#858585]">
+                {newRun.project}
+              </span>
             </MenuItem>
           </Menu>
         </div>
@@ -1177,7 +1079,7 @@ export function ConsoleDemo() {
                   className="size-[1.0625rem] shrink-0 max-sm:hidden"
                 />
                 {v.name}
-                {v.id === "inbox" && (
+                {v.id === "findings" && (
                   <span className="tabular-nums text-[#858585] lg:ml-auto">
                     {open.length || ""}
                   </span>
@@ -1202,8 +1104,8 @@ export function ConsoleDemo() {
               </button>
               <button
                 type="button"
-                aria-label="New project"
-                data-tip="New project"
+                aria-label="Add project"
+                data-tip="Add project"
                 onClick={startProject}
                 className={`relative ${tool}`}
               >
@@ -1217,7 +1119,7 @@ export function ConsoleDemo() {
                   type="button"
                   data-row={p}
                   aria-current={project === p ? "page" : undefined}
-                  onClick={() => visit("inbox", p)}
+                  onClick={() => visit("findings", p)}
                   className={`${navRow} ${navLook(project === p)}`}
                 >
                   <Icon name="folder" className="size-[1.0625rem] shrink-0" />
@@ -1283,7 +1185,7 @@ export function ConsoleDemo() {
           onCreate={(p) => {
             setProjects((all) => [...all, p]);
             setProjectsOpen(true);
-            visit("inbox", p.name);
+            visit("findings", p.name);
             say("Project created");
           }}
         />

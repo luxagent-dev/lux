@@ -6,11 +6,12 @@ import type { FeatureCell, Heading, LinkTo, SectionId } from "./types.ts";
  *
  * One coffee shop runs through the page. The console holds everything found in it, How it works
  * follows a single finding from the change to the fix, and the replay plays three others.
+ * Every line has to be true of Lux as it is today, so check the code before you change one.
  */
 
 /** The main line and the sentence under it. The page title and description use them too. */
-const HEADLINE = ["Fix everything wrong with", "your app before you ship"];
-const PITCH = `${NAME} sends a swarm of AI agents through your app to hunt down bugs, bad UI, and confusing UX.`;
+const HEADLINE = ["Find what’s broken in", "your app before you ship"];
+const PITCH = `${NAME} sends an AI agent through your app to hunt down bugs, broken layouts, and dead ends.`;
 
 export const site = {
   brand: NAME,
@@ -36,6 +37,9 @@ export const hero: { title: string[]; text: string; cta: LinkTo } = {
   cta: { label: "Get started", href: "/sign-up" },
 };
 
+/** At the end of the top bar, before the button it shares with the hero. */
+export const signIn: LinkTo = { label: "Sign in", href: "/sign-in" };
+
 /*
  * The page is a ladder: a section may lean only on what the ones above it explained. Each block also
  * has to make sense alone, to someone who scrolls past and stops anywhere.
@@ -44,7 +48,7 @@ export const hero: { title: string[]; text: string; cta: LinkTo } = {
 export const product: Heading = {
   label: "Product",
   title: `${NAME} tests your pull request by using your app`,
-  text: "When something breaks, you see what happened, why, and a draft fix.",
+  text: "When something breaks, you see what happened, the steps, and a suggested fix.",
 };
 
 /** One bug from start to finish. `you` is the part that is left to the reader. */
@@ -58,7 +62,7 @@ export const how: Heading & {
   }[];
 } = {
   label: "How it works",
-  title: `How ${NAME} finds a bug and fixes it`,
+  title: `How ${NAME} finds a bug and checks your fix`,
   steps: [
     {
       id: "plan",
@@ -68,18 +72,18 @@ export const how: Heading & {
     {
       id: "test",
       title: `${NAME} uses the app`,
-      text: "It makes AI testers to fit the change. Here, Leo opens his order. Jake opens the same link and sees Leo’s home address.",
+      text: "It signs up two test customers. Leo opens his order. Jake opens the same link and sees Leo’s home address.",
       link: { label: "See the test run", href: "#console", view: "runs/R-47" },
     },
     {
       id: "prove",
-      title: `${NAME} fixes it and checks again`,
-      text: "With the fix, Jake can’t open Leo’s order anymore.",
-      you: "You approve the fix, and it merges.",
+      title: `You fix it and ${NAME} checks again`,
+      text: `${NAME} posts the bug on the pull request. After your next commit, Jake can’t open Leo’s order anymore.`,
+      you: "You decide when to merge.",
       link: {
-        label: "See the whole fix",
+        label: "See the finding",
         href: "#console",
-        view: "inbox/SUN-64",
+        view: "findings/SUN-64",
       },
     },
   ],
@@ -93,7 +97,7 @@ export const replay: Heading = {
 
 export const features: Heading & { cells: FeatureCell[] } = {
   label: "Features",
-  title: "You get real bugs and tested fixes",
+  title: "You get real bugs, with proof",
   cells: [
     {
       id: "confirmed",
@@ -106,39 +110,43 @@ export const features: Heading & { cells: FeatureCell[] } = {
       ],
       end: { text: "It’s a real bug" },
       href: "#console",
-      view: "inbox/SUN-65",
+      view: "findings/SUN-65",
     },
     {
       id: "fix-checks",
       kind: "rows",
-      title: "Each fix is tested before you see it",
-      lead: "Searching a help center",
+      title: "Draft fixes are tested before you see them",
+      lead: "For bugs in public GitHub repositories",
       rows: [
-        { name: "Before the fix", value: "0 guides found", bad: true },
+        { name: "Search before", value: "0 guides found", bad: true },
         { name: "With the fix", value: "3 guides found" },
       ],
-      end: { text: "The fix works", good: true },
+      end: { text: "You review it and merge", good: true },
       href: "#console",
-      view: "fixes/SUN-58",
+      view: "reviews/SUN-58",
     },
     {
       id: "ui-rules",
       kind: "covered",
-      title: `${NAME} catches design problems`,
+      title: `${NAME} catches layouts that block people`,
       message: "Your card has expired",
       button: "Pay $64",
       end: { text: "The button hides the error", good: false },
       href: "#console",
-      view: "inbox/SUN-62",
+      view: "findings/SUN-62",
     },
     {
-      id: "personas",
-      kind: "people",
-      title: "AI testers act like different customers",
-      end: { text: "Together they found 4 problems" },
+      id: "schedules",
+      kind: "rows",
+      title: "Tests can run on a schedule",
+      lead: "Checking a shop’s checkout",
+      rows: [
+        { name: "Runs", value: "Every day at 2:00 AM" },
+        { name: "Last night", value: "1 bug found", bad: true },
+      ],
+      end: { text: `${NAME} can post new bugs in Slack` },
       href: "#console",
-      view: "runs/R-48",
-      run: "R-48",
+      view: "agents/checkout",
     },
     {
       id: "surfaces",
@@ -151,7 +159,7 @@ export const features: Heading & { cells: FeatureCell[] } = {
       ],
       end: { text: "Order 1040 is listed twice", good: false },
       href: "#console",
-      view: "fixes/SUN-60",
+      view: "findings/SUN-60",
     },
     {
       id: "limits",
@@ -159,41 +167,39 @@ export const features: Heading & { cells: FeatureCell[] } = {
       title: "You set your own limits",
       items: [
         { icon: "clock", text: "How long a test runs" },
-        { icon: "card", text: "How much it can spend" },
-        { icon: "bug", text: "How many problems it finds" },
+        { icon: "card", text: "The cost it stops at" },
+        { icon: "bug", text: "How many bugs it reports" },
       ],
       end: { text: "You can stop a test anytime" },
       href: "#console",
-      view: "settings/usage",
+      view: "agents/checkout",
     },
   ],
 };
 
 /** Facts from /pricing and /llms.txt. */
 export const pricing: Heading & {
-  ways: { title: string; text: string; button: string }[];
-  href: string;
+  ways: { title: string; text: string; button: LinkTo }[];
 } = {
   label: "Pricing",
   title: "Pay for what you use",
-  text: "There are two ways to pay, and no subscription.",
+  text: "Your AI provider bills you directly, and there is no subscription.",
   ways: [
     {
-      title: "Use Lux credits",
-      text: `The easiest way to start. No AI account or key to set up. Just point ${NAME} at your app.`,
-      button: `See what ${NAME} finds`,
+      title: "Use your own AI key",
+      text: `Already have an OpenAI, Anthropic, or Google key? Connect it and point ${NAME} at your app. ${NAME} adds no markup.`,
+      button: { label: "Use your own key", href: "/sign-up" },
     },
     {
-      title: "Use your own AI key",
-      text: "Already have an OpenAI, Anthropic, or Google key? Connect it, and your provider bills you directly.",
-      button: "Use your own key",
+      title: "Set a cost for each test",
+      text: `${NAME} stops a test at the time and cost you choose. Late usage can add more.`,
+      button: { label: "See what a test costs", href: "/pricing" },
     },
   ],
-  href: "/sign-up",
 };
 
 export const footer = {
-  text: "Bugs, bad UI, and confusing UX, caught in one review.",
+  text: "Bugs, broken layouts, and dead ends, found before you merge.",
   columns: [
     {
       title: "Product",

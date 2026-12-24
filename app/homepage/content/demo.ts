@@ -1,52 +1,83 @@
 import type { IconName } from "../icons.tsx";
-import type { Finding, ReplayRun, Run } from "./types.ts";
+import type { Agent, EventKind, Finding, ReplayRun, Run } from "./types.ts";
 
 /*
  * The Sundry workspace: one coffee shop, its pull requests, and what Lux found in them.
- * The console, How it works, the replay and the feature cards all read from it.
+ * The console, How it works, the replay and the feature cards all read from it. It shows only what
+ * Lux does: a bug in an open pull request is reported there and checked again on the next commit,
+ * and a draft fix is for a bug found on the app itself.
  */
 
 /** The console. */
 export const consoleDemo = {
   workspace: "Sundry",
-  search: "Search findings, files, flows, and runs",
+  search: "Search findings, agents, fixes, and runs",
   projects: [
     { name: "Sundry shop", repo: "sundry/shop" },
     { name: "Sundry API", repo: "sundry/api" },
     { name: "Help center", repo: "sundry/help" },
   ],
-  /** Offered under "New review". */
+  /** Started from the menu, by its agent. */
   newRun: "R-50",
 };
 
-/** Newest first, and pull requests share one count across the projects. */
+/** What runs without a pull request. */
+export const agents: Agent[] = [
+  {
+    id: "checkout",
+    name: "Checkout",
+    project: "Sundry shop",
+    address: "staging.sundry.example",
+    task: "Buy a coffee as a new customer. Try promo codes, slow banks, and declined cards.",
+    schedule: "Every day at 2:00 AM",
+  },
+  {
+    id: "cart",
+    name: "Cart",
+    project: "Sundry shop",
+    address: "staging.sundry.example",
+    task: "Add, change, and remove coffees. Come back later and check that the cart is the same.",
+  },
+  {
+    id: "help-search",
+    name: "Help search",
+    project: "Help center",
+    address: "help.sundry.example",
+    task: "Search for answers in English and German, the way customers type and paste.",
+  },
+  {
+    id: "guest-limits",
+    name: "Guest limits",
+    project: "Sundry API",
+    address: "api.sundry.example",
+    task: "Check that guests are limited to 100 requests a minute and cannot read orders.",
+  },
+];
+
+/** Newest first. */
 export const findings: Finding[] = [
   {
     id: "SUN-66",
-    tag: "Bug",
     severity: "High",
     title: "Bank check drops the discount",
     project: "Sundry shop",
     page: "Checkout",
-    by: "request",
     age: "13m",
-    file: "lib/checkout-session.ts",
-    line: 19,
     run: "R-48",
-    status: "open",
+    status: "triage",
     impact:
       "A customer approves $64 at the bank and comes back to a checkout asking for $80.",
     versus: ["$64", "$80"],
     expected: "The order is placed for the $64 the bank approved.",
     happened: "Checkout lost the promo code and asked to pay again.",
-    missed: "No test leaves the site and comes back.",
+    suggestion:
+      "Checkout is rebuilt from a copy of the cart made before the code was entered. Save the cart’s ID instead, and read the cart again on return.",
     steps: [
       "Open the checkout with the Roaster’s collection.",
       "Apply the code WELCOME20. The total is $64.",
       "Pay with a card that needs 3-D Secure.",
       "Approve $64 on the bank’s page and come back.",
     ],
-    code: "return saved.cart",
     shot: {
       address: "Back from the bank",
       blocks: [
@@ -82,67 +113,215 @@ export const findings: Finding[] = [
         result: "Failed",
         bad: true,
       },
+    ],
+  },
+  {
+    id: "SUN-63",
+    severity: "Medium",
+    title: "A slow payment looks like a failure",
+    project: "Sundry shop",
+    page: "Checkout",
+    age: "18m",
+    run: "R-48",
+    status: "triage",
+    impact:
+      "The page reports a problem while the bank is still deciding. A customer who believes it pays two times.",
+    versus: ["Wait", "Pay again"],
+    expected: "The page says the bank is still checking.",
+    happened: "It said “Something went wrong” and offered Pay again.",
+    suggestion:
+      "Give a pending payment its own message, and keep asking until the bank has decided.",
+    steps: [
+      "Choose the test card whose bank takes a minute, and pay.",
+      "Read what the page says while the payment is pending.",
+      "Choose Pay again.",
+    ],
+    shot: {
+      address: "/checkout/result",
+      blocks: [
+        { as: "head", text: "Something went wrong", mark: "Still pending" },
+        { as: "note", text: "Your payment could not be completed." },
+        { as: "button", text: "Pay again" },
+      ],
+      fixed: [
+        { as: "head", text: "Your bank is still checking", mark: "Pending" },
+        {
+          as: "note",
+          text: "You do not need to pay again. This page changes as soon as the bank answers.",
+        },
+      ],
+    },
+    log: [
+      { time: "6:50", kind: "click", text: "Pays $64" },
       {
-        time: "0:21",
-        kind: "thought",
-        text: "Renata: “I approved it at $64. Why does it say $80?”",
+        time: "6:52",
+        kind: "request",
+        text: "GET /api/payments/318 returns pending",
+        result: "200",
+      },
+      {
+        time: "6:53",
+        kind: "measure",
+        text: "Page says it failed, the payment is pending",
+        result: "Failed",
+        bad: true,
+      },
+      { time: "6:58", kind: "click", text: "Chooses Pay again" },
+      {
+        time: "7:00",
+        kind: "request",
+        text: "GET /api/payments lists two payments of $64",
+        result: "200",
       },
     ],
-    confirmed:
-      "A fresh session left for the bank, came back, and was asked for $80 again.",
-    fix: {
-      title: "Read the cart again after the bank",
-      pr: "#136",
-      cause:
-        "Checkout saves a copy of the cart when it opens, before any code is entered. On return from the bank it is rebuilt from that copy, so the total no longer matches the approval, no order is placed, and the customer has to pay again. The fix saves only the cart’s ID, so the return reads the cart as it is now.",
-      files: [
-        { path: "lib/checkout-session.ts", add: 5, del: 4 },
-        { path: "tests/checkout-return.spec.ts", add: 24, del: 0, isNew: true },
-      ],
-      checks: [
-        { kind: "click", text: "Apply WELCOME20", was: "$64", now: "$64" },
-        { kind: "click", text: "Approve at the bank", was: "$64", now: "$64" },
+  },
+  {
+    id: "SUN-62",
+    severity: "Medium",
+    title: "Pay bar covers the error on small phones",
+    project: "Sundry shop",
+    page: "Checkout",
+    age: "19m",
+    run: "R-48",
+    status: "triage",
+    impact:
+      "In German, the only text that says what to fix is behind the Pay button, so the customer cannot go on.",
+    versus: ["In view", "Covered"],
+    expected: "The whole message can be read.",
+    happened: "The pay bar covers two of its three lines.",
+    suggestion:
+      "Leave room for the pay bar when the page scrolls, and scroll to the message too.",
+    steps: [
+      "Open the checkout in German at 360 by 340.",
+      "Enter an expiry date in the past.",
+      "Tap Pay.",
+    ],
+    shot: {
+      address: "/de/checkout, 360 px wide",
+      phone: true,
+      blocks: [
+        { as: "field", text: "Ablaufdatum", value: "04 / 24" },
         {
-          kind: "request",
-          text: "Return from the bank",
-          was: "$80",
-          now: "$64",
+          as: "note",
+          text: "Ihre Karte ist abgelaufen. Bitte prüfen Sie das Datum oder nehmen Sie eine andere Karte.",
+          mark: "Covered",
+          look: "faint",
         },
-        { kind: "measure", text: "Total on screen", was: "$80", now: "$64" },
+        { as: "button", text: "64 $ bezahlen" },
       ],
-      also: {
-        flows: ["Checkout", "Pay", "Cart"],
-        rules: ["Text sizes, Checkout"],
-        tests: "2 new, one with a cart changed at the bank",
-      },
+      fixed: [
+        { as: "field", text: "Ablaufdatum", value: "04 / 24" },
+        {
+          as: "note",
+          text: "Ihre Karte ist abgelaufen. Bitte prüfen Sie das Datum oder nehmen Sie eine andere Karte.",
+          mark: "In view",
+        },
+        { as: "button", text: "64 $ bezahlen" },
+      ],
     },
+    log: [
+      {
+        time: "4:24",
+        kind: "click",
+        text: "Enters 04 / 24 as the expiry date",
+      },
+      { time: "4:26", kind: "click", text: "Taps Pay" },
+      {
+        time: "4:26",
+        kind: "measure",
+        text: "Pay bar covers the error",
+        result: "Failed",
+        bad: true,
+      },
+    ],
+  },
+  {
+    id: "SUN-64",
+    severity: "Critical",
+    title: "Order page can show someone else’s address",
+    project: "Sundry shop",
+    page: "Account",
+    age: "39m",
+    run: "R-47",
+    status: "fixed",
+    impact:
+      "For five minutes after a customer opens an order, anyone with the link sees the customer’s name and home address.",
+    versus: ["Hidden", "Shown"],
+    expected: "Jake gets “Not found” for an order that Leo placed.",
+    happened: "Jake was sent the page that was saved for Leo.",
+    suggestion: "Keep pages that read the session out of the shared cache.",
+    closed: "Fixed on pull request #131 at commit 4be19c2.",
+    steps: [
+      "Sign up as Leo, place an order, and open its page.",
+      "Sign up as Jake in another session.",
+      "Open the same link within 5 minutes.",
+    ],
+    shot: {
+      address: "/account/orders/1042, as Jake",
+      blocks: [
+        { as: "head", text: "Order 1042" },
+        { as: "row", text: "Name", value: "Leo Duarte" },
+        {
+          as: "row",
+          text: "Address",
+          value: "22 Mill Lane",
+          mark: "Someone else’s",
+        },
+      ],
+      fixed: [
+        { as: "head", text: "Not found" },
+        {
+          as: "note",
+          text: "There is no such order in your account.",
+          mark: "Private",
+        },
+      ],
+    },
+    log: [
+      {
+        time: "0:06",
+        kind: "click",
+        text: "Opens order 1042 as Leo, who placed it",
+        result: "200",
+      },
+      {
+        time: "0:07",
+        kind: "request",
+        text: "The answer says anyone may keep it for 300 seconds",
+        result: "200",
+      },
+      { time: "1:12", kind: "click", text: "Opens the same link as Jake" },
+      {
+        time: "1:12",
+        kind: "request",
+        text: "GET /account/orders/1042 sends Leo’s address to Jake",
+        result: "Failed",
+        bad: true,
+      },
+    ],
   },
   {
     id: "SUN-65",
-    tag: "Bug",
     severity: "High",
     title: "Retrying after a timeout charges twice",
     project: "Sundry shop",
     page: "Payment",
-    by: "request",
-    age: "15m",
-    file: "components/pay.tsx",
-    line: 37,
-    run: "R-48",
-    status: "open",
+    age: "9h",
+    run: "R-51",
+    status: "progress",
     impact:
       "When the bank is slow and the customer tries again, the first payment and the second go through.",
     versus: ["1 charge", "2 charges"],
     expected: "A retry finds the payment that is under way.",
-    happened: "The retry had a new key, so it was a new payment.",
-    missed:
-      "The retry test replaces the payment call, so it never compares the keys.",
+    happened: "The retry was sent as a new payment.",
+    suggestion:
+      "Keep one open payment for each checkout on the server, so a retry finds it.",
+    checked: true,
     steps: [
-      "Slow the bank’s answer down to 12 seconds.",
+      "Choose the test card whose bank takes 12 seconds.",
       "Pay, and wait for the page to give up after 10.",
       "Choose Try again.",
     ],
-    code: "const key = crypto.randomUUID()",
     shot: {
       address: "/account/payments",
       blocks: [
@@ -176,18 +355,17 @@ export const findings: Finding[] = [
       {
         time: "2:44",
         kind: "request",
-        text: "Two keys for one checkout, and two charges of $64",
+        text: "One checkout, and two charges of $64",
         result: "Failed",
         bad: true,
       },
     ],
-    confirmed:
-      "A fresh session with the same slow bank was charged two times again.",
     fix: {
       title: "Keep one open payment for each checkout",
       pr: "#135",
+      state: "draft",
       cause:
-        "There is an idempotency key, but the browser makes a new one on every attempt, so the provider cannot tell a retry from a second payment. The key now belongs to the payment on the server, and the database allows one open payment for each checkout. A declined payment closes it, so another card still works.",
+        "The browser makes a new idempotency key on every attempt, so the provider cannot tell a retry from a second payment. The key now belongs to the payment on the server, and the database allows one open payment for each checkout. A declined payment closes it, so another card still works.",
       files: [
         { path: "components/pay.tsx", add: 1, del: 2 },
         { path: "api/payments.ts", add: 3, del: 2 },
@@ -198,385 +376,35 @@ export const findings: Finding[] = [
           del: 0,
           isNew: true,
         },
-        { path: "tests/payment-retry.test.ts", add: 22, del: 0, isNew: true },
+        { path: "scripts/lux-regression.mts", add: 14, del: 0, isNew: true },
       ],
       checks: [
-        {
-          kind: "click",
-          text: "Try again after a timeout",
-          was: "new key",
-          now: "same key",
-        },
-        {
-          kind: "request",
-          text: "Charges for one checkout",
-          was: "2",
-          now: "1",
-        },
-        {
-          kind: "click",
-          text: "Try another card after a decline",
-          was: "paid",
-          now: "paid",
-        },
+        { text: "Charges after a retry", was: "2", now: "1" },
+        { text: "Regression check", was: "failed", now: "passed" },
+        { text: "npm run test", was: "", now: "passed" },
       ],
-      also: {
-        flows: ["Pay", "Checkout"],
-        rules: [],
-        tests: "2 new, one retry and one declined card",
-      },
-    },
-  },
-  {
-    id: "SUN-64",
-    tag: "Bug",
-    severity: "Critical",
-    title: "Order page can show someone else’s address",
-    project: "Sundry shop",
-    page: "Account",
-    by: "request",
-    age: "16m",
-    file: "server/cache-rules.ts",
-    line: 7,
-    run: "R-47",
-    status: "open",
-    impact:
-      "For five minutes after a customer opens an order, anyone with the link sees the customer’s name and home address.",
-    versus: ["Hidden", "Shown"],
-    expected: "Jake gets “Not found” for an order that Leo placed.",
-    happened: "The edge sent Jake the page it had saved for Leo.",
-    missed:
-      "The tests talk to the app itself, not to the edge cache in front of it.",
-    steps: [
-      "Sign in as Leo and open /account/orders/1042.",
-      "Sign in as Jake in another browser.",
-      "Open the same link within 5 minutes.",
-    ],
-    code: 'cache: "public, s-maxage=300"',
-    shot: {
-      address: "/account/orders/1042, as Jake",
-      blocks: [
-        { as: "head", text: "Order 1042" },
-        { as: "row", text: "Name", value: "Leo Duarte" },
-        {
-          as: "row",
-          text: "Address",
-          value: "22 Mill Lane",
-          mark: "Someone else’s",
-        },
-      ],
-      fixed: [
-        { as: "head", text: "Not found" },
-        {
-          as: "note",
-          text: "There is no such order in your account.",
-          mark: "Private",
-        },
-      ],
-    },
-    log: [
-      {
-        time: "0:06",
-        kind: "click",
-        text: "Opens order 1042 as Leo, who placed it",
-        result: "200",
-      },
-      {
-        time: "0:07",
-        kind: "request",
-        text: "A shared copy of the page is saved for 300 seconds",
-        result: "Saved",
-      },
-      { time: "1:12", kind: "click", text: "Opens the same link as Jake" },
-      {
-        time: "1:12",
-        kind: "request",
-        text: "GET /account/orders/1042 sends Leo’s address to Jake",
-        result: "Failed",
-        bad: true,
-      },
-      {
-        time: "1:14",
-        kind: "thought",
-        text: "Jake: “Who is Leo? This isn’t my order.”",
-      },
-    ],
-    confirmed:
-      "Two fresh sessions, with two other customers, got the same result.",
-    fix: {
-      title: "Keep signed-in pages out of the shared cache",
-      pr: "#134",
-      cause:
-        "The new rule lets the edge keep order pages under their address alone, so the check for who is asking runs only for the first visitor. The rule is now private. As a second guard, any page that reads the session is never kept, whatever the rules say, and copies already at the edge are removed.",
-      files: [
-        { path: "server/cache-rules.ts", add: 1, del: 1 },
-        { path: "server/respond.ts", add: 2, del: 1 },
-        { path: "scripts/after-deploy.ts", add: 2, del: 0 },
-        {
-          path: "tests/edge/private-pages.spec.ts",
-          add: 15,
-          del: 0,
-          isNew: true,
-        },
-      ],
-      checks: [
-        {
-          kind: "click",
-          text: "Open the order as Leo",
-          was: "opens",
-          now: "opens",
-        },
-        {
-          kind: "request",
-          text: "Open it as Jake",
-          was: "opens",
-          now: "not found",
-        },
-        {
-          kind: "request",
-          text: "Product pages still load fast",
-          was: "yes",
-          now: "yes",
-        },
-      ],
-      also: {
-        flows: ["Order page", "Order history"],
-        rules: [],
-        tests: "1 new, run through the edge",
-      },
-    },
-  },
-  {
-    id: "SUN-63",
-    tag: "UX",
-    severity: "Medium",
-    title: "A slow payment looks like a failure",
-    project: "Sundry shop",
-    page: "Checkout",
-    by: "thought",
-    age: "18m",
-    file: "components/payment-result.tsx",
-    line: 7,
-    run: "R-48",
-    status: "open",
-    impact:
-      "The page reports a problem while the bank is still deciding. Of three AI testers, one paid again and one left.",
-    versus: ["Wait", "Pay again"],
-    expected: "The page says the bank is still checking.",
-    happened: "It said “Something went wrong” and offered Pay again.",
-    missed:
-      "The test bank answers at once, so no test sees a payment that is still pending.",
-    steps: [
-      "Pay with a card whose bank takes a minute to decide.",
-      "Read what the page says.",
-      "Decide whether to pay again.",
-    ],
-    code: 'return <Problem title="Something went wrong" action="Pay again" />',
-    shot: {
-      address: "/checkout/result",
-      blocks: [
-        { as: "head", text: "Something went wrong", mark: "Still pending" },
-        { as: "note", text: "Your payment could not be completed." },
-        { as: "button", text: "Pay again" },
-      ],
-      fixed: [
-        { as: "head", text: "Your bank is still checking", mark: "Pending" },
-        {
-          as: "note",
-          text: "You do not need to pay again. This page changes as soon as the bank answers.",
-        },
-      ],
-    },
-    log: [
-      { time: "6:50", kind: "click", text: "Pays $64" },
-      {
-        time: "6:52",
-        kind: "request",
-        text: "GET /api/payments/318 returns pending",
-        result: "200",
-      },
-      {
-        time: "6:53",
-        kind: "thought",
-        text: "Walt: “It failed? My bank says $64.”",
-        result: "Failed",
-        bad: true,
-      },
-      { time: "6:58", kind: "click", text: "Walt pays again" },
-      { time: "7:04", kind: "click", text: "Kei closes the page" },
-    ],
-    confirmed: "A fresh session with the same slow bank saw the same message.",
-    fix: {
-      title: "Give a pending payment its own page",
-      pr: "#133",
-      cause:
-        "The page knows two answers, paid and everything else, so a payment that is still pending is shown as an error. Pending now has its own message, and the page keeps asking until the bank has decided.",
-      files: [
-        { path: "components/payment-result.tsx", add: 6, del: 2 },
-        { path: "components/waiting.tsx", add: 8, del: 0, isNew: true },
-        { path: "lib/use-payment.ts", add: 23, del: 0, isNew: true },
-        { path: "tests/slow-payment.spec.ts", add: 11, del: 0, isNew: true },
-      ],
-      checks: [
-        {
-          kind: "request",
-          text: "Payment is still pending",
-          was: "error",
-          now: "waiting",
-        },
-        {
-          kind: "thought",
-          text: "Walt reads the page",
-          was: "pays again",
-          now: "waits",
-        },
-        {
-          kind: "click",
-          text: "The bank approves",
-          was: "not shown",
-          now: "receipt",
-        },
-      ],
-      also: {
-        flows: ["Pending payment", "Pay"],
-        rules: ["Text sizes, Payment"],
-        tests: "1 new, with a slow bank",
-      },
-    },
-  },
-  {
-    id: "SUN-62",
-    tag: "UI",
-    severity: "Medium",
-    title: "Pay bar covers the error on small phones",
-    project: "Sundry shop",
-    page: "Checkout",
-    by: "measure",
-    age: "19m",
-    file: "styles/checkout.css",
-    line: 20,
-    run: "R-48",
-    status: "open",
-    impact:
-      "In German, with the keyboard open, the only text that says what to fix is behind the Pay button.",
-    versus: ["0 px", "38 px"],
-    expected: "None of the message is covered.",
-    happened: "The bar covers 38 px of a message 57 px tall.",
-    missed: "The tests use the short English message on a full-height screen.",
-    steps: [
-      "Open the checkout in German at 360 px wide.",
-      "Enter an expiry date in the past.",
-      "Tap Pay with the keyboard open.",
-    ],
-    code: "position: fixed;",
-    shot: {
-      address: "/de/checkout, 360 px",
-      phone: true,
-      blocks: [
-        { as: "field", text: "Ablaufdatum", value: "04 / 24" },
-        {
-          as: "note",
-          text: "Ihre Karte ist abgelaufen. Bitte prüfen Sie das Datum oder nehmen Sie eine andere Karte.",
-          mark: "38 px covered",
-          look: "faint",
-        },
-        { as: "button", text: "64 $ bezahlen" },
-      ],
-      fixed: [
-        { as: "field", text: "Ablaufdatum", value: "04 / 24" },
-        {
-          as: "note",
-          text: "Ihre Karte ist abgelaufen. Bitte prüfen Sie das Datum oder nehmen Sie eine andere Karte.",
-          mark: "In view",
-        },
-        { as: "button", text: "64 $ bezahlen" },
-      ],
-    },
-    log: [
-      {
-        time: "4:24",
-        kind: "click",
-        text: "Enters 04 / 24 as the expiry date",
-      },
-      { time: "4:26", kind: "click", text: "Taps Pay with the keyboard open" },
-      {
-        time: "4:26",
-        kind: "measure",
-        text: "Pay bar covers 38 px of the error, rule is 0",
-        result: "Failed",
-        bad: true,
-      },
-      {
-        time: "4:29",
-        kind: "thought",
-        text: "Kei: “It won’t let me pay, and it won’t say why.”",
-      },
-    ],
-    confirmed:
-      "A fresh session on the same phone size measured the same 38 px.",
-    fix: {
-      title: "Keep errors clear of the pay bar",
-      pr: "#132",
-      cause:
-        "The bar is fixed to the bottom, and nothing tells the browser that it takes up space there. When the browser scrolls to the field, the three-line message under it ends up behind the bar. The page now reserves the bar’s height when it scrolls, and scrolls to the message as well.",
-      files: [
-        { path: "styles/checkout.css", add: 8, del: 1 },
-        { path: "components/field.tsx", add: 12, del: 1 },
-        { path: "tests/pay-bar.spec.ts", add: 16, del: 0, isNew: true },
-      ],
-      checks: [
-        {
-          kind: "click",
-          text: "Tap Pay with an old date",
-          was: "error",
-          now: "error",
-        },
-        {
-          kind: "measure",
-          text: "Message behind the bar",
-          was: "38 px",
-          now: "0 px",
-        },
-        {
-          kind: "thought",
-          text: "Kei fixes the date",
-          was: "gave up",
-          now: "paid",
-        },
-      ],
-      also: {
-        flows: ["Checkout on a phone", "Checkout"],
-        rules: ["Alignment, Checkout", "Control size, Checkout"],
-        tests: "1 new, in German",
-      },
     },
   },
   {
     id: "SUN-61",
-    tag: "UX",
     severity: "Medium",
     title: "Choosing an address loses keyboard focus",
     project: "Sundry shop",
     page: "Delivery",
-    by: "measure",
     age: "1d",
-    file: "components/address-search.tsx",
-    line: 31,
     run: "R-45",
-    status: "open",
+    status: "triage",
     impact:
       "People who use a keyboard or a screen reader are sent out of the form, and have to find their way back.",
     versus: ["Kept", "Lost"],
     expected: "Focus stays in the address field.",
     happened: "Focus went to the page itself.",
-    missed:
-      "The tests choose with a mouse, and check the address but not the focus.",
+    suggestion: "Make the field a combobox, so focus never leaves it.",
     steps: [
-      "Type the start of an address in Safari with VoiceOver on.",
+      "Type the start of an address, with the keyboard only.",
       "Move to the first suggestion and press Enter.",
       "Go on to the next field.",
     ],
-    code: "setPlaces([])",
     shot: {
       address: "/checkout/delivery",
       blocks: [
@@ -613,69 +441,29 @@ export const findings: Finding[] = [
         result: "Failed",
         bad: true,
       },
-      {
-        time: "0:14",
-        kind: "thought",
-        text: "Ada: “I was at the address. Now it’s reading me the menu.”",
-      },
     ],
-    confirmed: "A fresh session lost focus at the same step.",
-    fix: {
-      title: "Keep focus in the address field",
-      pr: "#130",
-      cause:
-        "Each suggestion is a button, and choosing one removes the list, together with the button that has focus. The browser then has nowhere to put it. The field is now a combobox: focus never leaves it, and the arrow keys only point at a suggestion.",
-      files: [
-        { path: "components/address-search.tsx", add: 37, del: 7 },
-        { path: "tests/address-search.spec.ts", add: 14, del: 0, isNew: true },
-      ],
-      checks: [
-        {
-          kind: "click",
-          text: "Choose a suggestion with Enter",
-          was: "chosen",
-          now: "chosen",
-        },
-        {
-          kind: "measure",
-          text: "Focus after choosing",
-          was: "page",
-          now: "address",
-        },
-        { kind: "click", text: "Press Tab", was: "menu", now: "flat or floor" },
-      ],
-      also: {
-        flows: ["Delivery address"],
-        rules: ["Control size, Delivery"],
-        tests: "1 new, with the keyboard only",
-      },
-    },
   },
   {
     id: "SUN-60",
-    tag: "Bug",
     severity: "Medium",
     title: "Exports list the same order twice",
     project: "Sundry API",
     page: "GET /v1/orders",
-    by: "request",
     age: "2d",
-    file: "api/v1/orders.ts",
-    line: 13,
     run: "R-43",
-    status: "done",
+    status: "fixed",
     impact:
       "An order placed during an export repeats another one in the file, so the day’s total is too high.",
     versus: ["4 orders", "1 repeated"],
     expected: "Every order is in the export once.",
     happened: "The last order of page 1 came back on page 2.",
-    missed: "The tests read both pages with nothing happening in between.",
+    suggestion: "Start each page after the last order of the page before.",
+    closed: "Fixed on pull request #118 at commit 9d20f6b.",
     steps: [
       "Ask for the first page of orders.",
       "Place an order.",
       "Ask for the second page and compare.",
     ],
-    code: 'const offset = Number(params.get("offset")) || 0',
     shot: {
       address: "GET /v1/orders?offset=2",
       blocks: [
@@ -708,66 +496,28 @@ export const findings: Finding[] = [
         bad: true,
       },
     ],
-    confirmed:
-      "A fresh session placed an order between the pages and got a repeat again.",
-    fix: {
-      title: "Page through orders by position",
-      pr: "#129",
-      cause:
-        "Pages were counted from the newest order, so one new order moved every page by one. Each page now starts after the last order of the page before, which new orders cannot move.",
-      files: [
-        { path: "api/v1/orders.ts", add: 3, del: 3 },
-        { path: "lib/orders.ts", add: 6, del: 3 },
-        { path: "lib/cursor.ts", add: 12, del: 0, isNew: true },
-        { path: "tests/orders-pages.test.ts", add: 12, del: 0, isNew: true },
-      ],
-      checks: [
-        {
-          kind: "request",
-          text: "First page",
-          was: "2 orders",
-          now: "2 orders",
-        },
-        {
-          kind: "request",
-          text: "Second page after a new order",
-          was: "1 repeated",
-          now: "none",
-        },
-      ],
-      also: {
-        flows: ["Orders export"],
-        rules: [],
-        tests: "1 new, with an order between the pages",
-      },
-    },
   },
   {
     id: "SUN-58",
-    tag: "Bug",
     severity: "Low",
     title: "Search misses pasted German words",
     project: "Help center",
     page: "Search",
-    by: "request",
     age: "3d",
-    file: "lib/search.ts",
-    line: 4,
     run: "R-44",
-    status: "done",
+    status: "progress",
     impact:
       "A word copied from some PDFs finds nothing, although it looks the same on screen.",
     versus: ["3 guides", "0 guides"],
     expected: "“Rückgabe” finds the guides about returns.",
-    happened: "The pasted word is spelled with two characters for ü.",
-    missed:
-      "The tests type every word, and typed letters are always one character.",
+    happened: "The pasted word finds nothing.",
+    suggestion: "Bring the search and the index to the same spelling of ü.",
+    checked: true,
     steps: [
-      "Copy “Rückgabe” from the PDF invoice.",
+      "Copy “Rückgabe” from the sample invoice.",
       "Paste it into the search field.",
       "Type the same word and compare.",
     ],
-    code: "const words = query.toLowerCase().split(/\\s+/).filter(Boolean)",
     shot: {
       address: "/de/search",
       blocks: [
@@ -799,43 +549,24 @@ export const findings: Finding[] = [
         text: "Types the same word",
         result: "3 guides",
       },
-      {
-        time: "0:10",
-        kind: "thought",
-        text: "Jan: “It’s the same word. What did I do wrong?”",
-      },
     ],
-    confirmed: "A fresh session pasted the word and found nothing again.",
     fix: {
       title: "Compare words in one spelling",
       pr: "#120",
+      state: "ready",
       cause:
         "The letter ü can be stored as one character, or as u followed by two dots. The index has the first form and the PDF has the second. Queries and pages now go through the same step, which turns one into the other.",
       files: [
         { path: "lib/search-text.ts", add: 2, del: 0, isNew: true },
         { path: "lib/search.ts", add: 2, del: 1 },
-        { path: "scripts/build-index.ts", add: 1, del: 1 },
-        { path: "tests/search.test.ts", add: 5, del: 0 },
+        { path: "scripts/build-index.ts", add: 2, del: 1 },
+        { path: "scripts/lux-regression.mts", add: 11, del: 0, isNew: true },
       ],
       checks: [
-        {
-          kind: "click",
-          text: "Paste “Rückgabe”",
-          was: "0 guides",
-          now: "3 guides",
-        },
-        {
-          kind: "click",
-          text: "Type “Rückgabe”",
-          was: "3 guides",
-          now: "3 guides",
-        },
+        { text: "Guides for a pasted word", was: "0", now: "3" },
+        { text: "Regression check", was: "failed", now: "passed" },
+        { text: "npm run test", was: "", now: "passed" },
       ],
-      also: {
-        flows: ["Help in German", "Search"],
-        rules: [],
-        tests: "1 new, with a pasted word",
-      },
     },
   },
 ];
@@ -845,58 +576,40 @@ export const runs: Run[] = [
   {
     id: "R-50",
     project: "Sundry shop",
-    pr: "#138",
-    title: "Add a gift note",
-    kind: "open",
-    branch: "feat/gift-note",
-    author: "Priya Nair",
-    change:
-      "A note field in the cart, printed on the packing slip. 2 files changed.",
+    agent: "cart",
+    title: "Cart",
+    kind: "manual",
+    change: "Add, change, and remove coffees, then come back later.",
     when: "now",
     tested: "Cart",
     actions: 21,
     minutes: 4,
     cost: "$0.38",
-    limit: "$2.50",
     starts: true,
-    covered: [3, 18, 6],
-    people: [
-      {
-        name: "Tomás",
-        device: "Phone",
-        who: "buying for a friend",
-        does: "Adds a note, then checks that it shows on the order.",
-      },
-    ],
     findings: [],
     timeline: [
       {
         time: "0:03",
         kind: "click",
-        text: "Opens the gift note",
-        result: "Opens",
+        text: "Adds the house blend",
+        result: "Added",
       },
       {
         time: "0:45",
-        kind: "measure",
-        text: "A note of 200 characters stays inside the slip",
-        result: "Passed",
+        kind: "click",
+        text: "Changes the amount to 3",
+        result: "$54",
       },
       {
         time: "1:48",
         kind: "request",
-        text: "PATCH /api/cart sends back the note",
+        text: "PATCH /api/cart sends back 3",
         result: "Passed",
       },
       {
-        time: "2:52",
-        kind: "thought",
-        text: "Tomás: “It shows on the order. Good.”",
-      },
-      {
         time: "3:35",
-        kind: "request",
-        text: "POST /api/orders returns 201",
+        kind: "measure",
+        text: "The cart is the same after a reload",
         result: "Passed",
       },
     ],
@@ -905,26 +618,19 @@ export const runs: Run[] = [
     id: "R-49",
     project: "Help center",
     pr: "#137",
+    commit: "e81b0a4",
     title: "Shorter shipping guide",
     kind: "open",
-    branch: "docs/shipping-guide",
-    author: "Mei Lin",
     change: "The shipping guide goes from 9 steps to 3. 1 file changed.",
     when: "now",
-    live: true,
     tested: "Shipping guide",
     actions: 14,
     minutes: 3,
     cost: "$0.21",
-    limit: "$2.50",
-    covered: [2, 9, 4],
-    people: [
-      {
-        name: "Odile",
-        device: "Laptop",
-        who: "first order, a little unsure",
-        does: "Opens the guide to find out when the coffee arrives.",
-      },
+    live: true,
+    tests: [
+      { flow: "Find the delivery time", works: true },
+      { flow: "Follow the tracking link", works: true },
     ],
     findings: [],
     timeline: [
@@ -942,14 +648,50 @@ export const runs: Run[] = [
       },
       {
         time: "1:24",
-        kind: "measure",
-        text: "All 3 steps fit on one screen",
+        kind: "click",
+        text: "Follows the tracking link",
+        result: "Opens",
+      },
+    ],
+  },
+  {
+    id: "R-52",
+    project: "Sundry shop",
+    pr: "#131",
+    commit: "4be19c2",
+    title: "Faster account pages",
+    kind: "open",
+    change:
+      "Order pages stay out of the shared cache. 2 files changed since the last test.",
+    when: "6m",
+    tested: "Order page",
+    actions: 18,
+    minutes: 3,
+    cost: "$0.27",
+    checks: "SUN-64",
+    tests: [
+      { flow: "Open an order as its buyer", works: true },
+      { flow: "Open the same link as someone else", works: true },
+    ],
+    findings: [],
+    timeline: [
+      {
+        time: "0:07",
+        kind: "click",
+        text: "Opens the order as Leo, who placed it",
+        result: "200",
+      },
+      {
+        time: "1:02",
+        kind: "request",
+        text: "GET /account/orders/1042 as Jake returns 404",
         result: "Passed",
       },
       {
-        time: "2:29",
-        kind: "thought",
-        text: "Odile: “Three days. That’s all I wanted.”",
+        time: "2:31",
+        kind: "request",
+        text: "Product pages are still saved close to the customer",
+        result: "Passed",
       },
     ],
   },
@@ -957,10 +699,9 @@ export const runs: Run[] = [
     id: "R-48",
     project: "Sundry shop",
     pr: "#128",
+    commit: "70af3c8",
     title: "Resume a saved checkout",
     kind: "open",
-    branch: "feat/resume-checkout",
-    author: "Priya Nair",
     change:
       "Checkout is saved, so a refresh or a trip to the bank no longer loses it. 3 files changed.",
     when: "12m",
@@ -968,29 +709,17 @@ export const runs: Run[] = [
     actions: 62,
     minutes: 9,
     cost: "$0.84",
-    limit: "$2.50",
-    covered: [6, 45, 13],
-    people: [
-      {
-        name: "Renata",
-        device: "Laptop",
-        who: "in a hurry",
-        does: "Enters a code, pays, and approves at the bank without reading twice.",
-      },
-      {
-        name: "Walt",
-        device: "Laptop",
-        who: "reads everything",
-        does: "Compares every message with what the bank says.",
-      },
-      {
-        name: "Kei",
-        device: "Phone",
-        who: "shops in German",
-        does: "Pays with one thumb and a card that has expired.",
-      },
+    tests: [
+      { flow: "Come back from the bank with a promo code", works: false },
+      { flow: "Pay in German on a small phone", works: false },
+      { flow: "Pay with a slow bank", works: false },
+      { flow: "Refresh during payment", works: true },
+      { flow: "Order history", works: true },
     ],
-    findings: ["SUN-66", "SUN-65", "SUN-63", "SUN-62"],
+    notTested: [
+      { flow: "Saved cards", reason: "Needs a customer with a saved card." },
+    ],
+    findings: ["SUN-66", "SUN-63", "SUN-62"],
     timeline: [
       { time: "0:04", kind: "click", text: "Applies WELCOME20", result: "$64" },
       {
@@ -1006,21 +735,15 @@ export const runs: Run[] = [
         finding: "SUN-66",
       },
       {
-        time: "2:44",
-        kind: "request",
-        text: "Two keys for one checkout, and two charges of $64",
-        finding: "SUN-65",
-      },
-      {
         time: "4:26",
         kind: "measure",
-        text: "Pay bar covers 38 px of the error, rule is 0",
+        text: "Pay bar covers the error",
         finding: "SUN-62",
       },
       {
         time: "6:53",
-        kind: "thought",
-        text: "Walt: “It failed? My bank says $64.”",
+        kind: "measure",
+        text: "Page says it failed, the payment is pending",
         finding: "SUN-63",
       },
       {
@@ -1035,46 +758,34 @@ export const runs: Run[] = [
     id: "R-47",
     project: "Sundry shop",
     pr: "#131",
+    commit: "c07d1e5",
     title: "Faster account pages",
     kind: "open",
-    branch: "perf/account-pages",
-    author: "Dan Okoye",
     change:
       "Order pages are saved close to the customer, so they load faster. 2 files changed.",
-    when: "14m",
+    when: "38m",
     tested: "Order page",
     actions: 31,
     minutes: 5,
     cost: "$0.46",
-    limit: "$2.50",
-    covered: [2, 31, 4],
-    people: [
-      {
-        name: "Leo",
-        device: "Laptop",
-        who: "placed the order",
-        does: "Opens order 1042 to see when it arrives.",
-      },
-      {
-        name: "Jake",
-        device: "Phone",
-        who: "another customer",
-        does: "Opens the same link with his own account.",
-      },
+    tests: [
+      { flow: "Open the same link as someone else", works: false },
+      { flow: "Open an order as its buyer", works: true },
+      { flow: "Open a product page", works: true },
     ],
     findings: ["SUN-64"],
     timeline: [
       {
         time: "0:06",
         kind: "click",
-        text: "Opens order 1042 as Leo",
+        text: "Opens order 1042 as Leo, who placed it",
         result: "200",
       },
       {
         time: "0:07",
         kind: "request",
-        text: "Second visit is answered by the edge in 40 ms",
-        result: "Passed",
+        text: "The answer says anyone may keep it for 300 seconds",
+        result: "200",
       },
       {
         time: "1:12",
@@ -1085,7 +796,7 @@ export const runs: Run[] = [
       {
         time: "4:18",
         kind: "request",
-        text: "Product pages still come from the edge",
+        text: "Product pages still load fast",
         result: "Passed",
       },
     ],
@@ -1093,48 +804,36 @@ export const runs: Run[] = [
   {
     id: "R-51",
     project: "Sundry shop",
-    pr: "main",
-    title: "Nightly review",
+    agent: "checkout",
+    title: "Checkout",
     kind: "scheduled",
-    branch: "main",
-    author: "Lux",
     change:
-      "Everything merged since the night before, from the cart to the receipt.",
+      "Buy a coffee as a new customer. Try promo codes, slow banks, and declined cards.",
     when: "9h",
-    tested: "Whole shop",
+    tested: "Checkout",
     actions: 88,
-    at: "2:00",
     minutes: 14,
     cost: "$1.12",
-    limit: "$2.50",
-    covered: [9, 64, 18],
-    people: [
-      {
-        name: "Nadia",
-        device: "Phone",
-        who: "buying on the train",
-        does: "Goes from the front page to paid without stopping.",
-      },
-      {
-        name: "Otto",
-        device: "Laptop",
-        who: "compares everything",
-        does: "Opens three coffees before choosing one.",
-      },
-    ],
-    findings: [],
+    at: "2:00",
+    findings: ["SUN-65"],
     timeline: [
       {
         time: "0:03",
         kind: "click",
-        text: "Adds the house blend",
+        text: "Fills a cart with coffee for $64",
         result: "Added",
       },
       {
-        time: "4:07",
-        kind: "measure",
-        text: "Nothing moves as the page loads",
-        result: "Passed",
+        time: "2:44",
+        kind: "request",
+        text: "One checkout, and two charges of $64",
+        finding: "SUN-65",
+      },
+      {
+        time: "7:20",
+        kind: "click",
+        text: "Pays with another card after a decline",
+        result: "Paid",
       },
       {
         time: "9:11",
@@ -1142,29 +841,25 @@ export const runs: Run[] = [
         text: "POST /api/orders returns 201",
         result: "Passed",
       },
-      { time: "13:13", kind: "thought", text: "Nadia: “Paid before my stop.”" },
     ],
   },
   {
     id: "R-46",
     project: "Sundry API",
-    pr: "#129",
-    title: "Page through orders by position",
+    pr: "#118",
+    commit: "9d20f6b",
+    title: "Export orders in pages",
     kind: "merged",
-    checks: "SUN-60",
-    branch: "lux/orders-by-position",
-    author: "Lux",
     change:
-      "The export that repeated an order, run again with the fix. 4 files changed.",
+      "Each page starts after the last order of the page before. 3 files changed since the last test.",
     when: "1d",
     tested: "Orders export",
-    actions: 4,
+    actions: 9,
+    minutes: 2,
+    cost: "$0.14",
+    checks: "SUN-60",
     at: "16:20",
-    minutes: 1,
-    cost: "$0.06",
-    limit: "$2.50",
-    covered: [1, 4, 0],
-    people: [],
+    tests: [{ flow: "Export while orders come in", works: true }],
     findings: [],
     timeline: [
       {
@@ -1182,7 +877,7 @@ export const runs: Run[] = [
       {
         time: "0:04",
         kind: "request",
-        text: "Second page repeats nothing",
+        text: "The second page repeats nothing",
         result: "Passed",
       },
     ],
@@ -1191,33 +886,21 @@ export const runs: Run[] = [
     id: "R-45",
     project: "Sundry shop",
     pr: "#127",
+    commit: "b5512ed",
     title: "Suggest delivery addresses",
     kind: "open",
-    branch: "feat/address-search",
-    author: "Tom Reyes",
     change:
       "The address field suggests places as the customer types. 4 files changed.",
     when: "1d",
     tested: "Delivery address",
     actions: 57,
-    at: "15:41",
     minutes: 8,
     cost: "$0.79",
-    limit: "$2.50",
-    covered: [2, 24, 6],
-    people: [
-      {
-        name: "Ada",
-        device: "Laptop",
-        who: "uses a screen reader",
-        does: "Fills in the whole form without a mouse.",
-      },
-      {
-        name: "Bo",
-        device: "Phone",
-        who: "lives in a new street",
-        does: "Types an address the search does not know.",
-      },
+    at: "15:41",
+    tests: [
+      { flow: "Choose an address with the keyboard", works: false },
+      { flow: "Choose an address with the mouse", works: true },
+      { flow: "Type an address by hand", works: true },
     ],
     findings: ["SUN-61"],
     timeline: [
@@ -1241,9 +924,9 @@ export const runs: Run[] = [
       },
       {
         time: "7:27",
-        kind: "thought",
-        text: "Bo: “It doesn’t know my street, but it lets me type it.”",
-        result: "Passed",
+        kind: "click",
+        text: "Types an address the search does not know",
+        result: "Saved",
       },
     ],
   },
@@ -1251,21 +934,21 @@ export const runs: Run[] = [
     id: "R-43",
     project: "Sundry API",
     pr: "#118",
+    commit: "1fe8c33",
     title: "Export orders in pages",
     kind: "merged",
-    branch: "api/orders-export",
-    author: "Dan Okoye",
     change:
       "GET /v1/orders returns up to 100 orders at a time. 2 files changed.",
     when: "2d",
     tested: "Orders export",
     actions: 29,
-    at: "17:32",
     minutes: 6,
     cost: "$0.52",
-    limit: "$2.50",
-    covered: [2, 29, 0],
-    people: [],
+    at: "17:32",
+    tests: [
+      { flow: "Export while orders come in", works: false },
+      { flow: "Ask for orders as a guest", works: true },
+    ],
     findings: ["SUN-60"],
     timeline: [
       {
@@ -1291,28 +974,17 @@ export const runs: Run[] = [
   {
     id: "R-44",
     project: "Help center",
-    pr: "#119",
-    title: "Help center in German",
-    kind: "merged",
-    branch: "feat/german-help",
-    author: "Mei Lin",
-    change: "Every guide in German, with its own search. 14 files changed.",
+    agent: "help-search",
+    title: "Help search",
+    kind: "manual",
+    change:
+      "Search for answers in English and German, the way customers type and paste.",
     when: "3d",
-    tested: "Help in German",
+    tested: "Help search",
     actions: 18,
-    at: "11:08",
     minutes: 4,
     cost: "$0.28",
-    limit: "$2.50",
-    covered: [2, 11, 5],
-    people: [
-      {
-        name: "Jan",
-        device: "Laptop",
-        who: "has the invoice open",
-        does: "Copies words from the PDF into the search.",
-      },
-    ],
+    at: "11:08",
     findings: ["SUN-58"],
     timeline: [
       {
@@ -1329,31 +1001,26 @@ export const runs: Run[] = [
       },
       {
         time: "3:12",
-        kind: "measure",
-        text: "Longest heading still fits on 2 lines, rule is 2",
-        result: "Passed",
+        kind: "click",
+        text: "Opens the first guide",
+        result: "Opens",
       },
     ],
   },
   {
     id: "R-42",
     project: "Sundry API",
-    pr: "#117",
-    title: "Limits for guest requests",
-    kind: "closed",
-    branch: "api/guest-limits",
-    author: "Dan Okoye",
+    agent: "guest-limits",
+    title: "Guest limits",
+    kind: "manual",
     change:
-      "A limit of 100 requests a minute for guests. Closed in favor of a wider change.",
+      "Check that guests are limited to 100 requests a minute and cannot read orders.",
     when: "4d",
-    tested: "Guest requests",
+    tested: "Guest limits",
     actions: 22,
-    at: "10:15",
     minutes: 3,
     cost: "$0.24",
-    limit: "$2.50",
-    covered: [2, 22, 0],
-    people: [],
+    at: "10:15",
     findings: [],
     timeline: [
       {
@@ -1374,29 +1041,21 @@ export const runs: Run[] = [
     id: "R-39",
     project: "Sundry shop",
     pr: "#116",
+    commit: "a93c7d0",
     title: "Sign in with a code",
     kind: "open",
-    branch: "feat/code-sign-in",
-    author: "Tom Reyes",
     change:
       "Customers sign in with a code sent to their phone. 5 files changed.",
     when: "4d",
     tested: "Sign in",
     actions: 6,
-    at: "9:26",
     minutes: 3,
-    stopped:
-      "The sign-in page asked for a code that was sent to a phone. Add a test login for this project, and the next run can go further.",
     cost: "$0.19",
-    limit: "$2.50",
-    covered: [1, 8, 2],
-    people: [
-      {
-        name: "Hana",
-        device: "Phone",
-        who: "signing in for the first time",
-        does: "Asks for a code and waits for the message.",
-      },
+    at: "9:26",
+    stopped:
+      "The sign-in page asked for a code that was sent to a phone. Tests of pull requests have no saved logins, so Lux could not sign in.",
+    notTested: [
+      { flow: "Sign in with a code", reason: "The code goes to a phone." },
     ],
     findings: [],
     timeline: [
@@ -1419,27 +1078,20 @@ export const runs: Run[] = [
     id: "R-41",
     project: "Help center",
     pr: "#115",
+    commit: "60d4b1f",
     title: "Search on every page",
     kind: "merged",
-    branch: "feat/help-search",
-    author: "Mei Lin",
     change:
       "The search field moves into the header of every page. 4 files changed.",
     when: "5d",
     tested: "Search",
     actions: 24,
-    at: "14:03",
     minutes: 5,
     cost: "$0.33",
-    limit: "$2.50",
-    covered: [3, 14, 7],
-    people: [
-      {
-        name: "Bram",
-        device: "Phone",
-        who: "grinder in the other hand",
-        does: "Searches with two words and takes the first result.",
-      },
+    at: "14:03",
+    tests: [
+      { flow: "Search from any page", works: true },
+      { flow: "Open a result and go back", works: true },
     ],
     findings: [],
     timeline: [
@@ -1455,34 +1107,32 @@ export const runs: Run[] = [
         text: "GET /help/search returns 200",
         result: "Passed",
       },
-      { time: "4:06", kind: "thought", text: "Bram: “First result. Done.”" },
+      {
+        time: "4:06",
+        kind: "click",
+        text: "Opens the first result",
+        result: "Opens",
+      },
     ],
   },
   {
     id: "R-40",
     project: "Sundry shop",
     pr: "#112",
+    commit: "d7720ce",
     title: "Remember the grind size",
     kind: "merged",
-    branch: "feat/grind-memory",
-    author: "Tom Reyes",
     change:
       "The shop remembers the last grind for each customer. 3 files changed.",
     when: "6d",
     tested: "Order history",
     actions: 33,
-    at: "9:47",
     minutes: 6,
     cost: "$0.57",
-    limit: "$2.50",
-    covered: [4, 29, 9],
-    people: [
-      {
-        name: "Jonas",
-        device: "Phone",
-        who: "orders every month",
-        does: "Expects the shop to remember the last grind.",
-      },
+    at: "9:47",
+    tests: [
+      { flow: "Order the last coffee again", works: true },
+      { flow: "Change the grind", works: true },
     ],
     findings: [],
     timeline: [
@@ -1500,9 +1150,9 @@ export const runs: Run[] = [
       },
       {
         time: "5:07",
-        kind: "measure",
-        text: "Longest grind name fits in the menu",
-        result: "Passed",
+        kind: "click",
+        text: "Orders again with the same grind",
+        result: "Added",
       },
     ],
   },
@@ -1534,8 +1184,8 @@ export const plan = {
     },
     {
       icon: "user",
-      title: "AI testers",
-      items: toldRun.people.map((p) => `${p.name}, ${p.who}`),
+      title: "Test customers",
+      items: ["Leo, places an order", "Jake, another customer"],
     },
   ] as { icon: IconName; title: string; items: string[] }[],
 };
@@ -1543,23 +1193,42 @@ export const plan = {
 /** Card 2: what was recorded on the way to the finding. */
 export const session = { title: toldRun.tested, rows: told.log };
 
-/** Card 3: the draft fix, and the same steps with it and without it. */
+/** Card 3: the next commit on the pull request, and the same steps with it and without it. */
 export const proof = {
   title: told.title,
-  note: `Draft fix ${told.fix.pr}, ${told.fix.files.length} files`,
-  toggle: "Draft fix",
-  /** The line that matters, as it is in the full diff. */
+  note: `Pull request ${toldRun.pr}, commit 4be19c2`,
+  toggle: "Your fix",
+  /** The line that matters in that commit. */
   diff: {
-    file: told.file,
-    before: told.code,
+    file: "server/cache-rules.ts",
+    before: 'cache: "public, s-maxage=300"',
     after: 'cache: "private, no-store"',
   },
-  steps: told.fix.checks,
+  steps: [
+    {
+      kind: "click",
+      text: "Open the order as Leo",
+      was: "opens",
+      now: "opens",
+    },
+    {
+      kind: "request",
+      text: "Open it as Jake",
+      was: "opens",
+      now: "not found",
+    },
+    {
+      kind: "request",
+      text: "Open a product page",
+      was: "opens",
+      now: "opens",
+    },
+  ] as { kind: EventKind; text: string; was: string; now: string }[],
 };
 
 /**
  * The replay: three findings from the same review. What is on screen is worked out from the steps,
- * so going back in time, or turning the draft fix on, needs nothing extra.
+ * so going back in time, or turning the fix on, needs nothing extra.
  */
 export const replayDemo = {
   shop: "Sundry",
@@ -1595,17 +1264,15 @@ export const replayDemo = {
   length: 8,
   modes: { before: "Before", after: "After" },
   seeFix: "See it fixed",
-  /** Opens the finding in the console, with its whole fix. */
-  fixLink: "See the whole fix",
+  /** Opens the finding in the console. */
+  fixLink: "See the finding",
   runs: [
     {
       id: "discount",
       finding: "SUN-66",
-      tag: "Bug",
+      tab: "Discount",
       title: "Bank check drops the discount",
-      as: "Renata",
       device: "Laptop",
-      line: "checkout-session.ts:19",
       steps: [
         {
           at: 1.8,
@@ -1630,22 +1297,20 @@ export const replayDemo = {
         },
         {
           at: 6.4,
-          kind: "thought",
-          text: "“I approved $64. Why is it $80?”",
-          fixed: "“$64, as I approved.”",
+          kind: "measure",
+          text: "Discount is gone from the order",
+          fixed: "Order placed, discount kept",
         },
       ],
-      end: "Renata approved $64 and is asked for $80.",
+      end: "The bank approved $64, and the shop asks for $80.",
       fixed: "The discount is still there after the bank.",
     },
     {
       id: "covered",
       finding: "SUN-62",
-      tag: "UI",
+      tab: "Pay bar",
       title: "Pay bar covers the error",
-      as: "Kei",
       device: "Phone",
-      line: "checkout.css:20",
       steps: [
         {
           at: 1.4,
@@ -1657,7 +1322,7 @@ export const replayDemo = {
           at: 2.6,
           kind: "click",
           does: "send",
-          text: "Taps Pay, keyboard open",
+          text: "Taps Pay",
         },
         {
           at: 3.4,
@@ -1669,35 +1334,33 @@ export const replayDemo = {
         },
         {
           at: 4.8,
-          kind: "thought",
-          text: "“It won’t say what’s wrong.”",
-          fixed: "“Expired. That’s an old one.”",
+          kind: "measure",
+          text: "Nothing in view says what to fix",
+          fixed: "It says the card has expired",
         },
         {
           at: 6.2,
           kind: "click",
           does: "leave",
-          text: "Leaves the checkout",
+          text: "Pay does nothing again",
           fixed: "Corrects the date",
         },
       ],
-      end: "Kei can’t read what went wrong, and leaves.",
-      fixed: "Kei can read the message and fix the date.",
+      end: "The customer can’t see what went wrong, or pay.",
+      fixed: "The message is in view, and the date can be fixed.",
     },
     {
       id: "slow",
       finding: "SUN-63",
-      tag: "UX",
+      tab: "Slow bank",
       title: "A slow payment looks failed",
-      as: "Walt",
       device: "Laptop",
-      line: "payment-result.tsx:7",
       steps: [
         { at: 1, kind: "click", does: "pay", text: "Pays $64" },
         { at: 2, kind: "request", text: "GET /api/payments, still pending" },
         {
           at: 2.8,
-          kind: "thought",
+          kind: "measure",
           does: "result",
           text: "Page says it failed",
           fixed: "Page says the bank is checking",
@@ -1705,9 +1368,9 @@ export const replayDemo = {
         },
         {
           at: 4.4,
-          kind: "thought",
-          text: "“It failed? My bank says $64.”",
-          fixed: "“Fine, I’ll wait.”",
+          kind: "request",
+          text: "Payment is still pending",
+          fixed: "Payment is still pending",
         },
         {
           at: 6,
@@ -1718,8 +1381,8 @@ export const replayDemo = {
           fixedKind: "request",
         },
       ],
-      end: "Walt pays two times for one order.",
-      fixed: "Walt waits, and pays one time.",
+      end: "The customer pays two times for one order.",
+      fixed: "The customer waits, and pays one time.",
     },
   ] as ReplayRun[],
 };

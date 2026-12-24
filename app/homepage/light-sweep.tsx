@@ -454,7 +454,7 @@ function sweep(markers: Marker[]): Scene {
     const k = opened(b, age);
     const beat: Beat = age < fix ? "found" : age < fixed ? "fixing" : "fixed";
     const words =
-      beat === "found" ? b.problem : beat === "fixing" ? "Fixing" : "Fixed";
+      beat === "found" ? b.problem : beat === "fixing" ? "Your fix" : "Fixed";
     if (!b.lens || !b.code) {
       const last = boxes.length - 1;
       const step = settle(b, age) * last;

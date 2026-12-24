@@ -45,6 +45,7 @@ import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import Plug01Icon from "@hugeicons/core-free-icons/Plug01Icon";
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
+import MinusSignIcon from "@hugeicons/core-free-icons/MinusSignIcon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 
 const ICONS = {
@@ -74,6 +75,7 @@ const ICONS = {
   copy: Copy01Icon,
   add: PlusSignIcon,
   bug: Bug01Icon,
+  minus: MinusSignIcon,
   ui: Layout01Icon,
   ux: ConfusedIcon,
   alert: Alert02Icon,

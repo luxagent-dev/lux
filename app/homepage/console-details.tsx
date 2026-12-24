@@ -1,19 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { consoleDemo } from "./content/demo.ts";
+import { agents, consoleDemo } from "./content/demo.ts";
 import type { Finding, Run } from "./content/types.ts";
-import { settingsPages } from "./content/settings.ts";
-import { flows } from "./content/workspace.ts";
+import { RUN_COST_LIMIT, settingsPages } from "./content/settings.ts";
 import {
-  Author,
   Log,
   RunMark,
+  SeverityMark,
   StatusMark,
-  Tally,
   type ConsoleState,
 } from "./console-parts.tsx";
-import { TagMark } from "./ui.tsx";
+import { Jump } from "./console-finding.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 
 /* The console's inner screens. Fetched the first time someone reaches for the console. */
@@ -102,11 +100,26 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
   const found = r.findings.map(
     (id) => app.findings.find((f) => f.id === id) as Finding,
   );
-  const [flows, requests, screens] = r.covered;
   const checked = app.findings.find((f) => f.id === r.checks);
+  const listed = checked ? [checked] : found;
+  const agent = agents.find((a) => a.id === r.agent);
+  const flows = [
+    ...(r.tests ?? []).map(({ flow, works }) => ({
+      flow,
+      mark: works ? ("check" as const) : ("bug" as const),
+      says: works ? "Works" : "Bug",
+      note: "",
+    })),
+    ...(r.notTested ?? []).map(({ flow, reason }) => ({
+      flow,
+      mark: "minus" as const,
+      says: "Not tested",
+      note: reason,
+    })),
+  ];
   return (
     <Detail
-      id={r.pr}
+      id={r.pr ?? "Run"}
       title={r.title}
       intro={r.change}
       side={
@@ -114,56 +127,55 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
           rows={[
             [
               "Result",
-              running ? (
-                "Running"
-              ) : r.stopped ? (
-                "Did not finish"
-              ) : checked ? (
-                "Fix holds"
-              ) : found.length ? (
-                <Tally key="t" tags={found.map((f) => f.tag)} />
-              ) : (
-                "No findings"
-              ),
+              running
+                ? "Running"
+                : r.stopped
+                  ? "Did not finish"
+                  : checked
+                    ? "Fixed"
+                    : found.length
+                      ? `${found.length} ${found.length === 1 ? "bug" : "bugs"}`
+                      : "No bugs found",
             ],
             ["Project", r.project],
-            [
-              r.kind === "scheduled" ? "Schedule" : "Change",
-              <span key="c" className="flex items-center gap-2">
-                <RunMark run={r} running={false} />
-                {r.kind === "scheduled" ? "Every night at 2:00" : r.pr}
-              </span>,
-            ],
-            [
-              "Branch",
-              <code key="b" className="font-mono text-[1em]">
-                {r.branch.split("/").map((part, i) => (
-                  <span key={part}>
-                    {i > 0 && "/"}
-                    {i > 0 && <wbr />}
-                    <span className="[overflow-wrap:anywhere]">{part}</span>
-                  </span>
-                ))}
-              </code>,
-            ],
-            [
-              "Author",
-              <span key="a" className="flex items-center gap-2">
-                <Author name={r.author} />
-                <span aria-hidden="true">{r.author}</span>
-              </span>,
-            ],
+            ...((r.pr
+              ? [
+                  [
+                    "Change",
+                    <span key="c" className="flex items-center gap-2">
+                      <RunMark run={r} running={false} />
+                      {r.pr}
+                    </span>,
+                  ],
+                  [
+                    "Commit",
+                    <code key="b" className="font-mono text-[1em]">
+                      {r.commit}
+                    </code>,
+                  ],
+                ]
+              : [
+                  [
+                    "Agent",
+                    <Jump key="a" onClick={() => app.go(`agents/${agent?.id}`)}>
+                      {agent?.name}
+                    </Jump>,
+                  ],
+                  [
+                    "Started",
+                    r.kind === "scheduled" ? "On schedule" : "By hand",
+                  ],
+                ]) as [string, ReactNode][]),
             [
               "Time",
               running ? "Under way" : `${r.minutes} min, ${r.actions} actions`,
             ],
             [
               "Cost",
-              `${r.cost} of ${r.starts ? `$${app.values.cost!.toFixed(2)}` : r.limit}`,
+              running
+                ? "Under way"
+                : `${r.cost} of $${(app.values[`${r.agent}.cost`] ?? RUN_COST_LIMIT).toFixed(2)}`,
             ],
-            ["Flows", String(flows)],
-            ["Requests", String(requests)],
-            ["Screens", screens ? String(screens) : "None, API only"],
           ]}
         />
       }
@@ -175,46 +187,48 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
           </p>
         </Part>
       )}
-      <Part title="AI testers" note="Made for this change">
-        {r.people.length ? (
+      {!running && flows.length > 0 && (
+        <Part title="Tests">
           <ul className="border-y border-white/[0.06]">
-            {r.people.map((p, i) => (
+            {flows.map((x, i) => (
               <li
-                key={p.name}
+                key={x.flow}
                 className={`flex items-start gap-3 py-[0.5625rem] leading-[1.45] ${i ? "border-t border-white/[0.05]" : ""}`}
               >
                 <Icon
-                  name={p.device === "Phone" ? "phone" : "laptop"}
-                  className="mt-[0.125rem] size-4 shrink-0 text-[#9a9a9a]"
+                  name={x.mark}
+                  className={`mt-[0.125rem] size-4 shrink-0 ${x.mark === "check" ? "text-success" : x.mark === "bug" ? "text-danger" : "text-[#9a9a9a]"}`}
+                  stroke={x.mark === "check" ? 2.2 : undefined}
                 />
-                <span>
-                  <span className="font-medium text-[#ededeb]">
-                    {p.name}, {p.device.toLowerCase()}, {p.who}.
-                  </span>{" "}
-                  <span className="text-[#a4a4a2]">{p.does}</span>
+                <span className="font-medium text-[#ededeb]">
+                  {x.flow}
+                  {x.note && (
+                    <span className="block font-normal text-[#a4a4a2]">
+                      {x.note}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`ml-auto whitespace-nowrap ${x.mark === "bug" ? "text-danger" : "text-[#858585]"}`}
+                >
+                  {x.says}
                 </span>
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="text-[#a4a4a2]">
-            {checked
-              ? "None needed. This run repeats recorded steps."
-              : "None needed. This change has no screens."}
-          </p>
-        )}
-      </Part>
-      <Part title="Key moments">
+        </Part>
+      )}
+      <Part title="Timeline">
         <Log
           rows={running ? r.timeline.slice(0, 2) : r.timeline}
           go={app.go}
           findings={found}
         />
       </Part>
-      {found.length > 0 && (
-        <Part title="Findings" note={String(found.length)}>
+      {listed.length > 0 && (
+        <Part title={checked ? "Fixed since an earlier commit" : "Findings"}>
           <ul className="border-y border-white/[0.06]">
-            {found.map((f, i) => (
+            {listed.map((f, i) => (
               <li
                 key={f.id}
                 className={i ? "border-t border-white/[0.05]" : ""}
@@ -222,12 +236,12 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
                 <button
                   type="button"
                   data-row={f.id}
-                  onClick={() => app.go(`inbox/${f.id}`)}
+                  onClick={() => app.go(`findings/${f.id}`)}
                   className="grid w-full cursor-pointer grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 py-[0.5625rem] text-left transition-colors duration-100 hover:bg-white/[0.035] focus-visible:-outline-offset-2"
                 >
                   <StatusMark status={f.status} />
                   <span className="font-medium text-[#ededeb]">{f.title}</span>
-                  <TagMark tag={f.tag} />
+                  <SeverityMark level={f.severity} />
                 </button>
               </li>
             ))}
@@ -238,7 +252,7 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
   );
 }
 
-/** Search across findings, files, fixes, runs, flows and settings. */
+/** Search across findings, agents, fixes, runs and settings. */
 export function Palette({
   app,
   onClose,
@@ -262,38 +276,35 @@ export function Palette({
   const all: Hit[] = [
     ...app.findings.map((f) => ({
       key: `f${f.id}`,
-      icon: "inbox" as const,
+      icon: "bug" as const,
       title: f.title,
-      note: `${f.id}, ${f.tag}`,
-      to: `inbox/${f.id}`,
+      note: `Finding, ${f.page}`,
+      to: `findings/${f.id}`,
     })),
-    ...app.findings.map((f) => ({
-      key: `c${f.id}`,
-      icon: "terminal" as const,
-      title: f.file,
-      note: `line ${f.line}`,
-      to: `inbox/${f.id}`,
+    ...agents.map((a) => ({
+      key: `a${a.id}`,
+      icon: "bolt" as const,
+      title: a.name,
+      note: `Agent, ${a.project}`,
+      to: `agents/${a.id}`,
     })),
-    ...app.findings.map((f) => ({
-      key: `p${f.id}`,
-      icon: "pull" as const,
-      title: f.fix.title,
-      note: `Fix ${f.fix.pr}`,
-      to: `fixes/${f.id}`,
-    })),
+    ...app.findings.flatMap((f) =>
+      f.fix
+        ? {
+            key: `p${f.id}`,
+            icon: "pull" as const,
+            title: f.fix.title,
+            note: `Fix ${f.fix.pr}`,
+            to: `reviews/${f.id}`,
+          }
+        : [],
+    ),
     ...app.runs.map((r) => ({
       key: r.id,
       icon: "clock" as const,
       title: r.title,
-      note: `Run ${r.pr}`,
+      note: r.pr ? `Run ${r.pr}` : "Run",
       to: `runs/${r.id}`,
-    })),
-    ...flows.map((f) => ({
-      key: `w${f.id}`,
-      icon: "flow" as const,
-      title: f.name,
-      note: `Flow, ${f.project}`,
-      to: `flows/${f.id}`,
     })),
     ...settingsPages.map((p) => ({
       key: p.id,

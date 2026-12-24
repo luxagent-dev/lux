@@ -8,7 +8,6 @@ export type SettingsPage =
   | "connections"
   | "credentials"
   | "keys"
-  | "tokens"
   | "agents";
 
 export const settingsPages: {
@@ -16,27 +15,25 @@ export const settingsPages: {
   name: string;
   icon: IconName;
 }[] = [
-  { id: "workspace", name: "Workspace", icon: "settings" },
   { id: "usage", name: "Usage and billing", icon: "card" },
-  { id: "connections", name: "Connections", icon: "plug" },
-  { id: "credentials", name: "Credentials", icon: "user" },
-  { id: "keys", name: "AI provider keys", icon: "key" },
-  { id: "tokens", name: "API tokens", icon: "shield" },
+  { id: "workspace", name: "Workspace settings", icon: "settings" },
   { id: "agents", name: "Agent access", icon: "terminal" },
+  { id: "keys", name: "AI provider keys", icon: "key" },
+  { id: "credentials", name: "Credentials", icon: "user" },
+  { id: "connections", name: "Connections", icon: "plug" },
 ];
 
-/** Credits bought so far, in dollars. */
-export const purchases = [{ daysAgo: 12, amount: 25 }];
-/** The least and most one purchase can be, in dollars, and a few to pick from. */
-export const purchase = { min: 1, max: 500, presets: [5, 10, 25, 50] };
+/** The most a workspace spends in a month, in dollars, and how many tests run at once. */
+export const allowance = { monthly: 100, atOnce: 2 };
 /** What a run may cost unless someone changes it, in dollars. */
 export const RUN_COST_LIMIT = 2.5;
 
+export const roles = ["Administrator", "Operator", "Viewer", "Billing"];
 export const members = [
-  { name: "Priya Nair", role: "Owner" },
-  { name: "Tom Reyes", role: "Admin" },
-  { name: "Mei Lin", role: "Member" },
-  { name: "Dan Okoye", role: "Member" },
+  { name: "Priya Nair", role: "Administrator" },
+  { name: "Tom Reyes", role: "Operator" },
+  { name: "Mei Lin", role: "Operator" },
+  { name: "Dan Okoye", role: "Viewer" },
 ];
 
 export const limits = [
@@ -46,17 +43,17 @@ export const limits = [
     does: "",
     value: 120,
     min: 10,
-    max: 240,
+    max: 1440,
     step: 10,
     unit: "min",
   },
   {
     id: "cost",
     name: "Cost",
-    does: "Late usage can add a little more",
+    does: "Late usage can add more",
     value: RUN_COST_LIMIT,
     min: 0.5,
-    max: 20,
+    max: 1000,
     step: 0.5,
     unit: "dollars",
   },
@@ -83,14 +80,14 @@ export const integrations: {
   {
     id: "github",
     name: "GitHub",
-    does: "Draft fixes arrive as pull requests",
+    does: "Tests pull requests and opens draft fixes",
     on: true,
     where: "3 repositories",
   },
   {
     id: "slack",
     name: "Slack",
-    does: "New findings, as they are confirmed",
+    does: "New bugs, posted to a channel",
     on: true,
     where: "#checkout",
     places: ["#checkout", "#bugs", "#releases"],
@@ -98,7 +95,7 @@ export const integrations: {
   {
     id: "discord",
     name: "Discord",
-    does: "New findings, as they are confirmed",
+    does: "New bugs, posted to a channel",
     on: false,
     where: "#bugs",
     places: ["#bugs", "#general"],
@@ -106,7 +103,7 @@ export const integrations: {
   {
     id: "linear",
     name: "Linear",
-    does: "An issue for each finding you accept",
+    does: "Issues from findings, with their status in sync",
     on: true,
     where: "Shop team",
     places: ["Shop team", "Platform team"],
@@ -114,7 +111,7 @@ export const integrations: {
   {
     id: "jira",
     name: "Jira",
-    does: "An issue for each finding you accept",
+    does: "Issues from findings",
     on: false,
     where: "SHOP",
     places: ["SHOP", "HELP"],
@@ -122,46 +119,23 @@ export const integrations: {
   {
     id: "webhooks",
     name: "Signed webhooks",
-    does: "Every result, sent to your own server",
+    does: "New bugs, sent to your own server",
     on: false,
     where: "1 address",
   },
 ];
 
 export const logins = [
-  {
-    name: "Returning customer",
-    project: "Sundry shop",
-    used: "Checkout, 12 min ago",
-  },
-  {
-    name: "New customer",
-    project: "Sundry shop",
-    used: "Delivery address, 1d ago",
-  },
-  {
-    name: "Store manager",
-    project: "Sundry API",
-    used: "Order history, 2d ago",
-  },
+  { name: "Returning customer", project: "Sundry shop" },
+  { name: "New customer", project: "Sundry shop" },
+  { name: "Store manager", project: "Sundry API" },
 ];
 
-/** `ends` are the last characters of the key in use. Without a key, runs use credits. */
+/** `ends` are the last characters of the key in use. */
 export const providers = [
-  { id: "openai", name: "OpenAI", ends: "" },
+  { id: "openai", name: "OpenAI", ends: "7f2k" },
   { id: "anthropic", name: "Anthropic", ends: "" },
   { id: "google", name: "Google", ends: "" },
-];
-
-export const scopes = ["Read findings and runs", "Start runs", "Full access"];
-export const tokens = [
-  { name: "Release checks", scope: "Start runs", used: "2h ago", ends: "8c1d" },
-  {
-    name: "Weekly report",
-    scope: "Read findings and runs",
-    used: "3d ago",
-    ends: "02be",
-  },
 ];
 
 /** From luxagent.dev/llms.txt. */
