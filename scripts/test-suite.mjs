@@ -146,6 +146,7 @@ const checkedBrowserBuild =
       "test/theme-switch-browser.ts",
       "test/demo-page-browser.ts",
       "test/homepage-browser.ts",
+      "test/search-pages-browser.ts",
     ].includes(file),
   );
 if (
