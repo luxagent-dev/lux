@@ -28688,11 +28688,19 @@
       "number": 1400,
       "head": "e7587d1f8f2e81598caf573067a5e2ddf18e4d97",
       "devSha": "e7587d1f8f2e81598caf573067a5e2ddf18e4d97",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-24T18:35:01.963Z",
       "requestedAt": "2026-12-24T18:34:44.000Z",
       "separateRelease": true,
-      "checkId": 159636529522
+      "checkId": 159636529522,
+      "base": "45f097513dca565d98b671c1fb033cb159589099",
+      "candidate": {
+        "sha": "945c48914758bc0aea9d63f8c8fcab138619c51d",
+        "tree": "4be9f8fc8b0e04a4f8b9e15b44436a91efd8bcf0",
+        "base": "45f097513dca565d98b671c1fb033cb159589099",
+        "head": "e7587d1f8f2e81598caf573067a5e2ddf18e4d97",
+        "branch": "lux-queue/candidate/1400-e7587d1f8f2e-45f097513dca"
+      }
     }
   ],
   "release": null,
