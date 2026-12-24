@@ -47,6 +47,8 @@ const clerkProxy = clerkMiddleware(
 export default identityKind() === "local" ? localProxy : clerkProxy;
 
 // Workers and cron use their own scoped credentials, not browser sessions.
+// Name each such route exactly: any other address reaches the catch-all route,
+// which fails unless the proxy ran.
 export const config = {
   matcher: [
     "/",
@@ -61,6 +63,6 @@ export const config = {
     "/sign-up(.*)",
     "/finding-invite(.*)",
     "/__clerk(.*)",
-    "/api/((?!check-picture(?:/|$)|worker(?:/|$)|connector(?:/|$)|cron(?:/|$)|health(?:/|$)|release/(?:migrate|discord)(?:/|$)|v1(?:/|$)|clerk-webhook(?:/|$)|integrations/(?:github|linear)/webhook(?:/|$)|integrations/(?:slack/(?:actions|events)|discord/(?:actions|runs|logs))(?:/|$)).*)",
+    "/api/((?!v1(?:/|$)|worker/[^/]+$|check-picture/[^/]+/[^/]+/[^/]+$|(?:clerk-webhook|connector|cron|health|integrations/(?:github|linear)/webhook|integrations/slack/(?:actions|events)|release/(?:discord|migrate))$).*)",
   ],
 };
