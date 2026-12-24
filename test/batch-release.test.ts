@@ -45,7 +45,7 @@ function fixture() {
           head: { ref: body.head, sha: refs.get(body.head) },
           base: { ref: body.base },
           state: "open",
-          html_url: "https://github.com/gholtzap/lux/pull/10",
+          html_url: "https://github.com/luxagent-dev/lux/pull/10",
         };
         pulls.push(pr);
         return pr;
@@ -239,7 +239,7 @@ test("only immutable same-repository batch sources enter the production queue", 
       state: "open",
       draft: false,
       base: "main",
-      repository: "gholtzap/lux",
+      repository: "luxagent-dev/lux",
       files: [],
     }),
     save: async () => {},
@@ -321,7 +321,7 @@ test("an unexpected integration tree fails before CI is dispatched", async () =>
       state: "open",
       draft: false,
       base: "main",
-      repository: "gholtzap/lux",
+      repository: "luxagent-dev/lux",
       files: [],
     }),
     main: async () => sha("a"),

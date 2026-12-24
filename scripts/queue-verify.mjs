@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 import { GithubQueue } from "./queue-github.mjs";
+import { repository } from "../src/repository.ts";
 
-assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+assert.equal(process.env.GITHUB_REPOSITORY, repository);
 assert.equal(process.env.GITHUB_REF, "refs/heads/main");
 const cloud = new GithubQueue({ readToken: process.env.GH_TOKEN });
 let entry;

@@ -24,9 +24,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { repository } from "../src/repository.ts";
 
 const BACKUP = join(homedir(), "git/gholtzap/lux.git");
-const GITHUB = "https://github.com/gholtzap/lux.git";
+const GITHUB = `https://github.com/${repository}.git`;
 const root = new URL("..", import.meta.url).pathname;
 
 const git = (cwd, ...args) =>

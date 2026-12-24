@@ -17,11 +17,11 @@ test("only the current production workflow configures Discord with server-held c
   });
   const sign = (purpose = "release-discord", changes = {}) =>
     new SignJWT({
-      repository: "gholtzap/lux",
+      repository: "luxagent-dev/lux",
       repository_id: "1366859612",
-      repository_owner_id: "100532011",
+      repository_owner_id: "373232872",
       workflow_ref:
-        "gholtzap/lux/.github/workflows/queue-release.yml@refs/heads/main",
+        "luxagent-dev/lux/.github/workflows/queue-release.yml@refs/heads/main",
       ref: "refs/heads/main",
       environment: "Production",
       event_name: "workflow_dispatch",
@@ -33,7 +33,7 @@ test("only the current production workflow configures Discord with server-held c
       .setIssuedAt()
       .setIssuer("https://token.actions.githubusercontent.com")
       .setAudience(`https://luxagent.dev/${purpose}/${sha}`)
-      .setSubject("repo:gholtzap/lux:environment:Production")
+      .setSubject("repo:luxagent-dev/lux:environment:Production")
       .setExpirationTime("5m")
       .sign(pair.privateKey);
   const calls: any[] = [];

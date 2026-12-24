@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { owner, repository } from "../src/repository.ts";
 
 const directory =
   process.env.QUEUE_SETUP_DIR ||
@@ -41,8 +42,8 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === "/") {
       const manifest = {
-        name: "Lux queue gholtzap",
-        url: "https://github.com/gholtzap/lux",
+        name: `Lux queue ${owner}`,
+        url: `https://github.com/${repository}`,
         description: "Serial merge and production release control for Lux.",
         public: false,
         hook_attributes: { url: "https://luxagent.dev", active: false },
@@ -61,7 +62,7 @@ const server = createServer(async (request, response) => {
       response.end(
         page(
           "Register the Lux delivery queue",
-          `<h1>Register the Lux delivery queue</h1><p>The app will merge checked changes and control their production releases. Install it only on gholtzap/lux.</p><p>Permissions: contents, pull requests, checks, Actions, and workflows. No administration or secret-reading permission.</p><form action="https://github.com/settings/apps/new?state=${state}" method="post"><input type="hidden" name="manifest" value="${escape(JSON.stringify(manifest))}"><button>Review GitHub App registration</button></form>`,
+          `<h1>Register the Lux delivery queue</h1><p>The app will merge checked changes and control their production releases. Install it only on ${repository}.</p><p>Permissions: contents, pull requests, checks, Actions, and workflows. No administration or secret-reading permission.</p><form action="https://github.com/organizations/${owner}/settings/apps/new?state=${state}" method="post"><input type="hidden" name="manifest" value="${escape(JSON.stringify(manifest))}"><button>Review GitHub App registration</button></form>`,
         ),
       );
       return;

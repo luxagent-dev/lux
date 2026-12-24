@@ -97,7 +97,7 @@ cat "${base}/jobs.json"
           PATH: `${bin}${delimiter}${process.env.PATH}`,
           LUX_CI_STORE: join(base, "store"),
           GITHUB_ACTIONS: "true",
-          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_REPOSITORY: "luxagent-dev/lux",
           GITHUB_RUN_ID: "42",
           GITHUB_RUN_ATTEMPT: "1",
           CANDIDATE: candidate,

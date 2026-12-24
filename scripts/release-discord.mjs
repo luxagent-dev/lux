@@ -4,9 +4,10 @@ import { configureDiscordDeployment } from "./release-migrate.mjs";
 import { GithubQueue } from "./queue-github.mjs";
 import { queuedReleaseGate } from "./release-guard.mjs";
 import { validateReleaseIdentity } from "./queue-reconcile.mjs";
+import { repository } from "../src/repository.ts";
 
 assert.equal(process.env.GITHUB_ACTIONS, "true");
-assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+assert.equal(process.env.GITHUB_REPOSITORY, repository);
 assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch");
 assert.equal(process.env.GITHUB_REF, "refs/heads/main");
 assert.equal(process.env.QUEUE_RELEASE, "true");

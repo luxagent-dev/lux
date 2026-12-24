@@ -26,7 +26,7 @@ for (const validate of [false, true])
         artifacts:async()=>[],
         load:async()=>state,save:async()=>writeFileSync('saved-state.json',JSON.stringify(state)),status:async()=>{},
         main:async()=>a,tree:async id=>id===a?'1'.repeat(40):'2'.repeat(40),ready:async()=>false,
-        pull:async n=>({number:n,head:b,headRef:'lux-queue/batch/'+b,state:'open',draft:false,base:'main',repository:'gholtzap/lux',files:[]}),
+        pull:async n=>({number:n,head:b,headRef:'lux-queue/batch/'+b,state:'open',draft:false,base:'main',repository:'luxagent-dev/lux',files:[]}),
         api:async(path,method='GET',body)=>{
           if(path==='/git/ref/heads/dev')return{object:{sha:b}};
           if(path.startsWith('/git/ref/heads/lux-queue/batch/'))return null;
@@ -48,7 +48,7 @@ for (const validate of [false, true])
           env: {
             ...process.env,
             GITHUB_ACTIONS: "true",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             GITHUB_REF: "refs/heads/main",
             GITHUB_EVENT_PATH: join(dir, "event.json"),
             LUX_BATCH_RELEASE_ENABLED: "true",
@@ -89,7 +89,7 @@ const pulls=[{number:10,head:{ref:'lux-queue/batch/'+b,sha:b},base:{ref:'main'},
 Object.assign(GithubQueue.prototype,{
 artifacts:async()=>[],
 load:async()=>state,save:async()=>{},status:async()=>{},main:async()=>a,tree:async sha=>sha===a?'1'.repeat(40):sha===b?'2'.repeat(40):'3'.repeat(40),
-pull:async n=>({number:n,head:n===10?b:c,headRef:'lux-queue/batch/'+(n===10?b:c),state:'open',draft:false,base:'main',repository:'gholtzap/lux',files:[]}),
+pull:async n=>({number:n,head:n===10?b:c,headRef:'lux-queue/batch/'+(n===10?b:c),state:'open',draft:false,base:'main',repository:'luxagent-dev/lux',files:[]}),
 integration:async()=>({status:'completed',conclusion:'failure',runId:123}),ready:async()=>true,
 candidate:async()=>({sha:d,tree:'3'.repeat(40),base:a,head:c,branch:'candidate'}),dispatch:async()=>{},
 api:async(path,method='GET',body)=>{
@@ -113,7 +113,7 @@ throw Error('Unexpected '+method+' '+path);
         env: {
           ...process.env,
           GITHUB_ACTIONS: "true",
-          GITHUB_REPOSITORY: "gholtzap/lux",
+          GITHUB_REPOSITORY: "luxagent-dev/lux",
           GITHUB_REF: "refs/heads/main",
           GITHUB_EVENT_NAME: "workflow_dispatch",
           GITHUB_EVENT_PATH: join(dir, "event.json"),

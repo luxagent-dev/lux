@@ -9,6 +9,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
+import { owner, ownerId, repository } from "../src/repository.ts";
 
 export function validateImageReceipt(receipt, expected) {
   for (const key of [
@@ -89,7 +90,7 @@ async function pullImage(image, authfile) {
 }
 export function imageRepository(kind) {
   assert.equal(kind, "worker");
-  return "ghcr.io/gholtzap/lux-ci-worker";
+  return `ghcr.io/${owner}/lux-ci-worker`;
 }
 export function dependencyCacheHit(result) {
   if (result === null) return false;
@@ -105,7 +106,7 @@ export function dependencyCacheHit(result) {
 }
 export async function prefetchWorkerDependencies() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
-  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assertBuildRef();
   assert.equal(process.platform, "linux");
   const started = Date.now();
@@ -126,7 +127,7 @@ export async function prefetchWorkerDependencies() {
         "--authfile",
         authfile,
         "--username",
-        "gholtzap",
+        owner,
         "--password-stdin",
         "ghcr.io",
       ],
@@ -182,7 +183,7 @@ export function obsoleteWorkerImages(
 // or pulled worker image stays on the machine until something removes it.
 // Local copies follow the registry's retention rule.
 export function pruneLocalWorkerImages(protectedImages) {
-  const repository = imageRepository("worker");
+  const imageName = imageRepository("worker");
   const podman = (args) =>
     execFileSync("podman", args, {
       encoding: "utf8",
@@ -192,12 +193,7 @@ export function pruneLocalWorkerImages(protectedImages) {
     });
   try {
     const images = JSON.parse(
-      podman([
-        "images",
-        "--filter",
-        `reference=${repository}`,
-        "--format=json",
-      ]),
+      podman(["images", "--filter", `reference=${imageName}`, "--format=json"]),
     );
     const versions = images.map((image) => ({
       id: image.Id,
@@ -214,11 +210,11 @@ export function pruneLocalWorkerImages(protectedImages) {
           // Validation jobs pull by digest, which leaves no tag. Any other name,
           // such as a running job's own tag, stays unrecognized and is kept.
           tags: (image.Names || []).map((name) => {
-            if (name.startsWith(`${repository}:`))
-              return name.slice(repository.length + 1);
+            if (name.startsWith(`${imageName}:`))
+              return name.slice(imageName.length + 1);
             const revision =
               image.Labels?.["org.opencontainers.image.revision"];
-            return name.startsWith(`${repository}@`) && revision
+            return name.startsWith(`${imageName}@`) && revision
               ? `sha-${revision}`
               : name;
           }),
@@ -238,7 +234,7 @@ export function pruneLocalWorkerImages(protectedImages) {
   }
 }
 async function retainWorkerImages(protectedDigests) {
-  const base = "users/gholtzap/packages/container/lux-ci-worker";
+  const base = `orgs/${owner}/packages/container/lux-ci-worker`;
   const api = (path, method = "GET") => {
     const result = execFileSync("gh", ["api", `/${path}`, "--method", method], {
       encoding: "utf8",
@@ -253,12 +249,12 @@ async function retainWorkerImages(protectedDigests) {
     "CI images must remain private.",
   );
   assert.equal(metadata.name, "lux-ci-worker");
-  assert.equal(metadata.owner.login, "gholtzap");
-  assert.equal(metadata.owner.id, 100532011);
+  assert.equal(metadata.owner.login, owner);
+  assert.equal(String(metadata.owner.id), ownerId);
   // Scoped package responses may omit the linked private repository. Cleanup
   // remains restricted to this exact owner's private CI package and managed tags.
   if (metadata.repository)
-    assert.equal(metadata.repository.full_name, "gholtzap/lux");
+    assert.equal(metadata.repository.full_name, repository);
   const versions = [];
   for (let page = 1; page <= 2; page++) {
     const next = api(`${base}/versions?per_page=100&page=${page}`);
@@ -273,10 +269,10 @@ export async function buildImage(kind) {
   const identity = productionBuildIdentity();
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
-  assert.equal(process.env.GITHUB_REPOSITORY, "gholtzap/lux");
+  assert.equal(process.env.GITHUB_REPOSITORY, repository);
   assert.equal(identity.sha, process.env.CANDIDATE);
   execFileSync("git", ["diff", "--exit-code", "HEAD"]);
-  const repository = imageRepository(kind),
+  const imageName = imageRepository(kind),
     inputs = await imageInputs(kind);
   const token = process.env.GH_TOKEN;
   assert(token, "The image registry credential is required.");
@@ -292,13 +288,13 @@ export async function buildImage(kind) {
         "--authfile",
         authfile,
         "--username",
-        "gholtzap",
+        owner,
         "--password-stdin",
-        repository.split("/")[0],
+        imageName.split("/")[0],
       ],
       token,
     );
-    const tag = `${repository}:sha-${identity.sha}`;
+    const tag = `${imageName}:sha-${identity.sha}`;
     const args = [
       "build",
       "--layers",
@@ -310,7 +306,7 @@ export async function buildImage(kind) {
       "--label",
       `org.opencontainers.image.revision=${identity.sha}`,
       "--label",
-      "org.opencontainers.image.source=https://github.com/gholtzap/lux",
+      `org.opencontainers.image.source=https://github.com/${repository}`,
       "-f",
       `Dockerfile.${kind}`,
       "-t",
@@ -319,7 +315,7 @@ export async function buildImage(kind) {
     let cacheHit = false;
     let dependencyImage;
     if (kind === "worker") {
-      const dependencyTag = `${repository}:deps-${inputs}`;
+      const dependencyTag = `${imageName}:deps-${inputs}`;
       const result =
         process.env.LUX_CI_COLD_CACHE === "true"
           ? null
@@ -335,7 +331,7 @@ export async function buildImage(kind) {
           "--target",
           "dependencies",
           "--label",
-          "org.opencontainers.image.source=https://github.com/gholtzap/lux",
+          `org.opencontainers.image.source=https://github.com/${repository}`,
           "-f",
           "Dockerfile.worker",
           "-t",
@@ -363,7 +359,7 @@ export async function buildImage(kind) {
         command(["image", "inspect", dependencyTag]),
       );
       const base = dependency.RepoDigests.find((value) =>
-        value.startsWith(repository + "@sha256:"),
+        value.startsWith(imageName + "@sha256:"),
       );
       assert(base, "Worker dependency digest is missing.");
       dependencyImage = base;
@@ -385,7 +381,7 @@ export async function buildImage(kind) {
       kind,
       inputs,
       platform: "linux/amd64",
-      image: `${repository}@${digest}`,
+      image: `${imageName}@${digest}`,
       cacheHit,
     };
     validateImageReceipt(receipt, {
@@ -393,7 +389,7 @@ export async function buildImage(kind) {
       kind,
       inputs,
       platform: "linux/amd64",
-      repository,
+      repository: imageName,
     });
     await mkdir("test-results", { recursive: true });
     await writeFile(
@@ -430,7 +426,7 @@ export async function loadWorkerImage() {
         "--authfile",
         authfile,
         "--username",
-        "gholtzap",
+        owner,
         "--password-stdin",
         "ghcr.io",
       ],

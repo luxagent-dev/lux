@@ -95,7 +95,7 @@ test("Discord setup records only successful configuration for the current checke
             GH_TOKEN: "offline-read",
             GITHUB_ACTIONS: "true",
             GITHUB_EVENT_NAME: "workflow_dispatch",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             GITHUB_REF: "refs/heads/main",
             QUEUE_RELEASE: "true",
             GITHUB_RUN_ID: "123",

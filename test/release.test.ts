@@ -45,7 +45,7 @@ test("release checks access, prepares the tested image, then promotes the saved 
     LUX_CI_STORE: await deployable(),
     GITHUB_ACTIONS: "true",
     GITHUB_EVENT_PATH: event,
-    GITHUB_REPOSITORY: "gholtzap/lux",
+    GITHUB_REPOSITORY: "luxagent-dev/lux",
     GITHUB_EVENT_NAME: "workflow_dispatch",
     QUEUE_RELEASE: "true",
     QUEUE_INTEGRATION_RUN_ID: "123",

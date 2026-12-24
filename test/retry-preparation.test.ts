@@ -100,7 +100,7 @@ for (const mode of [
           env: {
             ...process.env,
             GITHUB_ACTIONS: "true",
-            GITHUB_REPOSITORY: "gholtzap/lux",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
             GITHUB_REF: "refs/heads/main",
             GITHUB_EVENT_PATH: join(dir, "event.json"),
             GITHUB_EVENT_NAME:

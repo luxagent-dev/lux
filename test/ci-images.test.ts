@@ -49,13 +49,13 @@ test("image handoff accepts only an immutable digest bound to this exact build",
     kind: "worker",
     inputs: "c".repeat(64),
     platform: "linux/amd64",
-    image: `ghcr.io/gholtzap/lux-ci-worker@sha256:${"d".repeat(64)}`,
+    image: `ghcr.io/luxagent-dev/lux-ci-worker@sha256:${"d".repeat(64)}`,
   };
   const expected = {
     ...identity,
     kind: "worker",
     inputs: receipt.inputs,
-    repository: "ghcr.io/gholtzap/lux-ci-worker",
+    repository: "ghcr.io/luxagent-dev/lux-ci-worker",
     platform: "linux/amd64",
   };
   validateImageReceipt(receipt, expected);
@@ -67,7 +67,7 @@ test("image handoff accepts only an immutable digest bound to this exact build",
     { inputs: "e".repeat(64) },
     { platform: "linux/arm64" },
     { kind: "discord" },
-    { image: "ghcr.io/gholtzap/lux-ci-worker:latest" },
+    { image: "ghcr.io/luxagent-dev/lux-ci-worker:latest" },
     { image: `ghcr.io/other/worker@sha256:${"d".repeat(64)}` },
   ])
     assert.throws(() =>

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { repository } from "../src/repository.ts";
 
 const directory = resolve(process.argv[2] || "test-results/ci-audit");
 await mkdir(directory, { recursive: true });
@@ -14,7 +15,7 @@ const api = (path) =>
 const runs = [];
 for (const page of [1, 2]) {
   runs.push(
-    ...api(`repos/gholtzap/lux/actions/runs?per_page=100&page=${page}`)
+    ...api(`repos/${repository}/actions/runs?per_page=100&page=${page}`)
       .workflow_runs,
   );
 }
@@ -34,7 +35,7 @@ await Promise.all(
       }
       if (!response) {
         response = api(
-          `repos/gholtzap/lux/actions/runs/${run.id}/jobs?per_page=100&filter=all`,
+          `repos/${repository}/actions/runs/${run.id}/jobs?per_page=100&filter=all`,
         );
         await writeFile(file, JSON.stringify(response, null, 2) + "\n");
       }
