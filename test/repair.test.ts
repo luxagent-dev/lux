@@ -206,10 +206,14 @@ import { publishRepair } from "../src/repair-github.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
-test("draft publication is commit-bound, preserves the base tree, and does not publish twice", async () => {
+async function publication() {
   const directory = await mkdtemp(join(tmpdir(), "lux-repair-publish-"));
   const store = new Store(directory);
-  const calls: { path: string; body: any }[] = [];
+  const calls: { path: string; method: string; body: any }[] = [];
+  const close = async () => {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  };
   try {
     const project = store.insert(
       "project",
@@ -254,7 +258,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       method = "GET",
       body?: any,
     ): Promise<any> => {
-      calls.push({ path, body });
+      calls.push({ path, method, body });
       if (path.includes("/git/blobs")) return { sha: "b".repeat(40) };
       if (path.includes("/git/trees")) return { sha: "c".repeat(40) };
       if (path.includes("/git/commits") && method === "POST")
@@ -321,6 +325,17 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
         output: name === "before" ? "AssertionError" : "passed",
       })),
     };
+    return { store, agent, run, payload, github, calls, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+test("draft publication is commit-bound, preserves the base tree, and does not publish twice", async () => {
+  const { store, agent, run, payload, github, calls, close } =
+    await publication();
+  try {
     const result = await publishRepair(store, run, payload, github);
     assert.equal(result.state, "draft");
     assert.equal(
@@ -344,7 +359,6 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       /baseline/i,
     );
   } finally {
-    store.close();
-    await rm(directory, { recursive: true, force: true });
+    await close();
   }
 });
