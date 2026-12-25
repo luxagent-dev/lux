@@ -4,7 +4,7 @@ Thanks for your interest in Lux. Bug reports, fixes, and focused improvements ar
 
 ## Setup
 
-You need Node.js 24+, [Bun](https://bun.sh) 1.4.5+, and, for the full local app, [Podman](https://podman.io). See the [README](README.md#run-the-full-app-locally).
+You need Node.js 24+, [Bun](https://bun.sh) 1.5.0+, and, for the full local app, [Podman](https://podman.io). See the [README](README.md#run-the-full-app-locally).
 
 ```sh
 bun install
