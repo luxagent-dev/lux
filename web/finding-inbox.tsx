@@ -429,33 +429,44 @@ export function FindingInbox({
       // Leaving Findings has already forgotten the list; keep it that way.
       if (/^#findings?[/?]/.test(window.location.hash)) save();
     };
-  }, [viewHash, page, queue, split]);
+  }, [viewHash, page, queue, split, kept]);
   // The list follows the finding beside it, onto its next page too, and only
   // moves when that row is out of sight.
   const followed = useRef<string>(undefined);
+  const [arrivedWith] = useState(savedFindingView);
+  const openFinding =
+    beside?.finding?.id === openId ? beside?.finding : undefined;
   useEffect(() => {
     if (!split || !openId) followed.current = undefined;
     if (!split || !openId || !queue || followed.current === openId) return;
-    const index = shown.current.ids.indexOf(openId);
+    let index = shown.current.ids.indexOf(openId);
     if (index < 0) {
-      const saved = savedFindingView();
-      const at = saved?.hash === viewHash ? saved.ids.indexOf(openId) : -1;
-      const next = Math.floor(((saved?.start ?? 0) + at) / FINDINGS_PAGE) + 1;
-      if (at >= 0 && next !== page) {
+      const saved = [savedFindingView(), arrivedWith].find(
+        (view) => view?.hash === viewHash && view.ids.includes(openId),
+      );
+      if (!saved) {
+        followed.current = openId;
+        return;
+      }
+      const at = saved.start + saved.ids.indexOf(openId);
+      const next = Math.floor(at / FINDINGS_PAGE) + 1;
+      if (next !== page) {
         setPage(next);
         setSelected([]);
         return;
       }
+      // Read, then reloaded: a list of unread findings came back without it.
+      if (!openFinding) return;
+      index = at - (page - 1) * FINDINGS_PAGE;
     }
     followed.current = openId;
-    if (index < 0) return;
     setCursor(openId);
     selectedRow.current = openId;
     saveView.current?.();
     rows.current
       ?.querySelector(`[data-finding-id="${CSS.escape(openId)}"]`)
       ?.scrollIntoView({ block: "nearest" });
-    const item = queue.items.find((row) => row.id === openId);
+    const item = queue.items.find((row) => row.id === openId) ?? openFinding;
     if (item && filters.unreadOnly)
       setKept((current) => {
         const view = `${viewHash} ${page}`;
@@ -468,7 +479,16 @@ export function FindingInbox({
           ],
         };
       });
-  }, [split, openId, queue, viewHash, page, filters.unreadOnly]);
+  }, [
+    split,
+    openId,
+    openFinding,
+    arrivedWith,
+    queue,
+    viewHash,
+    page,
+    filters.unreadOnly,
+  ]);
   // The dot goes as soon as the finding is saved as read.
   const read = beside?.read;
   useEffect(() => {

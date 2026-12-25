@@ -1828,7 +1828,9 @@ export function Dashboard({
       >
         {findingSplit ? (
           <div className="finding-list-pane">
-            <DeferredContent placeholder={<FindingListPlaceholder />}>
+            <DeferredContent
+              placeholder={<RoutePlaceholder route={{ name: "findings" }} />}
+            >
               <FindingsView
                 {...viewProps}
                 changes={findingChanges}
