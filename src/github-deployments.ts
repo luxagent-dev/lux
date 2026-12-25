@@ -124,6 +124,7 @@ export const gh = {
     head: sha,
   }),
   ref: z.object({ object: sha }),
+  matchingRefs: z.array(z.object({ ref: z.string(), object: sha })),
   commit: z.object({ tree: sha }),
   sha,
   checkRuns: z.object({

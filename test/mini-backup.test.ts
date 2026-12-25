@@ -5,11 +5,20 @@
 // - a branch changed on both sides is force-pushed either way and loses commits;
 // - a sync rewinds a GitHub branch the Mac mini is behind on;
 // - a branch deleted on GitHub (a merged PR) is pushed back to GitHub forever;
-// - an unreachable GitHub makes the sync change or delete anything.
+// - an unreachable GitHub makes the sync change or delete anything;
+// - a check runs with whatever Bun the Mac mini has instead of the one GitHub uses;
+// - a passing check crashes before it reports, so nothing can be merged on it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -40,6 +49,41 @@ test("backup CI retains the affected test command from the workflow", async () =
     // A reworded step must stop the backup check, not drop the tests from it.
     workflow("run: bunx scripts/ci-feedback.mjs");
     assert.throws(() => ciCommands(root, "a".repeat(40)), /unknown way/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a check uses the Bun this repository names, without changing the machine", async () => {
+  const { useRepositoryBun } = await import("../scripts/mini-backup.mjs");
+  const root = mkdtempSync(join(tmpdir(), "lux-mini-bun-"));
+  try {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const fake = (name: string, body: string) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    fake("bun", "echo 1.4.5");
+    fake("npm", `echo "$@" >> "${root}/npm"`);
+    const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin` };
+    const need = (version: string) =>
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({ packageManager: `bun@${version}` }),
+      );
+    need("1.4.5");
+    assert.equal(useRepositoryBun(root, "/tools", env).PATH, env.PATH);
+    assert.equal(existsSync(join(root, "npm")), false);
+    need("1.5.0");
+    assert.equal(
+      useRepositoryBun(root, "/tools", env).PATH,
+      `/tools/node_modules/.bin:${env.PATH}`,
+    );
+    assert.equal(
+      readFileSync(join(root, "npm"), "utf8").trim(),
+      "install --silent --no-save --prefix /tools bun@1.5.0",
+    );
+    need("latest");
+    assert.throws(() => useRepositoryBun(root, "/tools", env), /exact Bun/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -191,4 +235,33 @@ test("only a billing block allows the CI bypass", async () => {
   );
   assert.equal(billingBlock([run("SUCCESS")]).allowed, false);
   assert.equal(billingBlock([]).allowed, false);
+});
+
+test("a backup check reports whether it passed and what it ran", async () => {
+  const { statusDescription } = await import("../scripts/mini-backup.mjs");
+  const step = (command: string, exitCode: number) => ({ command, exitCode });
+  assert.equal(
+    statusDescription({
+      host: "mini",
+      passed: true,
+      steps: [step("git merge", 0), step("bun run lint", 0)],
+    }),
+    "Passed on mini: git merge, bun run lint",
+  );
+  assert.equal(
+    statusDescription({
+      host: "mini",
+      passed: false,
+      steps: [step("git merge", 0), step("bun run lint", 1)],
+    }),
+    "Failed on mini: bun run lint",
+  );
+  assert.equal(
+    statusDescription({
+      host: "mini",
+      passed: true,
+      steps: [step("x".repeat(200), 0)],
+    }).length,
+    140,
+  );
 });
