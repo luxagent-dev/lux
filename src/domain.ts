@@ -929,17 +929,21 @@ export function evidenceText(e: Evidence): Evidence {
     },
   };
 }
-// One full record without its image bytes. Clients read the picture from its
-// own endpoint when hasScreenshot is true, so the bytes are sent only once.
-export function evidenceWithoutScreenshot(e: Evidence): Evidence {
-  const { screenshot, ...observation } = e.observation;
-  if (!screenshot) return e;
+// Screenshots and generated files have their own endpoints. File bytes must
+// not be sent by evidence detail, which does not require export permission.
+export function evidenceDetail(e: Evidence): Evidence {
+  const { screenshot, file, ...observation } = e.observation;
+  if (!screenshot && !file) return e;
   return {
     ...e,
     observation: {
       ...observation,
-      hasScreenshot: true,
-      screenshotBytes: base64Bytes(screenshot.data),
+      ...(screenshot
+        ? { hasScreenshot: true, screenshotBytes: base64Bytes(screenshot.data) }
+        : {}),
+      ...(file
+        ? { file: { name: file.name, size: file.size, sha256: file.sha256 } }
+        : {}),
     },
   };
 }
