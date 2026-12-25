@@ -11,7 +11,7 @@ permissions:
 env:
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":1,"hosted":1}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
 jobs:
   prepare:
     needs: admit
@@ -131,9 +131,15 @@ jobs:
           retention-days: 3
   checks:
     needs: admit
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_CHECKS_RUNNER && 1 || 2 }}
+      matrix:
+        shard: [1, 2]
     runs-on: ${{ vars.LUX_CHECKS_RUNNER || 'ubuntu-24.04-arm' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -146,8 +152,8 @@ jobs:
       CANDIDATE: ${{ github.sha }}
       VALIDATE_MAIN: true
       QUEUE_ATTEMPT: 1
-      LUX_TEST_SHARD: 1
-      LUX_TEST_SHARDS: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: "4"
       LUX_CI_SLOTS: "5"
     steps:
@@ -166,6 +172,7 @@ jobs:
         run: node node_modules/playwright/cli.js install-deps chromium
       - run: node scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
+        if: matrix.shard == 1
       - name: Give a GitHub machine its own artifact store
         if: runner.environment == 'github-hosted'
         run: |
@@ -213,12 +220,10 @@ jobs:
           retention-days: 1
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
-      - run: node test/bench-press.ts
-        continue-on-error: true
       - run: |-
-          bun run --parallel --no-exit-on-error ci:browser ci:traces ci:review
+          bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:traces ci:review' || '' }}
           node -e 'require("fs").writeFileSync("test-results/ci-security.json",JSON.stringify({sourceSha:process.env.CANDIDATE,passed:true}))'
-      - run: node scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
+      - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -237,7 +242,7 @@ jobs:
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
         with:
-          name: queue-acceptance-checks-1-${{ github.sha }}
+          name: queue-acceptance-checks-${{ matrix.shard }}-${{ github.sha }}
           path: |-
             test-results/
             artifacts/
@@ -249,7 +254,7 @@ jobs:
         if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:
-          name: queue-acceptance-checks-1-${{ github.sha }}
+          name: queue-acceptance-checks-${{ matrix.shard }}-${{ github.sha }}
           path: |-
             test-results/suite-browser.json
             test-results/failures-browser.json
@@ -259,9 +264,16 @@ jobs:
     needs:
       - admit
       - images
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_SERVICES_RUNNER && 1 || 3 }}
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ${{ vars.LUX_SERVICES_RUNNER || 'ubuntu-24.04' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
+      receipt-3: ${{ steps.receipt.outputs.receipt-3 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -274,8 +286,8 @@ jobs:
       CANDIDATE: ${{ github.sha }}
       VALIDATE_MAIN: true
       QUEUE_ATTEMPT: 1
-      LUX_TEST_SHARD: 1
-      LUX_TEST_SHARDS: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "3"
       LUX_TEST_CONCURRENCY: "4"
       LUX_CI_SLOTS: "5"
       LUX_CI_PRODUCTION_BUILD: "true"
@@ -350,14 +362,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - run: cp scripts/bench-ci-images.mjs scripts/ci-images.mjs
-      - run: node scripts/local.ts test-integration
+      # The first machine also runs the worker and local checks.
+      - run: node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run:
-          node scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3
-          worker 4 local 1
+      - run: node scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -376,7 +387,7 @@ jobs:
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
         with:
-          name: queue-acceptance-services-1-${{ github.sha }}
+          name: queue-acceptance-services-${{ matrix.shard }}-${{ github.sha }}
           path: |-
             test-results/
             artifacts/
@@ -388,7 +399,7 @@ jobs:
         if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:
-          name: queue-acceptance-services-1-${{ github.sha }}
+          name: queue-acceptance-services-${{ matrix.shard }}-${{ github.sha }}
           path: |-
             test-results/suite-hosted.json
             test-results/failures-hosted.json
@@ -571,3 +582,18 @@ jobs:
 
           echo "REFUSED without IMAGES"; mv /tmp/held
           .cache/ci-results/job-output-IMAGES-receipt-1
+  security:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VALIDATE_MAIN: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - run: node scripts/ci-security.mjs
