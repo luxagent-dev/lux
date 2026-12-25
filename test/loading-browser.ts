@@ -232,6 +232,15 @@ try {
                 .isVisible(),
             );
             await page.screenshot({ path: `${output}/${name}-slow.png` });
+            // The notice appears over a finding instead of pushing it down.
+            if (before && item.name.startsWith("finding")) {
+              const waiting = await item.anchor!(page).boundingBox();
+              assert.equal(
+                waiting?.y,
+                before.y,
+                `${name}: the notice moved it`,
+              );
+            }
           }
           release();
           await item.loaded?.(page);
