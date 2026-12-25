@@ -1,7 +1,9 @@
 // Failures: a mutable tag, wrong registry/platform/source, changed build inputs,
-// or a receipt from another integration attempt is reused for a release.
+// a receipt from another integration attempt is reused for a release, or the
+// self-hosted image is built with a Bun that its own build step refuses.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   validateImageReceipt,
   dependencyCacheHit,
@@ -73,4 +75,14 @@ test("image handoff accepts only an immutable digest bound to this exact build",
     assert.throws(() =>
       validateImageReceipt({ ...receipt, ...change }, expected),
     );
+});
+
+// The image build runs the type check, which refuses an older Bun. Pull request
+// checks do not build this image, so nothing else would show the mismatch.
+test("the self-hosted image builds with the Bun this repository requires", async () => {
+  const { packageManager } = JSON.parse(await readFile("package.json", "utf8"));
+  const image = /^FROM docker\.io\/oven\/(bun):([\d.]+) AS bun$/m.exec(
+    await readFile("Containerfile", "utf8"),
+  );
+  assert.equal(`${image?.[1]}@${image?.[2]}`, packageManager);
 });
