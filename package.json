@@ -23,6 +23,7 @@
     "start": "next start",
     "dev": "node scripts/local.ts up",
     "start:local": "node scripts/local.ts up",
+    "start:shared": "infisical secrets-manager run --env=dev -- node scripts/local.ts up --shared",
     "worker": "node src/worker.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "deploy:build": "node scripts/vercel-build.ts",

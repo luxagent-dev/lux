@@ -178,22 +178,25 @@ export function localEnvironment(
     LUX_MONTHLY_CENTS: "300",
   };
 }
-async function clerkEnvironment() {
+// Shared keys come from Infisical through the process environment. They replace .env.local.
+async function clerkEnvironment(shared: boolean) {
   let values: Record<string, string | undefined>;
-  try {
-    values = parseEnv(await readFile(resolve(root, ".env.local"), "utf8"));
-  } catch {
-    throw new Error(
-      "Create .env.local with Clerk development keys. Run bun run local:help for the required settings.",
-    );
-  }
+  if (shared) values = process.env;
+  else
+    try {
+      values = parseEnv(await readFile(resolve(root, ".env.local"), "utf8"));
+    } catch {
+      throw new Error(
+        "Create .env.local with Clerk development keys, or run bun run start:shared to use the team's keys. Run bun run local:help for the required settings.",
+      );
+    }
   if (
     !values.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.startsWith("pk_test_") ||
     !values.CLERK_SECRET_KEY?.startsWith("sk_test_") ||
     !values.CLERK_WEBHOOK_SIGNING_SECRET?.startsWith("whsec_")
   )
     throw new Error(
-      "Local sign-in requires Clerk development keys and a webhook signing secret in .env.local. Production keys are not accepted.",
+      `Local sign-in requires Clerk development keys and a webhook signing secret in ${shared ? "the Infisical dev environment" : ".env.local"}. Production keys are not accepted.`,
     );
   return Object.fromEntries(
     [
@@ -632,6 +635,7 @@ export async function main(action = process.argv[2] || "up") {
    CLERK_SECRET_KEY=sk_test_...
    CLERK_WEBHOOK_SIGNING_SECRET=whsec_...
    LUX_CLERK_RELAY_TOKEN=c_... (optional managed relay)
+   Lux team members can skip this step. Install the Infisical CLI, run infisical login, and use bun run start:shared in step 3.
 3. Run bun run start:local. Open http://localhost:3100 and sign in.
 4. Save your own OpenAI key in account settings. Real agent runs incur model costs.
 
@@ -654,7 +658,10 @@ The local scheduler runs only while start:local runs. Workers have independent h
   process.env.LUX_RUNTIME = "local";
   process.env.LUX_LOCAL_INSTANCE = instance;
   const saved = await config();
-  const clerk = action === "up" ? await clerkEnvironment() : {};
+  const clerk =
+    action === "up"
+      ? await clerkEnvironment(process.argv.includes("--shared"))
+      : {};
   Object.assign(process.env, localEnvironment(saved, clerk));
   localControlOrigin(process.env.APP_ORIGIN!);
   if (action === "status") {
