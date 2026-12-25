@@ -363,48 +363,51 @@ export function RunLogs({
   if (!page)
     return (
       <div className="run-logs">
-        <div className="run-logs-toolbar">
-          {search}
-          {linkedToggle}
-          <Select
-            aria-label="Type"
-            value={filters.type[0] || ""}
-            items={{
-              "": "All types",
-              ...Object.fromEntries(
-                (Object.keys(TYPES) as RunLogType[])
-                  .filter((type) => counts?.type[type])
-                  .map((type) => [type, TYPES[type].label]),
-              ),
-            }}
-            onValueChange={(value) =>
-              setFilters((current) => ({
-                ...current,
-                type: value ? [String(value)] : [],
-              }))
-            }
-          />
-          <Select
-            aria-label="Status"
-            value={filters.status.join(",")}
-            items={{
-              "": "Any status",
-              "4xx,5xx": "Failed",
-              ...Object.fromEntries(
-                STATUSES.filter((status) => counts?.status[status]).map(
-                  (status) => [status, status],
+        {/* Nothing to search when the run saved nothing. */}
+        {data && !data.total ? null : (
+          <div className="run-logs-toolbar">
+            {search}
+            {linkedToggle}
+            <Select
+              aria-label="Type"
+              value={filters.type[0] || ""}
+              items={{
+                "": "All types",
+                ...Object.fromEntries(
+                  (Object.keys(TYPES) as RunLogType[])
+                    .filter((type) => counts?.type[type])
+                    .map((type) => [type, TYPES[type].label]),
                 ),
-              ),
-            }}
-            onValueChange={(value) =>
-              setFilters((current) => ({
-                ...current,
-                status: value ? String(value).split(",") : [],
-              }))
-            }
-          />
-          {summary}
-        </div>
+              }}
+              onValueChange={(value) =>
+                setFilters((current) => ({
+                  ...current,
+                  type: value ? [String(value)] : [],
+                }))
+              }
+            />
+            <Select
+              aria-label="Status"
+              value={filters.status.join(",")}
+              items={{
+                "": "Any status",
+                "4xx,5xx": "Failed",
+                ...Object.fromEntries(
+                  STATUSES.filter((status) => counts?.status[status]).map(
+                    (status) => [status, status],
+                  ),
+                ),
+              }}
+              onValueChange={(value) =>
+                setFilters((current) => ({
+                  ...current,
+                  status: value ? String(value).split(",") : [],
+                }))
+              }
+            />
+            {summary}
+          </div>
+        )}
         {timeline}
         {list}
       </div>

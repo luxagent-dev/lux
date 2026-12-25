@@ -5414,7 +5414,15 @@ function FindingView({
               <ScreenshotPlaceholder />
             </Pending>
           ) : evidenceState.state === "failed" ? (
-            <p className="hint">Screenshot could not be loaded.</p>
+            <div className="finding-retry" role="alert">
+              <p>{evidenceState.message}</p>
+              <ArcButton
+                size="sm"
+                onClick={() => setEvidenceAttempt((value) => value + 1)}
+              >
+                Retry evidence
+              </ArcButton>
+            </div>
           ) : runDetail?.evidenceExpired ? (
             <p className="hint">Evidence expired.</p>
           ) : hasScreenshot ? (
@@ -5436,17 +5444,7 @@ function FindingView({
               Open full logs
             </ArcLinkButton>
           </header>
-          {evidenceState.state === "failed" ? (
-            <div role="alert">
-              <p>{evidenceState.message}</p>
-              <ArcButton
-                variant="secondary"
-                onClick={() => setEvidenceAttempt((value) => value + 1)}
-              >
-                Retry evidence
-              </ArcButton>
-            </div>
-          ) : runDetail?.evidenceExpired ? (
+          {runDetail?.evidenceExpired ? (
             <p className="hint">Evidence expired.</p>
           ) : null}
           {runDetail?.evidenceExpired ? null : (

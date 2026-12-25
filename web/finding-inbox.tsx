@@ -1069,8 +1069,9 @@ export function FindingInbox({
           setPage(1);
           setSelected([]);
         }}
-      >
-        {selecting ? (
+      ></FilterTabs>
+      {selecting ? (
+        <div className="finding-inbox-active">
           <Button
             variant="ghost"
             size="sm"
@@ -1086,8 +1087,8 @@ export function FindingInbox({
               ? "Deselect page"
               : "Select page"}
           </Button>
-        ) : null}
-      </FilterTabs>
+        </div>
+      ) : null}
       {filterCount ? (
         <div className="finding-inbox-active">
           {projectId ? (
@@ -1533,26 +1534,28 @@ export function FindingInbox({
                     }
                   />
                 ) : null}
-                <Checkbox
-                  label="Has a suggested fix"
-                  checked={panel.draft.actionableOnly}
-                  onCheckedChange={(v) =>
-                    setPanel({
-                      ...panel,
-                      draft: { ...panel.draft, actionableOnly: v },
-                    })
-                  }
-                />
-                <Checkbox
-                  label="Unread only"
-                  checked={panel.draft.unreadOnly}
-                  onCheckedChange={(v) =>
-                    setPanel({
-                      ...panel,
-                      draft: { ...panel.draft, unreadOnly: v },
-                    })
-                  }
-                />
+                <div className="finding-inbox-checks">
+                  <Checkbox
+                    label="Has a suggested fix"
+                    checked={panel.draft.actionableOnly}
+                    onCheckedChange={(v) =>
+                      setPanel({
+                        ...panel,
+                        draft: { ...panel.draft, actionableOnly: v },
+                      })
+                    }
+                  />
+                  <Checkbox
+                    label="Unread only"
+                    checked={panel.draft.unreadOnly}
+                    onCheckedChange={(v) =>
+                      setPanel({
+                        ...panel,
+                        draft: { ...panel.draft, unreadOnly: v },
+                      })
+                    }
+                  />
+                </div>
               </div>
             ) : null}
             {panel.kind === "notifications" ? (
