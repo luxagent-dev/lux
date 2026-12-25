@@ -50,6 +50,10 @@ export type Grain = { size: number; depth: number };
 const PHONE = "(max-width: 639px)";
 const WIDTHS = [1400, 2000];
 const FPS = 30;
+/** A frame that takes longer than this, in milliseconds, is late. */
+const LATE = 42;
+/** This many milliseconds late in all, and the picture stops where it is. */
+const TOO_LATE = 500;
 /** Seconds for one full turn. Two beams, so something passes twice as often. */
 const TURN = 44;
 /** The angle shown with reduced motion. */
@@ -335,11 +339,48 @@ function setup(
   return { measure, draw };
 }
 
+/**
+ * Calls back once the form this picture stands beside is on the screen. While the form loads, its
+ * heading is missing or its place is marked busy. Drawing without a graphics card holds the whole
+ * page back, so it must not begin before that. Without a form it calls back at once.
+ */
+function afterForm(box: Element, ready: () => void) {
+  const form = box.closest("main")?.querySelector("[data-scene-after]");
+  if (!form) {
+    ready();
+    return () => {};
+  }
+  let raf = 0;
+  let timer = 0;
+  const look = () => {
+    if (!form.querySelector("h1") || form.querySelector("[aria-busy=true]"))
+      return;
+    changes.disconnect();
+    // the frame that shows the form goes out first
+    raf = requestAnimationFrame(() => {
+      timer = window.setTimeout(ready);
+    });
+  };
+  const changes = new MutationObserver(look);
+  changes.observe(form, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["aria-busy"],
+  });
+  look();
+  return () => {
+    changes.disconnect();
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+  };
+}
+
 export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const reduced = useReducedMotion();
   const [near, setNear] = useState(false);
+  const [clear, setClear] = useState(false);
   const [file, setFile] = useState<HTMLImageElement | null>(null);
   const [state, setState] = useState<"waiting" | "drawn" | "plain">("waiting");
 
@@ -352,15 +393,19 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
     return () => io.disconnect();
   }, []);
 
+  useEffect(() => afterForm(boxRef.current!, () => setClear(true)), []);
+
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !file) return;
+    if (!canvas || !file || !clear) return;
     const text = canvas.closest("footer")?.querySelector("[data-scene-text]");
     let view: ReturnType<typeof setup> = null;
     let raf = 0;
     let last = 0;
     let clock = 0;
+    let late = 0;
     let visible = false;
+    let stopped = false;
 
     const measure = () => {
       const top = canvas.getBoundingClientRect().top;
@@ -375,9 +420,16 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
     const tick = (now: number) => {
       raf = 0;
       if (!visible || reduced) return;
-      if (now - last >= 1000 / FPS - 2) {
+      const took = now - last;
+      if (took >= 1000 / FPS - 2) {
+        // now and then a frame is late; when most are, the last one stays as a still picture
+        late = Math.max(0, late + Math.min(took, 150) - LATE);
+        if (late > TOO_LATE) {
+          stopped = true;
+          return;
+        }
         // a pause does not make the beam jump
-        clock += Math.min(now - last, 100) / 1000;
+        clock += Math.min(took, 100) / 1000;
         last = now;
         view?.draw(clock);
       }
@@ -395,19 +447,27 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
     if (text) ro.observe(text);
     const io = new IntersectionObserver(([e]) => {
       visible = e!.isIntersecting;
-      if (visible && !reduced && !raf) raf = requestAnimationFrame(tick);
+      if (!visible || reduced || stopped || raf) return;
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
     });
+    // time in another tab does not count as a late frame
+    const back = () => {
+      last = performance.now();
+    };
     io.observe(canvas);
+    document.addEventListener("visibilitychange", back);
     canvas.addEventListener("webglcontextlost", lost);
     canvas.addEventListener("webglcontextrestored", start);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
       io.disconnect();
+      document.removeEventListener("visibilitychange", back);
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", start);
     };
-  }, [file, photo, grain, reduced]);
+  }, [file, clear, photo, grain, reduced]);
 
   return (
     <div
@@ -422,6 +482,7 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
           {/* the file is read by the canvas; by itself it only shows, in gray, where WebGL is missing */}
           <img
             alt=""
+            fetchPriority="low"
             src={`${photo.image}-2000.webp`}
             srcSet={WIDTHS.map((w) => `${photo.image}-${w}.webp ${w}w`).join(
               ", ",
