@@ -11174,7 +11174,7 @@ input[type="search"]::-webkit-search-cancel-button {
   min-height: 0;
   margin: 0;
   /* On the titles' edge. */
-  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1.125 + 6px);
+  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1.625);
   border-bottom: 1px solid var(--console-line);
   background: var(--console-bg);
 }
@@ -11250,7 +11250,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-list-row {
   position: relative;
   display: grid;
-  grid-template-columns: 6px minmax(0, 1fr) auto;
+  grid-template-columns: calc(var(--u) * 0.5) minmax(0, 1fr) auto;
   gap: calc(var(--u) * 0.1875) calc(var(--u) * 0.5);
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1) calc(var(--u) * 0.75)
     calc(var(--u) * 0.625);
@@ -11380,7 +11380,7 @@ input[type="search"]::-webkit-search-cancel-button {
 /* Its name starts where the titles do. */
 .locked-feature.finding-locked {
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
-  padding-left: calc(var(--u) * 1.125 + 6px);
+  padding-left: calc(var(--u) * 1.625);
   font-size: var(--text-console);
 }
 .finding-locked > svg {

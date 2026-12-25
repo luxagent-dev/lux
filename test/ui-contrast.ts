@@ -8,7 +8,16 @@ export async function reviewUnmeasuredContrast(
   findings: { rule: string; status?: string; selector: string }[],
 ) {
   const proof = [];
-  const position = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+  // The window, and any list that scrolls on its own.
+  const positions = await page.evaluateHandle(() =>
+    [...document.querySelectorAll("*")]
+      .filter((element) => element.scrollTop || element.scrollLeft)
+      .map((element) => ({
+        element,
+        left: element.scrollLeft,
+        top: element.scrollTop,
+      })),
+  );
   try {
     for (const finding of findings) {
       if (finding.rule !== "text-contrast" || finding.status !== "unresolved")
@@ -103,10 +112,11 @@ export async function reviewUnmeasuredContrast(
       proof.push({ selector: finding.selector, ...measured });
     }
   } finally {
-    await page.evaluate(
-      ({ x, y }) => scrollTo({ left: x, top: y, behavior: "instant" }),
-      position,
-    );
+    await page.evaluate(() => scrollTo({ left: 0, top: 0 }));
+    await positions.evaluate((saved) => {
+      for (const { element, left, top } of saved)
+        element.scrollTo({ left, top, behavior: "instant" });
+    });
   }
   return proof;
 }
