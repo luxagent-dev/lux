@@ -9,7 +9,9 @@
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
 // heading moves between the two, the loading form's buttons are empty, a
-// blocked Clerk script leaves no message, or the page breaks the UI policy.
+// blocked Clerk script leaves no message, the lighthouse is drawn before the
+// form, or the page breaks the UI policy. The lighthouse also fails when it
+// goes on turning on a computer that can't keep up, or stops on one that can.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
@@ -350,10 +352,14 @@ try {
         );
       }
       await page.setViewportSize(options.viewport);
-      await page
-        .getByRole("alert")
-        .getByText(/didn’t load/)
-        .waitFor();
+      const failed = page.getByRole("alert").getByText(/didn’t load/);
+      const drawn = page.locator("[data-ready] canvas");
+      const early = await drawn.count();
+      // Read second, so a form that arrives in between can't hide a failure.
+      if ((await failed.count()) === 0)
+        assert.equal(early, 0, "The lighthouse must wait for the form.");
+      await failed.waitFor();
+      if (name === "desktop") await drawn.waitFor();
       const { failures } = await checkAccountPage(page, policy);
       assert.deepEqual(failures, [], `${path} on a ${name}`);
       await page.screenshot({ path: `${output}${path}-${name}.png` });
@@ -362,6 +368,65 @@ try {
     checks.push(`${name}: sign-in and sign-up match the homepage`);
     await context.close();
   }
+
+  // The same page on a computer that draws at once, on one with a 40 Hz
+  // screen, and on one that needs longer for each picture than there is time
+  // for.
+  for (const [cost, hertz] of [
+    [0, 0],
+    [0, 40],
+    [70, 0],
+  ] as const) {
+    const context = await browser.newContext(desktop);
+    await context.addInitScript(
+      ([cost, hertz]) => {
+        const count = window as unknown as { draws: number };
+        count.draws = 0;
+        const gl = WebGL2RenderingContext.prototype;
+        const draw = gl.drawArrays;
+        gl.drawArrays = function (...args) {
+          if (!(this.canvas as HTMLCanvasElement).closest("footer"))
+            return draw.apply(this, args);
+          count.draws++;
+          const end = performance.now() + cost;
+          while (performance.now() < end);
+        };
+        if (!hertz) return;
+        const beat = 1000 / hertz;
+        window.requestAnimationFrame = (callback) => {
+          const next = (Math.floor(performance.now() / beat) + 1) * beat;
+          return window.setTimeout(
+            () => callback(next),
+            next - performance.now(),
+          );
+        };
+        window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+      },
+      [cost, hertz] as const,
+    );
+    const page = await context.newPage();
+    await page.goto(app.origin);
+    await page.locator("footer").scrollIntoViewIfNeeded();
+    const draws = () =>
+      page.evaluate(() => (window as unknown as { draws: number }).draws);
+    await page.locator("footer [data-ready]").waitFor();
+    if (cost === 0)
+      await page.waitForFunction(
+        () => (window as unknown as { draws: number }).draws > 100,
+      );
+    else {
+      let before = -1;
+      for (let now = await draws(); now !== before; now = await draws()) {
+        assert.ok(now < 100, "The lighthouse must stop when frames are slow.");
+        before = now;
+        await page.waitForTimeout(1000);
+      }
+      assert.ok(before > 2, "It must try before it stops.");
+      await page.locator("footer [data-ready] canvas").waitFor();
+    }
+    await context.close();
+  }
+  checks.push("lighthouse: turns where it can, stands still where it can't");
 
   {
     const context = await browser.newContext(desktop);
