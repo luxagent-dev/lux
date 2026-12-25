@@ -56,6 +56,12 @@ const policy = {
       reason: "The skip link waits above the screen until it has focus.",
     },
     {
+      selector: "main section h2 + p",
+      rules: ["text-contrast"],
+      reason:
+        "On a phone, the bug pictures are zoomed past their frame, which clips them. The checker counts the hidden part as behind this text.",
+    },
+    {
       selector: "[data-glide]",
       rules: ["control-gap"],
       reason:
