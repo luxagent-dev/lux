@@ -9,8 +9,6 @@ Watch six real bugs happen, then after the fix. Or read all 86 reports, and what
 
 ## Six real bugs
 
-Each comes from a different app. The steps run on the version Lux tested, then on the fixed one.
-
 ### Model release dates: The DeepSeek filter finds nothing
 
 Choose DeepSeek and the page says 0 rows, as if DeepSeek had never released a model. The catalog has seven.
@@ -386,16 +384,8 @@ In December 2026, Lux reported 86 bugs in seven apps. All seven belong to the pe
 
 ## How we checked
 
-We wrote the rules down before the first replay. Then separate AI checkers followed each report's steps in a real browser, and saved a script and a screenshot for each one.
+We wrote the rules down before the first replay. The checkers then followed each report's steps in a real browser, and saved a script and a screenshot for each one.
 
-The 86 are every report from these seven apps. We left out 41 others: 21 about sites we don't own, 13 from a deleted project, 5 about Lux itself, and 2 about demo shops.
+The 86 are every report from the seven apps, which are small and public. Most have no sign-in. We left out 41 reports about other sites and projects. Two of the 86 share one cause, but people would notice them as different problems, so we count both.
 
-Two of the 86 share one cause, but people would notice them as different problems, so we count both.
-
-## What this does not tell you
-
-- **How many bugs Lux missed.** We only checked what it reported.
-- **How it does on your app.** The seven apps are small and public, and most have no sign-in.
-- **How other models do.** Every run used Claude Sonnet 5.5, for up to 25 minutes, $1.50, and three reports.
-- **What a person would decide.** The checkers were AI. They could see later fixes, but had to judge from the replay alone.
-- **How it does on serious bugs.** Lux rated 21 reports medium and 65 low. It rated none high or critical.
+Every run used Claude Sonnet 5.5. Lux rated 21 reports medium and 65 low. We did not measure the bugs it missed.

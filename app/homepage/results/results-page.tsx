@@ -7,6 +7,8 @@ import {
   resultsStructuredData,
 } from "../../results-data.ts";
 import { section, slug, split } from "../../content.ts";
+import { hero } from "../content/site.ts";
+import { PillButton } from "../ui.tsx";
 import { HEADING, LINK, Prose, TEXT } from "../reading/prose.tsx";
 import { ReadingPage } from "../reading/reading-page.tsx";
 import { BugReplay, type Frame } from "./bug-replay.tsx";
@@ -158,7 +160,7 @@ export function ResultsPage() {
         .map(({ title, body }) => (
           <Prose key={title}>{`## ${title}\n\n${body}`}</Prose>
         ))}
-      <p className={`mt-14 lg:mt-16 ${TEXT}`}>
+      <p className={`mt-4 ${TEXT}`}>
         Published <time dateTime={published}>{longDay(published)}</time>,
         updated <time dateTime={updated}>{longDay(updated)}</time>. Download
         every report as{" "}
@@ -171,6 +173,13 @@ export function ResultsPage() {
         </a>
         .
       </p>
+      <PillButton
+        href={hero.cta.href}
+        chevron
+        className="mt-14 w-full sm:w-[15rem] lg:mt-16"
+      >
+        {hero.cta.label}
+      </PillButton>
     </ReadingPage>
   );
 }

@@ -12,8 +12,8 @@ export function GET() {
     publisher: "Lux",
     ...resultsDates(),
     summary: page.description,
-    // The limits travel with the data.
-    limits: section(page, "What this does not tell you"),
+    // How the data was made, and its limits, travel with it.
+    method: section(page, "How we checked"),
     reports: downloadRows(),
   });
 }

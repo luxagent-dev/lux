@@ -379,7 +379,7 @@ async function downloads(source: string, rows: Record<string, string>[]) {
     for (const value of Object.values(report))
       assert.doesNotMatch(value!, /^[=+@\t-]/);
   }
-  assert.match(json.limits, /How many bugs Lux missed/);
+  assert.match(json.method, /did not measure the bugs it missed/);
   const html = await read("/results");
   const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!);
   for (const type of ["Article", "Dataset"]) {
