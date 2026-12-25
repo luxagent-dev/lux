@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
+import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { startProductionApp } from "./production-app.ts";
@@ -37,6 +38,9 @@ const LINKS: Record<string, string> = {
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
+  "Test an MCP server": "/guides/test-mcp-server",
+  "Test pull requests": "/guides/preview-deployments",
+  "Claude Code and Codex": "/guides/claude-code-and-codex",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
@@ -163,6 +167,9 @@ try {
         assert.equal(response.status, 200, href);
       }
     }
+    // Search engines find a page through the links to it.
+    for (const path of Object.keys(contentPages))
+      assert.ok(links.includes(`/${path}`), `Nothing links to /${path}.`);
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>

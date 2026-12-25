@@ -222,6 +222,17 @@ export const footer = {
       ],
     },
     {
+      title: "Guides",
+      links: [
+        { label: "Test an MCP server", href: "/guides/test-mcp-server" },
+        { label: "Test pull requests", href: "/guides/preview-deployments" },
+        {
+          label: "Claude Code and Codex",
+          href: "/guides/claude-code-and-codex",
+        },
+      ],
+    },
+    {
       title: "Account",
       links: [
         { label: "Sign in", href: "/sign-in" },
