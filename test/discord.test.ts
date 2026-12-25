@@ -1000,6 +1000,7 @@ test("Blocked run cards show recovery controls only when the backend supports th
     id: runId,
     agentId,
     state: "blocked",
+    blockers: ["Sign-in expired"],
     error: "Sign-in expired",
     snapshot: { agent: { name: "Checkout", mode: "first" } },
   } as RunReport["run"];
@@ -1052,6 +1053,7 @@ test("Failed runs preserve findings and review the next target before retrying",
     id: runId,
     agentId,
     state: "failed",
+    stopReason: "Agent session failed",
     error: "Worker could not connect",
     snapshot: { agent: { name: "Checkout", mode: "first" } },
   } as RunReport["run"];
@@ -1100,7 +1102,7 @@ test("Failed runs preserve findings and review the next target before retrying",
     ),
   );
   for (const content of [
-    "Worker could not connect",
+    "Agent session failed",
     "2 saved findings",
     "1 resources outstanding",
     "Review retry",

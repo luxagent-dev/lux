@@ -1,5 +1,6 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
+import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
@@ -188,6 +189,7 @@ export function reportText(report: RunReport, origin: string) {
   const unresolved = findings.filter((f) =>
     ["candidate", "unresolved"].includes(f.status),
   );
+  const { error, stopReason } = publicReasons(run);
   return [
     `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
     `Run: ${run.id}`,
@@ -217,10 +219,10 @@ export function reportText(report: RunReport, origin: string) {
     ...(["stopped", "failed", "blocked"].includes(run.state)
       ? ["This run did not complete all planned tests."]
       : []),
-    ...(run.stopReason
-      ? [`Stop reason: ${safeText(run.stopReason).slice(0, 250)}`]
+    ...(stopReason
+      ? [`Stop reason: ${safeText(stopReason).slice(0, 250)}`]
       : []),
-    ...(run.error ? [`Error: ${safeText(run.error).slice(0, 250)}`] : []),
+    ...(error ? [`Error: ${safeText(error).slice(0, 250)}`] : []),
     `Full results: ${origin}/#run/${run.id}`,
   ].join("\n");
 }

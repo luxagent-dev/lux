@@ -1,6 +1,7 @@
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
+import { publicScheduleSummary, scheduleSummary } from "./public-reason.ts";
 import { wantsBugAlerts } from "./bug-alerts.ts";
 import { isSecondCheck } from "./fix-check.ts";
 import { findingSnoozedUntil } from "./finding-snooze.ts";
@@ -619,7 +620,7 @@ export async function queueScheduleCompletion(
     agent,
     "schedule.completed",
     `${agent.id}:${agent.updatedAt ?? agent.createdAt}`,
-    `Schedule completed: ${agent.name}. ${agent.scheduleDisabledReason ?? "No further runs are planned."}`,
+    scheduleSummary(agent.name, agent.scheduleDisabledReason),
   );
 }
 
@@ -1230,11 +1231,16 @@ export async function deliverPendingWebhooks(
             delivery.event_payload,
           "Notification is invalid.",
         );
+        const { agent } = delivery.event_payload;
+        const text =
+          delivery.event_type === "schedule.completed" && agent
+            ? publicScheduleSummary(agent.name, delivery.event_payload.summary)
+            : delivery.event_payload.summary;
         event = {
           id: delivery.id,
           type: delivery.event_type,
           createdAt: new Date(delivery.created_at).toISOString(),
-          summary: delivery.event_payload.summary,
+          summary: text,
           run: delivery.event_payload.run,
           agent: delivery.event_payload.agent,
           project: delivery.event_payload.project,
@@ -1242,7 +1248,7 @@ export async function deliverPendingWebhooks(
         };
         const origin = process.env.APP_ORIGIN;
         ensure(origin, "APP_ORIGIN is required.", 503);
-        summary = `${delivery.event_payload.summary}\n${origin.replace(/\/$/, "")}${delivery.event_payload.cost ? "" : `/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`}`;
+        summary = `${text}\n${origin.replace(/\/$/, "")}${delivery.event_payload.cost ? "" : `/#${delivery.event_payload.run ? `run/${delivery.event_payload.run.id}` : `agent/${delivery.event_payload.agent?.id}`}`}`;
       }
       if (
         row.kind === "discord" &&
