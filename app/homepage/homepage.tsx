@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import type { ComponentType } from "react";
+import { sharePicture as picture } from "../share-metadata.ts";
 import { siteOrigin } from "../site-origin.ts";
 import { Bento } from "./bento.tsx";
 import { Console } from "./console.tsx";
@@ -32,13 +33,6 @@ const display = localFont({
   variable: "--font-lux-display",
   weight: "400",
 });
-
-const picture = {
-  url: "/landing/opengraph-image.jpg",
-  width: 1200,
-  height: 630,
-  alt: hero.title.join(" "),
-};
 
 // "/" and "/home" show the same page, so both point search engines at "/".
 export const homepageMetadata: Metadata = {
