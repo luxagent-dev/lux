@@ -180,6 +180,8 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 | Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                  |
 | Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                   |
 | Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                 |
+| Pictures of a bug      | `BugReplay` in `results/bug-replay.tsx`         | Plays each step, then the fix. The failing step is red                            |
+| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                |
 | Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                                           |
 | Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                    |
 | Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check                      |
@@ -227,13 +229,13 @@ These are **provisional** until #1419 merges:
 
 ## Do and don't
 
-| Do                                                                           | Don't                                                                              |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend (`app/report-eye.tsx`) |
-| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is (`app/report-eye.tsx`)          |
-| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors (`app/evidence.module.css`)                 |
-| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                         |
-| One title edge, with the status ring in its own column (`console-demo.tsx`)  | Put a dot in front of an unread title and push the text over                       |
+| Do                                                                           | Don't                                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend  |
+| List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is           |
+| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                       |
+| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop   |
+| One title edge, with the status ring in its own column (`console-demo.tsx`)  | Put a dot in front of an unread title and push the text over |
 
 ## Where today's code differs
 
@@ -244,7 +246,6 @@ Don't copy these. Fix them when you next work on the file.
 - The second half of the replay heading is `#6e6e6e`. That passes for large text only, so keep it to `SectionHeading`.
 - `replay-player.tsx` has one 0.875rem corner, a shadow under the page it shows, and a Before and After control that is 2rem high on phones.
 - The focus outline on the cards in `bento.tsx` is cream. Every other one is blue.
-- `/bugs` and `/accuracy` have the shared frame, but their content still uses the older style in `app/evidence.module.css`.
 
 ## Checklist
 

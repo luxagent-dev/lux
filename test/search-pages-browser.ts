@@ -1,4 +1,4 @@
-// Failures: a page's Markdown and the page disagree; a count on the accuracy
+// Failures: a page's Markdown and the page disagree; a count on the results
 // page doesn't match its own table; agents can't read a page at its address
 // plus ".md" or by asking for Markdown; a person or a search engine gets the
 // Markdown; a cache gives one the other's copy; the two say different things; a
@@ -17,6 +17,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions, type Page } from "playwright";
 import { parse } from "yaml";
 import { contentPages } from "../app/content-pages.ts";
+import { table } from "../app/content.ts";
 import { markdownAddress, publicPaths } from "../app/markdown-paths.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
@@ -60,6 +61,11 @@ const policy = {
       rules: ["control-gap"],
       reason:
         "The choices of a segmented control touch, so the pointer never leaves it on the way from one to the next.",
+    },
+    {
+      selector: "details:not([open]) > dl *",
+      rules: ["content-clipping"],
+      reason: "A closed report hides its details.",
     },
     {
       selector: ".sr-only",
@@ -340,40 +346,141 @@ async function limits() {
   checks.push("The preview guide's limits are the product's limits");
 }
 
-async function accuracy() {
-  const { context, page, errors } = await open("accuracy");
-  const options = page.getByRole("option");
-  const total = await options.count();
-  const real = await page
-    .locator('[role="option"][data-result="real"]')
-    .count();
-  const heading = `${real} of ${total}`;
-  await page.getByText(heading, { exact: true }).waitFor();
-  const source = await file("accuracy");
-  assert.ok(source.includes(`reported ${total} bugs`));
-  assert.ok(source.includes(`${total - real} of the ${total} were arguable`));
-  // Every report opens by keyboard, in every arrangement.
-  const list = page.getByRole("listbox", { name: "Bug reports" });
-  for (const view of ["By app", "By result", "All"]) {
-    await page.getByText(view, { exact: true }).click();
-    await page.waitForTimeout(700);
-    await page.screenshot({ path: `${output}/accuracy ${view}.png` });
-    await list.focus();
-    await page.keyboard.press("Home");
-    const seen = new Set<string | null>();
-    for (let index = 0; index < total; index++) {
-      seen.add(await list.getAttribute("aria-activedescendant"));
-      await page.keyboard.press("ArrowRight");
-    }
-    assert.equal(seen.size, total, `${view}: some reports can't be reached`);
+// The downloads and structured data say what the page's table says.
+async function downloads(source: string, rows: Record<string, string>[]) {
+  const { published, updated } = facts(source);
+  const json = JSON.parse(await read("/results.json"));
+  const response = await fetch(`${app.origin}/results.csv`);
+  assert.match(response.headers.get("content-type")!, /^text\/csv/);
+  const cells = [
+    ...(await response.text()).matchAll(/"((?:[^"]|"")*)"(?:,|\r\n)/g),
+  ].map(([, text]) => text!.replaceAll('""', '"'));
+  const names = cells.slice(0, 8);
+  assert.equal(cells.length, (rows.length + 1) * names.length);
+  const saved = rows.map((_, index) =>
+    Object.fromEntries(
+      names.map((name, at) => [name, cells[(index + 1) * 8 + at]!]),
+    ),
+  );
+  assert.deepEqual(saved, json.reports, "The CSV and the JSON disagree.");
+  for (const [index, row] of rows.entries()) {
+    const { replay_url, ...report } = saved[index]!;
+    assert.deepEqual(report, {
+      report: row.Report,
+      app: row.App,
+      severity: row.Severity!.toLowerCase(),
+      result: row.Result!.toLowerCase(),
+      replay_showed: row["What the replay showed"],
+      why: row.Why,
+      wrong_detail: row["Wrong detail"],
+    });
+    assert.equal(Boolean(replay_url), Boolean(row.Replay));
+    // A spreadsheet runs a cell that starts like this as a formula.
+    for (const value of Object.values(report))
+      assert.doesNotMatch(value!, /^[=+@\t-]/);
   }
+  assert.match(json.limits, /How many bugs Lux missed/);
+  const html = await read("/results");
+  const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!);
+  for (const type of ["Article", "Dataset"]) {
+    const entry = data["@graph"].find(
+      (item: Record<string, unknown>) => item["@type"] === type,
+    );
+    assert.equal(entry.datePublished, published);
+    assert.equal(entry.dateModified, updated);
+  }
+  checks.push("The downloads and structured data match the page's table");
+}
+
+async function everyReport() {
+  const { context, page, errors } = await open("results");
+  const source = await file("results");
+  // Every number that can be counted, counted again from the table.
+  const rows = table(source.split("## All 86 reports")[1]!.split("\n## ")[0]!);
+  const total = rows.length;
+  const tally = (name: string, value: string) =>
+    rows.filter((row) => row[name] === value).length;
+  const real = tally("Result", "Real");
+  const arguable = tally("Result", "Arguable");
+  const details = rows.filter((row) => row["Wrong detail"]).length;
+  assert.equal(new Set(rows.map(({ App }) => App)).size, 7);
+  for (const claim of [
+    `reported ${total} bugs in seven apps`,
+    `**${real} real.**`,
+    `**${arguable} arguable.**`,
+    `**${tally("Result", "Wrong")} wrong.**`,
+    `${details} of the ${total} also got a detail wrong`,
+    `${tally("Severity", "Medium")} reports medium and ${tally("Severity", "Low")} low`,
+    `${real} were real, ${arguable} were arguable, none were wrong, and ${details} got a detail wrong`,
+  ])
+    assert.ok(source.includes(claim), claim);
+  await downloads(source, rows);
+
+  // Every report opens by keyboard and says what its replay showed.
+  const list = page.locator("#reports > li:visible");
+  await page.getByRole("button", { name: `Show all ${total}` }).click();
+  assert.equal(await list.count(), total);
+  await page.locator("#reports summary").first().focus();
+  const seen = new Set<string>();
+  for (let index = 0; index < total; index++) {
+    await page.keyboard.press("Enter");
+    const open = page.locator("#reports details[open]");
+    seen.add((await open.last().innerText()).replace(/\s+/g, " "));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+  }
+  assert.equal(seen.size, total, "Some reports can't be reached.");
+  const texts = plainText([...seen].join(" "));
+  for (const row of rows)
+    for (const name of ["Report", "What the replay showed", "Why"])
+      assert.ok(
+        texts.includes(plainText(row[name]!.replaceAll("`", ""))),
+        row[name],
+      );
+
+  // Each filter shows what the table counts.
+  const result = page.getByRole("group", { name: "Result" });
+  for (const [name, count] of [
+    ["Real", real],
+    ["Arguable", arguable],
+    ["Wrong detail", details],
+  ] as const) {
+    await result.getByRole("button", { name, exact: true }).click();
+    await page.getByText(`${count} reports`, { exact: true }).waitFor();
+    assert.equal(await list.count(), count);
+  }
+  await result.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: "All apps" }).click();
+  await page.getByRole("menuitemradio", { name: /^Hexmix/ }).click();
+  assert.equal(await list.count(), tally("App", "Hexmix"));
+  await page.screenshot({ path: `${output}/reports.png` });
+
+  // The two older pages lead here, and a link to one bug still finds it.
+  for (const path of ["/bugs", "/accuracy", "/bugs.md", "/accuracy.md"]) {
+    const moved = await fetch(app.origin + path, { redirect: "manual" });
+    assert.equal(moved.status, 308, path);
+    assert.equal(
+      new URL(moved.headers.get("location")!, app.origin).pathname,
+      path.endsWith(".md") ? "/results.md" : "/results",
+    );
+  }
+  await page.goto(`${app.origin}/bugs#model-release-dates`);
+  assert.ok(page.url().endsWith("/results#model-release-dates"));
+  await page.waitForFunction(() => {
+    const { top } = document
+      .getElementById("model-release-dates")!
+      .getBoundingClientRect();
+    return top >= 0 && top < 200;
+  });
   assert.deepEqual(errors, []);
   await context.close();
-  checks.push(`All ${total} reports open by keyboard in every arrangement`);
+  checks.push(
+    `All ${total} reports open by keyboard, and old links still work`,
+  );
 }
 
 async function replays() {
-  const { context, page, errors } = await open("bugs", {
+  const { context, page, errors } = await open("results", {
     reducedMotion: "reduce",
   });
   const bugs = page.locator("section").filter({
@@ -406,8 +513,12 @@ async function replays() {
   assert.deepEqual(errors, []);
   await context.close();
 
-  const moving = await open("bugs");
-  const first = moving.page.locator("ol").first().locator("button");
+  const moving = await open("results");
+  const first = moving.page.locator("main ol").first().locator("button");
+  await moving.page
+    .locator("main section img")
+    .first()
+    .evaluate((image) => image.scrollIntoView({ block: "center" }));
   await moving.page
     .getByRole("button", { name: /^Pause:/ })
     .first()
@@ -417,7 +528,7 @@ async function replays() {
     await first.last().elementHandle(),
     { timeout: 20_000 },
   );
-  await moving.page.screenshot({ path: `${output}/bugs replayed.png` });
+  await moving.page.screenshot({ path: `${output}/results replayed.png` });
   await moving.context.close();
   checks.push("Each bug replays every step, before and after its fix");
 }
@@ -626,7 +737,7 @@ try {
     markdownVersions(),
     sameWords(),
     limits(),
-    accuracy(),
+    everyReport(),
     replays(),
     logLine(),
     pushes(),
