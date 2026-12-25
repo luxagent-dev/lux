@@ -88,7 +88,7 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 
 ## Pages
 
-- [Home](${siteOrigin}/index.md): what Lux does, with its screens on sample data
+- [Home](${siteOrigin}/index.md): what Lux does
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
 ${evidence}
 - [Pricing](${siteOrigin}/pricing.md): how model and sandbox usage is billed
