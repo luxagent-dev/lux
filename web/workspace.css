@@ -10910,7 +10910,8 @@ textarea.arc-input:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.arc-select-value[data-placeholder] {
+.arc-select-value[data-placeholder],
+.arc-select-any .arc-select-value {
   color: var(--text-color-kumo-placeholder);
 }
 .arc-select-icon {
@@ -11153,6 +11154,7 @@ textarea.arc-input:disabled {
   padding: 0;
 }
 .finding-split-page .page-shell > :is(#notice, .load-failure) {
+  width: auto;
   margin: var(--space-4) var(--space-8) 0;
 }
 /* A finding that could not be read keeps the column's header. */
@@ -11459,10 +11461,10 @@ textarea.arc-input:disabled {
   place-items: center;
   height: 20px;
 }
-/* Beside a checkbox the dot moves to the row's edge. */
+/* A checkbox takes the dot's place. The title's weight still says unread. */
 .finding-list-lead:has([role="checkbox"]) > .unread-dot {
   position: absolute;
-  left: -7px;
+  opacity: 0;
 }
 .finding-list-title a {
   display: -webkit-box;
@@ -11678,6 +11680,7 @@ textarea.arc-input:disabled {
 .finding-page .hint {
   margin: 0;
   color: var(--color-subtle);
+  font-size: var(--text-base);
 }
 .finding-bar {
   display: flex;
@@ -11739,6 +11742,10 @@ textarea.arc-input:disabled {
   line-height: 30px;
   overflow-wrap: anywhere;
   text-wrap: pretty;
+}
+/* What wraps in a narrow column holds room for its second line there. */
+.finding-placeholder-narrow {
+  display: none;
 }
 .finding-facts {
   display: flex;
@@ -11878,7 +11885,7 @@ textarea.arc-input:disabled {
   padding: 0 var(--space-2);
 }
 
-/* The picture keeps one height whatever its shape, so it never pushes the
+/* The frame keeps its shape whatever the picture's, so it never pushes the
    report around as it loads. */
 .finding-page .finding-evidence-preview {
   margin: 0;
@@ -11913,7 +11920,9 @@ textarea.arc-input:disabled {
 }
 .finding-page .finding-evidence-ground {
   display: grid;
-  height: 320px;
+  grid-template-rows: minmax(0, 1fr);
+  /* A wide screen's shape, up to the most a report should give one picture. */
+  height: min(320px, calc((100cqi - var(--space-8) * 2) * 0.59));
   place-items: center;
   padding: var(--space-4);
   background: var(--color-kumo-recessed);
@@ -11922,7 +11931,7 @@ textarea.arc-input:disabled {
   width: auto;
   max-width: 100%;
   height: auto;
-  max-height: 288px;
+  max-height: 100%;
   border-radius: var(--radius-sm);
 }
 .finding-page .finding-evidence-ground > p {
@@ -12373,6 +12382,7 @@ textarea.arc-input:disabled {
       );
   }
   .findings-inbox-page .page-shell > #notice {
+    width: auto;
     margin: var(--space-4);
   }
   .finding-inbox .page-top {
@@ -12461,6 +12471,7 @@ textarea.arc-input:disabled {
   }
   .finding-page-main .page-shell > .page-top,
   .finding-page-main .page-shell > #notice {
+    width: auto;
     margin: var(--space-4) var(--space-4) 0;
   }
   .finding-toolbar-room {
@@ -12493,6 +12504,14 @@ textarea.arc-input:disabled {
   .finding-report-actions {
     order: -2;
     margin: calc(var(--space-3) * -1) calc(var(--space-2) * -1);
+  }
+  .finding-placeholder-narrow {
+    display: block;
+  }
+  .finding-report-actions-pending {
+    height: 44px;
+    align-items: center;
+    padding: 0 var(--space-2);
   }
   .finding-report-action {
     width: auto;
@@ -12530,7 +12549,7 @@ textarea.arc-input:disabled {
     height: 44px;
   }
   .finding-triage .finding-tags-label {
-    line-height: 36px;
+    line-height: 44px;
   }
   .finding-triage .finding-tags-editor {
     padding-block: var(--space-1);
@@ -12556,11 +12575,8 @@ textarea.arc-input:disabled {
     content: "";
   }
   .finding-page .finding-evidence-ground {
-    height: 232px;
+    height: min(320px, calc((100cqi - var(--space-4) * 2) * 0.59));
     padding: var(--space-3);
-  }
-  .finding-page .finding-evidence-ground > img {
-    max-height: 208px;
   }
   .queue-detail-card .finding-fix-status {
     grid-template-columns: minmax(0, 1fr);

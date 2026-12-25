@@ -14,6 +14,7 @@ export function FindingDateFields({
       <legend>Created</legend>
       <Select
         aria-label="Created date"
+        className={value.createdPeriod === "all" ? "arc-select-any" : undefined}
         value={value.createdPeriod}
         items={datePeriodLabels}
         onValueChange={(period) =>

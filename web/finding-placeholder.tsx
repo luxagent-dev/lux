@@ -1,4 +1,13 @@
+import type { ComponentProps } from "react";
 import { Pending, Placeholder } from "./loading.tsx";
+
+function SecondLine(props: ComponentProps<typeof Placeholder>) {
+  return (
+    <span className="finding-placeholder-narrow">
+      <Placeholder {...props} />
+    </span>
+  );
+}
 
 /** Laid out like the open finding, with its title when Lux already has it. */
 export function FindingPlaceholder({ title }: { title?: string }) {
@@ -8,6 +17,11 @@ export function FindingPlaceholder({ title }: { title?: string }) {
         <div className="finding-bar" aria-hidden="true">
           <div className="finding-location pending">
             <Placeholder width={200} />
+          </div>
+          <div className="finding-report-actions pending">
+            <div className="finding-placeholder-narrow finding-report-actions-pending">
+              <Placeholder width={240} />
+            </div>
           </div>
         </div>
         <div className="finding-heading">
@@ -25,6 +39,7 @@ export function FindingPlaceholder({ title }: { title?: string }) {
         <div className="finding-content pending">
           <div className="finding-impact">
             <Placeholder width="72%" />
+            <SecondLine width="54%" />
           </div>
           <div className="finding-comparison">
             {["Expected", "Happened"].map((name) => (
@@ -34,6 +49,7 @@ export function FindingPlaceholder({ title }: { title?: string }) {
               >
                 <h3>{name}</h3>
                 <Placeholder width="86%" size="heading" />
+                <SecondLine width="32%" size="heading" />
               </section>
             ))}
           </div>

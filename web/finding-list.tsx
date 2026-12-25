@@ -227,7 +227,15 @@ export function FindingList({
                           {priority === "urgent" ? "Urgent" : "High priority"}
                         </span>
                       ) : null}
-                      {tags.length ? (
+                      {/* A count says more than a tag cut to three letters. */}
+                      {tags.length > 2 ? (
+                        <span
+                          className="finding-list-more"
+                          title={tags.join(", ")}
+                        >
+                          {tags.length} tags
+                        </span>
+                      ) : tags.length ? (
                         <span className="finding-list-tags">
                           <span className="finding-tag">{tags[0]}</span>
                           {tags.length > 1 ? (
