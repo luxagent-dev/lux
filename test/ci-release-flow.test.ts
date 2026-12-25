@@ -85,8 +85,10 @@ test("validation waits for its artifacts without starving builds or omitting rec
   // others. The build reads release credentials, so it cannot share a runner with
   // pull request code or with the queue controller. They wait only for the
   // shared machine, which L9 CI also uses, and then start together.
-  for (const name of ["prepare", "images", "unit", "checks", "services"])
+  for (const name of ["prepare", "images", "unit", "checks"])
     assert.equal(jobs[name].needs, "admit");
+  // The image is ready long before the app, which the services also need.
+  assert.deepEqual(jobs.services.needs, ["admit", "images"]);
   assert.equal(jobs.admit.needs, undefined);
   assert(
     jobs.admit.steps.some(
@@ -101,7 +103,12 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "${{ needs.admit.outputs.admitted_at }}",
   );
   assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
-  assert.match(jobs.images["runs-on"], /LUX_BUILD_RUNNER/);
+  // Only the build that reads release credentials stays on our own machine.
+  for (const name of ["unit", "checks", "services", "images"])
+    assert.match(
+      jobs[name]["runs-on"],
+      /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
+    );
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_BUILD, "true");
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.equal(jobs.services.env.LUX_CI_PRODUCTION_BUILD, "true");
@@ -128,9 +135,9 @@ test("validation waits for its artifacts without starving builds or omitting rec
           step.if === "always()",
       ),
     );
-    // Unit tests run on a machine without the store, so the gate reads their
-    // receipt from the job's output.
-    if (name !== "unit")
+    // Only the build runs beside the store. The gate reads every other receipt
+    // from its job's outputs. Shards that share an output overwrite each other.
+    if (name === "prepare") {
       assert(
         steps.some(
           (step: any) =>
@@ -138,6 +145,41 @@ test("validation waits for its artifacts without starving builds or omitting rec
             step.if === "always()",
         ),
       );
+      continue;
+    }
+    assert(
+      steps.some(
+        (step: any) =>
+          step.name === "Send the receipt to the gate" &&
+          step.if === "always()",
+      ),
+    );
+    for (const shard of jobs[name].strategy?.matrix.shard ?? [1])
+      assert.equal(
+        jobs[name].outputs[`receipt-${shard}`],
+        `\${{ steps.receipt.outputs.receipt-${shard} }}`,
+      );
+    assert.equal(
+      jobs.gate.steps.find(
+        (step: any) => step.name === "Read the receipts from the job outputs",
+      ).env[name.toUpperCase()],
+      `\${{ toJSON(needs.${name}.outputs) }}`,
+    );
+  }
+  // A GitHub machine has no artifact store, so it copies the app into its own.
+  for (const name of ["checks", "services"]) {
+    const names = jobs[name].steps.map(
+      (step: any) => step.name || step.with?.name || step.run,
+    );
+    const order = [
+      "Give a GitHub machine its own artifact store",
+      "Wait until the app is built",
+      "queue-app-${{ inputs.candidate }}",
+      name === "checks"
+        ? "node scripts/ci-artifact.mjs app"
+        : "node scripts/local.ts test-integration",
+    ].map((step) => names.indexOf(step));
+    assert(order[0] >= 0 && order.every((at, i) => !i || at > order[i - 1]));
   }
   assert(
     jobs.unit.steps.some(
@@ -146,23 +188,6 @@ test("validation waits for its artifacts without starving builds or omitting rec
           "node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
         step.if === "always()",
     ),
-  );
-  // Every shard needs its own output; shards that share one overwrite each other.
-  assert.deepEqual(
-    jobs.unit.outputs,
-    Object.fromEntries(
-      jobs.unit.strategy.matrix.shard.map((shard: number) => [
-        `unit-${shard}`,
-        `\${{ steps.receipt.outputs.unit-${shard} }}`,
-      ]),
-    ),
-  );
-  assert.equal(
-    jobs.gate.steps.find(
-      (step: any) =>
-        step.name === "Read the unit test receipts from their job outputs",
-    ).env.CI_JOB_RECEIPTS,
-    "${{ toJSON(needs.unit.outputs) }}",
   );
   for (const check of ["lint", "format:check", "check", "ci:security"])
     assert(commands.some((run: string) => run.split(" ").includes(check)));
