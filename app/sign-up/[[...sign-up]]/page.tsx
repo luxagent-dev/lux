@@ -5,7 +5,10 @@ import AuthPage, { authAppearance } from "../../auth-page";
 import { look } from "../../homepage/account-look.ts";
 import { authUrl, safeAuthRedirect } from "../../auth-redirect";
 import LocalAuthForm from "../../local-auth-form";
-import { createInvitedAccount } from "../../local-session";
+import {
+  createInvitedAccount,
+  sendInvitedAccountCode,
+} from "../../local-session";
 import { pageSso, SsoChoice, SsoOnlyCard } from "../../sso-sign-in";
 
 export const metadata = { title: "Create a Lux account" };
@@ -14,11 +17,13 @@ export const metadata = { title: "Create a Lux account" };
 async function InvitedAccount({
   redirectUrl,
   signIn,
+  codeSent,
 }: {
   redirectUrl: string;
   signIn: string;
+  codeSent: boolean;
 }) {
-  const { invitationInPath, pendingInvitation } =
+  const { invitationInPath, ownerMustInvite, pendingInvitation } =
     await import("../../../src/local-accounts.ts");
   const link = invitationInPath(redirectUrl);
   const invitation = link && (await pendingInvitation(link.link, link.token));
@@ -44,7 +49,7 @@ async function InvitedAccount({
   const sso = await pageSso();
   // The identity provider vouches for the invited address instead of a
   // password.
-  if (sso?.required)
+  if (sso && (sso.required || !invitation.proof))
     return (
       <SsoOnlyCard
         title="Create your account"
@@ -54,8 +59,19 @@ async function InvitedAccount({
         footer={signInLink}
       />
     );
+  if (!invitation.proof)
+    return (
+      <div>
+        <h1 className={look.title}>Create a Lux account</h1>
+        <p className={look.note}>{ownerMustInvite}</p>
+        <p className={look.note}>{signInLink}</p>
+      </div>
+    );
+  const needsCode = invitation.proof === "code";
+  const sendCode = needsCode && !codeSent;
   return (
     <LocalAuthForm
+      key={sendCode ? "send-code" : "create-account"}
       title="Create your account"
       subtitle={`To join ${invitation.joining}`}
       lead={
@@ -63,9 +79,9 @@ async function InvitedAccount({
           <SsoChoice name={sso.name} redirectUrl={redirectUrl} />
         ) : undefined
       }
-      action={createInvitedAccount}
-      submit="Create account"
-      pending="Creating account…"
+      action={sendCode ? sendInvitedAccountCode : createInvitedAccount}
+      submit={sendCode ? "Email me a code" : "Create account"}
+      pending={sendCode ? "Sending code…" : "Creating account…"}
       hidden={{ redirect_url: redirectUrl }}
       fields={[
         {
@@ -75,14 +91,38 @@ async function InvitedAccount({
           autoComplete: "email",
           value: invitation.email,
         },
-        {
-          label: "Password",
-          name: "password",
-          type: "password",
-          autoComplete: "new-password",
-        },
+        ...(needsCode && codeSent
+          ? [
+              {
+                label: "Code from your email",
+                name: "code",
+                type: "text" as const,
+                autoComplete: "one-time-code",
+              },
+            ]
+          : []),
+        ...(sendCode
+          ? []
+          : [
+              {
+                label: "Password",
+                name: "password",
+                type: "password" as const,
+                autoComplete: "new-password",
+              },
+            ]),
       ]}
-      footer={signInLink}
+      footer={
+        needsCode && codeSent ? (
+          <>
+            <a href={authUrl("/sign-up", redirectUrl)}>Send a new code</a>
+            <br />
+            {signInLink}
+          </>
+        ) : (
+          signInLink
+        )
+      }
     />
   );
 }
@@ -90,14 +130,19 @@ async function InvitedAccount({
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ redirect_url?: string | string[] }>;
+  searchParams: Promise<{ redirect_url?: string | string[]; verify?: string }>;
 }) {
-  const redirectUrl = safeAuthRedirect((await searchParams).redirect_url);
+  const params = await searchParams;
+  const redirectUrl = safeAuthRedirect(params.redirect_url);
   const switchUrl = authUrl("/sign-in", redirectUrl);
   if (identityKind() === "local")
     return (
       <AuthPage>
-        <InvitedAccount redirectUrl={redirectUrl} signIn={switchUrl} />
+        <InvitedAccount
+          redirectUrl={redirectUrl}
+          signIn={switchUrl}
+          codeSent={params.verify === "1"}
+        />
       </AuthPage>
     );
   return (

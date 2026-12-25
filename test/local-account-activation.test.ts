@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+import { Pool } from "pg";
+import { migrate } from "../scripts/migrate.ts";
+import {
+  createAccountFromInvitation,
+  createPasswordReset,
+  localAccount,
+  localOwner,
+  pendingReset,
+  readSession,
+  resetPassword,
+  sendActivationCode,
+  signIn,
+  signInWithSso,
+} from "../src/local-accounts.ts";
+import { database } from "../src/postgres.ts";
+import { digest } from "../src/secrets.ts";
+
+// Failures: an invitation link alone makes an account for someone else's
+// address; a code works for another invitation, twice or after it expires; a
+// server without email can't add people; the upgrade signs existing members out.
+test(
+  "new accounts confirm their address and existing members keep access",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
+    assert.match(url.pathname, /^\/lux_test_[a-z0-9_]+$/);
+    const admin = new Pool({ connectionString: url.href });
+    const schema = "local_activation_" + randomUUID().replaceAll("-", "");
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    const messages: { to: string[]; text: string }[] = [];
+    const mail = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      messages.push(JSON.parse(body));
+      response.writeHead(200).end();
+    });
+    await new Promise<void>((resolve) => mail.listen(0, "127.0.0.1", resolve));
+    Object.assign(process.env, {
+      DATABASE_URL: url.href,
+      LUX_IDENTITY: "local",
+      LUX_RUNTIME: "local",
+      LUX_OWNER_EMAIL: "owner@example.test",
+      LUX_OWNER_PASSWORD: randomBytes(24).toString("hex"),
+      LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      APP_ORIGIN: "http://localhost:3100",
+      EMAIL_API_URL: `http://127.0.0.1:${(mail.address() as AddressInfo).port}`,
+    });
+    const email = (on: boolean) => {
+      if (on)
+        Object.assign(process.env, {
+          LUX_EMAIL_FROM: "Lux <lux@example.test>",
+          RESEND_API_KEY: "fixture",
+        });
+      else {
+        delete process.env.LUX_EMAIL_FROM;
+        delete process.env.RESEND_API_KEY;
+      }
+    };
+    email(false);
+    const pool = database();
+    const token = () => randomBytes(32).toString("base64url");
+    const password = token();
+    const personIn = async (session: { value: string }) =>
+      (await readSession(session.value))?.personId;
+    const sso = (address: string) =>
+      signInWithSso({
+        issuer: "https://idp.example.test",
+        subject: address,
+        email: address,
+        returnPath: "/",
+      });
+    try {
+      const migrations = new URL("../migrations/", import.meta.url);
+      for (const file of (await readdir(migrations)).toSorted())
+        if (/^\d+_.*\.sql$/.test(file) && Number(file.slice(0, 3)) < 92)
+          await pool.query(await readFile(new URL(file, migrations), "utf8"));
+      const addPerson = async (address: string, subject?: string) => {
+        const id = randomUUID();
+        await pool.query(
+          "INSERT INTO lux_local_people(id,email,sign_in_revision,sso_issuer,sso_subject) VALUES($1,$2,$3,$4,$5)",
+          [
+            id,
+            address,
+            randomUUID(),
+            subject ? "https://idp.example.test" : null,
+            subject ?? null,
+          ],
+        );
+        return id;
+      };
+      const chooseWithLink = async (id: string) =>
+        resetPassword(
+          new URL(await createPasswordReset(id)).searchParams.get("token")!,
+          password,
+        );
+      const member = await addPerson("member@example.test");
+      const ssoOnly = await addPerson("sso@example.test", "sso@example.test");
+      const memberSession = await chooseWithLink(member);
+      const resetToken = new URL(
+        await createPasswordReset(member),
+      ).searchParams.get("token")!;
+      const apiToken = randomUUID();
+      await pool.query(
+        `INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at)
+         VALUES($1,$2,'existing',$3,'{}',now()+interval '1 day')`,
+        [apiToken, localOwner(member), digest(token())],
+      );
+
+      await t.test("existing members keep their access", async () => {
+        assert.deepEqual((await migrate(pool)).applied, [92]);
+        assert.equal(await personIn(memberSession), member);
+        assert.equal(
+          await personIn(await signIn("member@example.test", password)),
+          member,
+        );
+        assert.deepEqual(await pendingReset(resetToken), {
+          email: "member@example.test",
+        });
+        assert.equal(
+          (await localAccount(localOwner(member))).verifiedEmail,
+          "member@example.test",
+        );
+        const { rows } = await pool.query(
+          "SELECT revoked_at FROM lux_customer_tokens WHERE id=$1",
+          [apiToken],
+        );
+        assert.equal(rows[0].revoked_at, null);
+        // The owner can still restore access without email.
+        assert.equal(await personIn(await chooseWithLink(member)), member);
+        // Linking single sign-on leaves the password in place.
+        assert.equal(await personIn(await sso("member@example.test")), member);
+        await signIn("member@example.test", password);
+        const marks = await pool.query(
+          "SELECT id,email_verified FROM lux_local_people ORDER BY email",
+        );
+        assert.deepEqual(marks.rows, [
+          { id: member, email_verified: false },
+          { id: ssoOnly, email_verified: true },
+        ]);
+      });
+
+      const company = `workspace:${randomUUID()}`;
+      await pool.query(
+        "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Company',$2)",
+        [company, localOwner(member)],
+      );
+      const invite = async (address: string, invitedBy: string) => {
+        const value = token();
+        await pool.query(
+          `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role)
+           VALUES($1,$2,$3,$4,$5,now()+interval '1 day','viewer')`,
+          [randomUUID(), company, address, digest(value), invitedBy],
+        );
+        return value;
+      };
+      const join = (invitation: string, code?: string) =>
+        createAccountFromInvitation(
+          "workspaceInvite",
+          invitation,
+          password,
+          code,
+        );
+
+      await t.test("without email, only the owner's invitation", async () => {
+        const fromMember = await invite(
+          "first@example.test",
+          localOwner(member),
+        );
+        await assert.rejects(join(fromMember), /Ask the server owner/);
+        const fromOwner = await invite(
+          "first@example.test",
+          localOwner("owner"),
+        );
+        const id = await personIn(await join(fromOwner));
+        assert.equal(
+          (await localAccount(localOwner(id!))).verifiedEmail,
+          "first@example.test",
+        );
+      });
+
+      await t.test("with email, a code sent to the address", async () => {
+        email(true);
+        const address = "second@example.test";
+        const [first, second] = [
+          await invite(address, localOwner("owner")),
+          await invite(address, localOwner(member)),
+        ];
+        const codeFor = async (invitation: string) => {
+          await sendActivationCode("workspaceInvite", invitation);
+          const message = messages.pop()!;
+          assert.deepEqual(message.to, [address]);
+          return message.text.match(/\b[0-9a-f]{48}\b/)![0];
+        };
+        await assert.rejects(join(first), /code from your email/);
+        const code = await codeFor(first);
+        await assert.rejects(join(second, code), /code from your email/);
+        await pool.query("UPDATE lux_local_activations SET expires_at=now()");
+        await assert.rejects(join(first, code), /code from your email/);
+        const fresh = await codeFor(second);
+        assert(await personIn(await join(second, ` ${fresh.toUpperCase()} `)));
+        await assert.rejects(join(second, fresh), /already has an account/);
+        const left = await pool.query("SELECT 1 FROM lux_local_activations");
+        assert.equal(left.rowCount, 0);
+      });
+    } finally {
+      await pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+      mail.closeAllConnections();
+      mail.close();
+    }
+  },
+);

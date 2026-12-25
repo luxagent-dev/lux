@@ -10,6 +10,7 @@ import {
 import { promisify } from "node:util";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
+import { emailAvailable, sendEmail } from "./email.ts";
 import {
   personId,
   personOwner,
@@ -37,6 +38,7 @@ export const SESSION_COOKIE = "lux_session";
 export const MINIMUM_PASSWORD_LENGTH = 12;
 const SESSION_DAYS = 30;
 const RESET_HOURS = 24;
+const ACTIVATION_MINUTES = 15;
 // Password guesses allowed per minute across the whole server.
 const SIGN_IN_ATTEMPTS_PER_MINUTE = 30;
 
@@ -202,9 +204,9 @@ async function findPersonByEmail(email: string) {
   return row ? personRow(row) : undefined;
 }
 
-// The owner's address comes from the operator. Everyone else's came from an
-// invitation link given to that address or from the identity provider, so
-// all count as verified.
+// The owner's address comes from the operator. Everyone else's was confirmed by
+// an emailed code, the owner's own invitation or the identity provider. People
+// who joined before that keep their access; email_verified marks them.
 const account = (person: LocalPerson): Account => ({
   label: person.email,
   primaryEmail: person.email,
@@ -295,12 +297,13 @@ export async function signIn(email: string, password: string) {
 // --- Joining through an invitation ---------------------------------------------
 
 // The two kinds of invitation link, by their query parameter. Each names the
-// address it was sent to; either can be used to make an account.
+// invited address. Whoever made the invitation also has the link, so it does not
+// prove that its holder owns the address.
 export const INVITATION_LINKS = {
-  workspaceInvite: `SELECT i.email,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
+  workspaceInvite: `SELECT i.email,i.created_by,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
      WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
        AND i.expires_at>now() AND w.deleted_at IS NULL`,
-  findingInvite: `SELECT email,'a shared findings queue' AS name FROM lux_finding_team_invites
+  findingInvite: `SELECT email,created_by,'a shared findings queue' AS name FROM lux_finding_team_invites
      WHERE token_hash=$1 AND cancelled_at IS NULL AND accepted_at IS NULL AND expires_at>now()`,
 } as const;
 export type InvitationLink = keyof typeof INVITATION_LINKS;
@@ -314,6 +317,17 @@ export function invitationInPath(path: string) {
   }
 }
 
+// How an invited person shows that the address is theirs. Without email, the
+// server owner's own invitation is enough: the owner already controls every
+// account on the server.
+const addressProof = (invitedBy: string) =>
+  emailAvailable() ? "code" : isServerOwner(invitedBy) ? "owner" : undefined;
+
+const invitationEnded =
+  "This invitation has expired or was cancelled. Ask for a new link.";
+export const ownerMustInvite =
+  "This server can't send email, so only the server owner can invite someone who has no account yet. Ask the server owner for an invitation.";
+
 // The invitation behind a link, while someone can still use it to join.
 export async function pendingInvitation(link: InvitationLink, token: string) {
   if (!linkToken.test(token)) return;
@@ -321,12 +335,59 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
     await database().query(INVITATION_LINKS[link], [tokenDigest(token)])
   ).rows[0];
   return row
-    ? { email: row.email as string, joining: row.name as string }
+    ? {
+        email: row.email as string,
+        joining: row.name as string,
+        proof: addressProof(row.created_by as string),
+      }
     : undefined;
 }
 
 const alreadyJoined = (email: string) =>
   `${email} already has an account. Sign in, then open the invitation link again.`;
+
+// Emails the invited address a code. Only someone who can read that mailbox
+// can then make the account.
+export async function sendActivationCode(link: InvitationLink, token: string) {
+  requirePasswords("Passwords are off.");
+  await enforceRate(database, {
+    key: "local-activation-email",
+    bucket: "write",
+    limit: 10,
+    storage: "refuse",
+  });
+  const invitation = await pendingInvitation(link, token);
+  ensure(invitation, invitationEnded, 404);
+  ensure(
+    !(await findPersonByEmail(invitation.email)),
+    alreadyJoined(invitation.email),
+    409,
+  );
+  await enforceRate(database, {
+    key: `local-activation-email:${tokenDigest(invitation.email)}`,
+    bucket: "write",
+    limit: 2,
+    storage: "refuse",
+  });
+  const code = randomBytes(24).toString("hex");
+  const db = database();
+  await db.query("DELETE FROM lux_local_activations WHERE expires_at<=now()");
+  await db.query(
+    `INSERT INTO lux_local_activations(token_hash,invitation_hash,email,expires_at)
+     VALUES($1,$2,$3,now()+make_interval(mins=>$4))`,
+    [
+      tokenDigest(code),
+      tokenDigest(token),
+      invitation.email,
+      ACTIVATION_MINUTES,
+    ],
+  );
+  await sendEmail({
+    to: invitation.email,
+    subject: "Your Lux verification code",
+    text: `Enter this code to create your Lux account: ${code}\n\nIt works for ${ACTIVATION_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
+  });
+}
 
 // Makes an account for the invited address. The person then joins through
 // the usual invitation flow, signed in.
@@ -334,36 +395,49 @@ export async function createAccountFromInvitation(
   link: InvitationLink,
   token: string,
   password: string,
+  code = "",
 ) {
   await limitSignInAttempts();
   requirePasswords("Passwords are off.");
   const invitation = await pendingInvitation(link, token);
-  ensure(
-    invitation,
-    "This invitation has expired or was cancelled. Ask for a new link.",
-    404,
-  );
+  ensure(invitation, invitationEnded, 404);
+  const { email, proof } = invitation;
   const chosen = chosenPassword(password);
-  ensure(
-    !(await findPersonByEmail(invitation.email)),
-    alreadyJoined(invitation.email),
-    409,
-  );
+  ensure(!(await findPersonByEmail(email)), alreadyJoined(email), 409);
+  ensure(proof, ownerMustInvite, 403);
   const person: LocalPerson = {
     id: randomUUID(),
-    email: invitation.email,
+    email,
     revision: randomUUID(),
     passwordHash: await hashPassword(chosen),
   };
+  const store = new PostgresStore("__local_accounts__");
   try {
-    await database().query(
-      "INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision) VALUES($1,$2,$3,$4)",
-      [person.id, person.email, person.passwordHash, person.revision],
-    );
+    await store.transaction(async () => {
+      if (proof === "code") {
+        const used = await store.query(
+          `DELETE FROM lux_local_activations
+           WHERE token_hash=$1 AND invitation_hash=$2 AND email=$3 AND expires_at>now()`,
+          [tokenDigest(code.trim().toLowerCase()), tokenDigest(token), email],
+        );
+        ensure(
+          used.rowCount,
+          "Enter the code from your email. It works for a few minutes, so you may need a new one.",
+        );
+      }
+      await store.query(
+        `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,email_verified)
+         VALUES($1,$2,$3,$4,true)`,
+        [person.id, person.email, person.passwordHash, person.revision],
+      );
+      await store.query("DELETE FROM lux_local_activations WHERE email=$1", [
+        email,
+      ]);
+    });
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
-      throw new UserError(alreadyJoined(invitation.email), 409);
+      throw new UserError(alreadyJoined(email), 409);
     throw error;
   }
   return startSession(person);
@@ -421,8 +495,8 @@ export async function signInWithSso(identity: SsoIdentity) {
   };
   try {
     await database().query(
-      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject)
-       VALUES($1,$2,NULL,$3,$4,$5)`,
+      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject,email_verified)
+       VALUES($1,$2,NULL,$3,$4,$5,true)`,
       [person.id, person.email, person.revision, ...ssoLink(identity)],
     );
   } catch (error) {

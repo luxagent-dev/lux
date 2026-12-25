@@ -11,7 +11,7 @@ import type { FormResult } from "./local-session";
 export interface LocalAuthField {
   label: string;
   name: string;
-  type: "email" | "password";
+  type: "email" | "password" | "text";
   autoComplete: string;
   // Shown and submitted but not editable, such as an invited address.
   value?: string;
