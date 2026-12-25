@@ -357,17 +357,12 @@ async function readPublicConfiguration() {
 // while the deployable output of the same build is assembled.
 async function createApplication() {
   const identity = productionBuildIdentity();
-  const { VERCEL_PROJECT_ID, VERCEL_ORG_ID, VERCEL_TOKEN } = process.env;
-  assert(
-    VERCEL_PROJECT_ID && VERCEL_ORG_ID,
-    "Production build settings are required.",
-  );
+  const { VERCEL_TOKEN } = process.env;
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
   assert.equal(identity.sha, process.env.CANDIDATE);
   run("git", ["diff", "--exit-code", "HEAD"]);
-  // The settings come from the configure step, the only one here that needs the
-  // Vercel token.
+  // An earlier step saved the settings. Only that step needs the Vercel token.
   if (process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION) {
     assert.equal(
       publicEnvironmentHash(
@@ -410,7 +405,8 @@ async function createApplication() {
 }
 async function createDeployable() {
   const identity = productionBuildIdentity();
-  const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: orgId } = process.env;
+  // The release compares these with its own project before it deploys.
+  const { projectId, orgId } = await json(".vercel/project.json");
   assert(projectId && orgId, "Production build settings are required.");
   assert.equal(identity.sha, process.env.CANDIDATE);
   run("git", ["diff", "--exit-code", "HEAD"]);

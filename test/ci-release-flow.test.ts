@@ -281,62 +281,120 @@ test("the app is shared through GitHub's cache only without its private keys", a
       assert(!step.with.path.includes(".next"), step.with.path);
 });
 
-// The build job runs every package of the app, so the token must be gone by
-// then. The deployable build holds private keys, and pull request workflows can
-// read GitHub's cache and download its artifacts.
-test("the build never gets the Vercel token, and leaves GitHub's machines only encrypted", async () => {
+// The build job runs every package of the app, and a runner keeps its job's
+// secrets in memory, so on GitHub's machines that job must not have the token.
+// The settings and the deployable build are private, and pull request workflows
+// can read GitHub's cache.
+test("the build never gets the Vercel token, and private files cross only encrypted", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  const { steps } = jobs.prepare;
-  const build = steps.findIndex((step: any) =>
-    step.run?.includes("create-application"),
+  const { settings, prepare, deployable, gate } = jobs;
+  const onMini = "runner.environment == 'self-hosted'";
+  const holdsToken = (value: unknown) =>
+    JSON.stringify(value).includes("secrets.VERCEL");
+  // The build reads production secrets only on the Mac mini, and only to
+  // download the settings, before the build runs.
+  assert.equal(
+    prepare.environment,
+    "${{ startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-') && 'Production' || '' }}",
   );
-  const withToken = steps.flatMap((step: any, index: number) =>
-    JSON.stringify(step).includes("secrets.VERCEL_TOKEN") ? [index] : [],
+  assert(!holdsToken({ ...prepare, steps: [] }));
+  const withToken = prepare.steps.filter(holdsToken);
+  assert.equal(withToken.length, 1);
+  assert.equal(withToken[0].if, onMini);
+  assert.equal(withToken[0].run, "node scripts/ci-vercel-build.mjs configure");
+  assert(
+    prepare.steps.indexOf(withToken[0]) <
+      prepare.steps.findIndex((step: any) =>
+        step.run?.includes("create-application"),
+      ),
   );
+  // The job with the token installs none of the app's packages.
+  assert.equal(settings.if, "!startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')");
   assert.deepEqual(
-    withToken.map((index: number) => steps[index].run),
+    settings.steps.flatMap(({ uses }: any) => uses?.split("@")[0] ?? []),
     [
-      "node scripts/ci-vercel-build.mjs configure",
-      "node scripts/ci-sealed-build.mjs key",
+      "actions/checkout",
+      "oven-sh/setup-bun",
+      "actions/setup-node",
+      "actions/cache/restore",
+      "actions/cache/save",
     ],
   );
-  assert(withToken.every((index: number) => index < build));
-  assert(!JSON.stringify(jobs.prepare.env).includes("secrets."));
+  assert(!settings.steps.some((step: any) => /bun install/.test(step.run)));
 
-  const onGithub = "runner.environment == 'github-hosted'";
-  const onMini = "runner.environment == 'self-hosted'";
-  for (const step of steps) {
-    const path = String(step.with?.path ?? "");
-    if (path.includes("vercel-build")) assert.equal(step.if, onMini);
-    assert(!step.uses?.startsWith("actions/upload-artifact@"));
-  }
-  const saves = steps.filter(
-    (step: any) => step.with?.path === "sealed-build.bin",
+  // Everything these jobs share is public, encrypted, or stays on the Mac mini.
+  const shared = [settings, prepare].flatMap(({ steps }) =>
+    steps.filter((step: any) => {
+      assert(!step.uses?.startsWith("actions/upload-artifact@"));
+      if (step.uses === "./.github/actions/store")
+        assert(step.if.endsWith(onMini));
+      return step.uses?.startsWith("actions/cache/save@");
+    }),
   );
-  assert.equal(saves.length, 1);
-  assert.equal(saves[0].if, onGithub);
-  const { deployable, gate } = jobs;
+  assert.deepEqual(
+    shared.map((step: any) => step.with.path.trim().split("\n")),
+    [
+      ["sealed-settings.bin"],
+      ["settings-key.txt"],
+      ["next-build.tgz", "next-build.json"],
+      ["sealed-build.bin"],
+    ],
+  );
+  const saved = new Set(shared.map((step: any) => step.with.key));
+  for (const { steps } of [settings, prepare, deployable])
+    for (const step of steps)
+      if (step.uses?.startsWith("actions/cache/restore@")) {
+        assert(saved.has(step.with.key), step.with.key);
+        assert.equal(step.with["fail-on-cache-miss"], true);
+      }
+
+  // A build on GitHub needs the hand-over, even if its details are missing.
+  assert.equal(prepare.outputs.machine, "${{ runner.environment }}");
   assert.equal(
-    deployable.steps.find((step: any) => step.with?.["fail-on-cache-miss"]).with
-      .key,
-    saves[0].with.key,
+    deployable.if,
+    "needs.prepare.outputs.machine == 'github-hosted'",
   );
   assert(
     gate.steps.some(
       (step: any) =>
         step.if ===
-        "always() && needs.prepare.outputs.sealed-sha256 != '' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')",
+        "always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')",
     ),
   );
-
-  // Its removal waits for the only reader and runs whatever happened to it.
+  // The removal waits for every reader and runs whatever happened to them.
   const removal = jobs["remove-sealed"];
-  assert.deepEqual(removal.needs, ["prepare", "deployable"]);
-  assert.match(removal.if, /^always\(\) && /);
+  assert.deepEqual(removal.needs, ["settings", "prepare", "deployable"]);
+  assert.equal(
+    removal.if,
+    "always() && needs.prepare.outputs.machine != 'self-hosted'",
+  );
   assert.deepEqual(removal.permissions, { actions: "write" });
-  assert(saves[0].with.key.startsWith("queue-sealed-"));
   assert.match(removal.steps[0].run, /key=queue-sealed-&/);
   assert(!JSON.stringify(removal).includes("secrets."));
+  for (const step of shared)
+    if (step.with.path.startsWith("sealed-"))
+      assert(step.with.key.startsWith("queue-sealed-"));
+});
+
+// Without this the jobs would fail only when both run on the Mac mini.
+test("a job on the Mac mini gets an app that was built on GitHub", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  for (const name of ["checks", "services"]) {
+    const steps = jobs[name].steps.filter(
+      (step: any) =>
+        step.name === "Wait until the app is built" ||
+        step.with?.path?.includes("next-build.tgz"),
+    );
+    assert.equal(steps.length, 3);
+    for (const step of steps)
+      assert.equal(
+        step.if,
+        "runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')",
+      );
+    assert.equal(steps[2].with.overwrite, "true");
+  }
 });
