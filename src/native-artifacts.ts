@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   LEGACY_SCREENSHOT_BYTES,
   MAX_SCREENSHOT_BYTES,
@@ -12,7 +13,7 @@ import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
 import { repairPayloadSchema } from "./repair-plan.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { Run } from "./domain.ts";
-import { ensure, redact } from "./domain.ts";
+import { ensure, redact, secretVariants } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { log, withLogContext } from "./operational-logs.ts";
 import { publishRepair, repairGithub } from "./repair-github.ts";
@@ -26,11 +27,32 @@ const FAILURE_FILE =
   /^\/workspace\/outputs\/(?:browser\/)?failure-(?:context\.json|screenshot\.png)$/;
 
 // The path saved with a file. A saved login can be a common word, so a match
-// hides only that part of the name; the file itself is always kept.
+// hides only that part of the name; the file itself is always kept. The folder
+// is fixed text and stays readable.
 function storedPath(path: string, secrets: string[]) {
-  return FAILURE_FILE.test(path)
-    ? path
-    : outputs + redact(path.slice(outputs.length), secrets);
+  if (FAILURE_FILE.test(path)) return path;
+  const name = path.slice(outputs.length);
+  let hidden = 0;
+  for (const secret of secretVariants(secrets))
+    for (let length = secret.length - 1; length > hidden; length--)
+      if (
+        name.startsWith(secret.slice(-length)) &&
+        outputs.endsWith(secret.slice(0, -length))
+      )
+        hidden = length;
+  return (
+    outputs + redact((hidden ? "[redacted]" : "") + name.slice(hidden), secrets)
+  );
+}
+
+// The ID saved with a file. A later pass recognizes the file by it.
+function storedId(run: Run, id: string, secrets: string[]) {
+  if (redact(id, secrets) === id) return id;
+  const key = process.env.LUX_CSRF_SECRET;
+  ensure(key, "LUX_CSRF_SECRET is required.", 503);
+  return createHmac("sha256", key)
+    .update(`agent-artifact:${run.id}:${id}`)
+    .digest("hex");
 }
 
 // Copy bounded, immutable output before deleting the sandbox. Evidence remains
@@ -72,10 +94,23 @@ async function retainArtifactPass(
   const evidenceBodies = new Map<string, string>();
   const recordingPaths = new Set<string>();
   let bodiesLoaded = false;
+  // Earlier versions saved the service's own ID.
+  const alreadySaved = ({ id }: { id: string }) => {
+    const ids: unknown[] = [id, storedId(run, id, secrets)];
+    return saved.some((item) => ids.includes(item.observation.artifactId));
+  };
   // Saved text hides credentials, so a file named after one appears there as
-  // its hidden name.
-  const mentions = (body: string | undefined, path: string) =>
-    !!body && (body.includes(path) || body.includes(redact(path, secrets)));
+  // its hidden name. A hidden name shared by several files identifies none.
+  const shownPaths = [...new Set(artifacts.map((a) => a.path))].map((path) =>
+    redact(path, secrets),
+  );
+  const mentions = (body: string | undefined, path: string) => {
+    const shown = redact(path, secrets);
+    return (
+      !!body?.includes(shown) &&
+      shownPaths.filter((other) => other === shown).length === 1
+    );
+  };
   const recordingMentioned = (path: string) =>
     recordingPaths.has(path) ||
     (redact(path, secrets) !== path &&
@@ -116,7 +151,7 @@ async function retainArtifactPass(
         /\.(mp4|webm)$/i.test(artifact.path) &&
         artifact.size_bytes <= MAX_RECORDING_BYTES &&
         !artifact.path.startsWith("/workspace/outputs/files/") &&
-        !saved.some((item) => item.observation.artifactId === artifact.id),
+        !alreadySaved(artifact),
     )
   )
     await loadBodies();
@@ -137,7 +172,7 @@ async function retainArtifactPass(
         Number(/\/failure-(context\.json|screenshot\.png)$/.test(b.path)) -
         Number(/\/failure-(context\.json|screenshot\.png)$/.test(a.path)),
     )) {
-    if (saved.some((e) => e.observation.artifactId === artifact.id)) continue;
+    if (alreadySaved(artifact)) continue;
     const recording = /\.(mp4|webm)$/i.test(artifact.path);
     if (recording && recordings++ >= 2) {
       skipped.extraRecordings++;
@@ -194,7 +229,7 @@ async function retainArtifactPass(
         path: storedPath(artifact.path, secrets),
       },
       observation: {
-        artifactId: artifact.id,
+        artifactId: storedId(run, artifact.id, secrets),
         url: run.snapshot.project.origin,
         ...(recording
           ? {

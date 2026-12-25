@@ -1,7 +1,8 @@
 // Failures: empty/skipped inventories download evidence; lazy loading loses
 // recording references or image links; shared evidence downloads repeatedly;
 // skipping output suppresses repair validation or records a failed pass as saved;
-// a login that is a common word loses evidence, or stays readable in a file name.
+// a login that is a common word loses evidence, or stays readable in a file name;
+// a finding links files it does not mention.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
@@ -9,6 +10,8 @@ import type { PostgresStore } from "../src/postgres.ts";
 import { redact } from "../src/domain.ts";
 import type { Run, Evidence, Finding } from "../src/domain.ts";
 import type { AgentsAPI } from "../src/provider.ts";
+
+process.env.LUX_CSRF_SECRET ??= "native-artifact-reads-fixture";
 
 test("native artifact retention reads linked bodies only when needed", async () => {
   for (const scenario of [
@@ -92,8 +95,72 @@ test("native artifact retention reads linked bodies only when needed", async () 
   }
 });
 
+// Runs one pass over the files, with one finding that mentions some of them.
+async function keepFiles(
+  secrets: string[],
+  names: string[],
+  options: {
+    mentioned?: string[];
+    saved?: Pick<Evidence, "observation">[];
+  } = {},
+) {
+  // A finding's saved text already has its credentials hidden.
+  const body = redact(
+    (options.mentioned ?? names)
+      .map((name) => `/workspace/outputs/${name}`)
+      .join("\n"),
+    secrets,
+  );
+  const finding = { id: "finding", evidenceIds: ["source"] } as Finding;
+  const retained: Evidence[] = [];
+  const downloads: string[] = [];
+  await retainNativeArtifacts(
+    {
+      forRun: async (kind: string) =>
+        kind === "finding" ? [finding] : (options.saved ?? []),
+      get: async (kind: string) =>
+        kind === "finding" ? finding : { observation: { body } },
+      insert: async (_kind: string, data: Evidence) => {
+        const item = { ...data, id: `retained-${retained.length + 1}` };
+        retained.push(item);
+        return item;
+      },
+      update: async (kind: string, _id: string, patch: Partial<Finding>) => {
+        if (kind === "finding") Object.assign(finding, patch);
+      },
+    } as unknown as PostgresStore,
+    {
+      id: "run",
+      sessionId: "s",
+      snapshot: { project: { origin: "https://example.test" } },
+    } as Run,
+    {
+      listArtifacts: async () => ({
+        data: names.map((name) => ({
+          id: `/workspace/outputs/${name}`,
+          path: `/workspace/outputs/${name}`,
+          session_id: "s",
+          turn_id: "t",
+          size_bytes: 8,
+        })),
+      }),
+      artifactFile: async (_session: string, _turn: string, path: string) => {
+        downloads.push(path.slice("/workspace/outputs/".length));
+        return path.endsWith(".png")
+          ? Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+          : Buffer.from(`Signed in as ${secrets[0]}`);
+      },
+    } as unknown as AgentsAPI,
+    "t",
+    secrets,
+  );
+  const linked = finding.evidenceIds
+    .slice(1)
+    .map((id) => downloads[retained.findIndex((item) => item.id === id)]);
+  return { retained, downloads, linked };
+}
+
 test("files named after a saved login are kept with that part of the name hidden", async () => {
-  const image = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   // Each saved login, then each file with the name Lux stores for it.
   const cases: [string[], Record<string, string>][] = [
     [
@@ -120,80 +187,63 @@ test("files named after a saved login are kept with that part of the name hidden
       {
         "proof-fixture&value.png": "proof-[redacted].png",
         "fixture&value/proof.txt": "[redacted]/proof.txt",
-        "proof-fixture%26value.png": "proof-[redacted].png",
+        "other-fixture%26value.png": "other-[redacted].png",
       },
     ],
+    [["/slash+value=="], { "slash+value==.txt": "[redacted].txt" }],
+    [["outputs/inside"], { "inside-page.png": "[redacted]-page.png" }],
   ];
   for (const [secrets, files] of cases) {
     const names = Object.keys(files);
-    // A finding's saved text already has its credentials hidden.
-    const body = redact(
-      names.map((name) => `/workspace/outputs/${name}`).join("\n"),
-      secrets,
-    );
-    const finding = { id: "finding", evidenceIds: ["source"] } as Finding;
-    const retained: Evidence[] = [];
-    const downloads: string[] = [];
-    await retainNativeArtifacts(
-      {
-        forRun: async (kind: string) => (kind === "finding" ? [finding] : []),
-        get: async (kind: string) =>
-          kind === "finding" ? finding : { observation: { body } },
-        insert: async (_kind: string, data: Evidence) => {
-          const id = `retained-${retained.push(data)}`;
-          return { ...data, id };
-        },
-        update: async (kind: string, _id: string, patch: Partial<Finding>) => {
-          if (kind === "finding") Object.assign(finding, patch);
-        },
-      } as unknown as PostgresStore,
-      {
-        id: "run",
-        sessionId: "s",
-        snapshot: { project: { origin: "https://example.test" } },
-      } as Run,
-      {
-        listArtifacts: async () => ({
-          data: names.map((name) => ({
-            id: name,
-            path: `/workspace/outputs/${name}`,
-            session_id: "s",
-            turn_id: "t",
-            size_bytes: 8,
-          })),
-        }),
-        artifactFile: async (_session: string, _turn: string, path: string) => {
-          downloads.push(path);
-          return path.endsWith(".png")
-            ? image
-            : Buffer.from(`Signed in as ${secrets[0]}`);
-        },
-      } as unknown as AgentsAPI,
-      "t",
-      secrets,
-    );
-    assert.deepEqual(
-      Object.fromEntries(
-        retained.map(({ observation, action }) => [
-          observation.artifactId,
-          action.path,
-        ]),
-      ),
-      Object.fromEntries(
-        Object.entries(files).map(([name, stored]) => [
-          name,
-          `/workspace/outputs/${stored}`,
-        ]),
-      ),
-    );
+    const { retained, downloads, linked } = await keepFiles(secrets, names);
     // The original name still downloads the file, and the finding links it.
-    assert.deepEqual(
-      downloads.sort(),
-      names.map((name) => `/workspace/outputs/${name}`).sort(),
-    );
-    assert.equal(finding.evidenceIds.length, names.length + 1);
-    for (const { observation } of retained)
+    assert.deepEqual(downloads.toSorted(), names.toSorted());
+    assert.deepEqual(linked, downloads);
+    for (const [index, { action, observation }] of retained.entries()) {
+      assert.equal(
+        action.path,
+        `/workspace/outputs/${files[downloads[index]!]}`,
+      );
       if (observation.body)
         assert.equal(observation.body, "Signed in as [redacted]");
+    }
   }
+});
+
+test("a later pass recognizes files that were already saved", async () => {
+  const secrets = ["fixture-login"];
+  const names = ["fixture-login.png", "checkout.png"];
+  const { retained } = await keepFiles(secrets, names);
+  assert.equal(retained.length, 2);
+  assert.doesNotMatch(JSON.stringify(retained), /fixture-login/);
+  assert.equal(
+    retained[1]!.observation.artifactId,
+    "/workspace/outputs/checkout.png",
+  );
+  const later = await keepFiles(secrets, names, { saved: retained });
+  assert.deepEqual(later.downloads, []);
+  // Files saved by an earlier version have the unchanged ID.
+  const earlier = names.map((name) => ({
+    observation: { artifactId: `/workspace/outputs/${name}` },
+  }));
+  const upgraded = await keepFiles(secrets, names, { saved: earlier });
+  assert.deepEqual(upgraded.downloads, []);
+});
+
+test("a hidden name shared by several files links none of them", async () => {
+  const secrets = ["alice", "carol", "bob"];
+  const images = await keepFiles(
+    secrets,
+    ["alice.png", "bob.png", "[redacted].png", "bob-cart.png"],
+    { mentioned: ["bob.png", "bob-cart.png"] },
+  );
+  assert.equal(images.retained.length, 4);
+  assert.deepEqual(images.linked, ["bob-cart.png"]);
+  const recordings = await keepFiles(
+    secrets,
+    ["alice.mp4", "carol.mp4", "bob.mp4", "bob-cart.mp4"],
+    { mentioned: ["bob.mp4", "bob-cart.mp4"] },
+  );
+  assert.deepEqual(recordings.linked, ["bob-cart.mp4"]);
+  assert.deepEqual(recordings.downloads, ["bob-cart.mp4"]);
 });
