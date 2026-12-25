@@ -5,7 +5,7 @@ import { directoryNotification } from "./workspace-directory.ts";
 import { revokeActorWorkspaces } from "./workspaces.ts";
 import { requestAccountDeletion } from "./account-openai.ts";
 import { PostgresStore } from "./postgres.ts";
-import { cancelInvitationsFrom } from "./invitation-access.ts";
+import { endAdministratorAccess } from "./administrator-access.ts";
 import { refusal } from "./hosted-api.ts";
 export async function clerkWebhook(request: Request) {
   let event;
@@ -21,8 +21,7 @@ export async function clerkWebhook(request: Request) {
     await revokeActorWorkspaces(owner);
     await requestAccountDeletion(new PostgresStore(owner));
   }
-  // A blocked account keeps its memberships but loses its open invitations. A
-  // lock after wrong passwords is temporary, so it only pauses them.
+  // A block is lasting. A lock after wrong passwords is temporary.
   if (event.type === "user.updated") {
     const user = z
       .object({
@@ -33,7 +32,7 @@ export async function clerkWebhook(request: Request) {
       .parse(event.data);
     const owner = personOwner(user.id, "clerk");
     if (user.banned || user.deprovisioned)
-      await cancelInvitationsFrom(new PostgresStore(owner), owner);
+      await endAdministratorAccess(new PostgresStore(owner), owner);
   }
   return Response.json({ received: true });
 }

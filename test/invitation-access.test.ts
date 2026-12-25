@@ -79,16 +79,22 @@ test(
       return { workspace, bob, change };
     };
     // An administrator service account that Bob made, and its API access.
-    const service = async (by: string, workspace: string) => {
-      const id = (
-        await f.call(
-          by,
-          "/workspace/service-accounts",
-          "POST",
-          { name: "CI", role: "admin" },
-          workspace,
-        )
-      ).data.id as string;
+    const service = async (
+      by: string,
+      workspace: string,
+      existing?: string,
+    ) => {
+      const id =
+        existing ??
+        ((
+          await f.call(
+            by,
+            "/workspace/service-accounts",
+            "POST",
+            { name: "CI", role: "admin" },
+            workspace,
+          )
+        ).data.id as string);
       const issued = await f.call(
         by,
         `/workspace/service-accounts/${id}/tokens`,
@@ -168,7 +174,10 @@ test(
         "SELECT resources FROM lux_workspace_audit WHERE owner=$1 AND action='DELETE /workspace/members/{id}'",
         [workspace],
       );
-      assert.equal(audited.rows[0].resources.length, 3);
+      assert.deepEqual(
+        audited.rows[0].resources.map((r: { kind: string }) => r.kind).sort(),
+        ["service-token", ...Array(3).fill("workspace-invitation")],
+      );
 
       // Without the cancellation, the check at use still refuses all three.
       await reopen(workspace);
@@ -180,7 +189,11 @@ test(
 
       // The service account belongs to the company.
       const later = person();
-      assert.equal((await accept(later, await ci.inviteAs(later))).status, 200);
+      const other = await service(alice, workspace, ci.id);
+      assert.equal(
+        (await accept(later, await other.inviteAs(later))).status,
+        200,
+      );
     });
 
     await t.test("an invitation already used keeps its answer", async () => {

@@ -20,6 +20,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import {
+  cancelInvitationsTo,
+  personAddresses,
+} from "./administrator-access.ts";
+import {
   cancelInvitationsFrom,
   FINDING_INVITER_ACTIVE,
   INVITATION_ENDED,
@@ -852,6 +856,7 @@ export async function removeFindingTeamMember(
     "The workspace owner cannot leave its own queue.",
     409,
   );
+  const addresses = await personAddresses(personOwner(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
     const result = await store.query(
@@ -860,6 +865,12 @@ export async function removeFindingTeamMember(
     );
     ensure(result.rowCount, "Team member not found.", 404);
     await cancelInvitationsFrom(store, personOwner(userId), store.owner);
+    await cancelInvitationsTo(
+      store,
+      personOwner(userId),
+      addresses,
+      store.owner,
+    );
     await store.query(
       "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
       [store.owner, userId],

@@ -621,6 +621,9 @@ export async function removePerson(id: string) {
     );
   const { revokeActorWorkspaces } = await import("./workspaces.ts");
   await revokeActorWorkspaces(owner, localOwner(OWNER_ID));
+  // Cancels open invitations to them in every company.
+  const { cancelInvitationsTo } = await import("./administrator-access.ts");
+  await cancelInvitationsTo(store, owner, []);
 }
 
 // --- The identity directory --------------------------------------------------
@@ -633,6 +636,10 @@ export async function localAccount(owner: string) {
 
 export const localDirectory: IdentityDirectory = {
   requireActiveAccount: localAccount,
+  async addresses(owner) {
+    const person = await findPerson(requirePersonId(owner));
+    return person ? [person.email] : [];
+  },
   async requireActiveSession(owner, session) {
     const person = await findPerson(requirePersonId(owner));
     ensure(

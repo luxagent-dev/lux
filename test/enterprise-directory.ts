@@ -11,6 +11,7 @@ const { nativeIdentityFixture } = await import("./enterprise-identity.ts");
 const native = nativeIdentityFixture(user);
 const { enterpriseFixture } = await import("./enterprise-fixture.ts");
 const { clerkWebhook } = await import("../src/clerk-webhook.ts");
+const { digest } = await import("../src/secrets.ts");
 const f = await enterpriseFixture("directory");
 const publish = async (type: string, id = randomUUID(), signature = true) => {
   const body = JSON.stringify({
@@ -121,16 +122,36 @@ try {
         [owner],
       )
     ).rows[0].n;
-  const invite = () =>
+  const invite = (sender = `clerk:${user}`, email = "new@example.test") =>
     f.pool.query(
-      "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,'new@example.test',$4,$3,now()+interval '7 days','admin')",
-      [randomUUID(), owner, `clerk:${user}`, randomUUID()],
+      "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$5,$4,$3,now()+interval '7 days','admin')",
+      [randomUUID(), owner, sender, randomUUID(), email],
     );
   await invite();
+  const service = (
+    await f.pool.query(
+      "UPDATE lux_workspace_service_accounts SET role='admin' WHERE owner=$1 RETURNING id",
+      [owner],
+    )
+  ).rows[0].id;
+  await f.pool.query(
+    "INSERT INTO lux_customer_tokens(id,owner,name,token_hash,scopes,expires_at,service_account_id,issuance_key) SELECT gen_random_uuid(),$1,scope,gen_random_uuid(),ARRAY[scope],now()+interval '1 day',$2,$3||':'||scope FROM unnest('{admin,read}'::text[]) scope",
+    [owner, service, digest(`clerk:${user}`)],
+  );
   assert.equal((await publish("organizationMembership.updated")).status, 200);
   assert.equal(await openInvitations(), 0);
+  assert.deepEqual(
+    (
+      await f.pool.query(
+        "SELECT name FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL",
+        [owner],
+      )
+    ).rows,
+    [{ name: "read" }],
+  );
   assert.equal((await call("/projects")).status, 200);
-  await invite();
+  // From someone else, to the person who leaves.
+  await invite("clerk:user_other", `${user}@example.test`);
   native.state.membershipRole = null;
   // A stale creation event cannot regrant a removed directory member.
   assert.equal((await publish("organizationMembership.created")).status, 200);

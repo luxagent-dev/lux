@@ -26,6 +26,9 @@ async function open(width = 1440, theme: "light" | "dark" = "dark") {
     colorScheme: theme,
   });
   const userId = `user_browser_${randomUUID()}`;
+  // Read before the session is signed. Clerk sends a browser to its own site
+  // when the session is older than this.
+  const signedInAt = String(Math.floor(Date.now() / 1000));
   await context.addCookies([
     {
       name: "__session",
@@ -36,7 +39,7 @@ async function open(width = 1440, theme: "light" | "dark" = "dark") {
     },
     {
       name: "__client_uat",
-      value: String(Math.floor(Date.now() / 1000)),
+      value: signedInAt,
       url: app.origin,
     },
   ]);
