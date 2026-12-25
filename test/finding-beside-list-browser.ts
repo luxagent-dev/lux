@@ -2,6 +2,10 @@
 // the sidebar and the empty side disagree about how many are unread; a key that
 // only moves through the list marks a finding read; a finding opened from
 // "Unread only" vanishes from it; stepping past a page leaves the list behind;
+// a row under the pointer hides its state; a filter, sort or page chosen beside
+// a finding is lost on Back or Escape; a page chosen while the list loads is
+// replaced by the list; a finding that arrives closes the menu opened meanwhile;
+// a refresh or a resize closes a dialog and drops what was typed in it;
 // a new finding is not counted until a reload; a view-only member, who cannot
 // save what they read, is told everything is unread; a narrow screen shows both.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
@@ -11,7 +15,13 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
-import { checkRowEdges, pickInFindingsMenu } from "./findings-page.ts";
+import {
+  checkRowEdges,
+  openFindingsMenu,
+  openFindingsSubmenu,
+  pickInFindingMenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
 import { FINDINGS_PAGE } from "../web/finding-list-page.ts";
 
 const f = await enterpriseFixture("finding-beside-list");
@@ -82,7 +92,7 @@ async function seed(workspace?: string) {
       runId: run.id,
       title,
       surface: "https://shop.example.test/checkout",
-      severity: "high",
+      severity: /^Finding (11|40)$/.test(title) ? "low" : "high",
       status: "confirmed",
       expected: "The order is placed.",
       actual: "The order is rejected.",
@@ -126,6 +136,18 @@ const comeBack = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 const listTop = (page: Page) =>
   page.locator(".finding-inbox-list").evaluate((list) => list.scrollTop);
+/** A page whose next change of address is announced only when asked for. */
+type Late = Window & { late?: boolean; announce?: () => void };
+/** Keeps one kind of request waiting until the returned function is called. */
+async function hold(page: Page, url: string) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  return release;
+}
 const readBy = async (id: string, user: string) =>
   (
     await f.pool.query(
@@ -168,6 +190,49 @@ try {
       };
     });
     assert.deepEqual(panes, { line: "1px", gap: 0, sideways: false });
+
+    // Under the pointer a row swaps its age for its menu. Its state stays, and
+    // nothing moves.
+    const parts = () =>
+      row(page, ids[4]!).evaluate((element) =>
+        ["title a", "state svg", "facts", "age", "more"].map((part) => {
+          const found = element.querySelector(`.finding-list-${part}`)!;
+          const { x, y, width, height } = found.getBoundingClientRect();
+          const style = getComputedStyle(found);
+          return {
+            part,
+            box: { x, y, width, height },
+            seen: style.visibility === "visible" && style.opacity !== "0",
+          };
+        }),
+      );
+    const seen = (all: Awaited<ReturnType<typeof parts>>) =>
+      all.filter((item) => item.seen).map((item) => item.part);
+    await page.mouse.move(0, 0);
+    const still = await parts();
+    assert.deepEqual(seen(still), ["title a", "state svg", "facts", "age"]);
+    await row(page, ids[4]!).hover();
+    // As drawn: before the next frame, styles that use :has() can be old.
+    await page.evaluate(
+      () =>
+        new Promise((drawn) =>
+          requestAnimationFrame(() => requestAnimationFrame(drawn)),
+        ),
+    );
+    const hovered = await parts();
+    assert.deepEqual(seen(hovered), ["title a", "state svg", "facts", "more"]);
+    assert.deepEqual(
+      hovered.map((item) => item.box),
+      still.map((item) => item.box),
+    );
+    const [state, more] = [hovered[1]!.box, hovered[4]!.box];
+    assert(
+      state.y + state.height <= more.y,
+      `The menu covers the state: ${JSON.stringify({ state, more })}`,
+    );
+    if (label === "personal")
+      await page.screenshot({ path: `${app.output}/hover.png` });
+    await page.mouse.move(0, 0);
 
     // Keys move through the list and mark nothing read. Enter opens.
     await page.keyboard.press("j");
@@ -295,7 +360,243 @@ try {
     await page.keyboard.press("Escape");
     await nothingOpen(page, "No finding selected");
 
+    // What changes in the list beside a finding is what Back and Escape show,
+    // also when the finding was reloaded in between.
+    const listed = () =>
+      page.locator(".finding-list-row").evaluateAll((all) => ({
+        first: (all[0] as HTMLElement | undefined)?.dataset.findingId,
+        count: all.length,
+      }));
+    const chips = () => page.locator(".finding-chip").allInnerTexts();
+    const settle = async (rows: number, names: string[]) => {
+      await page.waitForFunction(
+        ([rows, names]) =>
+          document.querySelectorAll(".finding-list-row").length === rows &&
+          [...document.querySelectorAll(".finding-chip")]
+            .map((chip) => chip.textContent)
+            .join() === names.join(),
+        [rows, names] as const,
+      );
+    };
+    const total = count + 1;
+    const choose = async (menu: RegExp, name: string) => {
+      await openFindingsMenu(page);
+      await openFindingsSubmenu(page, menu);
+      await page.getByRole("menuitemradio", { name, exact: true }).click();
+      // One Escape for each open menu: one more would close the finding.
+      const menus = page.locator('[role="menu"]:not([data-closed])');
+      for (let open; (open = await menus.count());) {
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          (open) =>
+            document.querySelectorAll('[role="menu"]:not([data-closed])')
+              .length < open,
+          open,
+        );
+      }
+      await page.getByRole("menu").first().waitFor({ state: "detached" });
+    };
+    const removeChip = (name: RegExp) =>
+      page.getByRole("button", { name }).click();
+    const steps: [string, string, () => Promise<unknown>, number, string[]][] =
+      [
+        [
+          "adding a filter",
+          "#findings?search=Finding+1",
+          () => choose(/^Severity/, "Low"),
+          1,
+          ["All findings", "“Finding 1”", "Low"],
+        ],
+        [
+          "removing a filter",
+          "#findings?search=Finding+1&severity=low",
+          () => removeChip(/^Remove severity/),
+          11,
+          ["All findings", "“Finding 1”"],
+        ],
+        [
+          "removing the search",
+          "#findings?search=Finding+1&severity=low",
+          () => removeChip(/^Clear search/),
+          2,
+          ["All findings", "Low"],
+        ],
+        [
+          "changing the sort",
+          "#findings?search=Finding+1",
+          async () => {
+            await choose(/^Sort/, "Oldest first");
+            // The same rows, so only their order says they have arrived.
+            await page
+              .locator(".finding-list-row")
+              .first()
+              .and(row(page, ids[18]!))
+              .waitFor();
+          },
+          11,
+          ["All findings", "“Finding 1”", "Oldest first"],
+        ],
+        [
+          "changing the page",
+          "#findings?snooze=all",
+          () => page.getByRole("button", { name: "Next page" }).click(),
+          total - FINDINGS_PAGE,
+          ["All findings"],
+        ],
+      ];
+    for (const [name, address, change, rows, names] of steps)
+      for (const reload of [false, true])
+        for (const leave of ["Back", "Escape"]) {
+          const at = `${label}: ${name}, ${reload ? "reload, " : ""}${leave}`;
+          await page.goto("about:blank");
+          await page.goto(`${origin}/${address}`);
+          await ready(page).waitFor();
+          await row(page, ids[10]!).getByRole("link").click();
+          await page.locator(".queue-detail-card h1").waitFor();
+          await change();
+          await settle(rows, names).catch(async () =>
+            assert.fail(
+              `${at}: ${JSON.stringify([await listed(), await chips()])}`,
+            ),
+          );
+          const before = await listed();
+          if (reload) {
+            await page.reload();
+            await page.locator(".queue-detail-card h1").waitFor();
+            await settle(rows, names);
+          }
+          if (leave === "Back") await page.goBack();
+          else await page.keyboard.press("Escape");
+          await page.locator(".finding-none").waitFor();
+          // Long enough for a list with the old filters to arrive.
+          await page.waitForTimeout(400);
+          assert.deepEqual(await chips(), names, at);
+          assert.deepEqual(await listed(), before, at);
+          // Its address says the same.
+          await page.reload();
+          await settle(rows, names).catch(() => assert.fail(`${at}: address`));
+        }
+
+    // A finding that arrives takes the focus, unless someone went on: then the
+    // menu they opened in the list stays.
+    await page.goto(`${origin}/#findings`);
+    await page.reload();
+    await ready(page).waitFor();
+    for (const wentOn of [false, true]) {
+      const id = ids[wentOn ? 8 : 6]!;
+      const name = `Finding ${wentOn ? 9 : 7}`;
+      const release = await hold(page, `**/api/findings/${id}/queue`);
+      await row(page, id).getByRole("link").click();
+      await page.waitForURL(`**/#finding/${id}`);
+      const menu = wentOn ? await openFindingsMenu(page) : undefined;
+      release();
+      const title = page.locator("[data-finding-title]");
+      await title.and(heading(page, name)).waitFor();
+      if (!menu)
+        await page.waitForFunction(() =>
+          document.activeElement?.matches("[data-finding-title]"),
+        );
+      else {
+        await page.waitForTimeout(300);
+        assert(await menu.isVisible(), `${label}: the menu closed by itself`);
+        await page.keyboard.press("Escape");
+      }
+    }
+
+    // What someone is typing about a finding stays through a refresh, a saved
+    // tag, and a window that gets too narrow for the list and wide again.
+    const resize = async () => {
+      for (const width of [1000, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction(
+          (wide) => !!document.querySelector(".finding-list-pane") === wide,
+          width === 1440,
+        );
+      }
+    };
+    const refreshed = async () => {
+      // The finding is read again once it is half a minute old.
+      await page.evaluate(() => {
+        const now = Date.now.bind(Date);
+        Date.now = () => now() + 31_000;
+      });
+      const read = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/findings/${ids[8]}/queue`),
+      );
+      await comeBack(page);
+      await read;
+    };
+    for (const [entry, field] of [
+      ["Priority, assignee and tags", "Add tag"],
+      ["Add note", "Note"],
+    ] as const) {
+      await pickInFindingMenu(page, entry);
+      const input = page.getByRole("dialog").getByLabel(field, { exact: true });
+      if (field === "Add tag") {
+        await input.fill("checkout-v2");
+        await input.press("Enter");
+        await page
+          .getByRole("button", { name: "Remove tag checkout-v2", exact: true })
+          .waitFor();
+      }
+      await input.fill("Half a thought");
+      for (const change of [refreshed, resize]) {
+        await change();
+        await page.waitForTimeout(200);
+        assert.equal(
+          (await input.count()) && (await input.inputValue()),
+          "Half a thought",
+          `${label}: ${entry} after ${change.name}`,
+        );
+      }
+      await page.goto("about:blank");
+      await page.goto(`${origin}/#finding/${ids[8]}`);
+      await heading(page, "Finding 9").waitFor();
+    }
+
+    // A page chosen while the list loads opens, also when the browser is slow
+    // to announce the new address and the list becomes ready in between.
+    await page.addInitScript(() => {
+      window.addEventListener("hashchange", (event) => {
+        const page = window as Late;
+        if (!page.late) return;
+        page.late = false;
+        event.stopImmediatePropagation();
+        const { oldURL, newURL } = event;
+        page.announce = () =>
+          window.dispatchEvent(
+            new HashChangeEvent("hashchange", { oldURL, newURL }),
+          );
+      });
+    });
+    for (const width of [1440, 390])
+      for (const target of ["runs", "workspace/general"]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("about:blank");
+        const release = await hold(page, "**/api/findings/workspaces");
+        await page.goto(`${origin}/#findings`);
+        await page.getByRole("button", { name: /^Filter and view/ }).waitFor();
+        await page.evaluate((target) => {
+          (window as Late).late = true;
+          window.location.hash = target;
+        }, target);
+        await page.waitForFunction(() => (window as Late).announce);
+        release();
+        await ready(page).waitFor();
+        assert.equal(
+          new URL(page.url()).hash,
+          `#${target}`,
+          `${label}: ${target} at ${width}`,
+        );
+        await page.evaluate(() => (window as Late).announce!());
+        await page.locator(".finding-inbox").waitFor({ state: "detached" });
+        assert.equal(new URL(page.url()).hash, `#${target}`);
+      }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // Too narrow for both: the list, then the finding.
+    // Too narrow for both: the list, then the finding.
+    await page.goto(`${origin}/#findings`);
     await page.setViewportSize({ width: 1023, height: 800 });
     await ready(page).waitFor();
     assert.equal(await page.locator(".finding-none").count(), 0);
