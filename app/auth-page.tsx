@@ -30,16 +30,29 @@ export const authAppearance = {
   elements: clerkLook,
 } satisfies ComponentProps<typeof SignIn>["appearance"];
 
-// Clerk's defaults for the first five only repeat the heading and the field
-// labels. The rest are cut to one line, the room there is under a field.
+// Clerk's wording where it repeats the heading or a label, runs past the one
+// line there is under a field, or is not in sentence case.
+const codeSent = "Enter the code sent to";
 const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
-  signIn: { start: { subtitle: "" } },
-  signUp: { start: { subtitle: "" } },
+  signUp: {
+    start: { subtitle: "" },
+    emailCode: { subtitle: codeSent },
+  },
+  signIn: {
+    start: { subtitle: "" },
+    password: { subtitle: "" },
+    emailCode: { subtitle: codeSent },
+    forgotPassword: { subtitle: codeSent, subtitle_email: codeSent },
+    forgotPasswordAlternativeMethods: { title: "Forgot password?" },
+    alternativeMethods: { subtitle: "" },
+  },
   formFieldInputPlaceholder__emailAddress: "",
   formFieldInputPlaceholder__password: "",
   formFieldInputPlaceholder__signUpPassword: "",
   unstable__errors: {
-    form_password_pwned: "This password was in a data breach. Choose another.",
+    form_password_incorrect: "Incorrect password. Try again.",
+    form_password_pwned: "Found in a data breach. Choose another.",
+    passwordComplexity: { sentencePrefix: "Use" },
     zxcvbn: { goodPassword: "This password meets the requirements." },
   },
 };

@@ -29,7 +29,7 @@ export const look = {
   quiet: `${button} border-white/[0.1] bg-white/[0.04] text-[#ededeb] hover:border-white/[0.22] hover:text-white`,
   divider: `my-6 ${divider}`,
   /** One field with room for a line about it underneath. */
-  field: "min-h-[6.625rem] lg:min-h-[6.375rem]",
+  field: "min-h-[7rem] lg:min-h-[6.75rem]",
   label: `pb-2 ${label}`,
   input: `account-field ${control} max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`,
   footer: `mt-6 ${small} text-[#a4a4a2] ${links}`,
@@ -68,12 +68,14 @@ export const clerkLook = {
   formFieldRow: `gap-0 ${look.field}`,
   formFieldLabel: label,
   formFieldInput: look.input,
-  formFieldInputGroup: "border-0 bg-transparent shadow-none",
+  formFieldInputGroup: "border-0 bg-transparent shadow-none [&_input]:pr-11",
+  formFieldInputShowPasswordButton: "mr-1 text-[#a4a4a2] hover:text-white",
   formFieldErrorText: `mt-1.5 ${look.error}`,
   formFieldInfoText: `mt-1.5 ${small} text-[#a4a4a2]`,
   formFieldSuccessText: `mt-1.5 ${small} text-success`,
   formFieldWarningText: `mt-1.5 ${small} text-warning`,
-  formFieldAction: link,
+  formFieldAction: `${small} ${link}`,
+  backLink: `${small} ${link}`,
   formButtonPrimary: `${look.strong} shadow-none! before:hidden after:hidden`,
   spinner:
     "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent",
@@ -81,18 +83,19 @@ export const clerkLook = {
     "m-0 mt-1 flex justify-start gap-2 border-0 bg-transparent p-0",
   identityPreviewText: `${small} text-[#ededeb]`,
   otpCodeField:
-    "flex min-h-[4.875rem] flex-col items-start gap-0 lg:min-h-[4.625rem]",
+    "flex min-h-[5.25rem] w-full flex-col items-stretch self-stretch gap-0 lg:min-h-[5rem] [&>div]:justify-start",
   otpCodeFieldInputs: "flex justify-start gap-2",
   otpCodeFieldInput:
-    "size-12 max-h-none rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] font-ui text-[1.0625rem] text-ink lg:size-11",
-  formResendCodeLink: `min-h-0 justify-start p-0 ${small} text-[#a4a4a2]`,
-  alternativeMethodsBlockButton: `${look.quiet} shadow-none`,
+    "size-12 max-h-none rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] font-ui text-[1.0625rem] text-ink lg:size-11 shadow-none! data-[feedback=error]:border-danger data-[focus-within=true]:outline-2 data-[focus-within=true]:outline-accent data-[focus-within=true]:-outline-offset-1",
+  formResendCodeLink: `min-h-0 w-auto justify-start self-start p-0 ${small} text-[#a4a4a2] hover:text-white disabled:text-[#858585] disabled:opacity-100!`,
+  alternativeMethodsBlockButton: `${look.quiet} shadow-none! before:hidden after:hidden`,
   alternativeMethodsBlockButtonText:
     "text-[length:inherit] font-medium leading-6 text-inherit",
   buttonArrowIcon: "hidden",
   footer: "m-0 block bg-none bg-transparent p-0 text-left",
   footerAction: `m-0 flex justify-start gap-1 p-0 ${look.footer}`,
-  footerItem: "m-0 mt-5 flex justify-start border-0 p-0 [&_div]:justify-start",
+  footerItem:
+    "m-0 mt-5 flex justify-start border-0 p-0 [&_div]:justify-start [&_p]:text-[max(0.75rem,12px)]",
   footerActionText: `${small} text-[#a4a4a2]`,
   footerActionLink: `${small} ${link}`,
 };
