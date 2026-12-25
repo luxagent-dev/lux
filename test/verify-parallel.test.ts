@@ -26,6 +26,8 @@ const root=process.env.VERIFY_ROOT,mode=process.env.VERIFY_MODE;
 const role=path.basename(process.argv[1]),args=process.argv.slice(2);
 const mark=x=>fs.appendFileSync(path.join(root,'events'),x+'\\n');
 const exists=x=>fs.existsSync(path.join(root,x));
+// Mark an event before the touch that lets another step go on, so the order in
+// the log is the order in which things happened.
 const touch=x=>fs.writeFileSync(path.join(root,x),'yes');
 const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.now()>end)process.exit(20);await new Promise(r=>setTimeout(r,10));}};
 (async()=>{
@@ -37,18 +39,18 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
    if(mode==='native-browser-contention'&&exists('hosted-active'))process.exit(23);
-   if(mode==='runtime-browser-overlap'&&!exists('hosted-active'))process.exit(24);
-   touch('native-started');mark('native-started');
+   if(mode==='runtime-browser-overlap')await wait('hosted-active');
+   mark('native-started');touch('native-started');
    if(mode==='native-fails')process.exit(11);
    if(mode==='runtime-delegated-overlap')await wait('delegated-started');
    if(mode.startsWith('archive-'))await wait('archive-finished');
-   await new Promise(r=>setTimeout(r,40));touch('native-finished');mark('native-finished');
+   await new Promise(r=>setTimeout(r,40));mark('native-finished');touch('native-finished');
   }
   return;
  }
  if(role==='podman'){
   if(args[0]==='image'){console.log('fixture-image');return;}
-  if(args[0]==='save'){await wait('native-started');mark('archive-started');if(mode==='archive-fails')process.exit(12);fs.writeFileSync('worker.oci','fixture');touch('archive-finished');mark('archive-finished');return;}
+  if(args[0]==='save'){await wait('native-started');mark('archive-started');if(mode==='archive-fails')process.exit(12);fs.writeFileSync('worker.oci','fixture');mark('archive-finished');touch('archive-finished');return;}
   mark('worker-started');touch('worker-started');await wait('checks-started');
   if(mode==='worker-fails'||mode==='cache-miss-build-fails')process.exit(9);
   if(mode==='checks-fail'){
@@ -56,14 +58,14 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    touch('grandchild-started');process.on('SIGTERM',()=>{});setInterval(()=>{},100);return;
   }
   if(mode==='native-warm-image'){await wait('production-build-started');mark('worker-finished');touch('worker-finished');return;}
-  await new Promise(r=>setTimeout(r,80));touch('worker-finished');mark('worker-finished');return;
+  await new Promise(r=>setTimeout(r,80));mark('worker-finished');touch('worker-finished');return;
  }
  mark('check '+args.join(' '));touch('checks-started');
  if(mode==='unit-browser-overlap'&&args.join(' ')==='run test'){touch('unit-active');await wait('browser-overlap');}
 
  if(mode==='native-browser-contention'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await new Promise(r=>setTimeout(r,200));fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
  if(mode==='runtime-browser-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));mark('hosted-finished');}
- if(mode==='native-warm-image'&&args.join(' ')==='run build'){touch('production-build-started');mark('production-build-started');await wait('worker-finished');touch('production-build-finished');mark('production-build-finished');}
+ if(mode==='native-warm-image'&&args.join(' ')==='run build'){mark('production-build-started');touch('production-build-started');await wait('worker-finished');mark('production-build-finished');touch('production-build-finished');}
  if(mode==='runtime-delegated-overlap'&&args.join(' ')==='run test:hosted-browser'){touch('hosted-active');await wait('delegated-started');await wait('native-finished');fs.unlinkSync(path.join(root,'hosted-active'));}
  if(mode==='unit-fails')process.exit(7);
  if(mode==='ui-fails'&&args.join(' ')==='run test:ui')process.exit(14);

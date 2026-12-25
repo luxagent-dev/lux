@@ -1,5 +1,9 @@
 import { log } from "./operational-logs.ts";
-import { hostedPolicyError, nativePolicyError } from "./native-execution.ts";
+import {
+  connectionNameWarning,
+  hostedPolicyError,
+  nativePolicyError,
+} from "./native-execution.ts";
 import type { Storage } from "./storage.ts";
 import { scopeOverlap } from "./domain.ts";
 import type { Project } from "./domain.ts";
@@ -68,7 +72,21 @@ export async function preflight(
           !agent.regression)
       ? nativePolicyError(agent)
       : undefined;
+  const connectionWarning =
+    agent.execution === "openai_hosted" ||
+    (hostedServer && agent.execution !== "local_worker")
+      ? connectionNameWarning(project.mcps, agent.mcpTools)
+      : undefined;
   const checks: PreflightCheck[] = [
+    ...(connectionWarning
+      ? [
+          {
+            label: "Tool connections",
+            status: "warning" as const,
+            detail: connectionWarning,
+          },
+        ]
+      : []),
     ...(policyError
       ? [
           {

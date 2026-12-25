@@ -179,17 +179,9 @@ export async function checkPage(
     [],
     "Popups must fit inside the viewport after production CSS processing.",
   );
-  const report = await withoutFrame(page, async () =>
+  return withoutFrame(page, async () =>
     checker.checkPage(page, await onPage(page, policy)),
   );
-  // A page in the homepage's look has its own fonts and sizes, which
-  // homepage-browser.ts checks. The dashboard's don't apply there.
-  if (await page.locator(".landing").count())
-    report.findings = report.findings.filter(
-      (finding: { rule: string }) =>
-        !["font-family", "font-size"].includes(finding.rule),
-    );
-  return report;
 }
 const playwright = await import(require.resolve("lintapple/playwright"));
 export const expectUI = async (
