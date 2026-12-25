@@ -12,7 +12,7 @@ assert.equal(
 // Bun only warns when a patch no longer fits the installed version.
 assert(
   browserRoutesRedirects(),
-  "Playwright was installed without the patch in patches/. Refresh the patch for this version and install again.",
+  "Playwright is missing the patch in patches/. Run bun install first. If Bun warns that the patch no longer applies, refresh it for this version.",
 );
 await mkdir("dist", { recursive: true });
 await build({
