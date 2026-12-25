@@ -421,7 +421,8 @@ try {
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);
     const home = await (await fetch(app.origin)).text();
-    for (const words of [text, home])
+    const support = await (await fetch(`${app.origin}/support`)).text();
+    for (const words of [text, home, support])
       assert.doesNotMatch(words, /markup|plus 30|adds nothing/i);
     checks.push("agents: llms.txt has the facts");
   }
