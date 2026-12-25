@@ -1,0 +1,32 @@
+name: Try the server image
+on:
+  push:
+    branches: [ci/bench-image]
+permissions:
+  contents: read
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixed: [true, false]
+        arch: [ubuntu-24.04, ubuntu-24.04-arm]
+        exclude:
+          - fixed: false
+            arch: ubuntu-24.04-arm
+    runs-on: ${{ matrix.arch }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: podman --version; podman compose version || true; which docker-compose; ls /usr/libexec/docker/cli-plugins || true
+      - if: ${{ !matrix.fixed }}
+        run: sed -i '/^COPY app\/content-pages/d' Containerfile
+      - run: podman build -f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server:dev .
+      - run: |
+          systemctl --user start podman.socket || (podman system service --time=0 "unix://$XDG_RUNTIME_DIR/podman/podman.sock" & sleep 2)
+          if ! podman compose version; then echo "PODMAN_COMPOSE_PROVIDER=/usr/libexec/docker/cli-plugins/docker-compose" >> "$GITHUB_ENV"; fi
+      - run: node test/self-hosted-release.ts
