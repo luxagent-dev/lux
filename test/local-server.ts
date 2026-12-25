@@ -77,7 +77,7 @@ import {
   redact,
   MODEL,
   evidenceSummary,
-  evidenceWithoutScreenshot,
+  evidenceDetail,
   setupSchema,
   prepareProject,
   validateAgentProject,
@@ -921,7 +921,7 @@ export async function createLux(
           return send(
             response,
             200,
-            evidenceWithoutScreenshot(store.get("evidence", evidenceMatch[1]!)),
+            evidenceDetail(store.get("evidence", evidenceMatch[1]!)),
           );
         const runMatch = path.match(
           /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|revision|trace|logs))?$/,

@@ -105,6 +105,40 @@ const sourceRepositorySchema = githubIssueRepositorySchema
   .describe(
     "The product's public GitHub repository, as owner/repository or its URL. Bug hunts read this code first to choose what to test, then prove each bug on the live product. Private repositories are not supported. Use null to remove it.",
   );
+export const uniqueMcpConnectionNames = (
+  connections: readonly { name: string }[],
+) => new Set(connections.map(({ name }) => name)).size === connections.length;
+// The connections that offer a tool this agent selected.
+export const selectedMcpConnections = <
+  T extends { name: string; tools: readonly string[] },
+>(
+  connections: readonly T[],
+  mcpTools: readonly string[],
+) =>
+  connections.filter((connection) =>
+    connection.tools.some((tool) =>
+      mcpTools.includes(`${connection.name}/${tool}`),
+    ),
+  );
+export const duplicateMcpConnectionMessage =
+  "Use each MCP connection name once.";
+const mcpConnectionsSchema = z
+  .array(
+    z.object({
+      name: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+      url: httpUrl,
+      apiToken: z
+        .string()
+        .regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$/)
+        .optional()
+        .describe(
+          "Name of a saved API token that lists this connection's host. Lux sends it as a Bearer token.",
+        ),
+      tools: z.array(short).max(50),
+      readOnlyTools: z.array(short).max(50).default([]),
+    }),
+  )
+  .max(10);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: originUrl,
@@ -114,24 +148,14 @@ export const projectSchema = z.object({
   // Absent means shared, including projects saved before this setting.
   testAccount: testAccountSchema.optional(),
   sourceRepository: sourceRepositorySchema.optional(),
-  mcps: z
-    .array(
-      z.object({
-        name: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
-        url: httpUrl,
-        apiToken: z
-          .string()
-          .regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$/)
-          .optional()
-          .describe(
-            "Name of a saved API token that lists this connection's host. Lux sends it as a Bearer token.",
-          ),
-        tools: z.array(short).max(50),
-        readOnlyTools: z.array(short).max(50).default([]),
-      }),
-    )
-    .max(10)
+  mcps: mcpConnectionsSchema
+    .refine(uniqueMcpConnectionNames, duplicateMcpConnectionMessage)
     .default([]),
+});
+// A saved project can have connections that share a name, from before names had
+// to differ. editProject applies that rule when an edit changes them.
+export const savedProjectSchema = projectSchema.extend({
+  mcps: mcpConnectionsSchema.default([]),
 });
 // Change only the supplied project fields. Name, notes and references apply to
 // later runs at any time; origin, private network access and MCP servers
@@ -145,7 +169,7 @@ export const projectPatchSchema = z
     allowLocal: z.boolean(),
     testAccount: testAccountSchema,
     sourceRepository: sourceRepositorySchema,
-    mcps: projectSchema.shape.mcps.unwrap(),
+    mcps: mcpConnectionsSchema,
   })
   .partial()
   .strict()
@@ -929,17 +953,21 @@ export function evidenceText(e: Evidence): Evidence {
     },
   };
 }
-// One full record without its image bytes. Clients read the picture from its
-// own endpoint when hasScreenshot is true, so the bytes are sent only once.
-export function evidenceWithoutScreenshot(e: Evidence): Evidence {
-  const { screenshot, ...observation } = e.observation;
-  if (!screenshot) return e;
+// Screenshots and generated files have their own endpoints. File bytes must
+// not be sent by evidence detail, which does not require export permission.
+export function evidenceDetail(e: Evidence): Evidence {
+  const { screenshot, file, ...observation } = e.observation;
+  if (!screenshot && !file) return e;
   return {
     ...e,
     observation: {
       ...observation,
-      hasScreenshot: true,
-      screenshotBytes: base64Bytes(screenshot.data),
+      ...(screenshot
+        ? { hasScreenshot: true, screenshotBytes: base64Bytes(screenshot.data) }
+        : {}),
+      ...(file
+        ? { file: { name: file.name, size: file.size, sha256: file.sha256 } }
+        : {}),
     },
   };
 }
