@@ -7,9 +7,11 @@ import {
 } from "./operational-logs.ts";
 import { remoteConnection, remoteStore, RemoteAgentsAPI } from "./remote.ts";
 import { Runner } from "./runner.ts";
+import type { Run } from "./domain.ts";
 import { ensure } from "./domain.ts";
 import { MAX_WORKER_MINUTES } from "./run-limits.ts";
 import { workerLifecycle } from "./worker-lifecycle.ts";
+import { connectorTargetPolicy } from "./connector-target-policy.ts";
 
 const runId = process.env.LUX_RUN_ID,
   origin = process.env.APP_ORIGIN,
@@ -28,6 +30,14 @@ ensure(
 // Keep this unref'ed guard armed until process exit: a failed release can leave
 // native handles alive after the Effect program and its finalizers finish.
 setTimeout(() => process.exit(1), hardEnd - Date.now()).unref();
+const policy = connectorTargetPolicy(
+  process.env.LUX_CONNECTOR_TARGET_ORIGINS,
+  () =>
+    log.warn(
+      "The connector host did not send its approved targets. This run is held to the targets it started with. Update the luxagent package on the connector host.",
+    ),
+);
+const checkRun = (run: Run) => policy.checkRun(run);
 const rpc = remoteConnection(origin, runId, token);
 operationalLogs().forward((events, signal) =>
   rpc("logs", "batch", [events], signal).then(() => {}),
@@ -40,7 +50,12 @@ await withLogContext({ runId, service: "lux-worker" }, async () => {
         runId,
         hardEnd,
         rpc,
-        runner: new Runner(remoteStore(rpc), new RemoteAgentsAPI(rpc)),
+        checkRun,
+        runner: new Runner(
+          remoteStore(rpc, checkRun),
+          new RemoteAgentsAPI(rpc),
+          policy,
+        ),
       }),
     );
   } catch (error) {
