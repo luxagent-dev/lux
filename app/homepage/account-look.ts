@@ -72,7 +72,7 @@ export const clerkLook = {
   formFieldRow: `gap-0 ${look.field}`,
   formFieldRow__signOutOfOtherSessions: "mb-6 min-h-0!",
   formFieldInput__signOutOfOtherSessions:
-    "size-4! shrink-0 rounded-[0.25rem]! p-0! checked:border-cream checked:bg-cream",
+    "mr-2 size-4! shrink-0 rounded-[0.25rem]! p-0! checked:border-cream checked:bg-cream",
   formFieldLabel: label,
   formFieldInput: look.input,
   formFieldInputGroup: "border-0 bg-transparent shadow-none [&_input]:pr-11",
@@ -104,7 +104,7 @@ export const clerkLook = {
   footer: "m-0 block bg-none bg-transparent p-0 text-left",
   footerAction: `m-0 flex justify-start gap-1 p-0 ${look.footer}`,
   /** Its help page only repeats the Support link under the form. */
-  footerAction__alternativeMethods: "hidden",
+  footerAction__havingTrouble: "hidden",
   footerItem:
     "m-0 mt-5 flex justify-start border-0 p-0 [&_div]:justify-start [&_p]:text-[max(0.75rem,12px)]",
   footerActionText: `${small} text-[#a4a4a2]`,
