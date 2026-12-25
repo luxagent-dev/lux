@@ -215,3 +215,23 @@ export function profileUi(output: string) {
     }
   };
 }
+
+// Closed states audit the full page. For an open menu, keep only what is wrong
+// inside it: the page behind it is inactive.
+export async function insideOpenMenu<T extends { selector: string }>(
+  page: Page,
+  findings: T[],
+): Promise<T[]> {
+  const inside = await Promise.all(
+    findings.map((finding) =>
+      page.locator(finding.selector).evaluate(
+        (element) =>
+          !!element.closest('[role="menu"]') &&
+          // Base UI's own markers for an open submenu.
+          !element.matches("[data-base-ui-focus-guard]") &&
+          !element.querySelector(":scope > span[aria-owns]"),
+      ),
+    ),
+  );
+  return findings.filter((_, index) => inside[index]);
+}

@@ -943,6 +943,8 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close Save target credential", exact: true })
     .click();
+  // Settings is a page of its own, so Back returns to the run.
+  await page.evaluate(() => history.back());
   await page
     .getByRole("button", { name: "Stop and clean up", exact: true })
     .click();

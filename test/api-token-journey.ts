@@ -249,6 +249,8 @@ export async function verifyApiTokenJourney({
       value: "must-not-deliver",
       hosts: ["httpbingo.org"],
     });
+    // The setting opened over the settings page, so return to Agents first.
+    await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
     await page.locator("#new-agent").click();
     await page
       .locator("#editor")

@@ -5,7 +5,7 @@ import { chooseTheme, openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
-import { checkPage } from "./ui-audit.ts";
+import { checkPage, insideOpenMenu } from "./ui-audit.ts";
 import { startDesignServer } from "./design-server.ts";
 
 const output = "test-results/theme-switch";
@@ -24,7 +24,12 @@ async function choose(page: Page, theme: "System" | "Light" | "Dark") {
     `${output}/settings-${width}-${current}.json`,
     JSON.stringify(report, null, 2),
   );
-  assert.deepEqual(report.findings, []);
+  assert.deepEqual(
+    width <= 900
+      ? report.findings
+      : await insideOpenMenu(page, report.findings),
+    [],
+  );
   await page.screenshot({
     path: `${output}/settings-${width}-${current}.png`,
   });

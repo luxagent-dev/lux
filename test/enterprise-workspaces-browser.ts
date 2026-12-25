@@ -15,7 +15,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { createLux } from "./local-server.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
 import { sessionRequest } from "../src/customer-requests.ts";
-import { checkPage } from "./ui-audit.ts";
+import { checkPage, insideOpenMenu } from "./ui-audit.ts";
 
 assert(process.env.DATABASE_URL?.includes("/lux_test_"));
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -112,21 +112,7 @@ async function audit(page: Page, label: string, wholePage = true) {
   await writeFile(`${output}/${label}.json`, JSON.stringify(report, null, 2));
   const findings = wholePage
     ? report.findings
-    : (
-        await Promise.all(
-          report.findings.map(async (finding) =>
-            (await page.locator(finding.selector).evaluate(
-              (element) =>
-                !!element.closest('[role="menu"]') &&
-                // Base UI's own markers for an open submenu.
-                !element.matches("[data-base-ui-focus-guard]") &&
-                !element.querySelector(":scope > span[aria-owns]"),
-            ))
-              ? finding
-              : null,
-          ),
-        )
-      ).filter(Boolean);
+    : await insideOpenMenu(page, report.findings);
   reports.push({
     label,
     screenshot,

@@ -59,12 +59,7 @@ export async function verifyNamedKeys({
   await api("PUT", "/account/openai-key", { apiKey: "sk-test-browser-openai" });
   await api("PATCH", "/account/launch-defaults", { model });
   await page.goto(origin + "/#findings", { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", {
-      name: "Settings",
-      exact: true,
-    })
-    .waitFor();
+  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
   await page.evaluate((value) => {
     document.documentElement.dataset.mode = value;
   }, "dark");
