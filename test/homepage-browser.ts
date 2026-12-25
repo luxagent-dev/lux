@@ -169,10 +169,11 @@ try {
       page.locator(selector).first().getAttribute(name);
     // A search result says what Lux is; a link preview repeats the headline.
     assert.match(await page.title(), /^Lux: AI testing agent/);
-    assert.equal(
-      await meta('meta[property="og:title"]', "content"),
-      `Lux: ${HEADLINE}`,
-    );
+    for (const preview of ['property="og:title"', 'name="twitter:title"'])
+      assert.equal(
+        await meta(`meta[${preview}]`, "content"),
+        `Lux: ${HEADLINE}`,
+      );
     const description = await meta('meta[name="description"]', "content");
     assert.ok(description && description.length <= 160);
     assert.equal(
