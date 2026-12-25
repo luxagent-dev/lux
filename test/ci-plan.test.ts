@@ -481,7 +481,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
 
 // Failure cases: the unit job's receipt never arrives, says its tests failed,
 // comes from another run, or lists fewer tests, and the release still passes.
-test("the gate needs a passing unit receipt from this run, sent as a job output", async () => {
+test("the gate needs a passing receipt from every unit shard of this run", async () => {
   const f = await fixture();
   try {
     const sha = execFileSync("git", ["rev-parse", "HEAD"], {
@@ -489,7 +489,7 @@ test("the gate needs a passing unit receipt from this run, sent as a job output"
       encoding: "utf8",
     }).trim();
     const identity = { sourceSha: sha, runId: "42", runAttempt: "1" };
-    const counts = { unit: 1, browser: 1, hosted: 1 };
+    const counts = { unit: 2, browser: 1, hosted: 1 };
     const receipts: any[] = partitionPlan(
       await fullInventory({ root: f.root, env: {} }),
       counts,
@@ -501,7 +501,7 @@ test("the gate needs a passing unit receipt from this run, sent as a job output"
       join(stored, "ci-partition.json"),
       JSON.stringify(receipts.filter(({ suite }) => suite !== "unit")),
     );
-    const verify = async (output: string) => {
+    const verify = async (units: any[]) => {
       await rm(join(f.root, "receipt.json"), { force: true });
       const { status } = spawnSync(
         process.execPath,
@@ -515,7 +515,14 @@ test("the gate needs a passing unit receipt from this run, sent as a job output"
             GITHUB_RUN_ID: identity.runId,
             GITHUB_RUN_ATTEMPT: identity.runAttempt,
             LUX_CI_PARTITION_COUNTS: JSON.stringify(counts),
-            CI_UNIT_RECEIPT: output,
+            CI_JOB_RECEIPTS: JSON.stringify(
+              Object.fromEntries(
+                units.map((receipt, index) => [
+                  `unit-${index + 1}`,
+                  receipt ? JSON.stringify(receipt) : "",
+                ]),
+              ),
+            ),
           },
         },
       );
@@ -525,18 +532,18 @@ test("the gate needs a passing unit receipt from this run, sent as a job output"
       assert.equal(status === 0, receipt !== null);
       return receipt;
     };
-    assert.deepEqual(
-      (await verify(JSON.stringify(unit))).partitions.at(-1),
-      unit[0],
-    );
-    for (const output of [
-      "",
-      JSON.stringify([{ ...unit[0], passed: false }]),
-      JSON.stringify([{ ...unit[0], runId: "41" }]),
-      JSON.stringify([{ ...unit[0], tasks: unit[0].tasks.slice(1) }]),
-      JSON.stringify([...unit, ...unit]),
+    assert.equal((await verify(unit)).partitions.length, receipts.length);
+    const [first, second] = unit;
+    for (const units of [
+      [],
+      [first, null],
+      [first, first],
+      [first, { ...second, passed: false }],
+      [first, { ...second, runId: "41" }],
+      [first, { ...second, tasks: [] }],
+      [first, second, second],
     ])
-      assert.equal(await verify(output), null);
+      assert.equal(await verify(units), null);
   } finally {
     await f.close();
   }

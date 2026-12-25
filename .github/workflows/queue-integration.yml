@@ -32,7 +32,7 @@ permissions:
 env:
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":1,"browser":1,"hosted":1}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":1,"hosted":1}'
 jobs:
   prepare:
     needs: admit
@@ -206,9 +206,14 @@ jobs:
   # there, set LUX_UNIT_RUNNER to lux-mini-arm64.
   unit:
     needs: admit
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ${{ vars.LUX_UNIT_RUNNER || 'ubuntu-24.04-arm' }}
     outputs:
-      receipt: ${{ steps.receipt.outputs.receipt }}
+      unit-1: ${{ steps.receipt.outputs.unit-1 }}
+      unit-2: ${{ steps.receipt.outputs.unit-2 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -221,9 +226,9 @@ jobs:
       CANDIDATE: ${{ inputs.candidate }}
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_SHARD: 1
-      LUX_TEST_SHARDS: "1"
-      LUX_TEST_CONCURRENCY: "3"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
+      LUX_TEST_CONCURRENCY: "4"
     steps:
       - *a1
       - *a2
@@ -239,14 +244,14 @@ jobs:
       - run: scripts/ci-clean-local.sh
         if: always()
       - id: receipt
-        run: node scripts/ci-partitions.mjs receipt unit 1
+        run: node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
         with:
-          name: queue-acceptance-unit-1-${{ inputs.candidate }}
+          name: queue-acceptance-unit-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
             test-results/
             artifacts/
@@ -261,7 +266,7 @@ jobs:
         if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:
-          name: queue-acceptance-unit-1-${{ inputs.candidate }}
+          name: queue-acceptance-unit-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
             test-results/suite-unit.json
             test-results/failures-unit.json
@@ -465,7 +470,7 @@ jobs:
         run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
       - run: node scripts/ci-partitions.mjs verify
         env:
-          CI_UNIT_RECEIPT: ${{ needs.unit.outputs.receipt }}
+          CI_JOB_RECEIPTS: ${{ toJSON(needs.unit.outputs) }}
       - run: node scripts/ci-budget.mjs
         if: always()
         env:

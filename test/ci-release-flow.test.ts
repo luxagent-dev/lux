@@ -29,19 +29,25 @@ test("the workflow matrix and receipt contract require the same complete partiti
   ] as const)
     assert.equal(Number(workflow.jobs[job].env.LUX_TEST_SHARDS), counts[suite]);
   // Exactly one job must write the receipt for every planned partition.
-  const receipts = Object.values<any>(workflow.jobs).flatMap(({ steps }) =>
-    steps.flatMap(({ run = "" }: any) => {
-      const [, names] = /ci-partitions\.mjs receipt (.+)/.exec(run) ?? [];
-      return names
-        ? names
-            .replace("${{ matrix.shard }}", "1")
-            .match(/\w+ \d+/g)!
-            .map((name: string) => name.replace(" ", "/"))
-        : [];
-    }),
+  const receipts = Object.values<any>(workflow.jobs).flatMap(
+    ({ steps, strategy }) =>
+      steps.flatMap(({ run = "" }: any) => {
+        const [, names] = /ci-partitions\.mjs receipt (.+)/.exec(run) ?? [];
+        return (names ? (strategy?.matrix.shard ?? [1]) : []).flatMap(
+          (shard: number) =>
+            names!
+              .replace("${{ matrix.shard }}", String(shard))
+              .match(/\w+ \d+/g)!
+              .map((name: string) => name.replace(" ", "/")),
+        );
+      }),
   );
   const plan = partitionPlan(
-    { unit: ["test/a.test.ts"], browser: ["test/b.ts"], hosted: ["test/c.ts"] },
+    {
+      unit: ["test/a.test.ts", "test/d.test.ts"],
+      browser: ["test/b.ts"],
+      hosted: ["test/c.ts"],
+    },
     counts,
   );
   assert.deepEqual(
@@ -137,19 +143,26 @@ test("validation waits for its artifacts without starving builds or omitting rec
     jobs.unit.steps.some(
       (step: any) =>
         step.id === "receipt" &&
-        step.run === "node scripts/ci-partitions.mjs receipt unit 1" &&
+        step.run ===
+          "node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
         step.if === "always()",
     ),
   );
-  assert.equal(
-    jobs.unit.outputs.receipt,
-    "${{ steps.receipt.outputs.receipt }}",
+  // Every shard needs its own output; shards that share one overwrite each other.
+  assert.deepEqual(
+    jobs.unit.outputs,
+    Object.fromEntries(
+      jobs.unit.strategy.matrix.shard.map((shard: number) => [
+        `unit-${shard}`,
+        `\${{ steps.receipt.outputs.unit-${shard} }}`,
+      ]),
+    ),
   );
   assert.equal(
     jobs.gate.steps.find(
       (step: any) => step.run === "node scripts/ci-partitions.mjs verify",
-    ).env.CI_UNIT_RECEIPT,
-    "${{ needs.unit.outputs.receipt }}",
+    ).env.CI_JOB_RECEIPTS,
+    "${{ toJSON(needs.unit.outputs) }}",
   );
   for (const check of ["lint", "format:check", "check", "ci:security"])
     assert(commands.some((run: string) => run.split(" ").includes(check)));
