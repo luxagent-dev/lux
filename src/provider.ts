@@ -24,7 +24,14 @@ import type {
   AgentSessionItem,
 } from "openai/resources/beta/agents/agents";
 import type { LoginCredentials, Project } from "./domain.ts";
-import { MODEL, redact, ensure } from "./domain.ts";
+import {
+  MODEL,
+  redact,
+  ensure,
+  duplicateMcpConnectionMessage,
+  uniqueMcpConnectionNames,
+} from "./domain.ts";
+import type { ApiCredential } from "./api-credentials.ts";
 import { screenshotSchema, toolImageIdsSchema } from "./finding-report.ts";
 
 export function providerTurnError(
@@ -198,7 +205,7 @@ export class AgentsAPI {
       browserMinutes?: number;
       policy?: Parameters<typeof nativePolicyError>[0];
       credentials: Record<string, string>;
-      connectionTokens?: Record<string, string>;
+      connectionTokens?: ReadonlyMap<Project["mcps"][number], ApiCredential>;
       vaultIds?: string[];
       files?: { type: "inline"; path: string; data: string }[];
       mcps: Project["mcps"];
@@ -211,6 +218,8 @@ export class AgentsAPI {
     ensure(access?.browser, "Browser runtime authorization is required.", 503);
     const policyError = access.policy && nativePolicyError(access.policy);
     if (policyError) throw new UnsupportedExecutionPolicy(policyError, 409);
+    if (!uniqueMcpConnectionNames(access.mcps))
+      throw new UnsupportedExecutionPolicy(duplicateMcpConnectionMessage, 409);
     const browser = nativeBrowserRuntime(access.browser);
     const clis = cliRuntime(access.clis);
     if (browser.tool.type === "mcp") {
@@ -231,7 +240,11 @@ export class AgentsAPI {
               access.mcpTools.includes(`${connection.name}/${tool}`),
             );
             if (!selected.length) return [];
-            const credential = access.connectionTokens?.[connection.name];
+            const credential = access.connectionTokens?.get(connection);
+            const authorized =
+              credential &&
+              credential.name === connection.apiToken &&
+              credential.hosts.includes(new URL(connection.url).hostname);
             return [
               {
                 type: "mcp",
@@ -240,8 +253,8 @@ export class AgentsAPI {
                 transport: {
                   type: "http",
                   server_url: connection.url,
-                  ...(credential
-                    ? { authorization: `Bearer ${credential}` }
+                  ...(authorized
+                    ? { authorization: `Bearer ${credential.value}` }
                     : {}),
                 },
               },

@@ -105,6 +105,11 @@ const sourceRepositorySchema = githubIssueRepositorySchema
   .describe(
     "The product's public GitHub repository, as owner/repository or its URL. Bug hunts read this code first to choose what to test, then prove each bug on the live product. Private repositories are not supported. Use null to remove it.",
   );
+export const uniqueMcpConnectionNames = (
+  connections: readonly { name: string }[],
+) => new Set(connections.map(({ name }) => name)).size === connections.length;
+export const duplicateMcpConnectionMessage =
+  "Use each MCP connection name once.";
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
   origin: originUrl,
@@ -131,6 +136,7 @@ export const projectSchema = z.object({
       }),
     )
     .max(10)
+    .refine(uniqueMcpConnectionNames, duplicateMcpConnectionMessage)
     .default([]),
 });
 // Change only the supplied project fields. Name, notes and references apply to

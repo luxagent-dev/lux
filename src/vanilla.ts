@@ -198,17 +198,13 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
     : await readLogin(store, run.snapshot.project.id);
   // Project runs keep saved access idle, so admission's token checks still hold.
   const connectionTokens = untrusted
-    ? {}
-    : Object.fromEntries(
-        Object.entries(
-          (
-            await runApiTokens(store, run.snapshot.project, {
-              ...run.snapshot.agent,
-              execution: "openai_hosted",
-            })
-          ).connections,
-        ).map(([name, token]) => [name, token.value]),
-      );
+    ? undefined
+    : (
+        await runApiTokens(store, run.snapshot.project, {
+          ...run.snapshot.agent,
+          execution: "openai_hosted",
+        })
+      ).connections;
   const credentials: Record<string, string> = {};
   const allowed = untrusted
     ? []

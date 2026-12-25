@@ -133,9 +133,10 @@ export async function runApiTokens(
   return {
     tokens,
     selected: selected.map((name) => saved.get(name)!),
-    connections: Object.fromEntries(
+    // Use the same connection objects that passed the hostname check.
+    connections: new Map(
       connections.map((connection) => [
-        connection.name,
+        connection,
         saved.get(connection.apiToken!)!,
       ]),
     ),

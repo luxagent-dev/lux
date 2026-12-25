@@ -24,7 +24,7 @@ import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { Executor } from "../src/executor.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { schemas } from "../src/tools.ts";
-import type { Run } from "../src/domain.ts";
+import { projectPatchSchema, projectSchema, type Run } from "../src/domain.ts";
 
 type Seen = { host: string; path: string; authorization: string | null };
 
@@ -539,40 +539,49 @@ test(
 
 test("hosted sessions route API tokens through the browser and tool connections", async () => {
   const api = new AgentsAPI("unused");
-  const session = api.vanillaRequest(
-    "Check the API.",
-    "run",
-    "attempt",
-    undefined,
-    undefined,
-    undefined,
-    {
-      credentials: {},
-      connectionTokens: { logs: "logs-secret-value" },
-      mcps: [
+  const logsConnection = {
+    name: "logs",
+    url: "https://logs.example.com/mcp",
+    apiToken: "Logs",
+    tools: ["inspect"],
+    readOnlyTools: ["inspect"],
+  };
+  const token = {
+    name: "Logs",
+    hosts: ["logs.example.com"],
+    value: "logs-secret-value",
+  };
+  const request = (
+    access: NonNullable<Parameters<AgentsAPI["vanillaRequest"]>[6]>,
+  ) =>
+    api.vanillaRequest(
+      "Check the API.",
+      "run",
+      "attempt",
+      undefined,
+      undefined,
+      undefined,
+      access,
+    );
+  const access = {
+    credentials: {},
+    connectionTokens: new Map([[logsConnection, token]]),
+    mcps: [logsConnection],
+    mcpTools: ["logs/inspect"],
+    browser: {
+      origin: "https://lux.test",
+      runId: "run",
+      token: "browser-token",
+      apiTokens: [
         {
-          name: "logs",
-          url: "https://logs.example.com/mcp",
-          apiToken: "Logs",
-          tools: ["inspect"],
-          readOnlyTools: ["inspect"],
+          name: "Target",
+          hosts: ["api.example.com"],
+          variable: "LUX_TARGET_API_0123456789ABCDEF",
         },
       ],
-      mcpTools: ["logs/inspect"],
-      browser: {
-        origin: "https://lux.test",
-        runId: "run",
-        token: "browser-token",
-        apiTokens: [
-          {
-            name: "Target",
-            hosts: ["api.example.com"],
-            variable: "LUX_TARGET_API_0123456789ABCDEF",
-          },
-        ],
-      },
     },
-  );
+  };
+  const session = request(access);
   const tools = session.agent.tools as {
     type: string;
     server_label: string;
@@ -598,4 +607,30 @@ test("hosted sessions route API tokens through the browser and tool connections"
   const logs = tools.find((tool) => tool.server_label === "logs")!;
   assert.equal(logs.transport.authorization, "Bearer logs-secret-value");
   assert(!JSON.stringify(session.environment).includes("logs-secret-value"));
+
+  const otherConnection = {
+    ...logsConnection,
+    url: "https://other.example.com/mcp",
+  };
+  for (const connectionTokens of [
+    access.connectionTokens,
+    new Map([[otherConnection, token]]),
+  ]) {
+    const other = request({
+      ...access,
+      mcps: [otherConnection],
+      connectionTokens,
+    }).agent.tools[1];
+    assert(other?.type === "mcp" && other.transport?.type === "http");
+    assert.equal(other.transport.authorization, undefined);
+  }
+
+  const mcps = [logsConnection, { ...otherConnection, apiToken: undefined }];
+  const duplicateMessage = /Use each MCP connection name once/;
+  assert.throws(
+    () => projectSchema.parse({ origin: logsConnection.url, mcps }),
+    duplicateMessage,
+  );
+  assert.throws(() => projectPatchSchema.parse({ mcps }), duplicateMessage);
+  assert.throws(() => request({ ...access, mcps }), duplicateMessage);
 });
