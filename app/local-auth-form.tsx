@@ -1,10 +1,10 @@
 "use client";
 
 import { useActionState, useId, type ReactNode } from "react";
-import { Alert } from "../web/arc/alert.tsx";
-import { Button } from "../web/arc/button.tsx";
-import { FormField } from "../web/arc/form-field.tsx";
-import { PasswordInput } from "../web/arc/password-input.tsx";
+import { Alert } from "./homepage/arc/alert.tsx";
+import { Button } from "./homepage/arc/button.tsx";
+import { FormField } from "./homepage/arc/form-field.tsx";
+import { PasswordInput } from "./homepage/arc/password-input.tsx";
 import { look } from "./homepage/account-look.ts";
 import type { FormResult } from "./local-session";
 
@@ -97,12 +97,7 @@ export default function LocalAuthForm({
           </FormField>
         );
       })}
-      <Button
-        className={look.strong}
-        variant="primary"
-        type="submit"
-        loading={pending}
-      >
+      <Button className={look.strong} type="submit" loading={pending}>
         {pending ? pendingLabel : submit}
       </Button>
       {footer ? <p className={look.footer}>{footer}</p> : null}

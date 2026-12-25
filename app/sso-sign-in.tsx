@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { Alert } from "../web/arc/alert.tsx";
-import { LinkButton } from "../web/arc/button.tsx";
+import { Alert } from "./homepage/arc/alert.tsx";
 import { look } from "./homepage/account-look.ts";
 import { authUrl } from "./auth-redirect";
 
@@ -21,12 +20,9 @@ export function SsoButton({
   redirectUrl: string;
 }) {
   return (
-    <LinkButton
-      className={look.quiet}
-      href={authUrl("/sso/start", redirectUrl)}
-    >
+    <a className={look.quiet} href={authUrl("/sso/start", redirectUrl)}>
       Continue with {name}
-    </LinkButton>
+    </a>
   );
 }
 

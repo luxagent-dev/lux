@@ -1,8 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Alert } from "../web/arc/alert.tsx";
-import { Button } from "../web/arc/button.tsx";
+import { Alert } from "./homepage/arc/alert.tsx";
+import { Button } from "./homepage/arc/button.tsx";
 import { Pending, SLOW_AFTER_MS, useSlow } from "../web/loading.tsx";
 import { look } from "./homepage/account-look.ts";
 
@@ -101,11 +101,7 @@ export function AuthCardFailed({
       >
         Check your connection, then try again.
       </Alert>
-      <Button
-        className={look.strong}
-        variant="primary"
-        onClick={() => window.location.reload()}
-      >
+      <Button className={look.strong} onClick={() => window.location.reload()}>
         Try again
       </Button>
     </Card>

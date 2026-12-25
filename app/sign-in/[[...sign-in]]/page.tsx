@@ -2,7 +2,7 @@ import { ClerkFailed, ClerkLoading, SignIn } from "@clerk/nextjs";
 import { identityKind } from "../../../src/identity.ts";
 import { AuthCardFailed, AuthCardPending } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
-import { Alert } from "../../../web/arc/alert.tsx";
+import { Alert } from "../../homepage/arc/alert.tsx";
 import { look } from "../../homepage/account-look.ts";
 import {
   authUrl,

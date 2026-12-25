@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 /**
- * Adapted from Arc (web/arc/LICENSE): a label tied to its control, over a line
+ * Adapted from Arc (LICENSE in this folder): a label tied to its control, over a line
  * that is always there for a message, so the form never shifts.
  */
 export function FormField({

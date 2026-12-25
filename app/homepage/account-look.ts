@@ -2,7 +2,7 @@
  * The look of every sign-in and account form, as classes from this page's
  * tokens. Lux's own forms, the card shown while Clerk loads, and Clerk's
  * components all read it, so nothing changes between them. The controls follow
- * Arc's button, form field, password field, code entry and alert (web/arc). It has no imports,
+ * Arc's button, form field, password field, code entry and alert (arc/). It has no imports,
  * so server and browser components can both use it.
  */
 

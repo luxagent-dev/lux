@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, type InputHTMLAttributes } from "react";
-import { HideIcon, ShowIcon } from "../icons.tsx";
+import { HideIcon, ShowIcon } from "../../../web/icons.tsx";
 
 /**
- * Adapted from Arc's password field (web/arc/LICENSE): the button inside the
+ * Adapted from Arc's password field (LICENSE in this folder): the button inside the
  * field shows what was typed. It says what it does, and the text never moves.
  */
 export function PasswordInput({
@@ -19,13 +19,11 @@ export function PasswordInput({
   const [shown, setShown] = useState(false);
   return (
     <div className={shellClassName}>
-      {/* design-system: native input: this is the Arc password field itself. */}
       <input
         {...props}
         className={className}
         type={shown ? "text" : "password"}
       />
-      {/* design-system: native button: the reveal button inside the Arc password field. */}
       <button
         type="button"
         className={revealClassName}

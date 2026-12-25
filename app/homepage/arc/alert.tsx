@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { InfoIcon, WarningIcon } from "../icons.tsx";
+import { InfoIcon, WarningIcon } from "../../../web/icons.tsx";
 
-/** Adapted from Arc (web/arc/LICENSE): an icon, what happened, and what to do. */
+/** Adapted from Arc (LICENSE in this folder): an icon, what happened, and what to do. */
 export function Alert({
   tone,
   id,

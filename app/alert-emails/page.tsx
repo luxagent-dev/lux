@@ -1,6 +1,6 @@
 import AuthPage from "../auth-page";
-import { Alert } from "../../web/arc/alert.tsx";
-import { Button } from "../../web/arc/button.tsx";
+import { Alert } from "../homepage/arc/alert.tsx";
+import { Button } from "../homepage/arc/button.tsx";
 import { look } from "../homepage/account-look.ts";
 import { readRecipientLink } from "../../src/alert-recipients";
 
@@ -27,11 +27,7 @@ function Choice({
       method="post"
       action={`/api/alert-emails?token=${encodeURIComponent(token)}&action=${action}`}
     >
-      <Button
-        variant={secondary ? "secondary" : "primary"}
-        type="submit"
-        className={secondary ? look.quiet : look.strong}
-      >
+      <Button type="submit" className={secondary ? look.quiet : look.strong}>
         {label}
       </Button>
     </form>
