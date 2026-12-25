@@ -213,6 +213,8 @@ jobs:
           retention-days: 1
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
+      - run: node test/bench-press.ts
+        continue-on-error: true
       - run: |-
           bun run --parallel --no-exit-on-error ci:browser ci:traces ci:review
           node -e 'require("fs").writeFileSync("test-results/ci-security.json",JSON.stringify({sourceSha:process.env.CANDIDATE,passed:true}))'
