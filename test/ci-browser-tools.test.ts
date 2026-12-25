@@ -1,6 +1,7 @@
 // Failure cases: warm runners reinstall packages; stale indexes loop; missing
 // libraries are never repaired; unrelated Chromium failures trigger apt work;
-// a failed repair is reported as success.
+// a failed repair is reported as success; a machine without a Firefox test
+// downloads Firefox.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -107,6 +108,7 @@ async function run(
     repairFails?: boolean;
     browserOnly?: boolean;
     containerOnly?: boolean;
+    firefoxOnly?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-tools-"));
@@ -155,7 +157,9 @@ async function run(
           ? ["browser"]
           : options.containerOnly
             ? ["container"]
-            : []),
+            : options.firefoxOnly
+              ? ["firefox"]
+              : []),
       ],
       {
         env: {
@@ -220,4 +224,20 @@ test("container-only setup preserves required tools without installing Chromium"
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.calls, /install.*passt/);
   assert.doesNotMatch(result.calls, /playwright|browser|sysctl/);
+});
+
+test("only a request for Firefox installs it, and installs nothing else", async () => {
+  assert.doesNotMatch((await run()).calls, /firefox/);
+  const result = await run({ missing: true, firefoxOnly: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    result.calls,
+    "playwright node_modules/playwright/cli.js install firefox\nbrowser\n",
+  );
+  const repaired = await run({
+    firefoxOnly: true,
+    browser: "Host system is missing dependencies",
+  });
+  assert.equal(repaired.status, 0, repaired.stderr);
+  assert.match(repaired.calls, /install-deps firefox/);
 });
