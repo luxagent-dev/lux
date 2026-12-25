@@ -14,6 +14,11 @@ import {
   enqueueAutomaticRepairs,
   enqueueRepairFeedback,
 } from "./repair-dispatch.ts";
+import {
+  settleStuckRepair,
+  stuckRepair,
+  stuckRepairDueAt,
+} from "./repair-settle.ts";
 import { runCostLimit } from "./run-limits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
@@ -240,6 +245,8 @@ export async function nextDispatchDue(changedSince: Date | null) {
         WHERE kind='run' AND data ? 'repair' AND owner IN (${repairOwners})
         ORDER BY owner,data#>>'{repair,findingId}',sequence DESC) latest
         WHERE data ? 'repairResult' AND (data#>>'{repair,revision}')::int<3 AND data->>'state' IN ('completed','stopped')
+      -- A fix that ended while publishing is checked on GitHub.
+      UNION ALL SELECT min(${stuckRepairDueAt}) FROM lux_records WHERE ${stuckRepair} AND owner IN (${repairOwners})
       -- Automatic fixes are limited per day; a waiting finding becomes eligible as one ages out.
       UNION ALL SELECT min((r.data->>'createdAt')::timestamptz+interval '1 day') FROM lux_records r
         WHERE r.kind='run' AND r.data ? 'repair' AND r.owner IN (${repairOwners})
@@ -416,6 +423,7 @@ async function dispatchCurrent(
       if (Date.now() - started > 10000) break;
       try {
         const repairStore = new PostgresStore(owner);
+        await settleStuckRepair(repairStore, started + 10000);
         await enqueueAutomaticRepairs(repairStore);
         await enqueueRepairFeedback(repairStore, started + 10000);
       } catch (error) {
