@@ -1,5 +1,6 @@
 // Failures: seeded ordering leaves the longest file last, reordering drops a
-// file, or the recorded order disagrees with the real child execution.
+// file, or the recorded order disagrees with the real child execution. Unit
+// files take turns without a database, or run together when they share one.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -103,6 +104,64 @@ test("browser scheduling starts the measured longest file first", async () => {
         ),
       );
       assert.deepEqual(receipt.tasks, ["test/a-order-browser.ts"]);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("unit files run together unless they would share one database", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-test-turns-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd: directory });
+    await mkdir(join(directory, "test"));
+    await symlink(resolve("node_modules"), join(directory, "node_modules"));
+    await writeFile(join(directory, "package.json"), '{"type":"module"}');
+    // Each file waits for the other to start, so it sees whether they overlap.
+    const files = ["test/first.test.ts", "test/second.test.ts"];
+    for (const [index, file] of files.entries())
+      await writeFile(
+        join(directory, file),
+        `import {access,appendFile,writeFile} from 'node:fs/promises';
+import {setTimeout} from 'node:timers/promises';
+await writeFile('started-${index}','');
+let together=false;
+for(let i=0;i<(process.env.DATABASE_URL?5:200)&&!together;i++){together=await access('started-${1 - index}').then(()=>true,()=>false);if(!together)await setTimeout(50);}
+await appendFile('overlap.txt',together?'yes ':'no ');`,
+      );
+    for (const [database, overlap, workers] of [
+      [undefined, "yes yes ", 2],
+      ["postgresql://127.0.0.1:1/shared", "no yes ", 1],
+    ] as const) {
+      for (const name of ["started-0", "started-1", "overlap.txt"])
+        await rm(join(directory, name), { force: true });
+      const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: database };
+      for (const name of [
+        "NODE_TEST_CONTEXT",
+        "GITHUB_SHA",
+        "LUX_TEST_DATABASE_URL",
+        "LUX_TEST_SHARD",
+        ...(database ? [] : ["DATABASE_URL"]),
+      ])
+        delete env[name];
+      execFileSync(
+        process.execPath,
+        [
+          resolve("scripts/test-suite.mjs"),
+          "unit",
+          "--concurrency=2",
+          ...files,
+        ],
+        { cwd: directory, env, stdio: "pipe" },
+      );
+      assert.equal(
+        await readFile(join(directory, "overlap.txt"), "utf8"),
+        overlap,
+      );
+      const receipt = JSON.parse(
+        await readFile(join(directory, "test-results/suite-unit.json"), "utf8"),
+      );
+      assert.equal(receipt.concurrency, workers);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
