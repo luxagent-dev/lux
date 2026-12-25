@@ -207,12 +207,15 @@ test(
       });
       assert.equal((await store.list("agent")).length, agents + 1);
       // The previous version, still running during an upgrade, saves no name.
+      // Only the account owner can connect a personal channel, so it still works.
       await store.query(
         "UPDATE lux_webhooks SET connected_actor=NULL WHERE owner=$1",
         [store.owner],
       );
-      await assert.rejects(executeChatCommand(input), /Reconnect this channel/);
-      assert.equal((await listWebhooks(store))[0]?.commandsStopped, "unknown");
+      await executeChatCommand({ ...input, messageId: randomUUID() });
+      const [own] = await listWebhooks(store);
+      assert.equal(own!.commandsStopped, undefined);
+      assert.equal(own!.needsReconnect, undefined);
 
       const company = new PostgresStore(`workspace:${randomUUID()}`);
       const actor = `clerk:${randomUUID()}`;
@@ -339,6 +342,20 @@ test(
       assert.deepEqual(await stopped(), ["left", true]);
       await company.query(
         "UPDATE lux_workspace_members SET revoked_at=NULL WHERE owner=$1 AND actor=$2",
+        [company.owner, actor],
+      );
+      assert.deepEqual(await stopped(), [undefined, undefined]);
+      await company.query(
+        "UPDATE lux_workspace_members SET role='billing' WHERE owner=$1 AND actor=$2",
+        [company.owner, actor],
+      );
+      await assert.rejects(
+        executeChatCommand(companyInput),
+        /role does not permit/,
+      );
+      assert.deepEqual(await stopped(), ["billing", true]);
+      await company.query(
+        "UPDATE lux_workspace_members SET role='viewer' WHERE owner=$1 AND actor=$2",
         [company.owner, actor],
       );
       assert.deepEqual(await stopped(), [undefined, undefined]);

@@ -135,12 +135,12 @@ export async function withChatRequest<T>(
     "Discord is connected to a different Lux account.",
     403,
   );
-  const actor = connection ? connection.connected_actor : fallback;
-  ensure(actor, "Reconnect this channel to Lux to use chat commands.", 403);
+  // Only the owner of a personal account can connect a channel to it.
+  const actor = owner.startsWith("workspace:")
+    ? connection?.connected_actor
+    : owner;
   ensure(
-    owner.startsWith("workspace:")
-      ? !actor.startsWith("workspace:")
-      : actor === owner,
+    actor && !actor.startsWith("workspace:"),
     "Reconnect this channel to Lux to use chat commands.",
     403,
   );

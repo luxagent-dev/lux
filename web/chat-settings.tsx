@@ -196,6 +196,7 @@ function ChatDestination({
             {
               unknown: `Reconnect ${name} to use Lux commands in this channel.`,
               left: `The person who connected this channel left this workspace. Reconnect ${name} to use Lux commands here.`,
+              billing: `The person who connected this channel has the Billing role, which can't use Lux commands. Reconnect ${name} to use them here.`,
               sso: "Lux commands don't work in this channel because this workspace requires single sign-on.",
             }[status.commandsStopped]
           }

@@ -113,7 +113,7 @@ export type WebhookStatus = {
   // Bugs still post to the channel, but Lux refuses commands from it: it does
   // not know who connected it, that person left the company, or the company
   // requires single sign-on.
-  commandsStopped?: "unknown" | "left" | "sso";
+  commandsStopped?: "unknown" | "left" | "billing" | "sso";
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -208,15 +208,16 @@ type StatusRow = WebhookRow & {
   last_delivery_status: WebhookStatus["lastDeliveryStatus"] | null;
   last_error: string | null;
   sso_required: boolean;
-  connector_is_member: boolean;
+  connector_role: string | null;
 };
 
 function commandsStopped(row: StatusRow): WebhookStatus["commandsStopped"] {
   if (!row.oauth_managed || !["slack", "discord"].includes(row.kind)) return;
-  const company = row.owner.startsWith("workspace:");
-  if (company && row.sso_required) return "sso";
+  if (!row.owner.startsWith("workspace:")) return;
+  if (row.sso_required) return "sso";
   if (!row.connected_actor) return "unknown";
-  if (company && !row.connector_is_member) return "left";
+  if (!row.connector_role) return "left";
+  if (row.connector_role === "billing") return "billing";
 }
 
 function statusFromRow(row: StatusRow): WebhookStatus {
@@ -271,8 +272,8 @@ export async function listWebhooks(
       `SELECT w.*,
          EXISTS(SELECT 1 FROM lux_workspace_sso s
            WHERE s.owner=w.owner AND s.required_since IS NOT NULL) AS sso_required,
-         EXISTS(SELECT 1 FROM lux_workspace_members m
-           WHERE m.owner=w.owner AND m.actor=w.connected_actor AND m.revoked_at IS NULL) AS connector_is_member
+         (SELECT m.role FROM lux_workspace_members m
+           WHERE m.owner=w.owner AND m.actor=w.connected_actor AND m.revoked_at IS NULL) AS connector_role
        FROM lux_webhooks w WHERE w.owner=$1 AND w.kind<>'recipient' ORDER BY w.kind`,
       [store.owner],
     )
