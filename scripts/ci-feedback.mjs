@@ -63,6 +63,8 @@ try {
       [
         fileURLToPath(new URL("test-suite.mjs", import.meta.url)),
         "unit",
+        // Releases run these files side by side as well.
+        "--concurrency=3",
         ...files,
       ],
       { stdio: "inherit", timeout: limitSeconds * 1000 },

@@ -212,8 +212,12 @@ assert(
     requestedConcurrency <= 8,
   "Test concurrency must be between one and eight.",
 );
+// Unit files that fall back to DATABASE_URL share one database and block each
+// other's locks, so they take turns. With no database there is nothing to share.
 const concurrency =
-  kind === "unit" && !environment.LUX_TEST_DATABASE_URL
+  kind === "unit" &&
+  !environment.LUX_TEST_DATABASE_URL &&
+  environment.DATABASE_URL
     ? 1
     : delegated.length || kind === "browser-unit"
       ? Math.min(2, requestedConcurrency)
