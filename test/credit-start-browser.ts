@@ -4,8 +4,9 @@
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
 // credits, the key dialog asks for a separate alias or drops accented
-// letters from it, someone who is signed in can't see the prices before they
-// buy, and the dialogs break at phone width or in either color scheme.
+// letters from it, someone who is signed in can't see the prices or their
+// monthly limit before they buy, and the dialogs break at phone width or in
+// either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
@@ -241,6 +242,10 @@ try {
     await billing.getByText("Balance: $1.00").waitFor();
     await billing.getByLabel("Amount in dollars").fill("25");
     await audit(page, "buy", width, theme);
+    // The limit this workspace has, not the one a new account gets.
+    await billing
+      .getByText(/^From \$1 to \$500\. .* Your monthly spending limit is \$3/)
+      .waitFor();
     // Every price is there before paying.
     await billing.getByRole("button", { name: "See all prices" }).click();
     const sonnet = creditPrices(Date.now()).models.find(

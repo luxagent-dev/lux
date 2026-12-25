@@ -1,14 +1,38 @@
 import { Collapsible } from "@cloudflare/kumo/components/collapsible";
 import { Table } from "@cloudflare/kumo/components/table";
+import { useEffect, useState } from "react";
 import { creditPrices } from "../app/pricing-content.ts";
+import { centsText } from "../src/pricing.ts";
+import type { Account, RequestFn } from "./model.ts";
 
 // Four columns must fit the dialog on a phone.
 const CELL = { paddingInline: "var(--space-2)" };
 const NUMBER = "text-right whitespace-nowrap tabular-nums";
 
+/** The limit Lux enforces for the open workspace, or nothing until it is known. */
+export function useMonthlyLimit(request: RequestFn) {
+  const [limit, setLimit] = useState("");
+  useEffect(() => {
+    let active = true;
+    request<Account>("/api/account").then(
+      ({ limits }) => {
+        if (active)
+          setLimit(
+            `Your monthly spending limit is ${centsText(limits.monthly_cents)}.`,
+          );
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [request]);
+  return limit;
+}
+
 // The homepage's price list, for someone who is about to pay with credits.
 // The homepage opens the dashboard for them, so a link there can't show it.
-export function CreditPrices() {
+export function CreditPrices({ limit }: { limit: string }) {
   const prices = creditPrices(Date.now());
   return (
     <Collapsible.Root className="usage-estimate-breakdown">
@@ -16,7 +40,7 @@ export function CreditPrices() {
       <Collapsible.DefaultPanel className="usage-estimate-details">
         <div className="usage-estimate-content">
           <p>
-            {prices.example} {prices.fee}
+            {prices.example} {prices.fee} {limit}
           </p>
           <p>{prices.text}</p>
           <Table>

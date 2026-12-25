@@ -2,7 +2,7 @@ import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { availableProviderKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
-import { CreditPrices } from "./credit-prices.tsx";
+import { CreditPrices, useMonthlyLimit } from "./credit-prices.tsx";
 import { ModelLabel } from "./model-label.tsx";
 import {
   DEFAULT_MODEL,
@@ -136,6 +136,7 @@ export function PreflightDialog({
     credits && preferCredits ? "prepaid" : "customer_key",
   );
   const prepaid = paymentMethod === "prepaid";
+  const limit = useMonthlyLimit(request);
   const [result, setResult] = useState<Preflight>();
   const [providerKeyId, setProviderKeyId] = useState<string>();
   const [error, setError] = useState("");
@@ -297,7 +298,7 @@ export function PreflightDialog({
             </NativeSelect>
           </label>
         ) : null}
-        {prepaid ? <CreditPrices /> : null}
+        {prepaid ? <CreditPrices limit={limit} /> : null}
         {!result && !error ? (
           <div className="loading-line">
             <Loader /> Checking the run…
@@ -1154,6 +1155,7 @@ export function BillingDialog({
   }>();
   const [error, setError] = useState("");
   const [amount, setAmount] = useState("20");
+  const limit = useMonthlyLimit(request);
   const [buying, setBuying] = useState(false);
   useEffect(() => {
     void request<typeof status>("/api/account/billing")
@@ -1247,11 +1249,11 @@ export function BillingDialog({
                 description={
                   status.paymentBlocked
                     ? "A past payment needs review before you can buy more."
-                    : `From $${min} to $${max}. The card processing fee comes out of this amount.`
+                    : `From $${min} to $${max}. The card processing fee comes out of this amount. ${limit}`.trim()
                 }
               />
             ) : null}
-            {status.enabled ? <CreditPrices /> : null}
+            {status.enabled ? <CreditPrices limit={limit} /> : null}
             {status.purchases.length ? (
               <ul className="credit-purchases">
                 {status.purchases.map((purchase) => (

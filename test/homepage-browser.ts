@@ -412,6 +412,7 @@ try {
       `${DEFAULT_TEST.maxMinutes} minutes`,
       `$${(DEFAULT_TEST.maxCostCents / 100).toFixed(2)}`,
       `costs ${exampleCost(Date.now())} with Lux credits`,
+      "A new account can spend up to $100 a month.",
       "/mcp",
       "/demo): the Lux dashboard",
       "- Pull request checks:",

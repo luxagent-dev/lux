@@ -1,4 +1,5 @@
 import { MODEL_IDS, MODELS, modelProvider, modelRates } from "../src/models.ts";
+import { DEFAULT_ACCOUNT_LIMITS } from "../src/pricing.ts";
 import {
   BROWSER_HOUR,
   creditMicros,
@@ -11,6 +12,10 @@ import {
 // src/billing.ts), so every page that sells credits says so.
 export const CREDIT_FEE =
   "The card processing fee comes out of your payment, and the rest becomes credits.";
+
+// Someone can buy more credits than they can spend in a month, so they must
+// see the limit first. The dashboard shows the workspace's own limit instead.
+export const NEW_ACCOUNT_LIMIT = `A new account can spend up to $${(DEFAULT_ACCOUNT_LIMITS.monthlyCents / 100).toLocaleString("en-US")} a month.`;
 
 // The prices behind "See all prices" on the homepage: what Lux credits are
 // charged for each model they can run.

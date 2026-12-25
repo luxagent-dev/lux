@@ -3,7 +3,7 @@ import { CREDIT_PURCHASE_CENTS } from "../../src/pricing.ts";
 import { COST_LIMIT_FIELD, TIME_LIMIT_FIELD } from "../../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../../src/test-defaults.ts";
 import { exampleCost } from "../pricing-example.ts";
-import { creditPrices } from "../pricing-content.ts";
+import { creditPrices, NEW_ACCOUNT_LIMIT } from "../pricing-content.ts";
 import { pricing } from "./content/site.ts";
 import { Icon } from "./icons.tsx";
 import { Table } from "./reading/table.tsx";
@@ -106,7 +106,7 @@ function AllPrices({ label, now }: { label: string; now: number }) {
       </summary>
       <div id="prices" className="scroll-mt-28 pt-4">
         <p className={`max-w-[40rem] ${TEXT}`}>
-          {prices.example} {prices.fee}
+          {prices.example} {prices.fee} {NEW_ACCOUNT_LIMIT}
         </p>
         <p className={`mt-6 max-w-[40rem] ${TEXT}`}>{prices.text}</p>
         <Table
