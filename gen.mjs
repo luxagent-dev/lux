@@ -26,6 +26,10 @@ const swap = (v, runner) => {
 };
 const clean = (job, runner) => {
   const j = swap(job, runner);
+  // Only main may build with production settings. The proof has none.
+  for (const s of j.steps)
+    if (s.run?.startsWith("node scripts/ci-vercel-build.mjs"))
+      s.run = `GITHUB_REF=refs/heads/main ${s.run}`;
   delete j.environment;
   j.steps = j.steps.filter((s) => s.name !== "Validate the candidate identity");
   return j;
@@ -41,39 +45,89 @@ if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then echo "PROOF ${where}: files w
 const make = (name, runner, edit) => {
   const r = real();
   const jobs = { admit: flow.jobs.admit };
-  for (const n of ["prepare", "deployable", "remove-sealed"]) jobs[n] = clean(r.jobs[n], runner);
+  for (const n of ["prepare", "deployable", "remove-sealed"])
+    jobs[n] = clean(r.jobs[n], runner);
   const p = jobs.prepare.steps;
   const at = p.findIndex((s) => s.name?.startsWith("Install the pinned"));
-  p.splice(at + 1, 0, { name: "Stand in for Vercel's service", run: 'echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"\necho "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"' });
-  p.splice(p.findIndex((s) => s.run?.includes("ci-release-contract")) + 1, 0, leak("build"), {
-    name: "Look for private keys and settings",
-    run: "node scripts/bench-keys.mjs",
-  }, { id: "digest", run: 'echo "sha256=$(sha256sum vercel-build.tgz | cut -d" " -f1)" >> "$GITHUB_OUTPUT"' });
+  p.splice(at + 1, 0, {
+    name: "Stand in for Vercel's service",
+    run: 'echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"\necho "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"',
+  });
+  p.splice(
+    p.findIndex((s) => s.run?.includes("ci-release-contract")) + 1,
+    0,
+    leak("build"),
+    {
+      name: "Look for private keys and settings",
+      run: "node scripts/bench-keys.mjs",
+    },
+    {
+      id: "digest",
+      run: 'echo "sha256=$(sha256sum vercel-build.tgz | cut -d" " -f1)" >> "$GITHUB_OUTPUT"',
+    },
+  );
   jobs.prepare.outputs.digest = "${{ steps.digest.outputs.sha256 }}";
-  const w = { name: `Proof: ${name}`, on: { push: { branches: [`ci/bench-app-${name}`] } }, permissions: r.permissions, env: r.env, jobs };
+  const w = {
+    name: `Proof: ${name}`,
+    on: { push: { branches: [`ci/bench-app-${name}`] } },
+    permissions: r.permissions,
+    env: r.env,
+    jobs,
+  };
   edit?.(w, r);
-  writeFileSync(`.github/workflows/bench-${name}.yml`, stringify(w, { lineWidth: 0, aliasDuplicateObjects: false }));
+  writeFileSync(
+    `.github/workflows/bench-${name}.yml`,
+    stringify(w, { lineWidth: 0, aliasDuplicateObjects: false }),
+  );
 };
 const check = {
   name: "Read the build as the release does",
-  env: { CANDIDATE: "${{ github.sha }}", DIGEST: "${{ needs.prepare.outputs.digest }}" },
+  env: {
+    CANDIDATE: "${{ github.sha }}",
+    DIGEST: "${{ needs.prepare.outputs.digest }}",
+  },
   run: "node scripts/bench-restore.mjs",
 };
-const node = { uses: "actions/setup-node@v4", with: { "node-version": "24.19.0" } };
-const release = (needs) => ({ needs, "runs-on": "lux-mini-arm64", "timeout-minutes": 5, steps: [{ uses: "actions/checkout@v4", with: { "persist-credentials": false, "fetch-depth": 2 } }, node, check] });
+const node = {
+  uses: "actions/setup-node@v4",
+  with: { "node-version": "24.19.0" },
+};
+const release = (needs) => ({
+  needs,
+  "runs-on": "lux-mini-arm64",
+  "timeout-minutes": 5,
+  steps: [
+    {
+      uses: "actions/checkout@v4",
+      with: { "persist-credentials": false, "fetch-depth": 2 },
+    },
+    node,
+    check,
+  ],
+});
 make("ok", "", (w, r) => {
   Object.assign(w.env, flow.env);
-  for (const n of ["unit", "services", "images", "security"]) w.jobs[n] = structuredClone(flow.jobs[n]);
+  for (const n of ["unit", "services", "images", "security"])
+    w.jobs[n] = structuredClone(flow.jobs[n]);
   w.jobs.checks = clean(r.jobs.checks, "");
   const g = clean(r.jobs.gate, "");
   g["runs-on"] = "ubuntu-24.04-arm";
   g.needs = g.needs.filter((n) => n !== "server");
-  g.steps = g.steps.filter((s) => !s.uses?.includes("/store") && !s.name?.includes("server check") && !s.run?.includes("ci-budget"));
-  g.steps.push({ run: "node -p \"'GATE PASSED '+JSON.parse(fs.readFileSync('receipt.json')).partitions.map(p=>p.suite+'/'+p.shard+':'+p.tasks.length).join(' ')\"" });
+  g.steps = g.steps.filter(
+    (s) =>
+      !s.uses?.includes("/store") &&
+      !s.name?.includes("server check") &&
+      !s.run?.includes("ci-budget"),
+  );
+  g.steps.push({
+    run: "node -p \"'GATE PASSED '+JSON.parse(fs.readFileSync('receipt.json')).partitions.map(p=>p.suite+'/'+p.shard+':'+p.tasks.length).join(' ')\"",
+  });
   w.jobs.gate = g;
   w.jobs.release = release(["prepare", "deployable"]);
 });
-make("mini", "lux-mini-arm64", (w) => { w.jobs.release = release(["prepare"]); });
+make("mini", "lux-mini-arm64", (w) => {
+  w.jobs.release = release(["prepare"]);
+});
 make("fail", "", (w) => {
   const s = w.jobs.deployable.steps.find((s) => s.name?.startsWith("Decrypt"));
   s.env.VERCEL_TOKEN = "anothertoken0123456789";
@@ -81,5 +135,8 @@ make("fail", "", (w) => {
 });
 make("cancel", "", (w) => {
   w.jobs.deployable["runs-on"] = "ubuntu-24.04-arm";
-  w.jobs.deployable.steps.unshift({ name: "Wait to be cancelled", run: "sleep 240" });
+  w.jobs.deployable.steps.unshift({
+    name: "Wait to be cancelled",
+    run: "sleep 240",
+  });
 });

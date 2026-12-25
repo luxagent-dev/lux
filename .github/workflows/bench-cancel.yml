@@ -60,7 +60,7 @@ jobs:
           echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
           echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
       - name: Download the production settings
-        run: node scripts/ci-vercel-build.mjs configure
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
         env:
           VERCEL_TOKEN: standintoken0123456789
           VERCEL_ORG_ID: team_bench
@@ -88,7 +88,7 @@ jobs:
             cp -a "$cache/design-thumbnails" public/design-thumbnails
           fi
       - name: Build the exact production application before test fanout
-        run: node scripts/ci-vercel-build.mjs create-application
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ github.sha }}
           VERCEL_ORG_ID: team_bench
@@ -110,7 +110,7 @@ jobs:
             next-build.json
           key: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Assemble the deployable output of the same build
-        run: node scripts/ci-vercel-build.mjs create-deployable
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-deployable
         env:
           CANDIDATE: ${{ github.sha }}
           VERCEL_ORG_ID: team_bench

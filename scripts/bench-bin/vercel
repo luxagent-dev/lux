@@ -2,24 +2,77 @@
 // Stands in for the parts of the Vercel CLI that need the production token.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 const args = process.argv.slice(2);
 const token = "standin" + "token0123456789";
 if (args[0] === "pull") {
-  if (process.env.VERCEL_TOKEN !== token) throw Error("no token for the download");
+  if (process.env.VERCEL_TOKEN !== token)
+    throw Error("no token for the download");
   mkdirSync(".vercel", { recursive: true });
-  writeFileSync(".vercel/project.json", JSON.stringify({ projectId: process.env.VERCEL_PROJECT_ID, orgId: process.env.VERCEL_ORG_ID, settings: { createdAt: 1, framework: "nextjs", devCommand: null, installCommand: null, buildCommand: null, outputDirectory: null, rootDirectory: null, directoryListing: false, nodeVersion: "24.x" } }));
+  writeFileSync(
+    ".vercel/project.json",
+    JSON.stringify({
+      projectId: process.env.VERCEL_PROJECT_ID,
+      orgId: process.env.VERCEL_ORG_ID,
+      settings: {
+        createdAt: 1,
+        framework: "nextjs",
+        devCommand: null,
+        installCommand: null,
+        buildCommand: null,
+        outputDirectory: null,
+        rootDirectory: null,
+        directoryListing: false,
+        nodeVersion: "24.x",
+      },
+    }),
+  );
   const secret = () => randomBytes(24).toString("hex");
-  const values = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk", CLERK_SECRET_KEY: `sk_live_${secret()}`, CLERK_JWT_KEY: secret(), DATABASE_URL: `postgresql://lux:${secret()}@db.invalid/lux`, LUX_ENCRYPTION_KEY: secret(), CRON_SECRET: secret(), OPENAI_API_KEY: `sk-${secret()}`, STRIPE_SECRET_KEY: secret(), BLOB_SECRET: secret(), VERCEL_TOKEN: token, VERCEL_OIDC_TOKEN: secret(), APP_ORIGIN: "https://bench.invalid", VERCEL_ENV: "production", VERCEL_TARGET_ENV: "production" };
-  writeFileSync(".vercel/.env.production.local", Object.entries(values).map(([k, v]) => `${k}="${v}"`).join("\n") + "\n");
+  const values = {
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_Y2xlcmsubHV4LnRlc3Qk",
+    CLERK_SECRET_KEY: `sk_live_${secret()}`,
+    CLERK_JWT_KEY: secret(),
+    DATABASE_URL: `postgresql://lux:${secret()}@db.invalid/lux`,
+    LUX_ENCRYPTION_KEY: secret(),
+    CRON_SECRET: secret(),
+    OPENAI_API_KEY: `sk-${secret()}`,
+    STRIPE_SECRET_KEY: secret(),
+    BLOB_SECRET: secret(),
+    VERCEL_TOKEN: token,
+    VERCEL_OIDC_TOKEN: secret(),
+    APP_ORIGIN: "https://bench.invalid",
+    VERCEL_ENV: "production",
+    VERCEL_TARGET_ENV: "production",
+  };
+  writeFileSync(
+    ".vercel/.env.production.local",
+    Object.entries(values)
+      .map(([k, v]) => `${k}="${v}"`)
+      .join("\n") + "\n",
+  );
   process.exit(0);
 }
 if (args[0] === "build") {
-  let seen = 0, read = 0;
+  let seen = 0,
+    read = 0;
   for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name)))
-    try { read++; if (readFileSync(`/proc/${pid}/environ`).includes(token)) seen++; } catch {}
-  const settings = readFileSync(".vercel/.env.production.local", "utf8").includes(token);
-  console.log(`PROOF build: token in environment=${"VERCEL_TOKEN" in process.env} in settings=${settings} in ${seen} of ${read} processes`);
+    try {
+      read++;
+      if (readFileSync(`/proc/${pid}/environ`).includes(token)) seen++;
+    } catch {}
+  const settings = readFileSync(
+    ".vercel/.env.production.local",
+    "utf8",
+  ).includes(token);
+  console.log(
+    `PROOF build: token in environment=${"VERCEL_TOKEN" in process.env} in settings=${settings} in ${seen} of ${read} processes`,
+  );
   if ("VERCEL_TOKEN" in process.env || settings || seen) process.exit(9);
 }
 const result = spawnSync(process.env.REAL_VERCEL, args, { stdio: "inherit" });
