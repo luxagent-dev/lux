@@ -1384,7 +1384,11 @@ export function Dashboard({
   if (!state)
     return frame(
       [],
-      <BootPage route={route} backLink={backLink}>
+      <BootPage
+        route={route}
+        backLink={backLink}
+        loading={session !== "expired" && !notice.message}
+      >
         {session === "expired" ? (
           <SessionNotice />
         ) : notice.message ? (
@@ -1731,10 +1735,10 @@ export function Dashboard({
           {!["reviews", "checks", "check", "findings", "home"].includes(
             route.name,
           ) &&
-          // A loaded finding shows its own title, with its report.
-          !(
-            route.name === "finding" && queueFinding?.finding.id === route.id
-          ) ? (
+          // A finding shows its own title, unless it could not be read.
+          (route.name !== "finding" ||
+            (detailError?.id === route.id &&
+              queueFinding?.finding.id !== route.id)) ? (
             <section className="page-top">
               <div>
                 {title ? (
@@ -2199,15 +2203,32 @@ function mainClassFor(route: Route) {
 function BootPage({
   route,
   backLink,
+  loading,
   children,
 }: {
   route: Route;
   backLink: ReactNode;
+  loading: boolean;
   children: ReactNode;
 }) {
+  const wide = useMediaQuery("(min-width: 1100px)");
+  const split = wide && loading && ["findings", "finding"].includes(route.name);
   return (
-    <main className={mainClassFor(route)} aria-busy="true">
-      {backLink ? <header className="app-header">{backLink}</header> : null}
+    <main
+      className={`${mainClassFor(route)}${split ? " finding-split-page" : ""}`}
+      aria-busy="true"
+    >
+      {split ? (
+        <div className="finding-list-pane">
+          <FindingListPlaceholder
+            label={
+              route.name === "findings" ? "Loading your workspace" : undefined
+            }
+          />
+        </div>
+      ) : backLink ? (
+        <header className="app-header">{backLink}</header>
+      ) : null}
       <div className="page-shell">{children}</div>
     </main>
   );
@@ -2225,7 +2246,7 @@ export function WorkspaceLoading() {
   const slow = useSlow(true);
   return (
     <WorkspaceFrame section={sectionFor(route)} actions={[]}>
-      <BootPage route={route} backLink={backLinkFor(route)}>
+      <BootPage route={route} backLink={backLinkFor(route)} loading>
         <WorkspaceBoot
           route={route}
           slow={slow}
@@ -2236,16 +2257,16 @@ export function WorkspaceLoading() {
   );
 }
 
+// Unknown until the finding loads when it is not on the first page.
+const findingTitle = (state: State, id: string) =>
+  state.findings.find((finding) => finding.id === id)?.title;
+
 function pageCopy(
   route: Route,
   state: State,
   detail?: Detail,
 ): { title?: string } {
-  if (route.name === "finding")
-    return {
-      // Unknown until the finding loads when it is not on the first page.
-      title: state.findings.find((finding) => finding.id === route.id)?.title,
-    };
+  if (route.name === "finding") return { title: findingTitle(state, route.id) };
   if (["reviews", "checks", "check"].includes(route.name))
     return { title: "Reviews" };
   if (route.name === "usage") return { title: "Usage and billing" };
@@ -2848,7 +2869,11 @@ function WorkspaceView(props: {
     );
   if (props.route.name === "finding")
     return props.queueFinding?.finding.id === props.route.id ? (
-      <DetailPage placeholder={<FindingPlaceholder />}>
+      <DetailPage
+        placeholder={
+          <FindingPlaceholder title={props.queueFinding.finding.title} />
+        }
+      >
         <FindingView
           key={props.route.id}
           {...props}
@@ -2867,7 +2892,7 @@ function WorkspaceView(props: {
       />
     ) : (
       <Waiting retry={() => props.refresh(true)}>
-        <FindingPlaceholder />
+        <FindingPlaceholder title={findingTitle(props.state, props.route.id)} />
       </Waiting>
     );
   if (props.route.name === "findings") return <FindingsView {...props} />;
@@ -2977,16 +3002,28 @@ function WorkspaceBoot({
   slow: boolean;
   retry: () => void;
 }) {
+  const wide = useMediaQuery("(min-width: 1100px)");
   const title = STATIC_TITLES[route.name];
   return (
     <>
-      <section className="page-top">
-        <div>
-          {title ? <h1>{title}</h1> : <Placeholder width={240} size="title" />}
-        </div>
-      </section>
+      {/* Findings and a finding have their titles in their own layout. */}
+      {["findings", "finding"].includes(route.name) ? null : (
+        <section className="page-top">
+          <div>
+            {title ? (
+              <h1>{title}</h1>
+            ) : (
+              <Placeholder width={240} size="title" />
+            )}
+          </div>
+        </section>
+      )}
       {slow ? <SlowNotice retry={retry} /> : null}
-      <RoutePlaceholder route={route} />
+      {route.name !== "findings" ? (
+        <RoutePlaceholder route={route} />
+      ) : wide ? null : (
+        <FindingListPlaceholder label="Loading your workspace" />
+      )}
     </>
   );
 }
@@ -3061,41 +3098,61 @@ function RunPlaceholder() {
   );
 }
 
-function FindingListPlaceholder() {
+function FindingListPlaceholder({ label = "Loading findings" }) {
   return (
     <div className="finding-inbox">
       <header className="page-top">
-        <h1>Findings</h1>
+        <div className="finding-inbox-title">
+          <h1>Findings</h1>
+        </div>
       </header>
-      <PlaceholderRows label="Loading findings" />
+      <PlaceholderRows label={label} />
     </div>
   );
 }
 
-function FindingPlaceholder() {
+// Laid out like FindingView, with the title when the workspace already has it.
+function FindingPlaceholder({ title }: { title?: string }) {
   return (
-    <Pending label="Loading finding" className="finding-queue-detail">
-      <LayerCard className="queue-detail-card">
-        <header className="queue-detail-heading">
-          <Placeholder width={180} />
-          <div className="placeholder-actions">
-            <PlaceholderButton width={40} />
+    <div className="finding-page finding-queue-detail">
+      <div className="queue-detail-card">
+        <div className="finding-bar pending" aria-hidden="true">
+          <div className="finding-location">
+            <p className="sub">
+              <Placeholder width={180} />
+            </p>
           </div>
-        </header>
-        <div>
-          <div className="placeholder-chips">
-            <PlaceholderChip width={56} />
-            <PlaceholderChip width={46} />
+          <div className="finding-report-actions">
+            {[56, 72, 56].map((width, index) => (
+              <PlaceholderButton key={index} width={width} />
+            ))}
           </div>
-          <div className="placeholder-panel">
-            <h3>Fix this bug</h3>
-            <Placeholder width="38%" />
-            <PlaceholderButton width={64} />
-          </div>
-          <FindingFieldsPlaceholder />
         </div>
-      </LayerCard>
-    </Pending>
+        <div className="finding-heading">
+          {title ? (
+            <h1>{title}</h1>
+          ) : (
+            <div className="pending">
+              <Placeholder width="62%" size="title" />
+            </div>
+          )}
+          <Pending label="Loading finding" className="finding-facts">
+            <Placeholder width={220} />
+          </Pending>
+        </div>
+        <div className="pending finding-placeholder-text">
+          <Placeholder width="58%" />
+          <div className="finding-comparison">
+            {["Expected", "Happened"].map((name) => (
+              <section key={name}>
+                <h3>{name}</h3>
+                <Placeholder width="72%" />
+              </section>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -4855,7 +4912,9 @@ function FirstFinding(
     };
   }, [load, version]);
   return value ? (
-    <DetailPage placeholder={<FindingPlaceholder />}>
+    <DetailPage
+      placeholder={<FindingPlaceholder title={value.finding.title} />}
+    >
       <FindingView
         {...props}
         refresh={async () => {
@@ -4876,7 +4935,7 @@ function FirstFinding(
     />
   ) : (
     <Waiting retry={load}>
-      <FindingPlaceholder />
+      <FindingPlaceholder title={findingTitle(props.state, id)} />
     </Waiting>
   );
 }

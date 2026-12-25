@@ -7,6 +7,7 @@
   --sidebar-bg: var(--color-kumo-canvas);
 }
 .lux-sidebar [data-sidebar="header"] {
+  height: auto;
   padding: var(--space-3) var(--space-3) 0;
   border: 0;
   gap: var(--space-2);
@@ -26,7 +27,8 @@
   height: auto;
   object-fit: contain;
 }
-/* A compact 32px brand row; the inset keeps the 20px logo on the icon column. */
+/* As tall as the workspace switcher that replaces it, so nothing moves. The
+   inset keeps the 20px logo on the icon column. */
 .lux-sidebar .app-brand {
   height: 32px;
   padding: 0 calc(var(--space-2) - var(--space-1) / 2);
@@ -965,6 +967,7 @@
 }
 .finding-bar .sub {
   margin: 0;
+  line-height: 20px;
 }
 .finding-split-page .finding-bar {
   position: sticky;
@@ -1034,9 +1037,10 @@
   margin: 0;
 }
 .finding-triage .queue-controls > div > button {
+  flex-shrink: 1;
   height: auto;
+  min-width: 0;
   min-height: 32px;
-  max-width: 100%;
 }
 .finding-triage .queue-controls > div > button > :first-child {
   overflow: visible;
@@ -1101,6 +1105,13 @@
   grid-area: location;
   min-width: 0;
 }
+.finding-placeholder-text {
+  display: grid;
+  gap: var(--space-6);
+}
+.finding-inbox > .placeholder-rows {
+  padding: 0 var(--space-3);
+}
 .finding-location .sub {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1123,13 +1134,6 @@
 }
 .queue-detail-card section h3 {
   margin: 0;
-}
-.queue-detail-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-4);
 }
 .finding-actions {
   display: flex;
@@ -5702,6 +5706,9 @@ ol.reproduction-steps li {
   .finding-report-actions {
     gap: var(--space-2);
   }
+  .finding-bar .placeholder-button {
+    height: 44px;
+  }
   .finding-report-actions .finding-report-action {
     display: inline-flex;
     width: auto;
@@ -9966,8 +9973,6 @@ body:has(.agent-list-resizer[data-dragging]) {
 .lux-sidebar [data-sidebar="header"]:has(.workspace-switcher) {
   flex-direction: column;
   align-items: stretch;
-  height: auto;
-  gap: var(--space-2);
 }
 .workspace-switcher {
   width: 100%;
