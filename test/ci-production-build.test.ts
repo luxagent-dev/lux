@@ -226,9 +226,7 @@ test("the app copy that jobs share has none of the deployed build's keys or sett
     );
     for (const path of ["server/preview-props.json", "server/chunks/page.js"])
       assert(
-        (await readFile(join(copy, ".next", path), "utf8")).includes(
-          copied[0]!,
-        ),
+        (await readFile(join(copy, ".next", path), "utf8")).includes(copied[0]),
       );
     // The build that gets deployed keeps its own keys, byte for byte.
     assert.deepEqual(await Promise.all(paths.map(read)), before);
