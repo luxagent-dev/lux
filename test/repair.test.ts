@@ -206,10 +206,14 @@ import { publishRepair } from "../src/repair-github.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
-test("draft publication is commit-bound, preserves the base tree, and does not publish twice", async () => {
+async function publication() {
   const directory = await mkdtemp(join(tmpdir(), "lux-repair-publish-"));
   const store = new Store(directory);
-  const calls: { path: string; body: any }[] = [];
+  const calls: { path: string; method: string; body: any }[] = [];
+  const close = async () => {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  };
   try {
     const project = store.insert(
       "project",
@@ -254,7 +258,7 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       method = "GET",
       body?: any,
     ): Promise<any> => {
-      calls.push({ path, body });
+      calls.push({ path, method, body });
       if (path.includes("/git/blobs")) return { sha: "b".repeat(40) };
       if (path.includes("/git/trees")) return { sha: "c".repeat(40) };
       if (path.includes("/git/commits") && method === "POST")
@@ -321,6 +325,17 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
         output: name === "before" ? "AssertionError" : "passed",
       })),
     };
+    return { store, agent, run, payload, github, calls, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+test("draft publication is commit-bound, preserves the base tree, and does not publish twice", async () => {
+  const { store, agent, run, payload, github, calls, close } =
+    await publication();
+  try {
     const result = await publishRepair(store, run, payload, github);
     assert.equal(result.state, "draft");
     assert.equal(
@@ -344,7 +359,110 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       /baseline/i,
     );
   } finally {
-    store.close();
-    await rm(directory, { recursive: true, force: true });
+    await close();
+  }
+});
+
+const writes = (calls: { method: string; path: string }[]) =>
+  calls.filter((call) => call.method !== "GET").map((call) => call.path);
+
+test("a draft fix that fails before any GitHub write can be published again", async () => {
+  const unavailable = () => {
+    throw new Error("GitHub is unavailable");
+  };
+  for (const [read, answer] of [
+    ["/git/ref/heads/trunk", unavailable],
+    ["/git/ref/heads/trunk", () => ({ object: { sha: "f".repeat(40) } })],
+    ["/git/commits/", unavailable],
+  ] as const) {
+    const { store, run, payload, github, calls, close } = await publication();
+    try {
+      await assert.rejects(
+        publishRepair(store, run, payload, async (path, method, body) =>
+          path.includes(read) ? answer() : github(path, method, body),
+        ),
+        /unavailable|trunk changed/,
+      );
+      assert.deepEqual(writes(calls), []);
+      assert(!store.get("run", run.id).repairPublishing, read);
+      const result = await publishRepair(store, run, payload, github);
+      assert.equal(result.number, 123);
+      assert.equal(writes(calls).filter((p) => p.endsWith("/pulls")).length, 1);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test("a draft fix is never sent again once a GitHub write may have happened", async () => {
+  for (const failed of ["/git/blobs", "/git/refs", "/pulls"])
+    for (const lost of [false, true]) {
+      const { store, run, payload, github, calls, close } = await publication();
+      try {
+        await assert.rejects(
+          publishRepair(store, run, payload, async (path, method, body) => {
+            if (!path.endsWith(failed)) return github(path, method, body);
+            // A lost response: GitHub did the write, but Lux never heard back.
+            if (lost) await github(path, method, body);
+            throw new Error("GitHub did not answer");
+          }),
+          /did not answer/,
+        );
+        assert.equal(store.get("run", run.id).repairPublishing, true);
+        const sent = calls.length;
+        await assert.rejects(
+          publishRepair(store, run, payload, github),
+          /unknown result/,
+        );
+        assert.equal(calls.length, sent, `${failed} was followed by a request`);
+      } finally {
+        await close();
+      }
+    }
+});
+
+test("two attempts to publish a draft fix at once create one branch and one PR", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    // Hold both attempts at their last read, so both reach the claim.
+    let waiting = 0;
+    let release!: () => void;
+    const bothRead = new Promise<void>((resolve) => (release = resolve));
+    const together: typeof github = async (path, method, body) => {
+      if (path.includes("/git/commits/")) {
+        if (++waiting === 2) release();
+        await bothRead;
+      }
+      return github(path, method, body);
+    };
+    const attempts = await Promise.allSettled([
+      publishRepair(store, run, payload, together),
+      publishRepair(store, run, payload, together),
+    ]);
+    const refused = attempts.filter((item) => item.status === "rejected");
+    assert.equal(refused.length, 1);
+    assert.match(String(refused[0]!.reason), /unknown result/);
+    for (const created of ["/git/refs", "/pulls"])
+      assert.equal(writes(calls).filter((p) => p.endsWith(created)).length, 1);
+    assert.equal(store.get("run", run.id).repairResult?.number, 123);
+  } finally {
+    await close();
+  }
+});
+
+test("a fix stopped while Lux reads GitHub is not published", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    await assert.rejects(
+      publishRepair(store, run, payload, async (path, method, body) => {
+        if (path.includes("/git/commits/"))
+          store.update("run", run.id, { state: "stopping" });
+        return github(path, method, body);
+      }),
+      /no longer active/,
+    );
+    assert.deepEqual(writes(calls), []);
+  } finally {
+    await close();
   }
 });

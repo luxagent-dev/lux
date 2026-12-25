@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import PublicLinks, { publicPages } from "../../public-links";
 import styles from "../../public-information.module.css";
 import Pricing, { pricingSummary } from "../../pricing";
+import { shareMetadata } from "../../share-metadata";
 
 export const dynamicParams = false;
 // Model rates can change on a set date; rebuild the pages daily.
@@ -13,7 +14,8 @@ export function generateStaticParams() {
 type PublicPage = {
   title: string;
   intro: string;
-  description?: string;
+  /** What search results and link previews say. */
+  description: string;
   sections: [string, ...(string | string[])[]][];
 };
 
@@ -27,6 +29,8 @@ const pages: Record<string, PublicPage> = {
   privacy: {
     title: "Privacy",
     intro: "",
+    description:
+      "What Lux stores when it tests your app, which providers process it, how long evidence is kept, and when Lux staff can see a run.",
     sections: [
       [
         "Account and payment data",
@@ -77,6 +81,8 @@ const pages: Record<string, PublicPage> = {
   terms: {
     title: "Beta terms",
     intro: "",
+    description:
+      "The terms for using Lux during the beta: which apps you may test, who is responsible for what a test does, and how payments and limits work.",
     sections: [
       [
         "Authorized targets only",
@@ -107,6 +113,8 @@ const pages: Record<string, PublicPage> = {
   support: {
     title: "Support",
     intro: "",
+    description:
+      "How to prepare a first Lux test, which targets it supports, what a test costs, and how to report a problem.",
     sections: [
       [
         "Prepare a first run",
@@ -144,11 +152,9 @@ function publicPage(information: string) {
   return pages[information]!;
 }
 export async function generateMetadata({ params }: PageProps) {
-  const page = publicPage((await params).information);
-  return {
-    title: `${page.title} · Lux`,
-    description: page.description ?? (page.intro || undefined),
-  };
+  const { information } = await params;
+  const { title, description } = publicPage(information);
+  return shareMetadata(information, title, description);
 }
 export default async function Page({ params }: PageProps) {
   const information = (await params).information;

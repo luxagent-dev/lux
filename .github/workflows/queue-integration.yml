@@ -245,11 +245,23 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - id: receipt
-        run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
+      # GitHub's machines cannot reach the CI artifact store, so the receipt goes
+      # to the gate as a job output. This workflow comes from main and the scripts
+      # from the candidate, so only the workflow may know about these outputs.
+      - id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          const receipt=JSON.parse(readFileSync('test-results/ci-partition.json','utf8'));
+          appendFileSync(process.env.GITHUB_OUTPUT,`unit-${process.env.SHARD}=${JSON.stringify(receipt)}\n`);
+          JS
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
         with:
@@ -470,9 +482,22 @@ jobs:
       - run: mkdir -p test-results
       - name: Read every validation partition from the CI artifact store
         run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
-      - run: bun scripts/ci-partitions.mjs verify
+      # A half that never wrote its receipt leaves no output, and the next step
+      # reports it as missing.
+      - name: Read the unit test receipts from their job outputs
         env:
           CI_JOB_RECEIPTS: ${{ toJSON(needs.unit.outputs) }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {mkdirSync,writeFileSync} from 'node:fs';
+          for(const [name,receipt] of Object.entries(JSON.parse(process.env.CI_JOB_RECEIPTS||'{}'))) {
+            if(!receipt) continue;
+            const directory=`.cache/ci-results/job-output-${name}`;
+            mkdirSync(directory,{recursive:true});
+            writeFileSync(`${directory}/ci-partition.json`,receipt);
+          }
+          JS
+      - run: bun scripts/ci-partitions.mjs verify
       - run: node scripts/ci-budget.mjs
         if: always()
         env:

@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
+import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { startProductionApp } from "./production-app.ts";
@@ -37,6 +38,9 @@ const LINKS: Record<string, string> = {
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
+  "Test an MCP server": "/guides/test-mcp-server",
+  "Test pull requests": "/guides/preview-deployments",
+  "Claude Code and Codex": "/guides/claude-code-and-codex",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
@@ -163,13 +167,22 @@ try {
         assert.equal(response.status, 200, href);
       }
     }
+    // Search engines find a page through the links to it.
+    for (const path of Object.keys(contentPages))
+      assert.ok(links.includes(`/${path}`), `Nothing links to /${path}.`);
     checks.push(`links: all ${links.length} lead to a real page or part`);
 
     const meta = (selector: string, name: string) =>
       page.locator(selector).first().getAttribute(name);
-    assert.equal(await page.title(), `Lux: ${HEADLINE}`);
+    // A search result says what Lux is; a link preview repeats the headline.
+    assert.match(await page.title(), /^Lux: AI testing agent/);
+    for (const preview of ['property="og:title"', 'name="twitter:title"'])
+      assert.equal(
+        await meta(`meta[${preview}]`, "content"),
+        `Lux: ${HEADLINE}`,
+      );
     const description = await meta('meta[name="description"]', "content");
-    assert.ok(description);
+    assert.ok(description && description.length <= 160);
     assert.equal(
       new URL((await meta('link[rel="canonical"]', "href"))!).pathname,
       "/",
@@ -183,11 +196,41 @@ try {
     // The address is fixed at build time, so only its path is this server's.
     const picture = await fetch(app.origin + new URL(image).pathname);
     assert.equal(picture.headers.get("content-type"), "image/jpeg");
+    // Search engines skip an icon that is not square.
+    const icon = (await meta('link[rel="icon"]', "href"))!;
+    for (const path of [new URL(icon, app.origin).pathname, "/favicon.ico"]) {
+      const response = await fetch(app.origin + path);
+      assert.equal(response.headers.get("content-type"), "image/png", path);
+      const header = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(
+        [header.readUInt32BE(16), header.readUInt32BE(20)],
+        [96, 96],
+        path,
+      );
+    }
     const data = JSON.parse(
       await page.locator('script[type="application/ld+json"]').innerText(),
     );
-    assert.equal(data["@type"], "SoftwareApplication");
-    assert.equal(data.description, description);
+    const entries: Record<string, unknown>[] = data["@graph"];
+    const entry = (type: string) => {
+      const found = entries.find((item) => item["@type"] === type);
+      assert.ok(found, `The structured data needs a ${type}.`);
+      return found;
+    };
+    assert.equal(entry("WebSite").name, "Lux");
+    assert.equal(entry("SoftwareApplication").description, description);
+    const logo = await fetch(
+      app.origin + new URL(String(entry("Organization").logo)).pathname,
+    );
+    assert.equal(logo.headers.get("content-type"), "image/png");
+    // Everything it says about the product is also on the page.
+    const words = (await page.locator("main").innerText()).replace(/\s+/g, " ");
+    for (const feature of entry("SoftwareApplication").featureList as string[])
+      assert.ok(words.includes(feature), feature);
+    // Every entry that points at another one finds it.
+    const ids = new Set(entries.map((item) => item["@id"]));
+    for (const { publisher } of entries as { publisher?: { "@id": string } }[])
+      if (publisher) assert.ok(ids.has(publisher["@id"]));
     checks.push("search: title, address, structured data, and picture");
     await context.close();
   }
@@ -272,6 +315,8 @@ try {
       `usage plus ${HOSTED_MARKUP_PERCENT}%`,
       "/mcp",
       "/demo): the Lux dashboard",
+      "- Pull request checks:",
+      "Draft fixes do not support private repositories yet.",
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);

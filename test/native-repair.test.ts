@@ -18,6 +18,7 @@ import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
+import { prepareRepair } from "../src/repair.ts";
 
 test(
   "native repair artifacts publish once and reject encoded credentials",
@@ -40,6 +41,7 @@ test(
       commit = "b".repeat(40);
     let payload: unknown;
     let posts = 0;
+    let readsFail = false;
     t.mock.method(
       globalThis,
       "fetch",
@@ -71,6 +73,8 @@ test(
               },
             ],
           });
+        if (readsFail && u.pathname.startsWith("/repos/"))
+          return new Response("{}", { status: 503 });
         if (u.pathname.endsWith("/git/ref/heads/main"))
           return Response.json({ object: { sha: base } });
         if (u.pathname.includes("/git/commits/") && request.method === "GET")
@@ -114,13 +118,31 @@ test(
         "agent",
         agentSchema.parse({ projectId: project.id }),
       );
+      const source = await new Runner(store).startRun(agent.id);
+      await store.update("run", source.id, { state: "completed" });
+      const finding = await store.insert("finding", {
+        runId: source.id,
+        projectId: project.id,
+        status: "confirmed",
+        severity: "medium",
+        title: "Keep the selected color",
+        expected: "Green stays",
+        actual: "Red appears",
+        basis: "Latest explicit choice",
+        surface: "/",
+        steps: "Choose green",
+        evidenceIds: [],
+        fingerprint: "a".repeat(64),
+        assertion: { field: "body", operator: "contains", value: "green" },
+        verifiedAt: new Date().toISOString(),
+      });
       let run = await new Runner(store).startRun(agent.id);
       run = await store.update("run", run.id, {
         execution: "openai_hosted",
         state: "running",
         sessionId: "native-session",
         repair: {
-          findingId: randomUUID(),
+          findingId: finding.id,
           repository: "acme/shop",
           baseSha: base,
           startSha: base,
@@ -268,6 +290,42 @@ test(
         }).success,
       );
       payload = valid;
+      // GitHub fails before anything is written, so the fix stays retryable:
+      // by a person once the run ends, or by the next pass over this run.
+      const retry = () =>
+        prepareRepair(
+          store,
+          { findingId: finding.id, retry: true },
+          async (path) =>
+            path === "/repos/acme/shop"
+              ? {
+                  full_name: "acme/shop",
+                  default_branch: "main",
+                  permissions: { push: true },
+                }
+              : { object: { sha: base } },
+        );
+      readsFail = true;
+      await assert.rejects(
+        retainNativeArtifacts(
+          store,
+          run,
+          new AgentsAPI("sk-test-never-real"),
+          "turn",
+          [],
+        ),
+        /could not verify/,
+      );
+      readsFail = false;
+      assert.equal(posts, 0);
+      await store.update("run", run.id, { state: "blocked" });
+      assert.equal((await retry()).repair.revision, 2);
+      await store.update("run", run.id, { repairPublishing: true });
+      await assert.rejects(retry(), /cannot be retried automatically/);
+      await store.update("run", run.id, {
+        state: "running",
+        repairPublishing: false,
+      });
       await retainNativeArtifacts(
         store,
         run,
