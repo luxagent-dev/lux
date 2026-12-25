@@ -7481,7 +7481,9 @@ body:has(.agent-list-resizer[data-dragging]) {
   .toolbar.filter-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Too narrow for one row of words: three on each. */
   .mobile-menu-bar {
+    grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .page-shell,
