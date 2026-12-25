@@ -40,7 +40,7 @@ export function Footer() {
                 {footer.text}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-3 lg:gap-x-14 xl:grid-cols-[repeat(5,auto)]">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-[repeat(3,auto)] lg:gap-x-14 xl:grid-cols-[repeat(5,auto)]">
               {footer.columns.map(({ title, links }) => (
                 <nav
                   key={title}
