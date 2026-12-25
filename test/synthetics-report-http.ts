@@ -42,6 +42,7 @@ import { promisify } from "node:util";
 // - a host without these settings reports a false failure
 const run = promisify(execFile);
 let healthStatus = 200;
+let pricingMovedTo = "";
 let tokenScopes = ["read", "write", "cleanup"];
 let deployment: string | null = "dpl_first";
 let apiCalls = 0;
@@ -76,6 +77,8 @@ const server = createServer((req, res) => {
         .end(JSON.stringify({ status: healthStatus === 200 ? "ok" : "down" }));
     if (path.startsWith("/api/v1")) apiCalls++;
     if (path === "/") homeReads++;
+    if (path === "/pricing" && pricingMovedTo)
+      return res.writeHead(308, { location: pricingMovedTo }).end();
     if (path === "/api/v1/tokens")
       return res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify([
@@ -145,6 +148,13 @@ assert.equal(events[0]!.tier, "quick");
 assert.equal(events[0]!.passed, true);
 assert.equal(healthy.latest.reported, "sent");
 receipts.push({ case: "healthy quick check", events: [...events] });
+
+// A page that moved into the homepage is fine. Anywhere else is a failure.
+pricingMovedTo = "/#pricing";
+assert.equal((await check("quick")).exit, 0);
+pricingMovedTo = "/sign-in";
+assert.equal((await check("quick")).exit, 1);
+pricingMovedTo = "";
 
 events.length = 0;
 healthStatus = 500;

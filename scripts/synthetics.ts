@@ -146,6 +146,15 @@ const quickSteps: Record<string, (context: Context) => Promise<string | void>> =
     async "public pages"() {
       for (const path of publicPaths) {
         const { response, text } = await request(path);
+        // A page may move into the homepage, which is checked above.
+        const moved = response.headers.get("location");
+        if (response.status === 308 && moved && path !== "/") {
+          check(
+            new URL(moved, origin).href.split("#")[0] === `${origin}/`,
+            `${path} moved to ${moved}.`,
+          );
+          continue;
+        }
         check(response.status === 200, `${path} returned ${response.status}.`);
         check(/<html/i.test(text), `${path} did not return a page.`);
         // The full check reads this instead of downloading the page again.
