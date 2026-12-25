@@ -51,8 +51,8 @@ function throwawayKey(key) {
   return value;
 }
 
-// Settings that must never reach the copy, by name. Plain addresses and the
-// names Vercel gives a build are public.
+// Settings that must never reach the copy, by name. Site addresses and the names
+// Vercel gives a build are public. An address with a path can hold a secret.
 export function privateSettings(settings) {
   return Object.entries(settings).filter(
     ([name, value]) =>
@@ -60,12 +60,14 @@ export function privateSettings(settings) {
       value.length >= 8 &&
       !name.startsWith("NEXT_PUBLIC_") &&
       !(name.startsWith("VERCEL_") && !/TOKEN|SECRET|KEY/.test(name)) &&
-      !/^https?:\/\/[^@?#\s]+$/.test(value),
+      !/^https?:\/\/[^/@?#\s]+\/?$/.test(value),
   );
 }
 
 // An ordinary word such as "production" is public: this repository has it too.
 function inRepository(value, root) {
+  // The search takes each line on its own, and keys share their first lines.
+  if (/[\r\n]/.test(value)) return false;
   const { status, error } = spawnSync("git", ["grep", "-qF", "-f", "-"], {
     cwd: root,
     input: value,
