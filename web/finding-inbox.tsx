@@ -258,6 +258,7 @@ export function FindingInbox({
   // Kept from before a reload, until the list it belongs to is on screen.
   const restore = useRef<{ page: number; top: number } | undefined>(undefined);
   const shownHash = useRef("");
+  const address = useRef(savedFindingView()?.address);
   const shownQuery = useRef("");
   const split = !!pane;
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -308,7 +309,7 @@ export function FindingInbox({
     setSelected([]);
   };
   useEffect(() => {
-    const read = () => {
+    const read = (event?: HashChangeEvent) => {
       try {
         setLocationError("");
         const saved = savedFindingView();
@@ -320,6 +321,21 @@ export function FindingInbox({
         // Beside a finding that opens over the list, the list stays as it is.
         if (shownHash.current && window.location.hash.startsWith("#finding/"))
           return;
+        // Back from a finding, after the filters beside it changed: the list
+        // keeps them, and its older address catches up.
+        if (
+          shownHash.current &&
+          hash === address.current &&
+          event?.oldURL.includes("#finding/")
+        ) {
+          address.current = shownHash.current;
+          const url = new URL(window.location.href);
+          url.hash = shownHash.current;
+          window.history.replaceState(null, "", url);
+          return;
+        }
+        if (!window.location.hash.startsWith("#finding/"))
+          address.current = window.location.hash;
         const view = findingViewLocation(hash);
         if (view) {
           if (saved?.hash === hash) restore.current = saved;
@@ -370,6 +386,7 @@ export function FindingInbox({
     shownHash.current = viewHash;
     // An open finding keeps its own address.
     if (window.location.hash.startsWith("#finding/")) return;
+    address.current = viewHash;
     const url = new URL(window.location.href);
     url.hash = viewHash;
     window.history.replaceState(null, "", url);
@@ -380,7 +397,12 @@ export function FindingInbox({
     const scroller = split ? list.current : null;
     let top = scroller ? scroller.scrollTop : window.scrollY;
     const save = () => {
-      saveFindingView({ hash: viewHash, page, top });
+      saveFindingView({
+        hash: viewHash,
+        page,
+        top,
+        address: address.current,
+      });
     };
     const scrolled = () => {
       top = scroller ? scroller.scrollTop : window.scrollY;
@@ -635,10 +657,13 @@ export function FindingInbox({
   // returns to the list and not through every finding.
   const openRow = (id: string, focus = false) => {
     if (!pane || (pane.opened && pane.openId === id)) {
-      if (focus)
-        document
-          .querySelector<HTMLElement>(".finding-page [data-finding-title]")
-          ?.focus();
+      if (!focus) return;
+      const title = document.querySelector<HTMLElement>(
+        ".finding-page [data-finding-title]",
+      );
+      // Still loading: its title takes the focus once it is there.
+      if (title) title.focus();
+      else pane?.openWithFocus();
       return;
     }
     if (focus) pane.openWithFocus();
@@ -661,7 +686,7 @@ export function FindingInbox({
       ...event.currentTarget.querySelectorAll<HTMLElement>(
         ".finding-list-title a",
       ),
-    ].filter((row) => row.offsetParent);
+    ].filter((row) => !row.closest("details:not([open])"));
     const next =
       rows[
         rows.indexOf(event.target as HTMLElement) +

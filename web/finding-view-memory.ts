@@ -3,7 +3,14 @@
 // address, so a reload or a return from it reads the list from here. Leaving
 // Findings forgets it.
 const KEY = "lux-findings-view";
-export type SavedFindingView = { hash: string; page: number; top: number };
+export type SavedFindingView = {
+  hash: string;
+  page: number;
+  top: number;
+  /** The list's address in the history, which stays behind while a finding
+      is open and the filters beside it change. */
+  address?: string;
+};
 
 export function savedFindingView(): SavedFindingView | undefined {
   try {
