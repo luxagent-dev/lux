@@ -208,6 +208,23 @@ export async function signIn(page: Page, email: string, password: string) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
+// Joining changes the address and then reloads the page. Waiting for the
+// address alone lets the reload interrupt whatever the check does next.
+export async function joinWorkspace(page: Page, name: string) {
+  const join = page.getByRole("button", { name: `Join ${name}` });
+  await join.waitFor();
+  await page.evaluate(() => {
+    document.documentElement.dataset.beforeJoining = "true";
+  });
+  await join.click();
+  await page.waitForFunction(
+    () =>
+      !document.documentElement.dataset.beforeJoining &&
+      document.readyState === "complete",
+  );
+  assert.ok(!page.url().includes("workspaceInvite"));
+}
+
 export type Api = (
   path: string,
   method?: string,
@@ -231,7 +248,7 @@ export function apiFor(page: Page): Api {
             "x-lux-csrf": csrf,
             ...(workspace ? { "x-lux-workspace": workspace } : {}),
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
         return { status: response.status, body: await response.json() };
       },

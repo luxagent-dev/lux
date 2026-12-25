@@ -218,7 +218,10 @@ export interface LocalSession {
   maxAge: number;
 }
 
-function startSession(person: LocalPerson, now = Date.now()): LocalSession {
+function startSession(
+  person: Pick<LocalPerson, "id" | "revision">,
+  now = Date.now(),
+): LocalSession {
   const expires = Math.floor(now / 1000) + SESSION_DAYS * 86400;
   const body = `${expires}.${person.id}.${person.revision}`;
   return { value: `${body}.${mac(body)}`, maxAge: SESSION_DAYS * 86400 };
@@ -442,15 +445,6 @@ export async function passwordSignIn(id: string) {
 const ownerPasswordNote =
   "The owner's password is the LUX_OWNER_PASSWORD setting. Change it there and restart the server.";
 
-async function setPassword(id: string, password: string) {
-  const revision = randomUUID();
-  const updated = await database().query(
-    "UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3 WHERE id=$1 AND removed_at IS NULL",
-    [id, await hashPassword(password), revision],
-  );
-  ensure(updated.rowCount, "Account not found.", 404);
-}
-
 // Changes a person's own password. Their other sessions end; this browser
 // gets a new session.
 export async function changePassword(
@@ -468,10 +462,20 @@ export async function changePassword(
     "Your current password is incorrect.",
     401,
   );
-  await setPassword(id, chosenPassword(next));
-  const updated = await findPerson(id);
-  ensure(updated, "Account not found.", 404);
-  return startSession(updated);
+  const hash = await hashPassword(chosenPassword(next));
+  const { rows } = await database().query<{ revision: string }>(
+    `UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3
+     WHERE id=$1 AND removed_at IS NULL AND sign_in_revision=$4
+     RETURNING sign_in_revision AS revision`,
+    [id, hash, randomUUID(), person.revision],
+  );
+  const updated = rows[0];
+  ensure(
+    updated,
+    "Your account changed. Sign in again to change your password.",
+    409,
+  );
+  return startSession({ id, revision: updated.revision });
 }
 
 // A reset link is pending until it is used, it expires, or the owner makes a
@@ -587,18 +591,27 @@ export async function listPeople() {
 }
 
 // Removes a person from the server: their sessions end, they leave every
-// workspace, and their API tokens and agent connections stop working. Company
-// workspace records stay with the workspace. The address can be invited again.
+// workspace, and their API tokens, agent connections, and chat bindings stop
+// working. Company workspace records stay with the workspace. The address can
+// be invited again.
 // Removing someone already removed finishes any step that failed before.
 export async function removePerson(id: string) {
   ensure(id !== OWNER_ID, "The server owner can't be removed.", 409);
-  const found = await database().query(
-    `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
-     WHERE id=$1 RETURNING id`,
-    [z.uuid().parse(id), randomUUID()],
-  );
-  ensure(found.rowCount, "Account not found.", 404);
+  z.uuid().parse(id);
   const owner = localOwner(id);
+  const store = new PostgresStore(owner);
+  await store.transaction(async () => {
+    const found = await store.query(
+      `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
+       WHERE id=$1 RETURNING id`,
+      [id, randomUUID()],
+    );
+    ensure(found.rowCount, "Account not found.", 404);
+    await store.query(
+      "DELETE FROM lux_webhooks WHERE owner=$1 AND kind IN ('slack','discord') AND oauth_managed=true",
+      [owner],
+    );
+  });
   for (const table of ["lux_customer_tokens", "lux_agent_connections"])
     await database().query(
       `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,

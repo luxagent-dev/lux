@@ -28,6 +28,7 @@ import {
   apiFor,
   hostFromContainer,
   image,
+  joinWorkspace,
   listen,
   ownerEmail,
   pageErrors,
@@ -347,9 +348,7 @@ try {
   await alice.getByText("To join Shop team").waitFor();
   await alice.screenshot({ path: `${output}/create-account-phone.png` });
   await continueWithSso(alice, aliceEmail);
-  await alice.getByRole("button", { name: "Join Shop team" }).click();
-  await alice.waitForURL((url) => !url.search.includes("workspaceInvite"));
-  await alice.waitForLoadState("networkidle");
+  await joinWorkspace(alice, "Shop team");
   const joined = (await apiFor(alice)("/workspaces")).body.workspaces as {
     owner: string;
   }[];

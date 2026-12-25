@@ -1,7 +1,13 @@
 // Failures: a mutable tag, wrong registry/platform/source, changed build inputs,
-// or a receipt from another integration attempt is reused for a release.
+// a receipt from another integration attempt is reused for a release, or the
+// self-hosted image is built with a Bun that its own build step refuses.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   validateImageReceipt,
   dependencyCacheHit,
@@ -73,4 +79,146 @@ test("image handoff accepts only an immutable digest bound to this exact build",
     assert.throws(() =>
       validateImageReceipt({ ...receipt, ...change }, expected),
     );
+});
+
+// The image build runs the type check, which refuses an older Bun. Pull request
+// checks do not build this image, so nothing else would show the mismatch.
+test("the self-hosted image builds with the Bun this repository requires", async () => {
+  const { packageManager } = JSON.parse(await readFile("package.json", "utf8"));
+  const image = /^FROM docker\.io\/oven\/(bun):([\d.]+) AS bun$/m.exec(
+    await readFile("Containerfile", "utf8"),
+  );
+  assert.equal(`${image?.[1]}@${image?.[2]}`, packageManager);
+});
+
+test("each worker image upload requires current private package metadata", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "lux-image-privacy-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const calls = join(root, "calls");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  for (const file of [
+    "Dockerfile.worker",
+    "package.json",
+    "bun.lock",
+    ".dockerignore",
+  ])
+    writeFileSync(join(root, file), readFileSync(file));
+  git(
+    "add",
+    "--force",
+    "Dockerfile.worker",
+    "package.json",
+    "bun.lock",
+    ".dockerignore",
+  );
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "--quiet",
+    "-m",
+    "Fixture",
+  );
+  const sha = git("rev-parse", "HEAD");
+  writeFileSync(
+    join(root, "linux.mjs"),
+    'Object.defineProperty(process, "platform", { value: "linux" });',
+  );
+  writeFileSync(
+    join(root, "gh"),
+    `#!/usr/bin/env node
+import * as fs from "node:fs";
+const path = process.argv[3];
+const base = "/orgs/luxagent-dev/packages/container/lux-ci-worker";
+if (path.startsWith(base + "/versions?")) { console.log("[]"); process.exit(0); }
+if (path !== base) process.exit(2);
+const index = fs.readFileSync(process.env.IMAGE_CALLS, "utf8").split("metadata\\n").length - 1;
+fs.appendFileSync(process.env.IMAGE_CALLS, "metadata\\n");
+const state = process.env.PACKAGE_STATES.split(",")[index];
+if (state === "missing") process.exit(1);
+console.log(JSON.stringify({
+  name: "lux-ci-worker", visibility: state === "wrong-owner" ? "private" : state,
+  owner: { login: "luxagent-dev", id: state === "wrong-owner" ? 1 : 373232872 },
+}));
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(root, "podman"),
+    `#!/usr/bin/env node
+import * as fs from "node:fs";
+const args = process.argv.slice(2);
+const digest = "sha256:" + "a".repeat(64);
+if (args[0] === "image") console.log(JSON.stringify([{
+  RepoDigests: ["ghcr.io/luxagent-dev/lux-ci-worker@" + digest],
+}]));
+if (args[0] === "images") console.log("[]");
+if (args[0] === "push") {
+  fs.appendFileSync(process.env.IMAGE_CALLS, (args.at(-1).includes(":deps-") ? "deps" : "worker") + "\\n");
+  fs.writeFileSync(args[args.indexOf("--digestfile") + 1], digest);
+}
+`,
+    { mode: 0o755 },
+  );
+
+  for (const [states, cold, expected, error] of [
+    ["public", true, ["metadata"], /CI images must remain private/],
+    ["wrong-owner", false, ["metadata"], /373232872/],
+    ["missing", true, ["metadata"], /Command failed/],
+    [
+      "private,public",
+      true,
+      ["metadata", "deps", "metadata"],
+      /CI images must remain private/,
+    ],
+    [
+      "private,private,private",
+      true,
+      ["metadata", "deps", "metadata", "worker", "metadata"],
+      null,
+    ],
+  ] as const) {
+    writeFileSync(calls, "");
+    const run = () =>
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          join(root, "linux.mjs"),
+          resolve("scripts/ci-images.mjs"),
+          "build",
+          "worker",
+        ],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            PATH: root + ":" + process.env.PATH,
+            IMAGE_CALLS: calls,
+            PACKAGE_STATES: states,
+            GH_TOKEN: "synthetic-registry-token",
+            GITHUB_ACTIONS: "true",
+            GITHUB_REPOSITORY: "luxagent-dev/lux",
+            GITHUB_REF: "refs/heads/main",
+            LUX_CI_DIAGNOSTIC: "false",
+            CANDIDATE: sha,
+            LUX_CI_COLD_CACHE: String(cold),
+          },
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 10000,
+        },
+      );
+    if (error) assert.throws(run, error);
+    else assert.match(run(), /Prepared worker image/);
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
+  }
 });

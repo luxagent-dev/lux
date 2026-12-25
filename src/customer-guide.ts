@@ -328,7 +328,7 @@ export const customerGuide = {
       "GET",
       "/workspaces",
       "read",
-      "List your personal and company workspaces.",
+      "List your personal and company workspaces. slug is a workspace's short name. formerSlugs are the ones it had before a rename.",
     ],
     [
       "POST",
@@ -523,7 +523,7 @@ export const customerGuide = {
       "POST",
       "/quickstart/approve",
       "write",
-      "Save a reviewed quickstart draft: {project, agent, credentials}. Credentials need the credentials permission. Starts no run.",
+      "Save a reviewed quickstart draft: {project, agent, credentials}. Saving credentials requires the credentials permission and must be allowed by the company workspace credential policy. Starts no run.",
     ],
     [
       "GET",
@@ -805,7 +805,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/repair",
       "run",
-      "Start a bounded draft fix for a bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt with no uncertain publication; {feedback,sha} to update the same PR. No merge is performed.",
+      "Start a bounded draft fix for a bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt. If that attempt ended while publishing, Lux checks GitHub first: it starts a new attempt when nothing was published, returns the earlier attempt when its PR holds the fix, and otherwise refuses with what to check; {feedback,sha} to update the same PR. No merge is performed.",
     ],
     [
       "POST",
@@ -1262,7 +1262,7 @@ export const customerGuide = {
       "GET",
       "/evidence/{id}",
       "read",
-      "Read private evidence. Screenshot bytes are left out; when observation.hasScreenshot is true, read the image from /evidence/{id}/screenshot.",
+      "Read private evidence. Screenshot bytes are left out; when observation.hasScreenshot is true, read the image from /evidence/{id}/screenshot. The contents of a generated file are left out too; observation.file has its name, size and hash, and /evidence/{id}/file downloads it.",
     ],
     [
       "GET",
@@ -1370,7 +1370,7 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/queue",
       "read",
-      "Read queue priority, state, assignee, workflow, resolution, and change history for one finding.",
+      "Read queue priority, state, assignee, workflow, resolution, and change history for one finding. id may also be the finding's code, such as NOR-12. Other finding actions need its UUID. To use a code from a finding queue shared with you, add workspaceOwner to the query.",
     ],
     [
       "GET",

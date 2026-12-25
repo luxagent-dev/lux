@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
+import { requireActiveAccount } from "./customer-account.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { ensure } from "./domain.ts";
 import { hostedAPI } from "./hosted-api.ts";
+import { personId } from "./identity.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
 
@@ -37,6 +39,7 @@ export async function startChatFix(
     "Only the person who connected this channel can start a fix check.",
     403,
   );
+  if (personId(row.owner, "local")) await requireActiveAccount(row.owner);
   if (input.kind === "discord") {
     const url = new URL(
       unseal(row.target_box, `${row.owner}:webhook:${webhookId}:target`),

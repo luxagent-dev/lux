@@ -2,7 +2,10 @@
 // wakeup, or attempt the retired deployment path.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "yaml";
 import {
   configuredPartitionCounts,
@@ -37,6 +40,11 @@ test("the workflow matrix and receipt contract require the same complete partiti
           (shard: number) =>
             names!
               .replace("${{ matrix.shard }}", String(shard))
+              // The first machine also owns the partitions that are not split.
+              .replace(
+                /\$\{\{ matrix\.shard == 1 && '(.+?)' \|\| '' \}\}/,
+                shard === 1 ? "$1" : "",
+              )
               .match(/\w+ \d+/g)!
               .map((name: string) => name.replace(" ", "/")),
         );
@@ -45,8 +53,8 @@ test("the workflow matrix and receipt contract require the same complete partiti
   const plan = partitionPlan(
     {
       unit: ["test/a.test.ts", "test/d.test.ts"],
-      browser: ["test/b.ts"],
-      hosted: ["test/c.ts"],
+      browser: ["test/b.ts", "test/e.ts"],
+      hosted: ["test/c.ts", "test/f.ts", "test/g.ts"],
     },
     counts,
   );
@@ -85,8 +93,10 @@ test("validation waits for its artifacts without starving builds or omitting rec
   // others. The build reads release credentials, so it cannot share a runner with
   // pull request code or with the queue controller. They wait only for the
   // shared machine, which L9 CI also uses, and then start together.
-  for (const name of ["prepare", "images", "unit", "checks", "services"])
+  for (const name of ["prepare", "images", "unit", "checks"])
     assert.equal(jobs[name].needs, "admit");
+  // The image is ready long before the app, which the services also need.
+  assert.deepEqual(jobs.services.needs, ["admit", "images"]);
   assert.equal(jobs.admit.needs, undefined);
   assert(
     jobs.admit.steps.some(
@@ -101,7 +111,12 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "${{ needs.admit.outputs.admitted_at }}",
   );
   assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
-  assert.match(jobs.images["runs-on"], /LUX_BUILD_RUNNER/);
+  // Only the build that reads release credentials stays on our own machine.
+  for (const name of ["unit", "checks", "services", "images"])
+    assert.match(
+      jobs[name]["runs-on"],
+      /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
+    );
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_BUILD, "true");
   assert.equal(jobs.services.env.LUX_CI_WAIT_FOR_WORKER, "true");
   assert.equal(jobs.services.env.LUX_CI_PRODUCTION_BUILD, "true");
@@ -128,9 +143,9 @@ test("validation waits for its artifacts without starving builds or omitting rec
           step.if === "always()",
       ),
     );
-    // Unit tests run on a machine without the store, so the gate reads their
-    // receipt from the job's output.
-    if (name !== "unit")
+    // Only the build runs beside the store. The gate reads every other receipt
+    // from its job's outputs. Shards that share an output overwrite each other.
+    if (name === "prepare") {
       assert(
         steps.some(
           (step: any) =>
@@ -138,33 +153,149 @@ test("validation waits for its artifacts without starving builds or omitting rec
             step.if === "always()",
         ),
       );
+      continue;
+    }
+    assert(
+      steps.some(
+        (step: any) =>
+          step.name === "Send the receipt to the gate" &&
+          step.if === "always()",
+      ),
+    );
+    for (const shard of jobs[name].strategy?.matrix.shard ?? [1])
+      assert.equal(
+        jobs[name].outputs[`receipt-${shard}`],
+        `\${{ steps.receipt.outputs.receipt-${shard} }}`,
+      );
+    assert.equal(
+      jobs.gate.steps.find(
+        (step: any) => step.name === "Read the receipts from the job outputs",
+      ).env[name.toUpperCase()],
+      `\${{ toJSON(needs.${name}.outputs) }}`,
+    );
+  }
+  // A GitHub machine has no artifact store, so it copies the app into its own.
+  for (const name of ["checks", "services"]) {
+    const names = jobs[name].steps.map(
+      (step: any) => step.name || step.with?.name || step.run,
+    );
+    const order = [
+      "Give a GitHub machine its own artifact store",
+      "Wait until the app is built",
+      "queue-app-${{ inputs.candidate }}",
+      name === "checks"
+        ? "node scripts/ci-artifact.mjs app"
+        : "node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}",
+    ].map((step) => names.indexOf(step));
+    assert(order[0] >= 0 && order.every((at, i) => !i || at > order[i - 1]));
   }
   assert(
     jobs.unit.steps.some(
       (step: any) =>
         step.run ===
-          "node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
+          "bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
         step.if === "always()",
     ),
   );
-  // Every shard needs its own output; shards that share one overwrite each other.
-  assert.deepEqual(
-    jobs.unit.outputs,
-    Object.fromEntries(
-      jobs.unit.strategy.matrix.shard.map((shard: number) => [
-        `unit-${shard}`,
-        `\${{ steps.receipt.outputs.unit-${shard} }}`,
-      ]),
+  for (const check of ["lint", "format:check", "check", "ci:security"])
+    assert(
+      commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
+    );
+  assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
+});
+
+// The image built in every release, yet its server could not start.
+test("a release needs a self-hosted server that starts", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const last = jobs.server.steps.at(-1);
+  assert.equal(last.run, "bun run test:self-hosted");
+  for (const { "continue-on-error": ignored } of [jobs.server, last])
+    assert.equal(ignored, undefined);
+  assert(jobs.gate.needs.includes("server"));
+  const at = (match: (step: any) => boolean) =>
+    jobs.gate.steps.findIndex(match);
+  const required = at(
+    (step) => step.name === "Require the self-hosted server check",
+  );
+  const step = jobs.gate.steps[required];
+  assert.equal(step.if, "always() && needs.server.result != 'success'");
+  assert(
+    required <
+      at((step) => step.with?.name === "queue-receipt-${{ inputs.candidate }}"),
+    "The receipt that allows the release comes after this check",
+  );
+  // A server that cannot start needs a fix. Trying the same code again wastes
+  // the release's only retry.
+  const cwd = await mkdtemp(join(tmpdir(), "lux-server-check-"));
+  try {
+    await mkdir(join(cwd, "test-results"));
+    const file = join(cwd, "test-results/integration-failure.json");
+    for (const [RESULT, kind] of [
+      ["failure", "test-failure"],
+      ["cancelled", "missing"],
+    ]) {
+      await writeFile(file, '{"partitions":[]}');
+      const { status } = spawnSync("bash", ["-e", "-c", step.run], {
+        cwd,
+        env: { ...process.env, RESULT },
+      });
+      assert.notEqual(status, 0);
+      assert.deepEqual(JSON.parse(await readFile(file, "utf8")).partitions, [
+        { suite: "server", shard: 1, kind },
+      ]);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+// On the Mac mini the shards of a job share one store, which refuses to save a
+// name twice. On GitHub each shard has its own, so only this check notices.
+test("shards that share the Mac mini's store never save the same name twice", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  for (const [job, { strategy, steps }] of Object.entries<any>(jobs)) {
+    if ((strategy?.matrix.shard ?? []).length < 2) continue;
+    for (const step of steps)
+      if (
+        step.uses === "./.github/actions/store" &&
+        step.if !== "runner.environment == 'github-hosted'"
+      )
+        assert(
+          step.with.name.includes("${{ matrix.shard }}") ||
+            step.with.overwrite === "true",
+          `${job} saves ${step.with.name} once for every shard`,
+        );
+  }
+});
+
+// Pull request workflows can read this cache.
+test("the app is shared through GitHub's cache only without its private keys", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const saves = Object.values<any>(jobs).flatMap(({ steps }) =>
+    steps.filter(
+      (step: any) =>
+        step.uses?.startsWith("actions/cache/save@") &&
+        step.with.path.includes("next-build.tgz"),
     ),
   );
-  assert.equal(
-    jobs.gate.steps.find(
-      (step: any) =>
-        step.name === "Read the unit test receipts from their job outputs",
-    ).env.CI_JOB_RECEIPTS,
-    "${{ toJSON(needs.unit.outputs) }}",
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].if, "hashFiles('scripts/ci-shared-app.mjs') != ''");
+  // Next's compiler cache holds the same keys.
+  const { steps } = jobs.prepare;
+  const compiler = steps.findIndex(
+    (step: any) =>
+      step.uses?.startsWith("actions/cache/save@") &&
+      step.with.path === ".next/cache",
   );
-  for (const check of ["lint", "format:check", "check", "ci:security"])
-    assert(commands.some((run: string) => run.split(" ").includes(check)));
-  assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
+  assert.equal(
+    steps[compiler - 1].run,
+    "rm -f .next/cache/.previewinfo .next/cache/.rscinfo",
+  );
+  assert.equal(steps[compiler - 1].if, "runner.environment != 'self-hosted'");
 });

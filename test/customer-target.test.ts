@@ -20,7 +20,7 @@ test("the customer acceptance target exposes authenticated persistence and clean
           ...(cookie ? { cookie } : {}),
           ...(input ? { "content-type": "application/json" } : {}),
         },
-        body: input ? JSON.stringify(input) : undefined,
+        ...(input ? { body: JSON.stringify(input) } : {}),
       });
     assert.equal((await request("/api/addresses")).status, 401);
     assert.equal(

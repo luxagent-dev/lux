@@ -6,16 +6,23 @@
 // title, address, structured data, or picture; or an agent that reads the
 // homepage can't find llms.txt, or finds one that lacks the facts it needs.
 //
+// Sign-in and sign-up share the homepage's look. They fail when a font falls
+// back, the page scrolls sideways, a link or the return address is lost, the
+// heading moves between the two, the loading form's buttons are empty, a
+// blocked Clerk script leaves no message, or the page breaks the UI policy.
+//
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
 const output = "test-results/homepage";
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 await mkdir(output, { recursive: true });
 const app = await startProductionApp();
 const browser = await chromium.launch(
@@ -260,7 +267,7 @@ try {
     // Other pages must look the same whether or not the homepage exists.
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
-    for (const path of ["/pricing", "/terms", "/sign-in", "/demo"]) {
+    for (const path of ["/pricing", "/terms", "/demo"]) {
       const response = await page.goto(app.origin + path);
       assert.doesNotMatch(
         (await response!.text()).replace(/<body[\s\S]*/, ""),
@@ -281,6 +288,78 @@ try {
       );
     }
     checks.push("other pages: no homepage styles, fonts, or root size");
+    await context.close();
+  }
+
+  // Sign-in and sign-up follow the homepage. Clerk's script is held back, so
+  // this sees the card that keeps its place, then the message that replaces it.
+  for (const [name, options] of Object.entries({ desktop, phone })) {
+    const context = await browser.newContext(options);
+    await context.route(/\/npm\/@clerk\//, (route) => route.abort());
+    const page = await context.newPage();
+    const headings: number[] = [];
+    for (const [path, title, other] of [
+      ["/sign-up", "Create your account", "Sign in"],
+      ["/sign-in", "Sign in to Lux", "Sign up"],
+    ] as const) {
+      await page.goto(`${app.origin}${path}?redirect_url=%2Fadmin`);
+      // Classes written outside app/homepage are never built, so a bar that
+      // stands in for a button's text would be there with no width.
+      const bars = page.getByRole("status").locator("span:empty");
+      await bars.first().waitFor();
+      assert.deepEqual(
+        await bars.evaluateAll((all) =>
+          all.map((bar) => bar.getBoundingClientRect().width > 0),
+        ),
+        [true, true],
+        "Each button that is still loading shows a bar.",
+      );
+      const heading = page.getByRole("heading", { level: 1, name: title });
+      headings.push((await heading.boundingBox())!.y);
+      assert.match(
+        await heading.evaluate(async (element) => {
+          await document.fonts.ready;
+          return getComputedStyle(element).fontFamily;
+        }),
+        /display/i,
+      );
+      assert.equal(
+        await page.getByRole("link", { name: other }).getAttribute("href"),
+        `${path === "/sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=%2Fadmin`,
+      );
+      assert.deepEqual(
+        await page
+          .getByRole("navigation", { name: "Lux information" })
+          .getByRole("link")
+          .allInnerTexts(),
+        ["Privacy", "Terms", "Support"],
+      );
+      assert.equal(
+        await page.locator("canvas").isVisible(),
+        name === "desktop",
+        "The lighthouse is for wide screens.",
+      );
+      for (const width of name === "phone" ? [320, 390] : [1024, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.equal(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth > innerWidth,
+          ),
+          false,
+          `${path} must not scroll sideways at ${width} px.`,
+        );
+      }
+      await page.setViewportSize(options.viewport);
+      await page
+        .getByRole("alert")
+        .getByText(/didn’t load/)
+        .waitFor();
+      const { failures } = await checkAccountPage(page, policy);
+      assert.deepEqual(failures, [], `${path} on a ${name}`);
+      await page.screenshot({ path: `${output}${path}-${name}.png` });
+    }
+    assert.equal(headings[0], headings[1], "The heading must not move.");
+    checks.push(`${name}: sign-in and sign-up match the homepage`);
     await context.close();
   }
 

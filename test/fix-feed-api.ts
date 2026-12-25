@@ -78,7 +78,7 @@ const api = async (
         "x-lux-csrf": csrf(owner),
         "content-type": "application/json",
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     owner,
     undefined,

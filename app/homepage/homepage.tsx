@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import localFont from "next/font/local";
 import type { ComponentType } from "react";
 import { sharePicture as picture } from "../share-metadata.ts";
 import { siteOrigin } from "../site-origin.ts";
@@ -14,25 +13,7 @@ import "./landing.css";
 import { Nav } from "./nav.tsx";
 import { Pricing } from "./pricing.tsx";
 import { Replay } from "./replay.tsx";
-
-// The font files are in the repository, so a build needs no network. Their
-// licenses are in fonts/OFL.txt.
-const sans = localFont({
-  src: "./fonts/InstrumentSans.woff2",
-  variable: "--font-instrument-sans",
-  weight: "400 700",
-});
-const ui = localFont({
-  src: "./fonts/Inter.woff2",
-  variable: "--font-inter",
-  weight: "100 900",
-});
-// Instrument Sans redrawn with thinner horizontals and small flared serifs.
-const display = localFont({
-  src: "./fonts/LuxDisplay.woff2",
-  variable: "--font-lux-display",
-  weight: "400",
-});
+import { typefaces } from "./typefaces.ts";
 
 // "/" and "/home" show the same page, so both point search engines at "/".
 export const homepageMetadata: Metadata = {
@@ -104,9 +85,7 @@ const SECTIONS: Record<SectionId, ComponentType> = {
 
 export default function Homepage() {
   return (
-    <div
-      className={`landing ${sans.variable} ${ui.variable} ${display.variable}`}
-    >
+    <div className={`landing ${typefaces}`}>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: structuredData }}

@@ -106,6 +106,7 @@ export class Podman implements WorkerHost {
     attempt: string,
     token: string,
     expiresAt: number,
+    approvedOrigins?: readonly string[],
   ) {
     ensure(
       [runId, attempt].every((id) => /^[a-f0-9-]{36}$/.test(id)),
@@ -131,6 +132,10 @@ export class Podman implements WorkerHost {
     const origin = this.connector
       ? connectorOriginForWorkers(this.connector.origin)
       : localControlOrigin(process.env.LUX_WORKER_ORIGIN || "", true);
+    ensure(
+      !this.connector || approvedOrigins?.length,
+      "Private worker target approval is missing.",
+    );
     const instance = localInstance();
     const environment = {
       APP_ORIGIN: origin,
@@ -138,6 +143,9 @@ export class Podman implements WorkerHost {
       LUX_RUN_TOKEN: token,
       LUX_EXPIRES_AT: String(expiresAt),
       LUX_RUNTIME: "local",
+      ...(this.connector
+        ? { LUX_CONNECTOR_TARGET_ORIGINS: JSON.stringify(approvedOrigins) }
+        : {}),
     };
     // No database, model, storage, host directories, or container socket enter the worker.
     const id = await podman(

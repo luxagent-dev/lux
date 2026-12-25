@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  duplicateMcpConnectionMessage,
   ensure,
   projectAccessFields,
-  projectSchema,
+  savedProjectSchema,
+  uniqueMcpConnectionNames,
   validateAgentProject,
 } from "./domain.ts";
 import type { Agent, ProjectInput } from "./domain.ts";
@@ -17,7 +19,8 @@ export function editProject(
   others: readonly ProjectInput[],
   agents: readonly Pick<Agent, "mcpTools">[],
 ) {
-  const next = projectSchema.parse({
+  // Defaults a saved project lacks are not a change.
+  const saved = savedProjectSchema.parse({
     name: current.name,
     origin: current.origin,
     notes: current.notes,
@@ -26,8 +29,13 @@ export function editProject(
     testAccount: current.testAccount,
     sourceRepository: current.sourceRepository,
     mcps: current.mcps,
-    ...patch,
   });
+  const next = savedProjectSchema.parse({ ...saved, ...patch });
+  ensure(
+    isDeepStrictEqual(saved.mcps, next.mcps) ||
+      uniqueMcpConnectionNames(next.mcps),
+    duplicateMcpConnectionMessage,
+  );
   next.name ||= next.origin.slice(0, 200);
   ensure(
     !others.some((p) => p.origin === next.origin),
@@ -40,7 +48,7 @@ export function editProject(
     409,
   );
   const accessChanged = projectAccessFields.some(
-    (field) => !isDeepStrictEqual(current[field], next[field]),
+    (field) => !isDeepStrictEqual(saved[field], next[field]),
   );
   if (accessChanged)
     for (const agent of agents) validateAgentProject(agent, next);

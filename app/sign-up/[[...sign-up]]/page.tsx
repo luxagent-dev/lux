@@ -2,7 +2,7 @@ import { ClerkFailed, ClerkLoading, SignUp } from "@clerk/nextjs";
 import { identityKind } from "../../../src/identity.ts";
 import { AuthCardFailed, AuthCardPending } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
-import styles from "../../auth-page.module.css";
+import { look } from "../../homepage/account-look.ts";
 import { authUrl, safeAuthRedirect } from "../../auth-redirect";
 import LocalAuthForm from "../../local-auth-form";
 import { createInvitedAccount } from "../../local-session";
@@ -24,14 +24,14 @@ async function InvitedAccount({
   const invitation = link && (await pendingInvitation(link.link, link.token));
   if (!invitation)
     return (
-      <div className={styles.localCard}>
-        <h1 className={styles.cardTitle}>Create a Lux account</h1>
-        <p className={styles.localFooter}>
+      <div>
+        <h1 className={look.title}>Create a Lux account</h1>
+        <p className={look.note}>
           {link
             ? "This invitation has expired or was cancelled. Ask for a new link."
             : "To make an account, open the invitation link you were sent."}
         </p>
-        <p className={styles.localFooter}>
+        <p className={look.note}>
           Already have an account? <a href={signIn}>Sign in</a>
         </p>
       </div>
