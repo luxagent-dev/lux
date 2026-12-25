@@ -587,18 +587,27 @@ export async function listPeople() {
 }
 
 // Removes a person from the server: their sessions end, they leave every
-// workspace, and their API tokens and agent connections stop working. Company
-// workspace records stay with the workspace. The address can be invited again.
+// workspace, and their API tokens, agent connections, and chat bindings stop
+// working. Company workspace records stay with the workspace. The address can
+// be invited again.
 // Removing someone already removed finishes any step that failed before.
 export async function removePerson(id: string) {
   ensure(id !== OWNER_ID, "The server owner can't be removed.", 409);
-  const found = await database().query(
-    `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
-     WHERE id=$1 RETURNING id`,
-    [z.uuid().parse(id), randomUUID()],
-  );
-  ensure(found.rowCount, "Account not found.", 404);
+  z.uuid().parse(id);
   const owner = localOwner(id);
+  const store = new PostgresStore(owner);
+  await store.transaction(async () => {
+    const found = await store.query(
+      `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
+       WHERE id=$1 RETURNING id`,
+      [id, randomUUID()],
+    );
+    ensure(found.rowCount, "Account not found.", 404);
+    await store.query(
+      "DELETE FROM lux_webhooks WHERE owner=$1 AND kind IN ('slack','discord') AND oauth_managed=true",
+      [owner],
+    );
+  });
   for (const table of ["lux_customer_tokens", "lux_agent_connections"])
     await database().query(
       `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,
