@@ -22,7 +22,6 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
-      - run: podman --version; podman compose version || true; which docker-compose; ls /usr/libexec/docker/cli-plugins || true
       - if: ${{ !matrix.fixed }}
         run: sed -i '/^COPY app\/content-pages/d' Containerfile
       - run: podman build -f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server:dev .
