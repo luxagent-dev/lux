@@ -3069,17 +3069,15 @@ function WorkspaceBoot({
         </section>
       )}
       {slow ? <SlowNotice retry={retry} /> : null}
-      {route.name === "findings" ? (
-        <FindingListPlaceholder label="Loading your workspace" />
-      ) : (
-        <RoutePlaceholder route={route} />
-      )}
+      <RoutePlaceholder route={route} />
     </>
   );
 }
 
 function RoutePlaceholder({ route }: { route: Route }) {
-  return route.name === "run" ? (
+  return route.name === "findings" ? (
+    <FindingListPlaceholder label="Loading your workspace" />
+  ) : route.name === "run" ? (
     <RunPlaceholder />
   ) : route.name === "finding" ? (
     <FindingPlaceholder />

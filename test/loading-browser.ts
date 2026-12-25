@@ -151,6 +151,23 @@ const cases: Case[] = [
     },
   },
   {
+    // The list's code can arrive after the workspace does.
+    name: "findings-code",
+    hold: "**/chunks/finding-inbox-*.js",
+    path: "/#findings",
+    check: async (page) => {
+      await status(page, "Loading your workspace").waitFor();
+      await page.locator("#findings-nav .nav-count").waitFor({
+        state: "attached",
+      });
+      await heading(page, "Findings").waitFor();
+    },
+    anchor: (page) => heading(page, "Findings"),
+    loaded: async (page) => {
+      await page.getByText(finding.title, { exact: true }).first().waitFor();
+    },
+  },
+  {
     name: "section",
     hold: "**/chunks/repairs-*.js",
     path: `/#agent/${agent.id}`,
@@ -219,7 +236,7 @@ try {
           await page.screenshot({ path: `${output}/${name}-loading.png` });
           const before = await item.anchor?.(page).boundingBox();
           // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (!["section", "dialog"].includes(item.name)) {
+          if (!["findings-code", "section", "dialog"].includes(item.name)) {
             await page.clock.runFor(8000);
             await page
               .getByText("This is taking longer than usual.")
