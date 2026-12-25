@@ -412,7 +412,7 @@ test("production integration requires every partition before issuing its source 
   assert.equal(jobs.gate.if, "always()");
   assert(
     jobs.gate.steps.some(
-      (step: any) => step.run === "node scripts/ci-partitions.mjs verify",
+      (step: any) => step.run === "bun scripts/ci-partitions.mjs verify",
     ),
   );
   assert(

@@ -208,10 +208,12 @@ test("a real error hidden from PR selection still fails the full queue command",
       { cwd: f.root, encoding: "utf8", env: childEnv },
     );
     assert.notEqual(full.status, 0);
-    assert.match(full.stdout, /value/);
     const receipt = JSON.parse(
       await readFile(join(f.root, "test-results/suite-unit.json"), "utf8"),
     );
+    assert.deepEqual(receipt.failedTests, [
+      { file: "test/value.test.ts", name: "value" },
+    ]);
     assert.equal(receipt.passed, false);
     assert.equal(receipt.sourceSha, null);
     const timings = JSON.parse(

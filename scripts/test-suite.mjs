@@ -14,6 +14,7 @@ import { compose } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import durations from "./test-report.mjs";
+import { bunTestDurations, nodeTestFiles, runBunTests } from "./bun-tests.mjs";
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 const sourceSha = checkedSourceSha();
@@ -259,12 +260,61 @@ const diagnostic = () => ({
   failedTests,
   databasesRemoved,
 });
+const recordFailure = (failure) => {
+  if (failedTests.length < 100)
+    failedTests.push({
+      file: failure.file,
+      name: String(failure.name)
+        .replace(/\p{Cc}/gu, " ")
+        .slice(0, 200),
+    });
+  // Preserve failures even if a later timeout prevents the final receipt.
+  // Store test identities, never exception payloads or connection strings.
+  writeFileSync(
+    `test-results/failures-${kind}.json`,
+    JSON.stringify(diagnostic()) + "\n",
+  );
+};
+// Unit tests run with Bun, except the files that check Node itself. Those take
+// one of the workers. Browser and hosted checks are Node programs, not tests.
+const bunFiles =
+  kind === "unit"
+    ? orderedFiles.filter((file) => !nodeTestFiles.includes(file))
+    : [];
+const nodeFiles = orderedFiles.filter((file) => !bunFiles.includes(file));
+const bothRunners = bunFiles.length > 0 && nodeFiles.length > 0;
+const bunReport = "test-results/suite-unit-bun.xml";
+let bunDurations = [];
+const bunRun = async () => {
+  const status = await runBunTests({
+    files: bunFiles,
+    concurrency: bothRunners ? Math.max(1, concurrency - 1) : concurrency,
+    seed,
+    env: environment,
+    signal: cancellation.signal,
+    report: bunReport,
+    onFailure: recordFailure,
+  });
+  code ||= status && 1;
+  bunDurations = bunTestDurations(bunReport, bunFiles);
+};
+let bunFinished = Promise.resolve();
 try {
-  if (files.length) {
+  if (bunFiles.length) {
+    delete process.env.NODE_TEST_CONTEXT;
+    rmSync(bunReport, { force: true });
+    bunFinished = bunRun();
+    // It is awaited below, after the Node files. Until then a rejection must not
+    // stop this process, or the clean-up and the report would be lost.
+    bunFinished.catch(() => {});
+    // Files that share one database take turns, so the runners do as well.
+    if (concurrency === 1) await bunFinished;
+  }
+  if (nodeFiles.length) {
     delete process.env.NODE_TEST_CONTEXT;
     const stream = run({
-      files: orderedFiles,
-      concurrency,
+      files: nodeFiles,
+      concurrency: bothRunners ? 1 : concurrency,
       timeout: kind === "unit" ? 60000 : 600000,
       signal: cancellation.signal,
       env: environment,
@@ -295,23 +345,11 @@ try {
           ),
         )?.file;
       if (
-        failedTests.length < 100 &&
         !["cancelledByParent", "testAborted"].includes(
           data.details.error?.failureType,
         )
       )
-        failedTests.push({
-          file: file || null,
-          name: String(data.name)
-            .replace(/\p{Cc}/gu, " ")
-            .slice(0, 200),
-        });
-      // Preserve failures even if a later timeout prevents the final receipt.
-      // Store test identities, never exception payloads or connection strings.
-      writeFileSync(
-        `test-results/failures-${kind}.json`,
-        JSON.stringify(diagnostic()) + "\n",
-      );
+        recordFailure({ file: file || null, name: data.name });
       // Keep the actual assertion when a later job timeout prevents reporters
       // from writing their final summary and XML.
       console.error(data.details.error);
@@ -330,11 +368,32 @@ try {
       return finished(report);
     });
     await Promise.all([...reports, finished(xml), finished(timing)]);
-    if (interrupted) code = 130;
   }
+  await bunFinished;
+  if (bunFiles.length) {
+    const path = "test-results/durations-unit.json";
+    const node = nodeFiles.length
+      ? JSON.parse(readFileSync(path, "utf8")).files
+      : [];
+    writeFileSync(
+      path,
+      JSON.stringify(
+        {
+          sourceSha,
+          workflowSha: process.env.GITHUB_SHA || null,
+          files: [...node, ...bunDurations],
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  }
+  if (interrupted) code = 130;
 } catch (error) {
-  console.error(error);
-  code = 1;
+  if (!interrupted) console.error(error);
+  code = interrupted ? 130 : 1;
+  cancellation.abort();
+  await bunFinished.catch(() => {});
 } finally {
   process.off("SIGINT", stop);
   process.off("SIGTERM", stop);
@@ -350,7 +409,8 @@ try {
       );
       for (const { datname } of rows) {
         assert.match(datname, /^lux_test_ci_[a-f0-9]{16}_[a-f0-9]{16}$/);
-        await admin.query(`DROP DATABASE ${datname} WITH (FORCE)`);
+        // A stopping test file may have just removed its own.
+        await admin.query(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`);
       }
       databasesRemoved = true;
     } catch (error) {
