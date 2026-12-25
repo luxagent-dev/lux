@@ -22,6 +22,17 @@ export async function pickInFindingsMenu(page: Page, name: string) {
     .click();
 }
 
+/** Opens one of the menus inside that menu. */
+export async function openFindingsSubmenu(page: Page, name: RegExp) {
+  const item = page.getByRole("menuitem", { name });
+  await item.hover();
+  // A menu that just opened ignores the first movement over it. A hand makes
+  // many; the test makes a second one.
+  const box = (await item.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 + 4, box.y + box.height / 2);
+  await page.locator('[role="menuitem"][aria-expanded="true"]').waitFor();
+}
+
 /** Picks one entry of a row's own menu, which appears on the row. */
 export async function pickInRowMenu(page: Page, row: Locator, name: string) {
   await row.hover();

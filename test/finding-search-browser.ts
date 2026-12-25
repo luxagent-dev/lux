@@ -1,6 +1,10 @@
 // Failures: calendar boundaries/DST, inconsistent counts, sorting after
 // pagination, lost URL filters and drift between REST, MCP and browser results.
-import { openFindingsMenu, pickInFindingsMenu } from "./findings-page.ts";
+import {
+  openFindingsMenu,
+  openFindingsSubmenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -162,7 +166,7 @@ try {
     await page.goto(app.origin + "/#findings");
     await page.locator("[data-inbox-ready]").waitFor();
     await openFindingsMenu(page);
-    await page.getByRole("menuitem", { name: /^Sort/ }).click();
+    await openFindingsSubmenu(page, /^Sort/);
     await page
       .getByRole("menuitemradio", { name: "Highest severity", exact: true })
       .click();

@@ -13,6 +13,7 @@ import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import {
   openFindingsMenu,
+  openFindingsSubmenu,
   pickInFindingsMenu,
   pickInRowMenu,
 } from "./findings-page.ts";
@@ -223,7 +224,7 @@ try {
         });
         await staysOnScreen(page, "Severity", async () => {
           await openFindingsMenu(page);
-          await page.getByRole("menuitem", { name: /^Severity/ }).click();
+          await openFindingsSubmenu(page, /^Severity/);
           await page.getByRole("menuitemradio", { name: "High" }).waitFor();
         }).catch(async (cause) => {
           // Escape closes a menu inside a menu first.

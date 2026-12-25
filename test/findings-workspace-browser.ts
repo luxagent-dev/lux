@@ -9,7 +9,11 @@
 // three headers stop lining up; an empty list leaves the finding side blank.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/findings-workspace-browser.
-import { checkRowEdges, openFindingsMenu } from "./findings-page.ts";
+import {
+  checkRowEdges,
+  openFindingsMenu,
+  openFindingsSubmenu,
+} from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
@@ -213,7 +217,7 @@ try {
 
     // Filters, order, scroll position and the row survive opening and Back.
     await openFindingsMenu(page);
-    await page.getByRole("menuitem", { name: /^Severity/ }).click();
+    await openFindingsSubmenu(page, /^Severity/);
     await page
       .getByRole("menuitemradio", { name: "High", exact: true })
       .click();
@@ -222,7 +226,7 @@ try {
     // Newest first: the usual order follows the last change, and reading a
     // finding counts as one.
     await openFindingsMenu(page);
-    await page.getByRole("menuitem", { name: /^Sort/ }).click();
+    await openFindingsSubmenu(page, /^Sort/);
     await page
       .getByRole("menuitemradio", { name: "Newest first", exact: true })
       .click();
