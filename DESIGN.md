@@ -136,23 +136,23 @@ Monospace is only for code and commands.
 
 **P1.** Reuse these. You must not make a second version of one.
 
-| Need                   | Copy                                            | Notes                                                             |
-| ---------------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
-| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other     |
-| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream         |
-| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                 |
-| Text link on a page    | The link in `how-it-works.tsx`                  | Bright text and an arrow                                          |
-| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                 |
-| Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                 |
-| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                   |
-| List beside a detail   | The findings view in `console-demo.tsx`         | One column below 1024px                                           |
-| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                  |
-| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                   |
-| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px |
-| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                           |
-| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                    |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check      |
-| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                     |
+| Need                   | Copy                                            | Notes                                                                             |
+| ---------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other                     |
+| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                         |
+| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                 |
+| Text link on a page    | The link in `how-it-works.tsx`                  | Bright text and an arrow                                                          |
+| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                 |
+| Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                                 |
+| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                   |
+| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the list is full width and a finding opens as its own page (D3) |
+| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                  |
+| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                   |
+| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                 |
+| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                                           |
+| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                    |
+| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check                      |
+| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                     |
 
 **P2.** A view must have at most one cream button.
 
@@ -184,24 +184,16 @@ Monospace is only for code and commands.
 
 ## Dashboard
 
-**D1.** The dashboard must follow the homepage console: sidebar, list, open item. It is inbox first, so Findings is the first thing people see.
+**D1.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. The light theme stays.
 
 **D2.** Colors, sizes, spacing and corners must come from the tokens in [web/style.css](web/style.css), and controls from `web/ui.tsx` or Kumo. `bun run lint` checks this.
 
-**D3. Provisional, waiting for #1419:** the type scale (12, 13, 14, 16 and 24px), 32px controls, 48px headers, `web/arc` buttons and menus, and the neutral dark values in `web/style.css`.
+These are **provisional** until #1419 merges:
 
-**D4. Provisional, waiting for the owner:** differences between #1419 and this guide.
-
-| Topic         | This guide            | #1419                      |
-| ------------- | --------------------- | -------------------------- |
-| Console font  | Inter                 | System font                |
-| Main button   | Cream `#f3efe6`       | Cool white `#ededee`       |
-| Focus outline | Blue                  | Gray                       |
-| Menu corners  | `0.5rem`              | 12px                       |
-| Blue          | Focus only            | Also marks unread findings |
-| Gold          | Never a status        | Marks urgent findings      |
-| First page    | Findings              | Opens on Home              |
-| Light theme   | Homepage is dark only | Light, dark and system     |
+- **D3.** The dashboard is inbox first. It must open on Findings, a full-width list with nothing open. A finding must open as its own page.
+- **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. The main content must sit in a rounded panel on a darker frame.
+- **D5.** Search will be its own page, with type filters across the top.
+- **D6.** The type scale is 12, 13, 14, 16 and 24px. Controls are 32px high and headers 48px. Buttons and menus come from `web/arc`.
 
 ## Do and don't
 
