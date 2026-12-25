@@ -5,8 +5,9 @@
 //
 // Layout: <root>/runs/<run id>/<name>/ holds the files and .lux-store.json.
 // Writers fill <root>/tmp/<random>/ and rename it into place, so readers see a
-// whole artifact or none. All Lux runner accounts share the root's group;
-// entries are group-writable so any of them can replace or prune them.
+// whole artifact or none. A store is writable by one runner trust domain.
+// Provisioning gives PR feedback a separate root and Unix group; release and
+// controller consumers default to the protected store, never the legacy one.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -32,7 +33,7 @@ const ABANDONED_MS = 6 * 3600000;
 const MAX_BYTES = 4 * 1024 ** 3;
 
 export function storeRoot() {
-  return resolve(process.env.LUX_CI_STORE || "/srv/lux-ci-store");
+  return resolve(process.env.LUX_CI_STORE || "/srv/lux-ci-trusted-store");
 }
 async function root() {
   const directory = storeRoot();
@@ -295,6 +296,7 @@ export async function put(
       `The CI artifact ${name} already exists in run ${run} attempt ${attempt}.`,
     );
   await makeDirectory(join(base, "tmp"));
+  await makeDirectory(dirname(runDirectory));
   await makeDirectory(runDirectory);
   const staging = join(base, "tmp", randomBytes(12).toString("hex"));
   await makeDirectory(staging);

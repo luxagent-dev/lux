@@ -156,6 +156,7 @@ test("uploads keep GitHub's paths, hidden-file rule, and group access", async ()
     assert.equal(entry.attempt, 1);
     assert.equal(entry.expired, false);
     const directory = join(f.store, "runs/100/evidence");
+    assert.equal((await stat(join(f.store, "runs"))).mode & 0o070, 0o070);
     assert.equal((await stat(directory)).mode & 0o070, 0o070);
     assert.equal(
       (await stat(join(directory, "test-results/nested"))).mode & 0o070,
