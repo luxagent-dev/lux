@@ -149,6 +149,7 @@ interface Identity {
   page?: Page;
   secrets: Map<string, string>;
   blocked: string[];
+  stopped: Set<string>;
   proxy?: BrowserProxy;
   assets: Map<string, { response: HttpResult; expires: number }>;
   assetBytes: number;
@@ -389,6 +390,7 @@ export class Executor {
         jar: new CookieJar(),
         secrets: new Map(),
         blocked: [],
+        stopped: new Set(),
         pending: new Set(),
         saving: new Set(),
         loading: new Set(),
@@ -1037,18 +1039,12 @@ export class Executor {
             request.headers().accept?.includes("text/event-stream")
           ) {
             const reason = stopped("live stream");
-            await failed(new Error(reason));
-            // A failed request makes the page reconnect every few seconds. An
-            // error answer it can read ends the stream.
-            return await route.fulfill({
-              status: 403,
-              contentType: "text/plain",
-              headers: {
-                "access-control-allow-origin": request.headers().origin ?? "*",
-                "access-control-allow-credentials": "true",
-              },
-              body: reason,
-            });
+            // The page retries a stream every few seconds. Say this once.
+            if (!identity.stopped.has(reason)) {
+              identity.stopped.add(reason);
+              await failed(new Error(reason));
+            }
+            return await route.abort();
           }
           // One request on the way to the page's response. A redirect repeats
           // it, so every step passes the same scope and credential checks.
@@ -1114,8 +1110,11 @@ export class Executor {
                 !scoped &&
                 error instanceof Error &&
                 error.name === "TimeoutError"
-              )
-                throw new Error(stopped("request after 60 seconds"));
+              ) {
+                const reason = stopped("request after 60 seconds");
+                identity.stopped.add(reason);
+                throw new Error(reason);
+              }
               throw error;
             });
             network.bytes += response.bytes.length;
@@ -2081,6 +2080,7 @@ export class Executor {
             defaultValue: dialog.defaultValue(),
           },
           blocked: identity.blocked,
+          ...(identity.stopped.size ? { stopped: [...identity.stopped] } : {}),
         },
         identity,
       );
@@ -2184,6 +2184,7 @@ export class Executor {
             }
           : {}),
         blocked: identity.blocked,
+        ...(identity.stopped.size ? { stopped: [...identity.stopped] } : {}),
       },
       identity,
     );
