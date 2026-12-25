@@ -8,7 +8,8 @@
 //
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
-// heading moves between the two, or a blocked Clerk script leaves no message.
+// heading moves between the two, the loading form's buttons are empty, or a
+// blocked Clerk script leaves no message.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
@@ -300,6 +301,17 @@ try {
       ["/sign-in", "Sign in to Lux", "Sign up"],
     ] as const) {
       await page.goto(`${app.origin}${path}?redirect_url=%2Fadmin`);
+      // Classes written outside app/homepage are never built, so a bar that
+      // stands in for a button's text would be there with no width.
+      const bars = page.getByRole("status").locator("span:empty");
+      await bars.first().waitFor();
+      assert.deepEqual(
+        await bars.evaluateAll((all) =>
+          all.map((bar) => Math.round(bar.getBoundingClientRect().width)),
+        ),
+        [144, 64],
+        "Each button that is still loading shows a bar.",
+      );
       const heading = page.getByRole("heading", { level: 1, name: title });
       headings.push((await heading.boundingBox())!.y);
       assert.match(

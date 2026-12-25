@@ -50,7 +50,8 @@ export const look = {
   notice: `mb-8 rounded-[0.75rem] border border-line-strong bg-card px-4 py-3 flex items-start gap-3 ${small} text-[#a4a4a2] [&>svg]:mt-0.5 [&>svg]:shrink-0`,
   noticeTitle: "font-medium text-[#ededeb]",
   /** Stands in for text that is not known yet. */
-  bar: "block h-2 rounded-[0.25rem] bg-[#262626]",
+  longBar: "block h-2 w-36 rounded-[0.25rem] bg-[#262626]",
+  shortBar: "block h-2 w-16 rounded-[0.25rem] bg-[#262626]",
 };
 
 /** Clerk's parts by name. `.landing` puts these above Clerk's own styles. */

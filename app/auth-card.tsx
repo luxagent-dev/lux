@@ -71,13 +71,13 @@ export function AuthCardPending({
         label={flow === "sign-in" ? "Loading sign-in" : "Loading sign-up"}
       >
         <div className={look.quiet}>
-          <span className={`${look.bar} w-36`} />
+          <span className={look.longBar} />
         </div>
         <p className={look.divider}>or</p>
         <Field label="Email address" />
         {flow === "sign-up" ? <Field label="Password" /> : null}
         <div className={look.quiet}>
-          <span className={`${look.bar} w-16`} />
+          <span className={look.shortBar} />
         </div>
       </Pending>
     </Card>
