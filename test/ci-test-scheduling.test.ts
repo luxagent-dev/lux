@@ -124,6 +124,8 @@ test("unit files run together unless they would share one database", async () =>
         join(directory, file),
         `import {access,appendFile,writeFile} from 'node:fs/promises';
 import {setTimeout} from 'node:timers/promises';
+import test from 'node:test';
+test('sample',()=>{});
 await writeFile('started-${index}','');
 let together=false;
 for(let i=0;i<(process.env.DATABASE_URL?5:200)&&!together;i++){together=await access('started-${1 - index}').then(()=>true,()=>false);if(!together)await setTimeout(50);}

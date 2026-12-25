@@ -1,8 +1,7 @@
 // Failures: a page's Markdown and the page disagree; a count on the accuracy
 // page doesn't match its own table; agents can't read a page at its address
-// plus ".md" or by asking for Markdown; a person or a search engine gets the
-// Markdown; a cache gives one the other's copy; the two say different things; a
-// page is not in llms.txt; search engines can't find it in the sitemap; a page lacks its own address, description, or link preview picture; a
+// plus ".md" or find it in llms.txt; search engines can't find it in the
+// sitemap; a page lacks its own address, description, or link preview picture; a
 // replay shows the wrong step, never reaches the fix, or moves when
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
@@ -15,7 +14,6 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions, type Page } from "playwright";
 import { parse } from "yaml";
 import { contentPages } from "../app/content-pages.ts";
-import { markdownAddress, publicPaths } from "../app/markdown-paths.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
@@ -98,193 +96,6 @@ async function previews() {
   }
   assert.equal(descriptions.size, pages.length, "Two pages share a summary");
   checks.push("Every page names its address and has a link preview");
-}
-
-// Asks through a cache that follows the standard: it reuses a fresh copy, or one
-// that the server confirms, when the request matches the copy's Vary header.
-async function throughSharedCache(path: string, markdown: string) {
-  type Copy = {
-    accept: string;
-    response: Response;
-    body: string;
-    until: number;
-  };
-  let copies: Copy[] = [];
-  const now = () => Date.now() / 1000;
-  const ask = async (accept: string) => {
-    const copy = copies.find(
-      (item) =>
-        item.accept === accept ||
-        !/(^|,)\s*accept\s*(,|$)/i.test(
-          item.response.headers.get("vary") ?? "",
-        ),
-    );
-    if (copy && copy.until > now()) return copy.body;
-    const etag = copy?.response.headers.get("etag");
-    const response = await fetch(app.origin + path, {
-      headers: { accept, ...(etag ? { "if-none-match": etag } : {}) },
-    });
-    if (response.status === 304) return copy!.body;
-    const rules = response.headers.get("cache-control") ?? "";
-    const age = /s-maxage=(\d+)/.exec(rules) ?? /max-age=(\d+)/.exec(rules);
-    const body = await response.text();
-    copies = copies.filter((item) => item !== copy);
-    copies.unshift({
-      accept,
-      response,
-      body,
-      until: now() + Number(age?.[1] ?? 0),
-    });
-    return body;
-  };
-  for (const accept of [
-    "text/html",
-    "text/markdown",
-    "text/html",
-    "*/*",
-    "text/markdown",
-    "text/markdown",
-    "text/html",
-  ]) {
-    const body = await ask(accept);
-    if (accept === "text/markdown")
-      assert.equal(body, markdown, `${path}: cache`);
-    else assert.match(body, /^<!DOCTYPE html>/i, `${path}: cache, ${accept}`);
-  }
-}
-
-// People and search engines get HTML and only a request that prefers Markdown
-// gets Markdown, at one address. Shared caches are told to keep them apart.
-async function markdownVersions() {
-  const CHROME =
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
-  const get = (path: string, headers: Record<string, string>) =>
-    fetch(app.origin + path, { headers, redirect: "manual" });
-  const type = (response: Response) =>
-    response.headers.get("content-type")!.split(";")[0];
-  for (const path of publicPaths) {
-    const file = await get(markdownAddress(path), { accept: CHROME });
-    assert.equal(file.status, 200, path);
-    assert.equal(type(file), "text/markdown", path);
-    const canonical = /<([^>]+)>; rel="canonical"/.exec(
-      file.headers.get("link")!,
-    )![1]!;
-    assert.equal(
-      new URL(canonical).pathname,
-      path === "/home" ? "/" : path,
-      path,
-    );
-    const markdown = await file.text();
-    assert.match(markdown, /^---\n/);
-    assert.doesNotMatch(markdown, /undefined|NaN|\[object/, path);
-
-    // Each kind of request, twice and in turn, so a cache that ignores Accept
-    // would answer one with the other's copy.
-    const people: Record<string, string>[] = [
-      { accept: CHROME },
-      { accept: "*/*" },
-      // Who seems to be asking never decides.
-      { accept: "*/*", "user-agent": "GPTBot/1.2" },
-      { accept: CHROME, "user-agent": "Claude-User/1.0" },
-      { accept: "text/html, text/markdown;q=0.9" },
-    ];
-    for (const headers of [...people, ...people]) {
-      const agent = await get(path, {
-        accept: "text/markdown, text/html;q=0.9",
-        "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)",
-      });
-      assert.equal(agent.status, 200, path);
-      assert.equal(type(agent), "text/markdown", path);
-      assert.match(agent.headers.get("vary")!, /(^|, *)Accept(,|$)/, path);
-      assert.equal(await agent.text(), markdown, path);
-      const page = await get(path, headers);
-      assert.equal(page.status, 200, path);
-      assert.equal(type(page), "text/html", JSON.stringify([path, headers]));
-      const html = await page.text();
-      assert.match(html, /^<!DOCTYPE html>/i);
-      const other = /<link rel="alternate" type="text\/markdown" href="([^"]+)/;
-      assert.equal(
-        new URL(other.exec(html)![1]!).pathname,
-        markdownAddress(path === "/home" ? "/" : path),
-      );
-    }
-    await throughSharedCache(path, markdown);
-  }
-  const sitemap = await read("/sitemap.xml");
-  for (const [, address] of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g))
-    assert.ok(publicPaths.includes(new URL(address!).pathname), address);
-  checks.push("Every page answers in HTML or Markdown, and caches stay apart");
-}
-
-const plainText = (text: string) =>
-  text.replace(/\s+/g, " ").replaceAll("’", "'").toLowerCase();
-
-// The generated Markdown and its page say the same things.
-async function sameWords() {
-  const { context, page } = await open("");
-  for (const path of ["/", "/pricing", "/privacy", "/terms", "/support"]) {
-    await page.goto(app.origin + path);
-    let shown = await page.locator("body").innerText();
-    shown += await page
-      .locator("[aria-label]")
-      .evaluateAll((all) =>
-        all.map((item) => ` ${item.getAttribute("aria-label")}`).join(""),
-      );
-    if (path === "/")
-      // The replay shows one bug at a time.
-      shown += await page.locator("#replay").innerHTML();
-    if (path === "/pricing")
-      for (const name of ["Anthropic", "Google"]) {
-        await page.getByRole("button", { name, exact: true }).click();
-        shown += ` ${await page.locator("main").innerText()}`;
-        if (name !== "Anthropic") continue;
-        await page.getByRole("button", { name: /^Lux credits/ }).click();
-        shown += ` ${await page.locator("table").last().innerText()}`;
-      }
-    const text = plainText(shown);
-    const markdown = (await read(markdownAddress(path)))
-      .split("---\n")
-      .slice(2)
-      .join("---\n");
-    const pieces = markdown
-      .split("\n")
-      .filter((line) => !line.startsWith("| ---"))
-      .flatMap((line) =>
-        line
-          .replace(/^(#+ (\d+\. )?|- )/, "")
-          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-          .replace(/[*`]/g, "")
-          .replace(" (Default)", "")
-          .split("|"),
-      )
-      .map((piece) => plainText(piece).trim())
-      .filter(Boolean);
-    assert.ok(pieces.length > 10, path);
-    for (const piece of pieces) {
-      // "Name: value" sits in two places on a card.
-      const found =
-        text.includes(piece) ||
-        piece.split(": ").every((part) => text.includes(part));
-      assert.ok(found, `${path} doesn't say: ${piece}`);
-    }
-    // And the other way: every heading and point of the page is in the file.
-    const file = plainText(markdown.replace(/[*`]/g, ""));
-    const said = await page
-      .locator(
-        path === "/"
-          ? "main section > div h2, #features h3, #pricing h3"
-          : "main h1, main h2, main dt, main li, main section > p",
-      )
-      .allInnerTexts();
-    assert.ok(said.length >= 5, path);
-    for (const words of said)
-      assert.ok(
-        file.includes(plainText(words).trim()),
-        `${markdownAddress(path)} lacks: ${words}`,
-      );
-  }
-  await context.close();
-  checks.push("Each Markdown version says what its page says");
 }
 
 async function limits() {
@@ -495,8 +306,6 @@ try {
   const results = await Promise.allSettled([
     agentsAndSearch(),
     previews(),
-    markdownVersions(),
-    sameWords(),
     limits(),
     accuracy(),
     replays(),

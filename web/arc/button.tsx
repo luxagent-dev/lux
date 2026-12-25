@@ -25,7 +25,13 @@ const classes = (
 
 export const Button = forwardRef<
   HTMLButtonElement,
-  Look & ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }
+  Look &
+    ButtonHTMLAttributes<HTMLButtonElement> & {
+      loading?: boolean;
+      /** Classes for a page with its own look, in place of the dashboard's. */
+      look?: string;
+      spinner?: ReactNode;
+    }
 >(function Button(
   {
     variant,
@@ -33,6 +39,8 @@ export const Button = forwardRef<
     shape,
     icon,
     loading = false,
+    look,
+    spinner = <LoadingIcon size={16} className="arc-spinner" />,
     disabled,
     className,
     children,
@@ -49,9 +57,9 @@ export const Button = forwardRef<
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={classes({ variant, size, shape }, className)}
+      className={look ?? classes({ variant, size, shape }, className)}
     >
-      {loading ? <LoadingIcon size={16} className="arc-spinner" /> : null}
+      {loading ? spinner : null}
       {icon}
       {children}
     </button>

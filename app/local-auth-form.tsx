@@ -1,9 +1,11 @@
 "use client";
 
-import { useActionState, type ReactNode } from "react";
-import { Input } from "@cloudflare/kumo/components/input";
-import "@cloudflare/kumo/styles/standalone";
-import styles from "./auth-page.module.css";
+import { useActionState, useId, type ReactNode } from "react";
+import { Alert } from "./homepage/arc/alert.tsx";
+import { Button } from "./homepage/arc/button.tsx";
+import { FormField } from "./homepage/arc/form-field.tsx";
+import { PasswordInput } from "./homepage/arc/password-input.tsx";
+import { look } from "./homepage/account-look.ts";
 import type { FormResult } from "./local-session";
 
 export interface LocalAuthField {
@@ -40,42 +42,65 @@ export default function LocalAuthForm({
   footer?: ReactNode;
 }) {
   const [result, run, pending] = useActionState(action, {});
+  const id = useId();
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
-    <form className={styles.localCard} action={run}>
-      <div>
-        <h1 className={styles.cardTitle}>{title}</h1>
-        {subtitle ? <p className={styles.cardSubtitle}>{subtitle}</p> : null}
+    <form action={run}>
+      <h1 className={look.title}>{title}</h1>
+      {subtitle ? <p className={look.subtitle}>{subtitle}</p> : null}
+      <div className={look.message}>
+        {result.error ? (
+          <Alert
+            tone="danger"
+            id="local-auth-error"
+            className={look.error}
+            title={result.error}
+          />
+        ) : null}
       </div>
       {lead}
       {Object.entries(hidden).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
-      {fields.map((field, index) => (
-        <Input
-          key={field.name}
-          label={field.label}
-          name={field.name}
-          type={field.type}
-          autoComplete={field.autoComplete}
-          required
-          readOnly={field.value !== undefined}
-          defaultValue={field.value}
-          autoFocus={index === firstEditable}
-          aria-invalid={result.error ? true : undefined}
-          aria-describedby={result.error ? "local-auth-error" : undefined}
-        />
-      ))}
-      {result.error ? (
-        <p id="local-auth-error" className={styles.localError} role="alert">
-          {result.error}
-        </p>
-      ) : null}
-      {/* design-system: native button: matches the primary action of the hosted sign-in card on this page. */}
-      <button className={styles.localSubmit} type="submit" disabled={pending}>
+      {fields.map((field, index) => {
+        const { label, value, type, ...names } = field;
+        const control = {
+          ...names,
+          id: `${id}-${field.name}`,
+          className: look.input,
+          required: true,
+          readOnly: value !== undefined,
+          defaultValue: value,
+          autoFocus: index === firstEditable,
+          "aria-invalid":
+            result.error && value === undefined ? true : undefined,
+          "aria-describedby": result.error ? "local-auth-error" : undefined,
+        };
+        return (
+          <FormField
+            key={field.name}
+            id={control.id}
+            label={label}
+            className={look.field}
+            labelClassName={look.label}
+          >
+            {type === "password" ? (
+              <PasswordInput
+                {...control}
+                shellClassName={look.passwordShell}
+                revealClassName={look.reveal}
+              />
+            ) : (
+              // design-system: native input: the control inside the Arc form field.
+              <input {...control} type={type} />
+            )}
+          </FormField>
+        );
+      })}
+      <Button className={look.strong} type="submit" loading={pending}>
         {pending ? pendingLabel : submit}
-      </button>
-      {footer ? <p className={styles.localFooter}>{footer}</p> : null}
+      </Button>
+      {footer ? <p className={look.footer}>{footer}</p> : null}
     </form>
   );
 }

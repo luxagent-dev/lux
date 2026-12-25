@@ -96,7 +96,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - name: Install the pinned Vercel CLI when needed
         run: |
           if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
@@ -146,10 +146,13 @@ jobs:
             next-build.tgz
             next-build.json
           retention-days: 1
-      # GitHub's machines cannot read the CI artifact store. The app is built from
-      # public source and settings, so they get it from the Actions cache, which
-      # is free up to a fixed size. Its receipt is checked again after the copy.
+      # GitHub's machines cannot read the CI artifact store, so they get the app
+      # from the Actions cache, which is free up to a fixed size. Pull requests
+      # can read it too: scripts/ci-shared-app.mjs keeps private keys and
+      # settings out, and a candidate from before that script never shares its
+      # app. The app's receipt is checked again after the copy.
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
         with:
           path: |
             next-build.tgz
@@ -175,6 +178,11 @@ jobs:
             cp -a .next/cache "$cache/data"
             printf '%s\n' "$CACHE_KEY" > "$cache/key"
           fi
+      # Pull requests can read this cache. Next keeps the build's private keys in
+      # these two files and makes new ones when they are missing.
+      - name: Remove private keys from the compiler cache
+        if: runner.environment != 'self-hosted'
+        run: rm -f .next/cache/.previewinfo .next/cache/.rscinfo
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
@@ -188,7 +196,7 @@ jobs:
             vercel-build.tgz
             vercel-build.json
           retention-days: 3
-      - run: node scripts/ci-partitions.mjs receipt prepare 1
+      - run: bun scripts/ci-partitions.mjs receipt prepare 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -239,7 +247,7 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 4 }}
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 6 }}
     steps:
       - *a1
       - *a2
@@ -247,14 +255,14 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: full
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-unit
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -339,7 +347,7 @@ jobs:
       - name: Install the browser's fonts
         if: runner.environment == 'github-hosted'
         run: node node_modules/playwright/cli.js install-deps chromium
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
       - &own-store
@@ -357,17 +365,21 @@ jobs:
           node --input-type=module - <<'JS'
           import {execFileSync} from 'node:child_process';
           import {setTimeout} from 'node:timers/promises';
-          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,KEY:key}=process.env;
+          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,GITHUB_REF:ref,KEY:key}=process.env;
           const api=path=>JSON.parse(execFileSync('gh',['api',`repos/${repo}/actions/${path}`],{encoding:'utf8',timeout:15000}));
           const deadline=Date.now()+300000;
           for(;;) {
-            let failed=false;
+            let failed;
             try {
-              if(api(`caches?key=${key}`).actions_caches.some(cache=>cache.key===key)) break;
               const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name==='prepare');
-              failed=build?.status==='completed'&&build.conclusion!=='success';
+              // Only this branch's copy can be restored. Look for it after the
+              // build's status, so a finished build has already saved its copy.
+              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
+              if(build?.status==='completed') failed=build.conclusion==='success'
+                ? 'The app was built, but its copy is missing. Start a new run.'
+                : 'The app build failed.';
             } catch(error) { console.log(`::warning::Could not read the build status from GitHub. Trying again: ${error.message}`); }
-            if(failed) throw Error('The app build failed.');
+            if(failed) throw Error(failed);
             if(Date.now()>deadline) throw Error('The app was not built within five minutes.');
             await setTimeout(3000);
           }
@@ -395,7 +407,7 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -465,7 +477,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: services
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - *own-store
       - *wait-app
@@ -480,6 +492,8 @@ jobs:
           name: queue-image-worker-${{ inputs.candidate }}
           path: worker-image.json
           if-no-files-found: error
+          # On the Mac mini every shard saves the same receipt to one store.
+          overwrite: "true"
           retention-days: 3
       # The first machine also runs the worker and local checks.
       - run: node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}
@@ -487,7 +501,7 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -544,11 +558,11 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: container
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
       - id: worker
         run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
-      - run: node scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -564,6 +578,24 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+  # Builds the image that self-hosters run and starts it with compose.yaml and
+  # empty volumes, then signs in, runs a test and restarts it. A build alone
+  # does not show that the server can start.
+  server:
+    needs: admit
+    # To run this on the Mac mini, set LUX_SERVER_RUNNER to lux-mini-arm64.
+    runs-on: ${{ vars.LUX_SERVER_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - *a1
+      - *a2
+      - *a3
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
   # L9 CI shares this machine. Take its build slot before the heavy jobs start;
   # see scripts/ci-shared-machine.sh. The timing budget starts once it is taken.
   admit:
@@ -577,7 +609,7 @@ jobs:
       - id: admit
         run: bash scripts/ci-shared-machine.sh
   gate:
-    needs: [admit, prepare, unit, checks, images, services]
+    needs: [admit, prepare, unit, checks, images, services, server]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -609,7 +641,21 @@ jobs:
               writeFileSync(`${directory}/ci-partition.json`,gunzipSync(Buffer.from(receipt,'base64')));
             }
           JS
-      - run: node scripts/ci-partitions.mjs verify
+      - run: bun scripts/ci-partitions.mjs verify
+      # Recorded like a failed test, so the release asks for a fix, not a retry.
+      - name: Require the self-hosted server check
+        if: always() && needs.server.result != 'success'
+        env:
+          RESULT: ${{ needs.server.result }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const file='test-results/integration-failure.json';
+          const failure=JSON.parse(readFileSync(file,'utf8'));
+          failure.partitions.push({suite:'server',shard:1,kind:process.env.RESULT==='failure'?'test-failure':'missing'});
+          writeFileSync(file,JSON.stringify(failure,null,2)+'\n');
+          throw Error('The self-hosted server image did not pass. See the server job.');
+          JS
       - run: node scripts/ci-budget.mjs
         if: always()
         env:
