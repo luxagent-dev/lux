@@ -136,7 +136,12 @@ const cases: Case[] = [
     },
     check: async (page) => {
       await status(page, "Loading finding").waitFor();
-      assert.equal(await page.getByRole("heading", { level: 1 }).count(), 0);
+      assert.equal(
+        await page.locator(".finding-page").getByRole("heading").count(),
+        2,
+        "Only Expected and Happened are named before the finding loads",
+      );
+      assert.equal(await page.locator(".finding-page h1").count(), 0);
       assert.equal(await page.getByText("Finding", { exact: true }).count(), 0);
     },
     anchor: (page) => page.locator(".queue-detail-card").first(),

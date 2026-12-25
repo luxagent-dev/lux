@@ -402,7 +402,7 @@ try {
     await actionsPage
       .getByRole("heading", { name: finding.title, exact: true })
       .waitFor();
-    await actionsPage.locator(".queue-detail-heading").waitFor();
+    await actionsPage.locator(".finding-heading").waitFor();
     // The deferred Linear action changes the header columns when it mounts.
     // Wait for it before measuring controls or leaving the pointer over them.
     await actionsPage
@@ -464,11 +464,15 @@ try {
       assert(box && box.x >= 0 && box.x + box.width <= width);
       await actionsPage.mouse.move(0, 0);
     }
+    // Tall enough for the whole report, so the bar with its actions covers none.
+    const size = actionsPage.viewportSize()!;
+    await actionsPage.setViewportSize({ width: size.width, height: 2400 });
     reports.push({
       width,
       state: "direct-report-actions",
       ...(await checkPage(actionsPage, policy)),
     });
+    await actionsPage.setViewportSize(size);
     await actionsPage.screenshot({
       path: `${output}/finding-actions-${width}.png`,
     });
@@ -598,12 +602,12 @@ try {
       }),
     );
     await page.goto(`${app.origin}/#finding/${finding.id}`);
-    const rail = page.getByRole("complementary", { name: "Triage" });
+    const rail = page.getByRole("region", { name: "Triage" });
     const assignee = rail.getByRole("combobox", { name: "Assignee" });
     await assignee.filter({ hasText: "maya.rodriguez" }).waitFor();
     const [box, controls] = await Promise.all([
       assignee.boundingBox(),
-      rail.locator(".queue-controls").boundingBox(),
+      rail.boundingBox(),
     ]);
     assert(
       box!.x + box!.width <= controls!.x + controls!.width + 0.5,
@@ -703,9 +707,14 @@ try {
     .waitFor();
   // Queue conflicts keep the closing reason editable until retry succeeds.
   // Triage controls stay beside the report; nothing has to be opened first.
-  const rail = screenshotPage.getByRole("complementary", { name: "Triage" });
-  for (const label of ["State", "Priority", "Assignee"])
+  const rail = screenshotPage.getByRole("region", { name: "Triage" });
+  for (const label of ["Priority", "Assignee"])
     assert(await rail.getByRole("combobox", { name: label }).isVisible());
+  assert(
+    await screenshotPage
+      .getByRole("combobox", { name: "State", exact: true })
+      .isVisible(),
+  );
   await screenshotPage
     .getByRole("button", { name: "Activity", exact: true })
     .click();
