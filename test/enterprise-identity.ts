@@ -1,4 +1,7 @@
+// Set while nativeIdentityFixture answers Clerk requests.
+export let nativeIdentityActive = false;
 export function nativeIdentityFixture(user: string) {
+  nativeIdentityActive = true;
   const fetchOriginal = globalThis.fetch;
   const state = {
     active: true,
@@ -122,6 +125,7 @@ export function nativeIdentityFixture(user: string) {
   return {
     state,
     close: () => {
+      nativeIdentityActive = false;
       globalThis.fetch = fetchOriginal;
     },
   };

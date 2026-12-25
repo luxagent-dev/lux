@@ -14,6 +14,7 @@
 // - All accounts together send unlimited email.
 // - The provider key reaches a customer response.
 // Uses real HTTP handlers and PostgreSQL. Only the email provider is a fixture.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";

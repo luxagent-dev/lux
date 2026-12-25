@@ -112,11 +112,29 @@ try {
     ).status,
     403,
   );
+  // Invitations end when the directory takes the right to invite away, and
+  // stay ended if the company later manages its members itself.
+  const openInvitations = async () =>
+    (
+      await f.pool.query(
+        "SELECT count(*)::int AS n FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL",
+        [owner],
+      )
+    ).rows[0].n;
+  const invite = () =>
+    f.pool.query(
+      "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,'new@example.test',$4,$3,now()+interval '7 days','admin')",
+      [randomUUID(), owner, `clerk:${user}`, randomUUID()],
+    );
+  await invite();
   assert.equal((await publish("organizationMembership.updated")).status, 200);
+  assert.equal(await openInvitations(), 0);
   assert.equal((await call("/projects")).status, 200);
+  await invite();
   native.state.membershipRole = null;
   // A stale creation event cannot regrant a removed directory member.
   assert.equal((await publish("organizationMembership.created")).status, 200);
+  assert.equal(await openInvitations(), 0);
   assert.equal((await call("/projects")).status, 403);
   assert.equal(
     (

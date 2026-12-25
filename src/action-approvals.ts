@@ -24,6 +24,7 @@ import type { CustomerAccess } from "./customer-access.ts";
 import { requiredScope, tokenSchema } from "./customer-access.ts";
 import { permissionLabels } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
+import { FINDING_INVITER_ACTIVE } from "./invitation-access.ts";
 import {
   findingTeamInviteAcceptSchema,
   findingTeamInviteSchema,
@@ -99,8 +100,8 @@ const routes: Route[] = [
       const { token } = findingTeamInviteAcceptSchema.parse(body);
       const invite = (
         await store.query(
-          `SELECT email,role FROM lux_finding_team_invites WHERE token_hash=$1
-           AND cancelled_at IS NULL AND accepted_at IS NULL AND expires_at>now()`,
+          `SELECT i.email,i.role FROM lux_finding_team_invites i WHERE i.token_hash=$1
+           AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() AND ${FINDING_INVITER_ACTIVE}`,
           [digest(token)],
         )
       ).rows[0];
