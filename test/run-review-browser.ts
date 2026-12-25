@@ -534,11 +534,23 @@ try {
         .getByRole("button", { name: "Add note", exact: true })
         .evaluate((e) => e === document.activeElement),
     );
+    const shown = actionsPage.viewportSize()!;
+    const box = (await menu.boundingBox())!;
+    assert(
+      box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.width <= shown.width &&
+        box.y + box.height <= shown.height,
+      `More finding actions leaves the screen at ${width}px.`,
+    );
+    // Tall enough that the open menu and the action bar cover no report text.
+    await actionsPage.setViewportSize({ width, height: 3200 });
     reports.push({
       width,
       state: "more-finding-actions",
       ...(await checkPage(actionsPage, policy)),
     });
+    await actionsPage.setViewportSize(shown);
     await actionsPage.keyboard.press("Escape");
     assert.equal(await more.getAttribute("aria-expanded"), "false");
     assert(await more.evaluate((e) => e === document.activeElement));
