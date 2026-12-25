@@ -40,6 +40,7 @@ const LINKS: Record<string, string> = {
   "For agents": "/llms.txt",
   "Test an MCP server": "/guides/test-mcp-server",
   "Test pull requests": "/guides/preview-deployments",
+  "Beyond code review": "/guides/beyond-code-review",
   "Claude Code and Codex": "/guides/claude-code-and-codex",
   Support: "/support",
   Privacy: "/privacy",

@@ -226,6 +226,7 @@ export const footer = {
       links: [
         { label: "Test an MCP server", href: "/guides/test-mcp-server" },
         { label: "Test pull requests", href: "/guides/preview-deployments" },
+        { label: "Beyond code review", href: "/guides/beyond-code-review" },
         {
           label: "Claude Code and Codex",
           href: "/guides/claude-code-and-codex",
