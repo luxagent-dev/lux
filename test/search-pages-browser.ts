@@ -1,7 +1,8 @@
 // Failures: a page's Markdown and the page disagree; a count on the accuracy
 // page doesn't match its own table; agents can't read a page at its address
 // plus ".md" or find it in llms.txt; search engines can't find it in the
-// sitemap; a replay shows the wrong step, never reaches the fix, or moves when
+// sitemap; a page lacks its own address, description, or link preview picture; a
+// replay shows the wrong step, never reaches the fix, or moves when
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
 // the guide promises limits the product doesn't have; Copy says it worked when
@@ -66,6 +67,35 @@ async function agentsAndSearch() {
       else assert.equal((await fetch(app.origin + link)).status, 200, link);
   }
   checks.push("Agents and search engines can find and read every page");
+}
+
+// Every page in the sitemap names its own address and has what a link preview
+// needs.
+async function previews() {
+  const sitemap = await read("/sitemap.xml");
+  const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    ([, address]) => new URL(address!).pathname,
+  );
+  assert.ok(pages.length > paths.length);
+  const descriptions = new Set<string>();
+  for (const path of pages) {
+    const html = await read(path);
+    const found = (pattern: RegExp) => {
+      const match = pattern.exec(html)?.[1];
+      assert.ok(match, `${path} lacks ${pattern}`);
+      return match;
+    };
+    const canonical = found(/rel="canonical" href="([^"]+)"/);
+    assert.equal(new URL(canonical).pathname, path);
+    descriptions.add(found(/name="description" content="([^"]+)"/));
+    found(/property="og:title" content="([^"]+)"/);
+    found(/name="twitter:card" content="(summary_large_image)"/);
+    const image = new URL(found(/property="og:image" content="([^"]+)"/));
+    const picture = await fetch(app.origin + image.pathname);
+    assert.equal(picture.headers.get("content-type"), "image/jpeg", path);
+  }
+  assert.equal(descriptions.size, pages.length, "Two pages share a summary");
+  checks.push("Every page names its address and has a link preview");
 }
 
 async function limits() {
@@ -275,6 +305,7 @@ const desktop = { viewport: { width: 1440, height: 900 } };
 try {
   const results = await Promise.allSettled([
     agentsAndSearch(),
+    previews(),
     limits(),
     accuracy(),
     replays(),

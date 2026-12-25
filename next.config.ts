@@ -28,12 +28,16 @@ const config: NextConfig = {
       "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
-  // Agents can read each evidence page and guide as Markdown.
   async rewrites() {
-    return Object.keys(contentPages).map((path) => ({
-      source: `/${path}.md`,
-      destination: `/markdown/${path}`,
-    }));
+    return [
+      // Crawlers and feed readers ask for this address without reading the page.
+      { source: "/favicon.ico", destination: "/brand/lux-icon.png" },
+      // Agents can read each evidence page and guide as Markdown.
+      ...Object.keys(contentPages).map((path) => ({
+        source: `/${path}.md`,
+        destination: `/markdown/${path}`,
+      })),
+    ];
   },
   async headers() {
     return [
