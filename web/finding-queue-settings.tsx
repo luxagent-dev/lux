@@ -7,6 +7,7 @@ import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "@cloudflare/kumo/components/select";
 import { DialogFrame } from "./ui.tsx";
+import { accountNeeded } from "./workspace-members.tsx";
 import type { FindingWorkspace, RequestFn } from "./model.ts";
 
 type State = {
@@ -40,7 +41,10 @@ export function FindingQueueSettingsDialog({
   const [states, setStates] = useState<State[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
-  const [inviteUrl, setInviteUrl] = useState("");
+  const [invitation, setInvitation] = useState<{
+    inviteUrl: string;
+    needsAccount: boolean;
+  }>();
   const [newState, setNewState] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,12 +88,12 @@ export function FindingQueueSettingsDialog({
   const invite = async (event: FormEvent) => {
     event.preventDefault();
     await perform(async () => {
-      const result = await request<{ inviteUrl: string }>(
+      const result = await request<NonNullable<typeof invitation>>(
         `/api/findings/team/invites${query}`,
         "POST",
         { email, role },
       );
-      setInviteUrl(result.inviteUrl);
+      setInvitation(result);
       setEmail("");
     });
   };
@@ -241,18 +245,25 @@ export function FindingQueueSettingsDialog({
                 Leave this queue
               </Button>
             ) : null}
-            {inviteUrl ? (
+            {invitation ? (
               <div className="queue-invite-link">
-                <Input label="Invitation link" value={inviteUrl} readOnly />
+                <Input
+                  label="Invitation link"
+                  value={invitation.inviteUrl}
+                  readOnly
+                />
                 <Button
                   variant="secondary"
-                  onClick={() => void navigator.clipboard.writeText(inviteUrl)}
+                  onClick={() =>
+                    void navigator.clipboard.writeText(invitation.inviteUrl)
+                  }
                 >
                   Copy link
                 </Button>
                 <p>
                   The recipient must sign in with the invited email. This link
                   expires after seven days.
+                  {invitation.needsAccount ? ` ${accountNeeded}` : null}
                 </p>
               </div>
             ) : null}

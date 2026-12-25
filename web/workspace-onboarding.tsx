@@ -115,7 +115,10 @@ export function CreateWorkspace({
         {error ? <Banner variant="error">{error}</Banner> : null}
         {created.length ? (
           <>
-            <InvitationLinks invitations={created} />
+            <InvitationLinks
+              invitations={created}
+              needsAccount={workspace?.inviteesNeedAccount ?? false}
+            />
             <div className="onboarding-actions stack">
               <Button className="primary-action" onClick={open}>
                 Open {workspace?.name}
@@ -139,6 +142,7 @@ export function CreateWorkspace({
               request={request}
               workspaceName={workspace.name}
               emails={workspace.emailsInvitations}
+              needsAccount={workspace.inviteesNeedAccount}
               onCreated={setCreated}
               secondary={
                 <Button variant="ghost" onClick={open}>

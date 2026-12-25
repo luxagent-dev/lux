@@ -37,6 +37,8 @@ export type WorkspaceDetails = {
   ownerActive: boolean;
   directoryEnabled: boolean;
   emailsInvitations: boolean;
+  // Someone without an account needs an invitation from the server owner.
+  inviteesNeedAccount: boolean;
   role: string;
   permissions: string[];
   members: { id: string; actor: string; email: string | null; role: string }[];

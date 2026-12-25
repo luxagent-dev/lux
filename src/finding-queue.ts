@@ -1,4 +1,9 @@
-import { identityKind, isPersonOwner, memberId } from "./identity.ts";
+import {
+  identityKind,
+  inviteesNeedAccount,
+  isPersonOwner,
+  memberId,
+} from "./identity.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -600,6 +605,7 @@ export async function createFindingTeamInvite(
       role: input.role,
       expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
       inviteUrl: `${origin}/finding-invite?token=${encodeURIComponent(token)}`,
+      needsAccount: await inviteesNeedAccount(actor),
     };
   });
 }

@@ -9,6 +9,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
+import { inviteesNeedAccount } from "./identity.ts";
 import { digest } from "./secrets.ts";
 import { emailAvailable } from "./email.ts";
 import {
@@ -277,6 +278,7 @@ export async function workspaceAPI(
       ownerActive: await workspaceOwnerActive(store, workspace.ownerActor),
       directoryEnabled: await directoryEnabled(store),
       emailsInvitations: emailAvailable(),
+      inviteesNeedAccount: await inviteesNeedAccount(actor),
       members: members.rows,
       invitations: invitations.rows,
     });
