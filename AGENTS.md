@@ -13,6 +13,13 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 - The full CI system for this repository must run on GitHub and on Gavin's Mac mini. There must be no gaps: every workflow, job, check, and platform target must run on either host with the same result.
 - Do not add a CI job, step, check, secret, or dependency that only one host can run. When you change CI, prove it runs on both hosts, or report which host you could not test.
 
+## Interface and page design
+
+- Before you change a page, a component, a style, or text people see, read [DESIGN.md](DESIGN.md) in full and follow it. This applies to every agent and every person, for public pages and the dashboard.
+- Use only the values and components it lists. You must not invent a color, size, corner, shadow, or component.
+- If nothing fits, use the closest component and say so in the pull request.
+- Answer the checklist at the end of DESIGN.md in the pull request, with screenshots at 390 and 1440px wide next to the homepage or console.
+
 ## Personal and company workspaces
 
 - Every feature must work equally well in a personal workspace and a company workspace. Neither one is the main product.
