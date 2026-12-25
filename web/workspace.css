@@ -11569,6 +11569,7 @@ input[type="search"]::-webkit-search-cancel-button {
 /* One finding: the right side of Findings, or a page of its own. */
 .finding-page-main {
   display: flex;
+  min-height: inherit;
   flex-direction: column;
 }
 .finding-page-main > .page-shell {

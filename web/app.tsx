@@ -966,6 +966,7 @@ export function Dashboard({
     );
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
+    const { hash } = window.location;
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
       "POST",
@@ -1848,7 +1849,7 @@ export function Dashboard({
             </DeferredContent>
           </div>
         ) : null}
-        <FindingPane shown={findingSplit}>
+        <FindingPane shown={findingSplit || route.name === "finding"}>
           {split ? (
             <AgentNavigator
               {...viewProps}
@@ -2417,10 +2418,13 @@ function WorkspaceFrame({
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}${route.name === "finding" ? " finding-page-main" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
 }
 
-/** The right side of Findings on wide screens; elsewhere, just the page. */
+/**
+ * The right side of Findings on wide screens; elsewhere, just the page. A
+ * finding keeps it at every width, so resizing never closes what is open in it.
+ */
 function FindingPane({
   shown,
   children,
@@ -2488,12 +2492,14 @@ function BootPage({
     );
   return (
     <main className={mainClassFor(route)} aria-busy="true">
-      {route.name === "finding" ? (
-        <div className="finding-bar" />
-      ) : backLink ? (
-        <header className="app-header">{backLink}</header>
-      ) : null}
-      <div className="page-shell">{children}</div>
+      <FindingPane shown={route.name === "finding"}>
+        {route.name === "finding" ? (
+          <div className="finding-bar" />
+        ) : backLink ? (
+          <header className="app-header">{backLink}</header>
+        ) : null}
+        <div className="page-shell">{children}</div>
+      </FindingPane>
     </main>
   );
 }
@@ -5124,6 +5130,17 @@ function FindingView({
   } = queueFinding;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    // Someone who went on while this loaded, to a menu or another row, keeps
+    // their place: taking the focus would close the menu.
+    const held = document.activeElement;
+    if (
+      held?.closest(
+        ':is([role="menu"], [role="dialog"]):not([data-closed]), [aria-haspopup][aria-expanded="true"]',
+      ) ||
+      (held?.closest(".finding-list-pane") &&
+        !held.closest(".finding-list-row[data-selected]"))
+    )
+      return;
     title.current?.focus({ preventScroll: true });
   }, []);
   // What changes here can change how many findings are open.
