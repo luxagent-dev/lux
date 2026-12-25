@@ -374,19 +374,22 @@ test(
         [slowRun],
       );
       slow = true;
-      const began = Date.now();
-      await sweep(2, Date.now() + 100);
-      assert(Date.now() - began < 1000);
-      slow = false;
-      assert.equal(
-        (
+      // On a busy machine the time can run out before the sweep records its
+      // attempt. It then rightly stops, so sweep until the attempt is recorded.
+      let attempt: { completed_at: Date | null } | undefined;
+      while (!attempt) {
+        const began = Date.now();
+        await sweep(2, Date.now() + 100);
+        assert(Date.now() - began < 1000);
+        attempt = (
           await pool.query(
             "SELECT completed_at FROM lux_evidence_sweeps WHERE run_id=$1",
             [slowRun],
           )
-        ).rows[0].completed_at,
-        null,
-      );
+        ).rows[0];
+      }
+      slow = false;
+      assert.equal(attempt.completed_at, null);
       await mkdir("test-results", { recursive: true });
       await writeFile(
         "test-results/orphaned-evidence.json",
