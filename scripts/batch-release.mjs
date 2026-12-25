@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { repository } from "../src/repository.ts";
 
 // Snapshot -> waiting for CI -> failed, or merged -> held/releasing -> verified.
 // GitHub's immutable batch PR and the existing queue own these states. A schedule
@@ -18,6 +19,27 @@ import assert from "node:assert/strict";
 export function batchSource(pr) {
   const match = /^lux-queue\/batch\/([a-f0-9]{40})$/.exec(pr.headRef || "");
   return match && match[1] === pr.head ? pr.head : null;
+}
+
+export function isReadyMainPull(pr) {
+  return (
+    pr.state === "open" &&
+    pr.draft === false &&
+    pr.base === "main" &&
+    pr.repository === repository
+  );
+}
+
+export function listedBatchSource(pr) {
+  const pull = {
+    state: pr.state,
+    draft: pr.draft,
+    base: pr.base.ref,
+    repository: pr.head.repo?.full_name,
+    head: pr.head.sha,
+    headRef: pr.head.ref,
+  };
+  return isReadyMainPull(pull) ? batchSource(pull) : null;
 }
 
 // The release PR says what it ships. Its text never decides admission, so a
@@ -120,7 +142,7 @@ export async function scheduleBatch(
   );
   const active = open.find(
     (pr) =>
-      /^lux-queue\/batch\/[a-f0-9]{40}$/.test(pr.head.ref) &&
+      listedBatchSource(pr) &&
       !state.entries.some(
         (e) =>
           e.number === pr.number &&

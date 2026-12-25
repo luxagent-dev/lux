@@ -1,8 +1,7 @@
 import { pricingSummary } from "./pricing-content.ts";
 
-// The words of the information pages. Each page and its Markdown version are
-// both made from these, so they can't disagree. The pricing page's own words
-// are in pricing-content.ts.
+// The words of the information pages. The pricing page's own words are in
+// pricing-content.ts.
 export const SUPPORT_EMAIL = "holtzapplegavin@gmail.com";
 
 export type PublicPage = {
