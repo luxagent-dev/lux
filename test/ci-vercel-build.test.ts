@@ -5,7 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   validateDeployableBuild,
@@ -161,6 +162,86 @@ test("the downloaded settings reach the build without the Vercel token", async (
       return !error.message.includes(token);
     });
     await assert.rejects(removeToken(root, undefined), /token is required/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Runs the real commands with a stand-in for the Vercel CLI, so removing either
+// check from the build fails here.
+test("the real commands keep the token from the build and private settings from the shared app", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-app-build-"));
+  const script = resolve("scripts/ci-vercel-build.mjs");
+  const token = "token-0123456789abcdef";
+  const key = "k".repeat(43) + "=";
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    await mkdir(join(root, "bin"));
+    await writeFile(
+      join(root, "bin/vercel"),
+      `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] === "pull") {
+  fs.mkdirSync(".vercel", { recursive: true });
+  fs.writeFileSync(".vercel/project.json", '{"projectId":"prj_test","orgId":"team_test"}');
+  fs.writeFileSync(".vercel/.env.production.local", 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_public"\\nCRON_SECRET="private-setting-value"\\nVERCEL_TOKEN="${token}"\\n');
+} else {
+  if (process.env.VERCEL_TOKEN) throw Error("The build has the token.");
+  fs.mkdirSync(".next/server", { recursive: true });
+  fs.mkdirSync("dist", { recursive: true });
+  fs.writeFileSync(".next/BUILD_ID", "test");
+  fs.writeFileSync(".next/prerender-manifest.json", JSON.stringify({ preview: { previewModeId: "a".repeat(32), previewModeSigningKey: "b".repeat(64), previewModeEncryptionKey: "c".repeat(64) } }));
+  fs.writeFileSync(".next/server/server-reference-manifest.json", JSON.stringify({ encryptionKey: "${key}" }));
+  fs.writeFileSync("dist/app.js", process.env.LEAK ? "private-setting-value" : "public");
+}
+`,
+      { mode: 0o755 },
+    );
+    git("init", "--quiet");
+    await writeFile(join(root, ".gitignore"), "*\n");
+    git("add", "--force", ".gitignore");
+    git(
+      ..."-c user.name=CI -c user.email=ci@example.test -c core.hooksPath=/dev/null -c commit.gpgsign=false commit --quiet -m Fixture".split(
+        " ",
+      ),
+    );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${join(root, "bin")}:${process.env.PATH}`,
+      GITHUB_ACTIONS: "true",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_OUTPUT: join(root, "outputs"),
+      CANDIDATE: git("rev-parse", "HEAD"),
+      LUX_CI_DIAGNOSTIC: "false",
+      LUX_CI_SHARED_BROWSER_BUILD: "false",
+      LUX_EXPECTED_PUBLIC_CONFIGURATION: "",
+      VERCEL_TOKEN: token,
+    };
+    delete env.NODE_TEST_CONTEXT;
+    const execute = (mode: string, extra = {}) =>
+      spawnSync("node", [script, mode], {
+        cwd: root,
+        env: { ...env, ...extra },
+        encoding: "utf8",
+      });
+    const configured = execute("configure");
+    assert.equal(configured.status, 0, configured.stderr);
+    const settings = await readFile(
+      join(root, ".vercel/.env.production.local"),
+      "utf8",
+    );
+    assert(settings.includes("private-setting-value"));
+    assert(!settings.includes(token));
+
+    // The old workflow still gives this step the token.
+    const built = execute("create-application");
+    assert.equal(built.status, 0, built.stderr);
+    const leaked = execute("create-application", { LEAK: "1" });
+    assert.notEqual(leaked.status, 0);
+    assert.match(leaked.stderr, /shared app copy contains CRON_SECRET/);
+    assert(!leaked.stderr.includes("private-setting-value"));
+    await assert.rejects(readFile(join(root, "next-build.tgz")));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

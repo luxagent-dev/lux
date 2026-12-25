@@ -328,7 +328,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KEY: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count)"
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count || echo unknown)"
+          # This request can fail with the same connection. Then try anyway.
           if [ "$found" = 0 ]; then
             echo '::error::The encrypted build is missing.'
             exit 1
