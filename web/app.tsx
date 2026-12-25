@@ -6897,7 +6897,11 @@ function RunDetails({ detail }: { detail: Detail }) {
                 ]
               : []),
             ["Phase", run.phase === "verify" ? "Verification" : "Exploration"],
-            ["Clean passes", String(run.cleanPasses)],
+            ...(run.cleanPasses === undefined
+              ? []
+              : [
+                  ["Clean passes", String(run.cleanPasses)] as [string, string],
+                ]),
           ]}
         />
         <Collapsible.Root>
