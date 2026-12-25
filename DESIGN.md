@@ -5,6 +5,7 @@ Read this before you change anything people see. It covers public pages and the 
 - Use only the values and components below. Rules have codes so a review can point at one.
 - If nothing fits, use the closest component here and say so in the pull request. You must not invent a style, a color, or a size.
 - If the homepage and the console disagree, the homepage wins.
+- `bun run lint` fails on a new color, font, size, weight, corner, shadow, or page frame that isn't here. Older ones are listed in [scripts/old-styles.json](scripts/old-styles.json), and that list can only get shorter.
 - **Provisional** rules wait for the dashboard redesign in [#1419](https://github.com/luxagent-dev/lux/pull/1419). Follow them in new work, but don't block a review on them.
 
 File names below are in `app/homepage` unless they have a path.
