@@ -13,7 +13,13 @@ const config: NextConfig = {
     },
   },
   deploymentId: process.env.LUX_DEPLOYMENT_ID,
-  typescript: { tsconfigPath: "tsconfig.production.json" },
+  // `bun run build` checks the same files, and the route types this build
+  // writes, right after it. Next's own checker needs over 1 GB of memory, and
+  // took minutes on the CI machine when memory was short.
+  typescript: {
+    tsconfigPath: "tsconfig.production.json",
+    ignoreBuildErrors: true,
+  },
   outputFileTracingIncludes: {
     "/*": ["./dist/native-browser.cjs"],
     "/api/release/migrate": ["./migrations/*.sql"],
