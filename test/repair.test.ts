@@ -203,6 +203,7 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
 });
 
 import { publishRepair } from "../src/repair-github.ts";
+import { settleRepair } from "../src/repair-settle.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
@@ -459,6 +460,98 @@ test("a fix stopped while Lux reads GitHub is not published", async () => {
           store.update("run", run.id, { state: "stopping" });
         return github(path, method, body);
       }),
+      /no longer active/,
+    );
+    assert.deepEqual(writes(calls), []);
+  } finally {
+    await close();
+  }
+});
+
+test("a lost PR response is settled from what publishing saved", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    let created: { body: string; head: string } | undefined;
+    await assert.rejects(
+      publishRepair(store, run, payload, async (path, method, body) => {
+        const answer = await github(path, method, body);
+        if (path.endsWith("/pulls")) {
+          created = body as typeof created;
+          throw new Error("GitHub did not answer");
+        }
+        return answer;
+      }),
+      /did not answer/,
+    );
+    const commit = "d".repeat(40);
+    assert.equal(store.get("run", run.id).repairCommit, commit);
+    const settle = (completedAt: string) => {
+      store.update("run", run.id, { state: "completed", completedAt });
+      return settleRepair(
+        store,
+        store.get("run", run.id),
+        async () => async (path) => {
+          if (path === "/repos/acme/shop")
+            return {
+              full_name: "acme/shop",
+              default_branch: "trunk",
+              permissions: { push: true },
+            };
+          if (path.includes("/git/matching-refs/"))
+            return [
+              { ref: `refs/heads/${created!.head}`, object: { sha: commit } },
+            ];
+          return [
+            {
+              number: 123,
+              title: "Keep the last selected color",
+              state: "open",
+              draft: true,
+              body: created!.body,
+              html_url: "https://github.com/acme/shop/pull/123",
+              created_at: "2026-10-27T00:00:00Z",
+              user: { login: "lux" },
+              head: { ref: created!.head, sha: commit },
+              base: { ref: "trunk", repo: { full_name: "acme/shop" } },
+            },
+          ];
+        },
+        "retry",
+      );
+    };
+    const sent = calls.length;
+    assert.equal(
+      (await settle(new Date().toISOString()))?.outcome,
+      "too_early",
+    );
+    assert.equal(
+      (await settle(new Date(Date.now() - 3600000).toISOString()))?.outcome,
+      "published",
+    );
+    assert.equal(store.get("run", run.id).repairResult?.commit, commit);
+    assert.equal(calls.length, sent);
+  } finally {
+    await close();
+  }
+});
+
+test("a late publish can't follow a cleared fix", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    // The publish reads GitHub, then waits while the run ends and is cleared.
+    await assert.rejects(
+      publishRepair(store, run, payload, async (path, method, body) => {
+        if (path.includes("/git/commits/"))
+          store.update("run", run.id, {
+            state: "completed",
+            repairPublishing: false,
+          });
+        return github(path, method, body);
+      }),
+      /no longer active/,
+    );
+    await assert.rejects(
+      publishRepair(store, run, payload, github),
       /no longer active/,
     );
     assert.deepEqual(writes(calls), []);

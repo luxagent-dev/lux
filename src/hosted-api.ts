@@ -161,6 +161,7 @@ import {
   reviewRepositoriesSchema,
 } from "./review-inputs.ts";
 import { repairStatus } from "./repair.ts";
+import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { runStartSchema, evidenceWithoutScreenshot } from "./domain.ts";
@@ -1799,6 +1800,16 @@ async function handleHostedAPI(
   )?.[1];
   if (createRepair && method === "POST") {
     const input = repairRequestSchema.parse(await jsonBody(request));
+    if (input.retry) {
+      const settled = await settleRepairForRetry(store, createRepair);
+      if (settled?.outcome === "published")
+        return send(await store.get("run", settled.runId));
+      ensure(
+        !settled || settled.outcome === "cleared",
+        settled?.message || "",
+        409,
+      );
+    }
     const finding = await store.get("finding", createRepair);
     const source = await store.get("run", finding.runId);
     return send(

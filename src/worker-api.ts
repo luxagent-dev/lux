@@ -335,6 +335,8 @@ async function storeOperation(
         "repair",
         "repairResult",
         "repairPublishing",
+        "repairCommit",
+        "repairSettleCheckedAt",
         "prompts",
         "model",
         "providerKeyId",
