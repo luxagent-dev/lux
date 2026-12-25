@@ -107,6 +107,7 @@ function suitesIn(report) {
     file,
     elapsedMs: Number(seconds) * 1000,
     // Bun reports a file it cannot parse as one with no tests and no failures.
+    // Every unit file has tests, so a file that ran none is broken.
     passed: failures === "0" && tests !== "0",
   }));
 }
