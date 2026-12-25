@@ -1,11 +1,17 @@
 ---
 title: How often Lux is right
-description: We replayed all 86 bugs Lux reported in seven apps over three days. 69 were real, 17 were arguable, and none were wrong. Read every report and what the replay showed.
+description: We replayed all 86 bugs Lux reported in seven small apps that belong to its maker. 69 were real, 17 were arguable, none were wrong, and 22 got a detail wrong. Read or download every report.
+published: "2026-12-24"
+updated: "2026-12-25"
 ---
 
-In December 2026, Lux tested seven apps and reported 86 bugs. We replayed every one on the version of the app it was reported against.
+In December 2026, Lux reported 86 bugs in seven small public apps that belong to its maker. AI checkers replayed every one: **69 (80%) were real, 17 (20%) were arguable, and none were wrong**. 22 of the 86 got a detail wrong.
+
+Lux rated every report low or medium severity. We did not measure the bugs it missed.
 
 ## How we checked
+
+Lux ran this study on its own work. It is not an independent audit.
 
 We wrote the rules down before the first replay. Then separate AI checkers followed each report's steps in a real browser, on the same version of the app that Lux tested, and saved a script and a screenshot for each one.
 
@@ -30,6 +36,16 @@ Every report described something that happened. But **17 of the 86 were arguable
 - **How it does on serious bugs.** Lux rated 21 reports medium and 65 low. It rated none high or critical.
 
 Two of the 86 share one cause, but people would notice them as different problems, so we count both.
+
+## Cite or check this study
+
+> Lux, “How often Lux is right”, published December 24, 2026. https://luxagent.dev/accuracy
+
+When you quote a number, please say that the apps belong to Lux's maker and that the checkers were AI.
+
+Download every report as [CSV](/accuracy.csv) or [JSON](/accuracy.json). Both hold what is on this page: the report, the app, its severity, the result, what the replay showed, why we judged it that way, and any detail that was wrong. They do not include the checkers' scripts and screenshots, or the exact version of each app.
+
+On December 25, 2026 we added this section, the downloads, and the summary at the top. No result changed.
 
 ## Every report
 

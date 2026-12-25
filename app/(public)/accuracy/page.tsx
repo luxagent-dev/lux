@@ -1,8 +1,14 @@
-import { pageMetadata, readPage, section, table } from "../../content";
+import {
+  DOWNLOADS,
+  readReports,
+  studyDates,
+  studyStructuredData,
+} from "../../accuracy-data";
+import { pageMetadata, readPage, section } from "../../content";
 import styles from "../../evidence.module.css";
 import { Prose } from "../../prose";
 import { ReportEye } from "../../report-eye";
-import { RESULTS, type Report } from "../../reports";
+import { RESULTS } from "../../reports";
 import { SitePage } from "../../site-frame";
 
 export const metadata = pageMetadata("accuracy");
@@ -11,38 +17,50 @@ const READ = [
   "How we checked",
   "What Lux got wrong",
   "What this does not tell you",
+  "Cite or check this study",
 ];
 
-function reports(markdown: string): Report[] {
-  return table(markdown).map((row, index) => {
-    const result = row.Result!.toLowerCase();
-    const severity = row.Severity!.toLowerCase();
-    if (!(result in RESULTS) || !["low", "medium"].includes(severity))
-      throw new Error(`Report ${index + 1} has an unknown result or severity.`);
-    return {
-      id: String(index),
-      title: row.Report!,
-      app: row.App!,
-      severity: severity as Report["severity"],
-      result: result as Report["result"],
-      saw: row["What the replay showed"]!,
-      why: row.Why!,
-      wrongDetail: row["Wrong detail"] || undefined,
-      replay: /\((.+)\)/.exec(row.Replay!)?.[1],
-    };
+// "2026-12-24" as "December 24, 2026", in the same words on every server.
+const longDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    dateStyle: "long",
+    timeZone: "UTC",
   });
-}
+
+const structuredData = JSON.stringify(studyStructuredData()).replaceAll(
+  "<",
+  "\\u003c",
+);
 
 export default function AccuracyPage() {
   const page = readPage("accuracy");
-  const all = reports(section(page, "Every report"));
+  const all = readReports(page);
+  const { published, updated } = studyDates(page);
   const apps = [...new Set(all.map(({ app }) => app))].sort();
   return (
     <SitePage>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: structuredData }}
+      />
       <main className={styles.page}>
         <header className={`${styles.head} ${styles.centered}`}>
           <h1>{page.title}</h1>
           <Prose className={styles.lead}>{page.intro}</Prose>
+          <p className={styles.byline}>
+            <span>By Lux</span>
+            <span>
+              Published <time dateTime={published}>{longDay(published)}</time>
+            </span>
+            <span>
+              Updated <time dateTime={updated}>{longDay(updated)}</time>
+            </span>
+            {Object.entries(DOWNLOADS).map(([format, { path }]) => (
+              <a key={format} className={styles.textLink} href={path}>
+                Download {format}
+              </a>
+            ))}
+          </p>
         </header>
         <ReportEye reports={all} />
         <div className={styles.narrow}>

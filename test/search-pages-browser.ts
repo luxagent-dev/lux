@@ -1,5 +1,5 @@
 // Failures: a page's Markdown and the page disagree; a count on the accuracy
-// page doesn't match its own table; agents can't read a page at its address
+// page doesn't match its own table; its downloads or dates are wrong; agents can't read a page at its address
 // plus ".md" or find it in llms.txt; search engines can't find it in the
 // sitemap; a page lacks its own address, description, or link preview picture; a
 // replay shows the wrong step, never reaches the fix, or moves when
@@ -10,10 +10,12 @@
 //
 //   bun run build && node test/search-pages-browser.ts
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions, type Page } from "playwright";
 import { parse } from "yaml";
 import { contentPages } from "../app/content-pages.ts";
+import { table } from "../app/content.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
@@ -109,6 +111,61 @@ async function limits() {
   checks.push("The preview guide's limits are the product's limits");
 }
 
+// The downloads and structured data say what the page's table says.
+async function studyData(source: string, rows: Record<string, string>[]) {
+  const { published, updated } = facts(source);
+  const changed = execFileSync(
+    "git",
+    ["log", "-1", "--format=%as", "--", "content/accuracy.md"],
+    { encoding: "utf8" },
+  ).trim();
+  assert.ok(updated >= changed, `Set "updated" to ${changed} or later.`);
+  const json = JSON.parse(await read("/accuracy.json"));
+  const response = await fetch(`${app.origin}/accuracy.csv`);
+  assert.match(response.headers.get("content-type")!, /^text\/csv/);
+  const cells = [
+    ...(await response.text()).matchAll(/"((?:[^"]|"")*)"(?:,|\r\n)/g),
+  ].map(([, text]) => text!.replaceAll('""', '"'));
+  const names = cells.slice(0, 8);
+  assert.equal(cells.length, (rows.length + 1) * names.length);
+  const saved = rows.map((_, index) =>
+    Object.fromEntries(
+      names.map((name, at) => [name, cells[(index + 1) * 8 + at]!]),
+    ),
+  );
+  assert.deepEqual(saved, json.reports, "The CSV and the JSON disagree.");
+  for (const [index, row] of rows.entries()) {
+    const { replay_url, ...report } = saved[index]!;
+    assert.deepEqual(report, {
+      report: row.Report,
+      app: row.App,
+      severity: row.Severity!.toLowerCase(),
+      result: row.Result!.toLowerCase(),
+      replay_showed: row["What the replay showed"],
+      why: row.Why,
+      wrong_detail: row["Wrong detail"],
+    });
+    assert.equal(Boolean(replay_url), Boolean(row.Replay));
+    // A spreadsheet runs a cell that starts like this as a formula.
+    for (const value of Object.values(report))
+      assert.doesNotMatch(value!, /^[=+@\t-]/);
+  }
+  assert.match(json.limits, /How many bugs Lux missed/);
+  const html = await read("/accuracy");
+  const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!);
+  for (const type of ["Article", "Dataset"]) {
+    const entry = data["@graph"].find(
+      (item: Record<string, unknown>) => item["@type"] === type,
+    );
+    assert.equal(entry.datePublished, published);
+    assert.equal(entry.dateModified, updated);
+    assert.equal(entry.publisher.name, "Lux");
+  }
+  for (const day of [published, updated])
+    assert.match(html, new RegExp(`<time dateTime="${day}"`, "i"));
+  checks.push("The study's downloads and structured data match its table");
+}
+
 async function accuracy() {
   const { context, page, errors } = await open("accuracy");
   const options = page.getByRole("option");
@@ -119,8 +176,28 @@ async function accuracy() {
   const heading = `${real} of ${total}`;
   await page.getByText(heading, { exact: true }).waitFor();
   const source = await file("accuracy");
-  assert.ok(source.includes(`reported ${total} bugs`));
-  assert.ok(source.includes(`${total - real} of the ${total} were arguable`));
+  // Every number that can be counted, counted again from the table.
+  const rows = table(source.split("## Every report")[1]!);
+  const tally = (name: string, value: string) =>
+    rows.filter((row) => row[name] === value).length;
+  const share = (part: number) => `${Math.round((part / total) * 100)}%`;
+  const arguable = tally("Result", "Arguable");
+  const details = rows.filter((row) => row["Wrong detail"]).length;
+  assert.equal(rows.length, total);
+  assert.equal(tally("Result", "Real"), real);
+  assert.equal(tally("Result", "Wrong"), 0);
+  assert.equal(new Set(rows.map(({ App }) => App)).size, 7);
+  for (const claim of [
+    `reported ${total} bugs in seven`,
+    `${real} (${share(real)}) were real, ${arguable} (${share(arguable)}) were arguable, and none were wrong`,
+    `${details} of the ${total} got a detail wrong`,
+    `${details} reports also got a detail wrong`,
+    `${arguable} of the ${total} were arguable`,
+    `${tally("Severity", "Medium")} reports medium and ${tally("Severity", "Low")} low`,
+    `${real} were real, ${arguable} were arguable, none were wrong, and ${details} got a detail wrong`,
+  ])
+    assert.ok(source.includes(claim), claim);
+  await studyData(source, rows);
   // Every report opens by keyboard, in every arrangement.
   const list = page.getByRole("listbox", { name: "Bug reports" });
   for (const view of ["By app", "By result", "All"]) {

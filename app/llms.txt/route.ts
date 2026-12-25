@@ -91,6 +91,7 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 - [Home](${siteOrigin}/): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
 ${evidence}
+- [Accuracy study data](${siteOrigin}/accuracy.csv): every report in the study as CSV, or as JSON at ${siteOrigin}/accuracy.json
 - [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
 - [Privacy](${siteOrigin}/privacy): what Lux stores and which providers process it
 - [Terms](${siteOrigin}/terms)
