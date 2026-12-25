@@ -382,6 +382,7 @@ try {
     name: "Connections",
     exact: true,
   });
+  await connections.getByRole("button", { name: /^Email/ }).click();
   await connections.getByText("reader@fieldwork.example").waitFor();
   await pause();
   await connections
@@ -396,6 +397,7 @@ try {
   assert.deepEqual(emails[0]!.body.to, ["reader@fieldwork.example"]);
   assert.equal(emails[0]!.auth, "Bearer email-test-key");
   await pause();
+  await connections.getByRole("button", { name: /^Jira/ }).click();
   await connections
     .getByRole("button", { name: "Connect Jira", exact: true })
     .click();
@@ -416,12 +418,6 @@ try {
     .click();
   await connections.getByText("Fieldwork (FW)").waitFor();
   await pause();
-  await connections
-    .getByRole("heading", { name: "Jira", exact: true })
-    .scrollIntoViewIfNeeded();
-  await connections
-    .getByRole("heading", { name: "Email", exact: true })
-    .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
   await shot("7-connections");
   const status = await (await request("GET", "/integrations/jira")).text();
   assert(!status.includes("jira-test-token"), "token never returns");

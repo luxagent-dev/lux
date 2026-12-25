@@ -111,66 +111,17 @@ try {
         name: "Evidence",
         exact: true,
       });
-      await settled(`1 of ${TOTAL} records`);
-      assert.equal(await rows.count(), 1);
-      assert.equal(
-        await section
-          .getByRole("button", { name: "Linked only", exact: true })
-          .getAttribute("aria-pressed"),
-        "true",
-      );
-      assert.equal(await page.locator(".run-log[data-linked]").count(), 1);
-      // Opening a record reads its saved contents.
-      await rows.first().click();
-      await section
+      const cited = section.locator(".finding-log-row");
+      await cited.first().waitFor();
+      assert.equal(await cited.count(), 1);
+      await audit("finding-evidence");
+      // It opens in the full log with its saved contents.
+      await cited.first().click();
+      await page
         .getByRole("button", { name: "Technical details", exact: true })
         .waitFor();
-      await section.getByText("HTTP 422", { exact: false }).first().waitFor();
-      await audit("finding-evidence");
-      await rows.first().click();
-
-      // Turning the filter off shows the whole run, a page at a time.
-      await section
-        .getByRole("button", { name: "Linked only", exact: true })
-        .click();
-      await settled(`${TOTAL} records`);
-      assert.equal(await rows.count(), 50);
-      await section
-        .getByRole("button", { name: "Show more", exact: true })
-        .click();
-      await page.waitForFunction(
-        (total) => document.querySelectorAll(".run-log-row").length === total,
-        TOTAL,
-      );
-      assert.equal(
-        await page.getByRole("button", { name: "Show more" }).count(),
-        0,
-      );
-      assert.equal(await rows.count(), TOTAL);
-      assert.equal(
-        new Set(
-          await page
-            .locator(".run-log-row")
-            .evaluateAll((items) =>
-              items.map((item) => item.getAttribute("aria-controls")),
-            ),
-        ).size,
-        TOTAL,
-      );
-      // Search narrows the list and the count together.
-      await section
-        .getByRole("searchbox", { name: "Search records" })
-        .fill("ITEM-3");
-      await settled(`10 of ${TOTAL} records`);
-      assert.equal(await rows.count(), 10);
-      await section
-        .getByRole("searchbox", { name: "Search records" })
-        .fill("nothing-like-this");
-      await section.getByText("No records match.", { exact: true }).waitFor();
-      await section
-        .getByRole("button", { name: "Clear filters", exact: true })
-        .click();
-      await settled(`${TOTAL} records`);
+      await page.getByText("HTTP 422", { exact: false }).first().waitFor();
+      await page.goBack();
 
       // The full page keeps the finding and offers every filter.
       await section
@@ -185,7 +136,41 @@ try {
         .waitFor();
       if (width === 390) await page.locator(".run-logs-filter-toggle").click();
       const box = (name: RegExp) => page.getByRole("checkbox", { name });
+      assert.equal(await page.locator(".run-log[data-linked]").count(), 1);
       await box(/^Linked to this finding \(1\)/).click();
+      await settled(`${TOTAL} records`);
+      // Without the filter it shows the whole run, a page at a time.
+      assert.equal(await rows.count(), 50);
+      await page
+        .getByRole("button", { name: "Show more", exact: true })
+        .click();
+      await page.waitForFunction(
+        (total) => document.querySelectorAll(".run-log-row").length === total,
+        TOTAL,
+      );
+      assert.equal(
+        await page.getByRole("button", { name: "Show more" }).count(),
+        0,
+      );
+      assert.equal(
+        new Set(
+          await rows.evaluateAll((items) =>
+            items.map((item) => item.getAttribute("aria-controls")),
+          ),
+        ).size,
+        TOTAL,
+      );
+      // Search narrows the list and the count together.
+      const search = page.getByRole("searchbox", { name: "Search records" });
+      await search.fill("ITEM-3");
+      await settled(`10 of ${TOTAL} records`);
+      assert.equal(await rows.count(), 10);
+      await search.fill("nothing-like-this");
+      await page.getByText("No records match.", { exact: true }).waitFor();
+      await page
+        .getByRole("button", { name: "Clear filters", exact: true })
+        .last()
+        .click();
       await settled(`${TOTAL} records`);
       await box(/^5xx \(1\)/).click();
       await settled(`1 of ${TOTAL} records`);
@@ -231,7 +216,7 @@ try {
       );
       assert.deepEqual(errors, []);
       checks.push(
-        `${width}px ${theme}: finding page starts on cited records, record contents, paging, search, full logs page filters, record link, UI policy.`,
+        `${width}px ${theme}: finding page lists cited records, record contents, paging, search, full logs page filters, record link, UI policy.`,
       );
       await page.close();
     }
