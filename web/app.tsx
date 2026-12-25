@@ -94,7 +94,8 @@ import {
   PullRequestIcon,
   BillingIcon,
   SettingsIcon,
-  AllFindingsIcon,
+  BugIcon,
+  FolderIcon,
   KeyIcon,
   HistoryIcon,
   SearchIcon,
@@ -191,6 +192,14 @@ import { Home } from "./home.tsx";
 
 import { DeferredContent } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
+import {
+  forgetFindingView,
+  openFindingsRoute,
+  savedFindingView,
+} from "./finding-view-memory.ts";
+import { FindingStateMark } from "./finding-state-mark.tsx";
+import { LockedFeature } from "./locked-feature.tsx";
+import { SeverityMark } from "./severity-mark.tsx";
 import {
   AutomaticFixesPlaceholder,
   FixPanelPlaceholder,
@@ -429,7 +438,7 @@ const RUN_PRELOAD_MS = 10000;
 
 const navigationItems = [
   { path: "home", label: "Home", icon: HomeIcon },
-  { path: "findings", label: "Findings", icon: AllFindingsIcon },
+  { path: "findings", label: "Findings", icon: BugIcon },
   { path: "agents", label: "Agents", icon: AgentIcon },
   { path: "reviews", label: "Reviews", icon: PullRequestIcon },
   { path: "runs", label: "Runs", icon: HistoryIcon },
@@ -443,6 +452,13 @@ const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
 const sectionCode: Partial<
   Record<(typeof navigationItems)[number]["path"], () => Promise<unknown>>
 > = { reviews: loadReviews, findings: loadFindingInbox };
+// Findings always opens fresh from the navigation; its filters are kept only
+// while a finding is open. See web/finding-view-memory.ts.
+const openSection = (path: (typeof navigationItems)[number]["path"]) => {
+  if (path !== "findings") return navigate(path);
+  forgetFindingView();
+  navigate(openFindingsRoute());
+};
 const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
   void sectionCode[path]?.().catch(() => undefined);
 };
@@ -1005,6 +1021,8 @@ export function Dashboard({
       syncedPage = currentPage();
       const next = routeFromLocation(window.location);
       const saved = rememberRoute(next);
+      if (!["findings", "finding", "logs"].includes(next.name))
+        forgetFindingView();
       setRoute((previous) =>
         JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
       );
@@ -1299,6 +1317,21 @@ export function Dashboard({
       section={section}
       actions={actions}
       accountAction={accountAction}
+      hosted={state?.hosted}
+      projects={
+        state && state.role !== "billing"
+          ? {
+              items: state.projects,
+              selected: section === "findings" ? projectFilter : "",
+              open: (id) =>
+                navigate(openFindingsRoute({ id, owner: workspaces?.current })),
+              add:
+                !state.permissions || state.permissions.includes("write")
+                  ? () => openEditor({ type: "project" })
+                  : undefined,
+            }
+          : undefined
+      }
       switcher={
         state?.hosted
           ? (align) => (
@@ -2023,6 +2056,8 @@ function WorkspaceFrame({
   section,
   actions,
   accountAction,
+  hosted,
+  projects,
   switcher,
   children,
 }: {
@@ -2031,6 +2066,8 @@ function WorkspaceFrame({
   section: string;
   actions: SettingsAction[];
   accountAction?: ReactElement;
+  hosted?: boolean;
+  projects?: SidebarProjectsProps;
   switcher?: (align: "start" | "end") => ReactNode;
   children: ReactNode;
 }) {
@@ -2044,11 +2081,16 @@ function WorkspaceFrame({
         animationDuration={220}
         // Starts moving on the click and settles gently, without a stall.
         style={{
-          "--sidebar-width": "220px",
+          "--sidebar-width": "232px",
           "--sidebar-easing": "cubic-bezier(0.4, 0, 0.2, 1)",
         }}
       >
-        <WorkspaceSidebar section={section} switcher={switcher?.("start")}>
+        <WorkspaceSidebar
+          section={section}
+          hosted={hosted}
+          projects={projects}
+          switcher={switcher?.("start")}
+        >
           <WorkspaceSettings actions={actions} accountAction={accountAction} />
         </WorkspaceSidebar>
         {switcher ? (
@@ -2157,33 +2199,101 @@ function pageCopy(
   };
 }
 
+type SidebarProjectsProps = {
+  items: State["projects"];
+  selected: string;
+  open: (id: string) => void;
+  /** Absent when the person's role cannot add one. */
+  add?: () => void;
+};
+
+// The findings of one project, one click away.
+function SidebarProjects({
+  items,
+  selected,
+  open: openProject,
+  add,
+}: SidebarProjectsProps) {
+  const [shown, setShown] = useState(true);
+  if (!items.length && !add) return null;
+  return (
+    <Sidebar.Group className="sidebar-projects">
+      <div className="sidebar-projects-heading">
+        <Button
+          variant="ghost"
+          aria-expanded={shown}
+          onClick={() => setShown((value) => !value)}
+        >
+          <span>Projects</span>
+          <DownIcon size={12} />
+        </Button>
+        {add ? (
+          <ControlTooltip label="Add project" portal>
+            <Button
+              variant="ghost"
+              shape="square"
+              aria-label="Add project"
+              icon={<PlusIcon size={14} />}
+              onClick={add}
+            />
+          </ControlTooltip>
+        ) : null}
+      </div>
+      {shown ? (
+        <Sidebar.Menu>
+          {items.map((project) => (
+            <Sidebar.MenuButton
+              key={project.id}
+              icon={FolderIcon}
+              active={selected === project.id}
+              aria-current={selected === project.id ? "page" : undefined}
+              tooltip={project.name}
+              onClick={() => openProject(project.id)}
+            >
+              {project.name}
+            </Sidebar.MenuButton>
+          ))}
+        </Sidebar.Menu>
+      ) : null}
+    </Sidebar.Group>
+  );
+}
+
 function WorkspaceSidebar({
   section,
+  hosted,
+  projects,
   switcher,
   children,
 }: {
   section: string;
+  hosted?: boolean;
+  projects?: SidebarProjectsProps;
   switcher?: ReactNode;
   children: ReactNode;
 }) {
   const { isMobile, setOpenMobile, open } = useSidebar();
-  const go = (path: string) => {
-    navigate(path);
+  const go = (path: (typeof navigationItems)[number]["path"]) => {
+    openSection(path);
     if (isMobile) setOpenMobile(false);
   };
   return (
     <Sidebar className="lux-sidebar">
       <Sidebar.Header>
-        <Button
-          variant="ghost"
-          className="app-brand"
-          aria-label="Lux home"
-          onClick={() => go("home")}
-        >
-          <img src="/logo.png" alt="" width={36} height={36} />
-          <span className="app-brand-label">Lux</span>
-        </Button>
-        {switcher}
+        {/* Hosted Lux names the workspace here; a local one has only itself. */}
+        {hosted ? (
+          <div className="sidebar-workspace">{switcher}</div>
+        ) : (
+          <Button
+            variant="ghost"
+            className="app-brand"
+            aria-label="Lux home"
+            onClick={() => go("home")}
+          >
+            <img src="/logo.png" alt="" width={36} height={36} />
+            <span className="app-brand-label">Lux</span>
+          </Button>
+        )}
       </Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
@@ -2193,7 +2303,10 @@ function WorkspaceSidebar({
                 key={item.path}
                 id={`${item.path}-nav`}
                 icon={item.icon}
-                active={section === item.path}
+                active={
+                  section === item.path &&
+                  !(item.path === "findings" && projects?.selected)
+                }
                 tooltip={item.label}
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
@@ -2203,7 +2316,9 @@ function WorkspaceSidebar({
               </Sidebar.MenuButton>
             ))}
           </Sidebar.Menu>
+          <LockedFeature name="Agent swarm" className="sidebar-locked" />
         </Sidebar.Group>
+        {projects ? <SidebarProjects {...projects} /> : null}
       </Sidebar.Content>
       <Sidebar.Footer>
         <Sidebar.Menu>
@@ -2350,10 +2465,6 @@ function MobileNavigation({
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   useInertBackground(panel);
   useEffect(() => setView({ name: "closed" }), [section, isMobile]);
-  const go = (path: string) => {
-    setView({ name: "closed" });
-    navigate(path);
-  };
   return (
     <Dialog.Root
       open={view.name === "settings"}
@@ -2386,7 +2497,10 @@ function MobileNavigation({
                 }
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
-                onClick={() => go(item.path)}
+                onClick={() => {
+                  setView({ name: "closed" });
+                  openSection(item.path);
+                }}
               >
                 <item.icon />
                 <span>{item.label}</span>

@@ -1,7 +1,7 @@
 import type { Icon, IconProps } from "@phosphor-icons/react";
 import { BugIcon as Bug } from "@phosphor-icons/react/dist/csr/Bug";
 import { HouseIcon as House } from "@phosphor-icons/react/dist/csr/House";
-import { TargetIcon as Target } from "@phosphor-icons/react/dist/csr/Target";
+import { LightningIcon as Lightning } from "@phosphor-icons/react/dist/csr/Lightning";
 import { MagnifyingGlassIcon as MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { GearSixIcon as GearSix } from "@phosphor-icons/react/dist/csr/GearSix";
 import { KeyIcon as Key } from "@phosphor-icons/react/dist/csr/Key";
@@ -49,11 +49,14 @@ import { HandPalmIcon as HandPalm } from "@phosphor-icons/react/dist/csr/HandPal
 import { GitPullRequestClosedIcon } from "@primer/octicons-react/GitPullRequestClosedIcon";
 
 import { BrowserIcon as Browser } from "@phosphor-icons/react/dist/csr/Browser";
+import { FolderIcon as Folder } from "@phosphor-icons/react/dist/csr/Folder";
+import { LockSimpleIcon as LockSimple } from "@phosphor-icons/react/dist/csr/LockSimple";
+import { CheckSquareIcon as CheckSquare } from "@phosphor-icons/react/dist/csr/CheckSquare";
+import { BookmarkSimpleIcon as BookmarkSimple } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
 import { FilesIcon as Files } from "@phosphor-icons/react/dist/csr/Files";
 import { SparkleIcon as Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { CursorIcon as Cursor } from "@phosphor-icons/react/dist/csr/Cursor";
 import { CircleNotchIcon as CircleNotch } from "@phosphor-icons/react/dist/csr/CircleNotch";
-import { TrayIcon as Tray } from "@phosphor-icons/react/dist/csr/Tray";
 import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
 import { ArrowRightIcon as ArrowRight } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
@@ -78,7 +81,7 @@ function icon(Component: Icon) {
 
 export const HomeIcon = icon(House);
 export const BugIcon = icon(Bug);
-export const AgentIcon = icon(Target);
+export const AgentIcon = icon(Lightning);
 export const SearchIcon = icon(MagnifyingGlass);
 export const SettingsIcon = icon(GearSix);
 export const KeyIcon = icon(Key);
@@ -122,6 +125,7 @@ export const InfoIcon = icon(Info);
 export const FilterIcon = icon(FunnelSimple);
 export const RefreshIcon = icon(ArrowClockwise);
 export const MoveBackIcon = icon(SortDescending);
+export const SortIcon = icon(SortDescending);
 export const ListIcon = icon(List);
 export const MoreIcon = icon(DotsThreeVertical);
 export const MoveUpIcon = icon(ArrowUp);
@@ -152,7 +156,10 @@ export const AppIcon = icon(Browser);
 export const FilesIcon = icon(Files);
 export const SparkleIcon = icon(Sparkle);
 export const LoadingIcon = icon(CircleNotch);
-export const AllFindingsIcon = icon(Tray);
+export const FolderIcon = icon(Folder);
+export const LockIcon = icon(LockSimple);
+export const ViewsIcon = icon(BookmarkSimple);
+export const SelectIcon = icon(CheckSquare);
 
 // Service marks from Simple Icons (CC0, https://simpleicons.org). Slack's single
 // path is split into the four parts of its official colors. GitHub and Linear publish only
