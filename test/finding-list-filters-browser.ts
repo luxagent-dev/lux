@@ -385,6 +385,38 @@ try {
       await shows("Back past Runs and the finding keeps it", [hand.chip]);
     }
 
+    // The address of a list left behind still names the project whose filter
+    // was removed beside a finding. Only the browser's entry tells them apart.
+    if (width === 1440 && entries) {
+      await fresh();
+      await openProject(shop);
+      await shows("a project, to change beside a finding", [shop]);
+      await open(`${shop} page is blank`);
+      await first
+        .getByRole("button", { name: `Remove project filter: ${shop}` })
+        .click();
+      await shows("remove its filter there", []);
+      await openProject(blog);
+      await shows("another project after it", [blog]);
+      await open(`${blog} page is blank`);
+      await first.keyboard.press("Escape");
+      await shows("Escape in the other project", [blog]);
+      await go("runs");
+      await list.waitFor({ state: "detached" });
+      for (let step = 0; step < 6; step++) {
+        await first.goBack();
+        const { hash } = new URL(first.url());
+        if (hash.includes(mine.projects[shop]!)) break;
+      }
+      assert(
+        new URL(first.url()).hash.includes(mine.projects[shop]!),
+        `${at}: Back never reached the first project`,
+      );
+      await shows("Back to the list whose filter was removed", []);
+      await first.reload();
+      await shows("reload that list", []);
+    }
+
     // Addresses: at the start, typed, without filters, and damaged.
     const high = address(`severity=high&${usual}`);
     await fresh(`#${high}`);
