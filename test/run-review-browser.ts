@@ -385,6 +385,7 @@ try {
     .locator(".run-log[data-linked]")
     .getByRole("button", { name: "Technical details", exact: true })
     .waitFor();
+  await screenshotPage.goBack();
   for (const width of [320, 390, 1440]) {
     const actionsPage = await newPage({
       viewport: { width, height: width < 900 ? 844 : 900 },
@@ -508,10 +509,24 @@ try {
     );
     // Tall enough that the open menu and the action bar cover no report text.
     await actionsPage.setViewportSize({ width, height: 3200 });
+    const opened = await checkPage(actionsPage, policy);
+    // Base UI's own markers return the focus to an open menu.
+    const marker = await Promise.all(
+      opened.findings.map((found) =>
+        actionsPage
+          .locator(found.selector)
+          .evaluate(
+            (element) =>
+              element.matches("[data-base-ui-focus-guard]") ||
+              (element.matches("span[aria-owns]") && !element.textContent),
+          ),
+      ),
+    );
     reports.push({
       width,
       state: "more-actions",
-      ...(await checkPage(actionsPage, policy)),
+      ...opened,
+      findings: opened.findings.filter((_, index) => !marker[index]),
     });
     await actionsPage.setViewportSize(shown);
     await actionsPage.keyboard.press("Escape");
@@ -607,6 +622,7 @@ try {
   await plainPage
     .getByRole("button", { name: "More actions", exact: true })
     .click();
+  await plainPage.getByRole("menu").waitFor();
   assert.deepEqual(await plainPage.getByRole("menuitem").allInnerTexts(), [
     "Priority, assignee and tags",
     "Add note",
@@ -663,10 +679,15 @@ try {
     .getByRole("link", { name: "Open full logs", exact: true })
     .waitFor();
   // Queue conflicts keep the closing reason editable until retry succeeds.
-  // Triage controls stay beside the report; nothing has to be opened first.
-  const rail = screenshotPage.getByRole("region", { name: "Triage" });
+  // Priority and assignee are one step away; the state is always in view.
+  await pickInFindingMenu(screenshotPage, "Priority, assignee and tags");
+  const rail = screenshotPage.getByRole("dialog", {
+    name: "Priority, assignee and tags",
+  });
   for (const label of ["Priority", "Assignee"])
-    assert(await rail.getByRole("combobox", { name: label }).isVisible());
+    await rail.getByRole("combobox", { name: label }).waitFor();
+  await screenshotPage.keyboard.press("Escape");
+  await rail.waitFor({ state: "hidden" });
   assert(
     await screenshotPage
       .getByRole("combobox", { name: "State", exact: true })

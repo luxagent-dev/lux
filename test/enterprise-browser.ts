@@ -52,7 +52,8 @@ export async function enterpriseBrowser(
         { name: "lux_workspace", value: workspace, url: app.origin },
       ]);
       const page = await context.newPage();
-      await page.route("**/api/**", async (route) => {
+      // Every tab of this browser is signed in, as a real one would be.
+      await context.route("**/api/**", async (route) => {
         const incoming = route.request();
         const url = new URL(incoming.url());
         const result = await fixture.call(

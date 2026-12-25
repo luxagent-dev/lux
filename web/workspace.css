@@ -39,6 +39,11 @@
   --inset: 0px;
 }
 :root:has(.lux-workspace) {
+  /* Blue only marks the focus, so a plain notice is neutral. */
+  --color-kumo-info: var(--color-subtle);
+  --color-kumo-info-tint: var(--console-hover);
+  --text-color-kumo-info: var(--color-default);
+  --text-color-kumo-link: var(--color-strong);
   --font-sans:
     "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
@@ -1271,6 +1276,19 @@ span.frame-action {
   color: inherit;
   background: var(--color-kumo-elevated);
   text-decoration: none;
+}
+.finding-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-kumo-line);
+}
+.finding-report-actions .finding-review-link {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
 }
 .repeat-bug:hover {
   border-color: var(--color-kumo-fill-hover);
@@ -9485,6 +9503,17 @@ body:has(.agent-list-resizer[data-dragging]) {
   gap: var(--space-3);
   min-width: 0;
 }
+.run-logs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.run-logs-toolbar .run-logs-search {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 240px;
+}
 .run-logs-count {
   margin-left: auto;
   color: var(--color-kumo-subtle);
@@ -9685,14 +9714,14 @@ code.run-log-address {
   padding: 0;
   color: var(--color-kumo-subtle);
 }
-.run-logs-filter-toggle {
+.run-logs-toolbar .run-logs-filter-toggle {
   display: none;
 }
 @media (max-width: 900px) {
   .run-logs-columns {
     grid-template-columns: minmax(0, 1fr);
   }
-  .run-logs-filter-toggle {
+  .run-logs-toolbar .run-logs-filter-toggle {
     display: inline-flex;
   }
   .run-logs-columns:not([data-filters="open"]) > .run-logs-filters {
@@ -9739,9 +9768,6 @@ code.run-log-address {
 }
 .run-logs-linked-record > .run-log-detail {
   border-top: 0;
-}
-.run-logs-toggle[aria-pressed="true"] {
-  background: var(--color-kumo-tint);
 }
 
 /* The last 30 days, in a dialog from Settings. */
@@ -11522,7 +11548,8 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: 1;
   flex-direction: column;
 }
-.finding-page-main #content > * {
+/* Only a finding fills the page. A notice or an error keeps its own height. */
+.finding-page-main #content > .finding-page {
   flex: 1;
 }
 .finding-bar {

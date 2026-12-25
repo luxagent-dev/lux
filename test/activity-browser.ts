@@ -470,8 +470,8 @@ try {
       await first.page
         .getByRole("heading", { name: "Findings", exact: true })
         .waitFor();
-      assert.equal(await first.page.locator(".finding-list-row").count(), 0);
       await first.page.getByRole("textbox").first().waitFor();
+      assert.equal(await first.page.locator(".finding-list-row").count(), 0);
       await audit(first.page, `new-${state}`);
       await first.context.close();
     }

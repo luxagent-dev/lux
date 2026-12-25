@@ -111,7 +111,7 @@ try {
         name: "Evidence",
         exact: true,
       });
-      const cited = section.locator(".finding-log-row");
+      const cited = section.locator("a.finding-log-row");
       await cited.first().waitFor();
       assert.equal(await cited.count(), 1);
       await audit("finding-evidence");

@@ -416,7 +416,10 @@ try {
   await connections
     .getByRole("button", { name: "Save Jira", exact: true })
     .click();
-  await connections.getByText("Fieldwork (FW)").waitFor();
+  await connections
+    .locator(".connections-pane")
+    .getByText("Fieldwork (FW)")
+    .waitFor();
   await pause();
   await shot("7-connections");
   const status = await (await request("GET", "/integrations/jira")).text();

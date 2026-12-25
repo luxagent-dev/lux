@@ -219,6 +219,15 @@ try {
       .click();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
+    // Newest first: the usual order follows the last change, and reading a
+    // finding counts as one.
+    await openFindingsMenu(page);
+    await page.getByRole("menuitem", { name: /^Sort/ }).click();
+    await page
+      .getByRole("menuitemradio", { name: "Newest first", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
     await rows(page, 30);
     assert.deepEqual((await app.audit(page, `${label}-list`)).findings, []);
     const listAddress = page.url();
@@ -262,6 +271,12 @@ try {
     await heading(shared, data.titles[40]!).waitFor();
     // Without a list there is nothing to step through.
     assert.equal(await shared.locator(".finding-steps").count(), 0);
+    // A finding that is not there says so in one place, at the top.
+    await shared.goto("about:blank");
+    await shared.goto(new URL(`/#finding/${randomUUID()}`, address).href);
+    const missing = shared.locator(".arc-empty");
+    await missing.getByText("Finding not found", { exact: true }).waitFor();
+    assert((await missing.boundingBox())!.height < 320, "It is not stretched");
     await shared.close();
 
     // Next, previous, J and K follow the list. Back is still the list.
