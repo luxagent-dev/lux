@@ -200,3 +200,40 @@ test("validation waits for its artifacts without starving builds or omitting rec
     );
   assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
 });
+
+// On the Mac mini the shards of a job share one store, which refuses to save a
+// name twice. On GitHub each shard has its own, so only this check notices.
+test("shards that share the Mac mini's store never save the same name twice", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  for (const [job, { strategy, steps }] of Object.entries<any>(jobs)) {
+    if ((strategy?.matrix.shard ?? []).length < 2) continue;
+    for (const step of steps)
+      if (
+        step.uses === "./.github/actions/store" &&
+        step.if !== "runner.environment == 'github-hosted'"
+      )
+        assert(
+          step.with.name.includes("${{ matrix.shard }}") ||
+            step.with.overwrite === "true",
+          `${job} saves ${step.with.name} once for every shard`,
+        );
+  }
+});
+
+// Pull request workflows can read this cache.
+test("the app is shared through GitHub's cache only without its private keys", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const saves = Object.values<any>(jobs).flatMap(({ steps }) =>
+    steps.filter(
+      (step: any) =>
+        step.uses?.startsWith("actions/cache/save@") &&
+        step.with.path.includes("next-build.tgz"),
+    ),
+  );
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].if, "hashFiles('scripts/ci-shared-app.mjs') != ''");
+});

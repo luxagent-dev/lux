@@ -146,10 +146,13 @@ jobs:
             next-build.tgz
             next-build.json
           retention-days: 1
-      # GitHub's machines cannot read the CI artifact store. The app is built from
-      # public source and settings, so they get it from the Actions cache, which
-      # is free up to a fixed size. Its receipt is checked again after the copy.
+      # GitHub's machines cannot read the CI artifact store, so they get the app
+      # from the Actions cache, which is free up to a fixed size. Pull requests
+      # can read it too: scripts/ci-shared-app.mjs keeps private keys and
+      # settings out, and a candidate from before that script never shares its
+      # app. The app's receipt is checked again after the copy.
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
         with:
           path: |
             next-build.tgz
@@ -357,17 +360,21 @@ jobs:
           node --input-type=module - <<'JS'
           import {execFileSync} from 'node:child_process';
           import {setTimeout} from 'node:timers/promises';
-          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,KEY:key}=process.env;
+          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,GITHUB_REF:ref,KEY:key}=process.env;
           const api=path=>JSON.parse(execFileSync('gh',['api',`repos/${repo}/actions/${path}`],{encoding:'utf8',timeout:15000}));
           const deadline=Date.now()+300000;
           for(;;) {
-            let failed=false;
+            let failed;
             try {
-              if(api(`caches?key=${key}`).actions_caches.some(cache=>cache.key===key)) break;
               const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name==='prepare');
-              failed=build?.status==='completed'&&build.conclusion!=='success';
+              // Only this branch's copy can be restored. Look for it after the
+              // build's status, so a finished build has already saved its copy.
+              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
+              if(build?.status==='completed') failed=build.conclusion==='success'
+                ? 'The app was built, but its copy is missing. Start a new run.'
+                : 'The app build failed.';
             } catch(error) { console.log(`::warning::Could not read the build status from GitHub. Trying again: ${error.message}`); }
-            if(failed) throw Error('The app build failed.');
+            if(failed) throw Error(failed);
             if(Date.now()>deadline) throw Error('The app was not built within five minutes.');
             await setTimeout(3000);
           }
@@ -480,6 +487,8 @@ jobs:
           name: queue-image-worker-${{ inputs.candidate }}
           path: worker-image.json
           if-no-files-found: error
+          # On the Mac mini every shard saves the same receipt to one store.
+          overwrite: "true"
           retention-days: 3
       # The first machine also runs the worker and local checks.
       - run: node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}
