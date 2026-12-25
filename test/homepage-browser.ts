@@ -272,6 +272,8 @@ try {
       `usage plus ${HOSTED_MARKUP_PERCENT}%`,
       "/mcp",
       "/demo): the Lux dashboard",
+      "- Pull request checks:",
+      "Private repositories are not supported.",
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);

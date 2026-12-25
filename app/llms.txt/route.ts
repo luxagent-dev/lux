@@ -79,10 +79,12 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 
 - Scoped agents: set an assignment, a method and path scope, a stop rule, and limits on cost, time, actions, and findings.
 - Checked findings: a finding needs a failing assertion on observed evidence. A separate session can check that it happens again.
+- Broken screens: in a web app, Lux also reports layouts that block people, such as a button that covers an error message.
+- Pull request checks: Lux can test a GitHub pull request on its preview deployment and keep one comment with the results.
 - Findings inbox: triage, grouping of repeat reports, fix checks, and saved regression tests.
 - Schedules: interval or cron schedules with run and budget caps.
 - Integrations: signed webhooks, Slack, Discord, Linear, Jira, and GitHub.
-- Draft fixes: Lux can open a draft pull request with a fix and a regression check for a confirmed bug.
+- Draft fixes: for a confirmed bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Private repositories are not supported.
 
 ## Pages
 
