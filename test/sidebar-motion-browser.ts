@@ -65,7 +65,7 @@ const frame = (page: Page, time: number): Promise<Frame> =>
       ?.querySelector(".workspace-tile")
       ?.getBoundingClientRect();
     return {
-      navTop: labels[0]!.closest("button")!.getBoundingClientRect().y,
+      navTop: labels[0]!.closest("a")!.getBoundingClientRect().y,
       switcher:
         switcher && name && tile
           ? {

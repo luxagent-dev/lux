@@ -152,6 +152,95 @@ try {
         }
       }
 
+      // Links work before the page's code has started, and stay opened.
+      const press = page
+        .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+        .getByRole("link", {
+          name: width === 1440 ? "Shop" : "Agents",
+          exact: true,
+        });
+      const opened = width === 1440 ? /^#findings\?.*projectId=/ : /^#agents$/;
+      const stays = async (what: string) => {
+        if (width === 1440)
+          await page
+            .getByRole("button", { name: /project filter: Shop/ })
+            .waitFor();
+        else
+          await page
+            .getByRole("heading", { name: "Agents", level: 1, exact: true })
+            .waitFor();
+        await page.waitForTimeout(500);
+        assert.match(new URL(page.url()).hash, opened, `${at}: ${what}`);
+      };
+      let start = () => {};
+      const code = new Promise<void>((resolve) => (start = resolve));
+      await page.route("**/_next/static/**/*.js*", async (route) => {
+        await code;
+        await route.fallback();
+      });
+      await page.goto("about:blank");
+      await page.goto(origin, { waitUntil: "commit" });
+      await press.click();
+      await page.waitForURL((url) => opened.test(url.hash), {
+        waitUntil: "commit",
+      });
+      start();
+      await stays("a link before the code starts");
+      await page.unroute("**/_next/static/**/*.js*");
+
+      // One pressed just before Next writes the address it started with.
+      await page.goto("about:blank");
+      const other = await context.newPage();
+      await other.addInitScript(
+        (link) => {
+          const { replaceState } = History.prototype;
+          History.prototype.replaceState = function (state, unused, url) {
+            History.prototype.replaceState = replaceState;
+            document.querySelector<HTMLAnchorElement>(link)!.click();
+            Object.assign(window, { pressed: true });
+            replaceState.call(this, state, unused, url);
+          };
+        },
+        width === 1440
+          ? '.sidebar-projects a[href*="projectId"], #runs-nav'
+          : '.mobile-menu-bar a[href$="#runs"]',
+      );
+      for (const from of ["", "/#findings?severity=high&snooze=all"]) {
+        await other.goto("about:blank");
+        await other.goto(`${origin}${from}`);
+        await other.waitForFunction(() => "pressed" in window);
+        await other.waitForTimeout(1500);
+        assert.match(
+          new URL(other.url()).hash,
+          /^#(runs$|findings\?.*projectId=)/,
+          `${at}: a link as Next starts at ${from || "/"}`,
+        );
+      }
+      await other.close();
+
+      // Later a link stays in the page, or opens a new tab when asked to.
+      await page.goto(origin);
+      await row.waitFor();
+      await page.evaluate(() => Object.assign(window, { kept: true }));
+      for (const click of [
+        { modifiers: ["ControlOrMeta" as const] },
+        { button: "middle" as const },
+      ]) {
+        const [tab] = await Promise.all([
+          context.waitForEvent("page"),
+          press.click(click),
+        ]);
+        await tab.waitForURL((url) => opened.test(url.hash));
+        await tab.close();
+        assert.equal(new URL(page.url()).hash, "#findings", at);
+      }
+      await press.click();
+      await stays("a link once the page has started");
+      assert(
+        await page.evaluate(() => "kept" in window),
+        `${at}: a link loaded the page again`,
+      );
+
       // Only a person's change is written to the address.
       await page.goto("about:blank");
       await page.goto(`${origin}/#findings`);

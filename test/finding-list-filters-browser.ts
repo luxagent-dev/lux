@@ -250,12 +250,16 @@ try {
       `findings?workspaceOwner=${encodeURIComponent(workspace || owner)}&${filters}`;
     const usual = "snooze=active&feedStatus=needs_review";
     const openProject = async (name: string) => {
+      // At once, since a link works before the page has started. An address
+      // set by the test waits: while it starts, Next writes the one the page
+      // was opened with again, and older browsers can't tell.
       if (width === 1440)
-        await first
+        return first
           .locator(".lux-sidebar")
-          .getByRole("button", { name, exact: true })
+          .getByRole("link", { name, exact: true })
           .click();
-      else await go(address(`projectId=${mine.projects[name]}&${usual}`));
+      await list.waitFor();
+      await go(address(`projectId=${mine.projects[name]}&${usual}`));
     };
     const search = async () => {
       if (width === 390) return go(address("search=cart&snooze=all"));
@@ -314,7 +318,7 @@ try {
     else
       await first
         .locator(".mobile-menu-bar")
-        .getByRole("button", { name: "Reviews" })
+        .getByRole("link", { name: "Reviews" })
         .click();
     await list.waitFor({ state: "detached" });
     await first.goBack();

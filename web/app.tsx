@@ -50,7 +50,6 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
-import { useKeptPage } from "./kept-page.ts";
 import {
   FindingCheck,
   FindingContent,
@@ -92,6 +91,7 @@ import {
   type ReactNode,
   type ReactElement,
   type ReactPromise,
+  type MouseEvent,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -225,6 +225,7 @@ import { editorTitle } from "./editor-title.ts";
 import {
   forgetFindingView,
   openFindingsRoute,
+  projectHref,
   findingListHref,
 } from "./finding-view-memory.ts";
 import { FindingCrumbs } from "./finding-crumbs.tsx";
@@ -495,6 +496,16 @@ const openSection = (path: (typeof navigationItems)[number]["path"]) => {
   forgetFindingView();
   navigate(openFindingsRoute());
 };
+// The same page as a link. It works before the page's code has started, and
+// opens in a new tab.
+const sectionHref = (path: (typeof navigationItems)[number]["path"]) =>
+  path === "reviews" ? "/reviews" : `/#${path}`;
+/** Opens a link's page here, unless a new tab or window was asked for. */
+const follow = (open: () => void) => (event: MouseEvent) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  open();
+};
 const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
   void sectionCode[path]?.().catch(() => undefined);
 };
@@ -533,7 +544,6 @@ export function Dashboard({
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  useKeptPage();
   const [route, setRoute] = useState<Route>({ name: "findings" });
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -1421,6 +1431,7 @@ export function Dashboard({
           ? {
               items: state.projects,
               selected: section === "findings" ? projectFilter : "",
+              href: (id) => projectHref(id, workspaces?.current),
               open: (id) =>
                 navigate(openFindingsRoute({ id, owner: workspaces?.current })),
               add:
@@ -2513,7 +2524,6 @@ function BootPage({
 
 /** The workspace frame while the server is still loading workspace data. */
 export function WorkspaceLoading() {
-  useKeptPage();
   const [route, setRoute] = useState<Route>({ name: "findings" });
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
@@ -2581,6 +2591,7 @@ function pageCopy(
 type SidebarProjectsProps = {
   items: State["projects"];
   selected: string;
+  href: (id: string) => string;
   open: (id: string) => void;
   /** Absent when the person's role cannot add one. */
   add?: () => void;
@@ -2590,6 +2601,7 @@ type SidebarProjectsProps = {
 function SidebarProjects({
   items,
   selected,
+  href,
   open: openProject,
   add,
 }: SidebarProjectsProps) {
@@ -2627,7 +2639,8 @@ function SidebarProjects({
               active={selected === project.id}
               aria-current={selected === project.id ? "page" : undefined}
               tooltip={project.name}
-              onClick={() => openProject(project.id)}
+              href={href(project.id)}
+              onClick={follow(() => openProject(project.id))}
             >
               {project.name}
             </Sidebar.MenuButton>
@@ -2691,7 +2704,8 @@ function WorkspaceSidebar({
                   aria-description={count ? `${count} ${noun}` : undefined}
                   onPointerEnter={() => prefetchSection(item.path)}
                   onFocus={() => prefetchSection(item.path)}
-                  onClick={() => go(item.path)}
+                  href={sectionHref(item.path)}
+                  onClick={follow(() => go(item.path))}
                 >
                   {item.label}
                   {count ? (
@@ -2873,21 +2887,20 @@ function MobileNavigation({
         <div className="mobile-menu-shell">
           <div className="mobile-menu-bar">
             {navigationItems.map((item) => (
-              // design-system: native button: the mobile tab bar stacks an icon over its label.
-              <button
+              <a
                 key={item.path}
-                type="button"
+                href={sectionHref(item.path)}
                 aria-current={section === item.path ? "page" : undefined}
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
-                onClick={() => {
+                onClick={follow(() => {
                   setView({ name: "closed" });
                   openSection(item.path);
-                }}
+                })}
               >
                 <item.icon />
                 <span>{item.label}</span>
-              </button>
+              </a>
             ))}
             <Dialog.Trigger type="button" disabled={!ready}>
               <SettingsIcon />

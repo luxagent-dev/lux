@@ -625,7 +625,7 @@ async function verify() {
       .querySelector("#usage-ledger")
       ?.textContent?.includes("$0.00 / $29.00"),
   );
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
   await openSetting("Lux API tokens");
   await page.getByRole("button", { name: "New token", exact: true }).click();
   await page
@@ -1067,7 +1067,7 @@ async function verify() {
   await page
     .getByRole("button", { name: "Close AI provider keys", exact: true })
     .click();
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.agent-run-result").first().click();

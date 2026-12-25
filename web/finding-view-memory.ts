@@ -167,6 +167,18 @@ export function saveListPage(list: ListPage) {
 }
 
 /**
+ * A project's open findings, as a link that works before the page has started.
+ * The server renders it, so it leaves out the time zone.
+ */
+export const projectHref = (id: string, owner?: string) =>
+  `/#findings?${new URLSearchParams({
+    ...(owner ? { workspaceOwner: owner } : {}),
+    projectId: id,
+    snooze: "active",
+    feedStatus: "needs_review",
+  })}`;
+
+/**
  * The open findings, those of one project, or every finding with a word in it.
  * Built by hand: src/finding-view-inputs.ts would add its validator to the
  * first load.

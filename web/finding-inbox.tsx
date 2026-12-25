@@ -390,6 +390,9 @@ export function FindingInbox({
         if (saved?.hash === hash) restore.current = saved;
         linkWorkspace.current = view.workspaceOwner || "";
         if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
+        // A project link names a project of the open workspace.
+        else if (view.query.projectId)
+          localStorage.removeItem("lux-finding-workspace");
         // The queue on screen may be one this workspace can't open.
         else if (event)
           window.dispatchEvent(new Event("lux:finding-workspace"));

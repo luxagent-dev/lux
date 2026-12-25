@@ -501,10 +501,10 @@ try {
     name: "Mobile navigation",
   });
   await mobileNav
-    .getByRole("button", { name: "Findings", exact: true })
+    .getByRole("link", { name: "Findings", exact: true })
     .waitFor();
   assert.equal(
-    await mobileNav.getByRole("button", { name: "Fixes", exact: true }).count(),
+    await mobileNav.getByRole("link", { name: "Fixes", exact: true }).count(),
     0,
   );
   await phone
