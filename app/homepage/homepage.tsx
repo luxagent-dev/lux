@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import type { ComponentType } from "react";
-import { markdownAddress } from "../markdown-paths.ts";
 import { sharePicture as picture } from "../share-metadata.ts";
 import { siteOrigin } from "../site-origin.ts";
 import { Bento } from "./bento.tsx";
@@ -40,10 +39,7 @@ export const homepageMetadata: Metadata = {
   title: site.title,
   description: site.description,
   applicationName: site.brand,
-  alternates: {
-    canonical: "/",
-    types: { "text/plain": "/llms.txt", "text/markdown": markdownAddress("/") },
-  },
+  alternates: { canonical: "/", types: { "text/plain": "/llms.txt" } },
   openGraph: {
     type: "website",
     url: "/",
