@@ -246,10 +246,11 @@ test(
         SELECT owner,$2,action,outcome,created_at FROM lux_workspace_audit WHERE owner=$1 AND action='GET /unknown' LIMIT 1`;
       await company.query(copy, [company.owner, "clerk:someone-else"]);
       assert.equal(await upgrade(), null);
-      assert.equal(
-        (await listWebhooks(company))[0]?.commandsNeedReconnect,
-        true,
-      );
+      const stopped = async () => {
+        const status = (await listWebhooks(company))[0]!;
+        return [status.commandsStopped, status.needsReconnect];
+      };
+      assert.deepEqual(await stopped(), ["unknown", true]);
       await company.query(
         "DELETE FROM lux_workspace_audit WHERE owner=$1 AND actor='clerk:someone-else'",
         [company.owner],
@@ -302,10 +303,26 @@ test(
       );
       await assert.rejects(prepareChatRun(previewInput), /do not have access/);
       await assert.rejects(start(), /do not have access/);
+      assert.deepEqual(await stopped(), ["left", true]);
       await company.query(
         "UPDATE lux_workspace_members SET revoked_at=NULL WHERE owner=$1 AND actor=$2",
         [company.owner, actor],
       );
+      assert.deepEqual(await stopped(), [undefined, undefined]);
+      // Neither a sign-in nor a service account helps in chat, so say so.
+      await company.query(
+        "INSERT INTO lux_workspace_sso(owner,organization_id,connection_id,revision,required_since) VALUES($1,$2,$2,$3,now())",
+        [company.owner, randomUUID(), randomUUID()],
+      );
+      await assert.rejects(
+        executeChatCommand(companyInput),
+        /Chat commands are not available for this workspace/,
+      );
+      await assert.rejects(start(), /Chat commands are not available/);
+      assert.deepEqual(await stopped(), ["sso", undefined]);
+      await company.query("DELETE FROM lux_workspace_sso WHERE owner=$1", [
+        company.owner,
+      ]);
       await company.query(
         "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES($1,now())",
         [actor],

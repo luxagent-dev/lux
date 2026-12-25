@@ -84,7 +84,7 @@ function chatSummary(
   const detail = status.channelName
     ? `${status.channelName} in ${status.workspaceName}`
     : (status.target ?? "Connected");
-  return status.lastError || status.needsReconnect
+  return status.lastError || status.needsReconnect || status.commandsStopped
     ? { state: "attention", detail }
     : { state: "connected", detail };
 }
@@ -190,17 +190,29 @@ function ChatDestination({
       {status?.lastDeliveryStatus ? (
         <p className="hint">Last delivery: {status.lastDeliveryStatus}.</p>
       ) : null}
-      {status?.needsReconnect ? (
+      {status?.commandsStopped ? (
         <p className="hint">
-          {status.commandsNeedReconnect
-            ? `Reconnect ${name} to use Lux commands in this channel. New bugs still post here.`
-            : `${status.oauthManaged ? "Reconnect" : "Connect"} ${name} to enable run threads and mentions.`}
+          {
+            {
+              unknown: `Reconnect ${name} to use Lux commands in this channel. New bugs still post here.`,
+              left: `The person who connected this channel is no longer in this company. Reconnect ${name} to use Lux commands here. New bugs still post here.`,
+              sso: "Lux commands are not available in this channel because this company requires single sign-on. New bugs still post here.",
+            }[status.commandsStopped]
+          }
+        </p>
+      ) : status?.needsReconnect ? (
+        <p className="hint">
+          {status.oauthManaged ? "Reconnect" : "Connect"} {name} to enable run
+          threads and mentions.
         </p>
       ) : null}
       {status?.lastError ? (
         <p className="form-error">{status.lastError}</p>
       ) : null}
-      {kind === "slack" && status?.configured && !status.needsReconnect ? (
+      {kind === "slack" &&
+      status?.configured &&
+      !status.needsReconnect &&
+      !status.commandsStopped ? (
         <p>Mention Lux in this channel to run a saved agent.</p>
       ) : null}
       {loaded ? notificationChoice : null}

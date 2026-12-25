@@ -173,14 +173,12 @@ export async function withChatRequest<T>(
           "This channel is no longer connected to Lux.",
           403,
         );
-        if (actor !== owner) {
+        if (actor !== owner)
           ensure(
             !(await isAccountDeleted(store, actor)),
             "Account is deleted.",
             403,
           );
-          context.chatConnectionId = connectionId;
-        }
         const automation = await workspaceAutomationAccess(store);
         if (automation) {
           context.delegatedScopes = context.delegatedScopes.filter((scope) =>

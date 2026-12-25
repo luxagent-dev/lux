@@ -70,6 +70,10 @@ export async function withWorkspaceRequest<T>(
     method: request.method,
     path: url.pathname,
     selectedOwner,
+    chatConnectionId:
+      owner === actor
+        ? undefined
+        : access?.id.match(/^chat:(?:slack|discord):([a-f0-9-]{36})$/)?.[1],
     serviceAccountId: access?.serviceAccountId,
     serviceTokenId:
       access?.serviceAccountId && /^[a-f0-9-]{36}$/.test(access.id)

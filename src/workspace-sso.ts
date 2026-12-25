@@ -52,6 +52,11 @@ export async function requireWorkspaceSso(
   ).rows[0];
   if (!row?.required_since) return;
   ensure(
+    !context.chatConnectionId,
+    "Chat commands are not available for this workspace because it requires single sign-on. Use Lux on the web instead.",
+    403,
+  );
+  ensure(
     context.sessionId,
     "Sign in through company SSO to access this workspace. Use a workspace service account for automation.",
     403,

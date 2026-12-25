@@ -110,9 +110,10 @@ export type WebhookStatus = {
   configurationUrl?: string;
   oauthManaged?: boolean;
   needsReconnect?: boolean;
-  // Bugs still post to the channel, but Lux refuses commands from it because it
-  // does not know which company member connected it.
-  commandsNeedReconnect?: boolean;
+  // Bugs still post to the channel, but Lux refuses commands from it: it does
+  // not know who connected it, that person left the company, or the company
+  // requires single sign-on.
+  commandsStopped?: "unknown" | "left" | "sso";
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -206,9 +207,20 @@ type StatusRow = WebhookRow & {
   last_delivery_at: Date | string | null;
   last_delivery_status: WebhookStatus["lastDeliveryStatus"] | null;
   last_error: string | null;
+  sso_required: boolean;
+  connector_is_member: boolean;
 };
 
+function commandsStopped(row: StatusRow): WebhookStatus["commandsStopped"] {
+  if (!row.oauth_managed || !["slack", "discord"].includes(row.kind)) return;
+  const company = row.owner.startsWith("workspace:");
+  if (company && row.sso_required) return "sso";
+  if (!row.connected_actor) return "unknown";
+  if (company && !row.connector_is_member) return "left";
+}
+
 function statusFromRow(row: StatusRow): WebhookStatus {
+  const stopped = commandsStopped(row);
   return {
     configured: true,
     kind: row.kind,
@@ -237,11 +249,9 @@ function statusFromRow(row: StatusRow): WebhookStatus {
       !row.slack_mentions_enabled)
       ? { needsReconnect: true }
       : {}),
-    ...(row.oauth_managed &&
-    row.owner.startsWith("workspace:") &&
-    !row.connected_actor
-      ? { needsReconnect: true, commandsNeedReconnect: true }
-      : {}),
+    // Reconnecting does not help a company that requires single sign-on.
+    ...(stopped ? { commandsStopped: stopped } : {}),
+    ...(stopped && stopped !== "sso" ? { needsReconnect: true } : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(row.last_delivery_at
       ? { lastDeliveryAt: new Date(row.last_delivery_at).toISOString() }
@@ -258,7 +268,12 @@ export async function listWebhooks(
 ): Promise<WebhookStatus[]> {
   const rows = (
     await store.query(
-      "SELECT * FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' ORDER BY kind",
+      `SELECT w.*,
+         EXISTS(SELECT 1 FROM lux_workspace_sso s
+           WHERE s.owner=w.owner AND s.required_since IS NOT NULL) AS sso_required,
+         EXISTS(SELECT 1 FROM lux_workspace_members m
+           WHERE m.owner=w.owner AND m.actor=w.connected_actor AND m.revoked_at IS NULL) AS connector_is_member
+       FROM lux_webhooks w WHERE w.owner=$1 AND w.kind<>'recipient' ORDER BY w.kind`,
       [store.owner],
     )
   ).rows as StatusRow[];
