@@ -26,6 +26,9 @@ export type WorkspaceSummary = {
   name: string;
   role: string;
   personal: boolean;
+  // The workspace's name in addresses, and earlier ones that still work.
+  slug: string;
+  formerSlugs: string[];
 };
 export type WorkspaceDetails = {
   owner: string;
