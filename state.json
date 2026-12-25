@@ -31310,11 +31310,19 @@
       "number": 1503,
       "head": "a63fe257b38ee1fd3b5612ad2687ff4a9f929515",
       "devSha": "a63fe257b38ee1fd3b5612ad2687ff4a9f929515",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-25T11:38:12.420Z",
       "requestedAt": "2026-12-25T11:37:58.000Z",
       "separateRelease": true,
-      "checkId": 160074033504
+      "checkId": 160074033504,
+      "base": "b9206d4b6483755e5c2439f063317490867dac27",
+      "candidate": {
+        "sha": "53c03cf2761e9660e95cb542355e7f973828c54c",
+        "tree": "4686bcc7575ff9dd7480d2847729a973c0d599d3",
+        "base": "b9206d4b6483755e5c2439f063317490867dac27",
+        "head": "a63fe257b38ee1fd3b5612ad2687ff4a9f929515",
+        "branch": "lux-queue/candidate/1503-a63fe257b38e-b9206d4b6483"
+      }
     }
   ],
   "release": null,
