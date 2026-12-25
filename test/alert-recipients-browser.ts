@@ -255,13 +255,13 @@ try {
       name,
     );
   };
-  const openConnections = async (page: Page, width: number) => {
+  const openConnections = async (page: Page) => {
     await page.goto(origin);
     await openSetting(page, "Connections");
     return page.getByRole("dialog", { name: "Connections", exact: true });
   };
-  const openEmail = async (page: Page, width: number) => {
-    const dialog = await openConnections(page, width);
+  const openEmail = async (page: Page) => {
+    const dialog = await openConnections(page);
     await dialog.getByRole("button", { name: /^Email/ }).click();
     await dialog.getByRole("heading", { name: "Other people" }).waitFor();
     return dialog;
@@ -275,7 +275,7 @@ try {
   const { context, page } = await open(alice, 1440, "dark");
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const dialog = await openEmail(page, 1440);
+  const dialog = await openEmail(page);
   await audit(page, "empty-1440-dark");
   for (const email of [carol, dan]) {
     await dialog.getByLabel("Email address", { exact: true }).fill(email);
@@ -314,7 +314,7 @@ try {
     (await list(alice)).map((item) => item.state),
     ["confirmed", "confirmed"],
   );
-  await openEmail(page, 1440);
+  await openEmail(page);
   await audit(page, "confirmed-list-1440-dark");
   checks.push(
     "A signed-out person confirms from the email; settings shows it.",
@@ -420,7 +420,7 @@ try {
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"] as const) {
       const view = await open(alice, width, theme);
-      const panel = await openEmail(view.page, width);
+      const panel = await openEmail(view.page);
       await panel.getByText("Link expired").waitFor();
       await panel.getByText("Unsubscribed").waitFor();
       // A scroll edge must not cut a button through its label.
@@ -446,7 +446,7 @@ try {
     await audit(phone.page, `link-${state}-390`);
     await phone.context.close();
   }
-  const again = await openEmail(page, 1440);
+  const again = await openEmail(page);
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
     .click();
@@ -570,7 +570,7 @@ try {
   for (const theme of ["light", "dark"] as const)
     for (const width of [1440, 390]) {
       const view = await open(nina, width, theme);
-      const panel = await openEmail(view.page, width);
+      const panel = await openEmail(view.page);
       await panel.getByText("Docs", { exact: true }).waitFor();
       await panel.getByText("Lux", { exact: true }).waitFor();
       await panel
@@ -738,7 +738,7 @@ try {
   assert.equal(sentTo(ivan).at(-1)!.message.subject, "Bug found: Company bug");
   for (const width of [1440, 390]) {
     const adminView = await open(admin, width, "light", workspace);
-    const panel = await openEmail(adminView.page, width);
+    const panel = await openEmail(adminView.page);
     await panel.getByText(ivan).waitFor();
     await audit(adminView.page, `company-admin-${width}`);
     await adminView.context.close();

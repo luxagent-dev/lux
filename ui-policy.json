@@ -12,7 +12,7 @@
   "colorSchemes": ["light", "dark"],
   "typeRules": [
     {
-      "selector": ".finding-comparison h3",
+      "selector": ".finding-page .finding-comparison h3",
       "sizes": [13]
     },
     {

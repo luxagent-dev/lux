@@ -5,6 +5,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
+import {
+  openFindingsMenu,
+  pickInFindingMenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
@@ -168,32 +173,30 @@ if (process.argv.includes("--serve")) {
       [],
       name,
     );
-    const overlaps = await page
-      .locator(".finding-inbox-toolbar")
-      .evaluateAll((toolbars) =>
-        toolbars.flatMap((toolbar) => {
-          const controls = [...toolbar.children]
-            .map((element) => ({
-              name: element.textContent?.trim(),
-              box: element.getBoundingClientRect(),
-            }))
-            .filter(({ box }) => box.width && box.height);
-          return controls.flatMap((a, i) =>
-            controls
-              .slice(i + 1)
-              .filter(
-                (b) =>
-                  Math.min(a.box.right, b.box.right) -
-                    Math.max(a.box.left, b.box.left) >
-                    1 &&
-                  Math.min(a.box.bottom, b.box.bottom) -
-                    Math.max(a.box.top, b.box.top) >
-                    1,
-              )
-              .map((b) => [a.name, b.name]),
-          );
-        }),
-      );
+    const overlaps = await page.locator(".page-top").evaluateAll((toolbars) =>
+      toolbars.flatMap((toolbar) => {
+        const controls = [...toolbar.children]
+          .map((element) => ({
+            name: element.textContent?.trim(),
+            box: element.getBoundingClientRect(),
+          }))
+          .filter(({ box }) => box.width && box.height);
+        return controls.flatMap((a, i) =>
+          controls
+            .slice(i + 1)
+            .filter(
+              (b) =>
+                Math.min(a.box.right, b.box.right) -
+                  Math.max(a.box.left, b.box.left) >
+                  1 &&
+                Math.min(a.box.bottom, b.box.bottom) -
+                  Math.max(a.box.top, b.box.top) >
+                  1,
+            )
+            .map((b) => [a.name, b.name]),
+        );
+      }),
+    );
     assert.deepEqual(overlaps, [], "Toolbar controls must not overlap");
     audits.push({
       name,
@@ -242,9 +245,7 @@ if (process.argv.includes("--serve")) {
         await page.goto(app.origin + "/#findings");
         await page.locator("[data-inbox-ready]").waitFor();
         await hold(page);
-        const filters = page.getByRole("button", { name: /^Filters/ });
-        if (width === 390) await filters.tap();
-        else await filters.click();
+        await pickInFindingsMenu(page, "More filters");
         await choose(page, "Created date", "Last 7 days");
         await audit(page, `${suffix}-date-filter`);
         await page.screenshot({ path: `${output}/${suffix}-date-filter.png` });
@@ -262,7 +263,11 @@ if (process.argv.includes("--serve")) {
             response.request().postDataJSON()?.sort === "severity" &&
             response.ok(),
         );
-        await choose(page, "Sort findings", "Highest severity");
+        await openFindingsMenu(page);
+        await page.getByRole("menuitem", { name: /^Sort/ }).click();
+        await page
+          .getByRole("menuitemradio", { name: "Highest severity", exact: true })
+          .click();
         const sortedData = await (await sortedResponse).json();
         await page.waitForFunction(
           (ids) =>
@@ -283,9 +288,7 @@ if (process.argv.includes("--serve")) {
         await page.screenshot({ path: `${output}/${suffix}-sorted.png` });
         await hold(page, 1500);
         // Save and reopen the view; relative dates and ordering survive refresh.
-        await page
-          .getByRole("button", { name: "Save view", exact: true })
-          .click();
+        await pickInFindingsMenu(page, "Save this view");
         await page
           .getByLabel("View name", { exact: true })
           .fill(`Recent findings ${suffix}`);
@@ -394,15 +397,8 @@ if (process.argv.includes("--serve")) {
         await hold(ticket, 1800);
         // Link an existing issue rather than creating another one.
         await ticket.goto(app.origin + `/#finding/${samples[2]!.id}`);
-        await ticket
-          .getByRole("button", { name: "More Linear actions", exact: true })
-          .click();
-        await ticket
-          .getByRole("menuitem", {
-            name: "Link an existing issue",
-            exact: true,
-          })
-          .click();
+        await ticket.locator("[data-linear-ready]").waitFor();
+        await pickInFindingMenu(ticket, "Link a Linear issue");
         await ticket
           .getByRole("button", { name: "Search", exact: true })
           .click();

@@ -320,7 +320,7 @@ try {
         .click();
       await page
         .getByText(
-          "No saved views yet. Filter your findings, then choose Save view.",
+          "No saved views yet. Filter your findings, then choose Save this view.",
           { exact: true },
         )
         .waitFor();

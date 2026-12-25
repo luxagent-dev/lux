@@ -115,9 +115,13 @@ async function audit(page: Page, label: string, wholePage = true) {
     : (
         await Promise.all(
           report.findings.map(async (finding) =>
-            (await page
-              .locator(finding.selector)
-              .evaluate((element) => !!element.closest('[role="menu"]')))
+            (await page.locator(finding.selector).evaluate(
+              (element) =>
+                !!element.closest('[role="menu"]') &&
+                // Base UI's own markers for an open submenu.
+                !element.matches("[data-base-ui-focus-guard]") &&
+                !element.querySelector(":scope > span[aria-owns]"),
+            ))
               ? finding
               : null,
           ),

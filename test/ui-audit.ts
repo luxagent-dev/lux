@@ -63,7 +63,7 @@ async function onPage<T>(page: Page, policy: T): Promise<T> {
     typeRules: [
       { selector: ".finding-page h1", sizes: [values["--text-title"]!] },
       {
-        selector: ".finding-comparison p",
+        selector: ".finding-page .finding-comparison p",
         sizes: [values["--text-answer"]!],
       },
       ...(given.typeRules ?? []).map((rule) => ({

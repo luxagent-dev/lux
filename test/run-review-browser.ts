@@ -371,15 +371,6 @@ try {
       .count(),
     1,
   );
-  // The record this finding cites opens in place with its saved contents.
-  await screenshotPage
-    .locator(".run-log[data-linked] .run-log-row")
-    .first()
-    .click();
-  await screenshotPage
-    .getByRole("button", { name: "Technical details", exact: true })
-    .first()
-    .waitFor();
   await screenshotPage.screenshot({
     path: `${output}/finding-review.png`,
     fullPage: true,
@@ -388,6 +379,12 @@ try {
     state: "finding-review",
     ...(await checkPage(screenshotPage, policy)),
   });
+  // The record this finding cites opens in the full log with its contents.
+  await screenshotPage.locator(".finding-log a").first().click();
+  await screenshotPage
+    .locator(".run-log[data-linked]")
+    .getByRole("button", { name: "Technical details", exact: true })
+    .waitFor();
   for (const width of [320, 390, 1440]) {
     const actionsPage = await newPage({
       viewport: { width, height: width < 900 ? 844 : 900 },
