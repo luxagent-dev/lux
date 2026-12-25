@@ -133,6 +133,14 @@ try {
 
   // Back up through the read-only role the provisioning command creates.
   const roleFile = join(directory, "backup.env");
+  const provisionUrl = new URL(url(names.source));
+  provisionUrl.searchParams.set("user", decodeURIComponent(admin.username));
+  provisionUrl.searchParams.set(
+    "password",
+    decodeURIComponent(admin.password) || "fixture",
+  );
+  provisionUrl.username = "";
+  provisionUrl.password = "";
   const provision = () =>
     run(
       process.execPath,
@@ -145,13 +153,19 @@ try {
         backupRole,
       ],
       {
-        env: { ...process.env, LUX_MIGRATION_DATABASE_URL: url(names.source) },
+        env: {
+          ...process.env,
+          LUX_MIGRATION_DATABASE_URL: "",
+          DATABASE_URL: provisionUrl.toString(),
+        },
       },
     );
   const provisioned = await provision();
   const saved = await readFile(roleFile, "utf8");
   const backupUrl = parseEnv(saved).LUX_BACKUP_DATABASE_URL!;
   assert.equal(new URL(backupUrl).username, backupRole);
+  assert(!new URL(backupUrl).searchParams.has("user"));
+  assert(!new URL(backupUrl).searchParams.has("password"));
   assert(
     !(provisioned.stdout + provisioned.stderr).includes(
       new URL(backupUrl).password,
