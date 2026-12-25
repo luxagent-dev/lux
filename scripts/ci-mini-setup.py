@@ -23,15 +23,18 @@ RUNNERS = {
 # Setup installs every package, because apt-get through sudo is equivalent to root.
 ACCOUNTS = {
     "lux-mini-control": "lux-actions",
+    "lux-mini-feedback": "lux-feedback",
     "lux-mini-app-build": "lux-app-build",
 }
 # Pull request checks and release control are short, and someone is waiting for
 # them. They come before release tests when the machine is busy.
 FAST = ["lux-mini-feedback", "lux-mini-control"]
 # CI artifacts stay on this machine instead of GitHub's monthly artifact quota.
-# Every Lux runner account joins one group that owns the shared store.
-STORE = "/srv/lux-ci-store"
-STORE_GROUP = "lux-ci"
+# Feedback runs pull request code before queue admission. Keep that account
+# out of the queue group and use a fresh queue store, never the old shared data.
+STORE = "/srv/lux-ci-queue-store"
+STORE_GROUP = "lux-ci-queue"
+FEEDBACK_STORE = "/srv/lux-ci-feedback-store"
 
 
 def github(path, *arguments):
@@ -91,6 +94,10 @@ def main():
 test "$(uname -m)" = aarch64
 test "$(awk '/MemTotal:/ {{print $2}}' /proc/meminfo)" -ge 5242880
 test "$(df -Pk / | awk 'NR == 2 {{print $4}}')" -gt 3145728
+test ! -e /srv/lux-ci-store && test ! -e /home/lux-validation/lux-mini-feedback || {{
+    echo 'Reprovision Lux runners in a clean guest: the legacy feedback runner shared the validation account.' >&2
+    exit 1
+}}
 install -d -m 700 /var/cache/lux-actions
 cd /var/cache/lux-actions
 curl -fsSL {shlex.quote(archive['download_url'])} -o runner.tar.gz
@@ -115,7 +122,12 @@ systemctl daemon-reload
         guest(f"""
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
-usermod -aG {STORE_GROUP} {account}
+if [ {account} = lux-feedback ]; then
+    install -d -o lux-feedback -g "$(id -gn lux-feedback)" -m 0700 {FEEDBACK_STORE}
+    if id -nG lux-feedback | grep -wq {STORE_GROUP}; then exit 1; fi
+else
+    usermod -aG {STORE_GROUP} {account}
+fi
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
 {account} ALL=(root) NOPASSWD: /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
@@ -142,10 +154,12 @@ sed -i '/^NODE_OPTIONS=/d' .env
 printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
 ./svc.sh start
 # A runner started before it joined the store group cannot write artifacts.
-service=$(cat .service)
-pid=$(systemctl show -p MainPID --value "$service")
-gid=$(getent group {STORE_GROUP} | cut -d: -f3)
-grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
+if [ {account} != lux-feedback ]; then
+    service=$(cat .service)
+    pid=$(systemctl show -p MainPID --value "$service")
+    gid=$(getent group {STORE_GROUP} | cut -d: -f3)
+    grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
+fi
 """)
         if name in FAST:
             use_fast_lane(name, directory)

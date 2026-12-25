@@ -57,7 +57,8 @@ async function waitAfterFailedRead(producer: object) {
       work = join(base, "work");
     for (const path of [entry, bin, work])
       await mkdir(path, { recursive: true });
-    await writeFile(join(entry, "app.txt"), "built\n");
+    await writeFile(join(entry, "next-build.tgz"), "built\n");
+    await writeFile(join(entry, "next-build.json"), "{}\n");
     await writeFile(
       join(entry, ".lux-store.json"),
       JSON.stringify({
@@ -67,7 +68,7 @@ async function waitAfterFailedRead(producer: object) {
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 86400000).toISOString(),
         size: 6,
-        files: ["app.txt"],
+        files: ["next-build.tgz", "next-build.json"],
       }),
     );
     await writeFile(
@@ -111,7 +112,9 @@ cat "${base}/jobs.json"
       ...result,
       calls:
         (await readFile(join(base, "calls"), "utf8")).split("\n").length - 1,
-      output: await readFile(join(work, "app.txt"), "utf8").catch(() => null),
+      output: await readFile(join(work, "next-build.tgz"), "utf8").catch(
+        () => null,
+      ),
     };
   } finally {
     await rm(base, { recursive: true, force: true });

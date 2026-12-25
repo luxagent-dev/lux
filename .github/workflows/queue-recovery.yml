@@ -58,7 +58,7 @@ jobs:
         with:
           node-version: 24.19.0
       - name: Read this workflow's cleanup audit
-        run: node scripts/ci-store.mjs get "release-cleanup-audit-$GITHUB_RUN_ID"
+        run: node scripts/ci-store.mjs get "release-cleanup-audit-$GITHUB_RUN_ID" --file release-cleanup-audit.json
       - run: node scripts/queue.mjs close-audited-release
         env:
           LUX_BATCH_RELEASE_ENABLED: ${{ vars.LUX_BATCH_RELEASE_ENABLED }}

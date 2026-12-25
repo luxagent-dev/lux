@@ -5,17 +5,17 @@
 //
 // Layout: <root>/runs/<run id>/<name>/ holds the files and .lux-store.json.
 // Writers fill <root>/tmp/<random>/ and rename it into place, so readers see a
-// whole artifact or none. All Lux runner accounts share the root's group;
+// whole artifact or none. Queue runner accounts share the queue store's group;
 // entries are group-writable so any of them can replace or prune them.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { constants, createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import {
   chmod,
-  copyFile,
   glob,
   mkdir,
+  open,
   readFile,
   readdir,
   rename,
@@ -32,7 +32,7 @@ const ABANDONED_MS = 6 * 3600000;
 const MAX_BYTES = 4 * 1024 ** 3;
 
 export function storeRoot() {
-  return resolve(process.env.LUX_CI_STORE || "/srv/lux-ci-store");
+  return resolve(process.env.LUX_CI_STORE || "/srv/lux-ci-queue-store");
 }
 async function root() {
   const directory = storeRoot();
@@ -94,39 +94,188 @@ function publicEntry(meta) {
   };
 }
 
-// Every unexpired artifact of one workflow run, oldest first.
-export async function list(run = runId()) {
-  const directory = join(await root(), "runs", String(runId(run)));
-  let names = [];
+// The Linux runners (including the Mac mini's guest) pin each directory
+// while opening its children. A path check followed by a path-based open
+// would let a concurrent rename substitute a symlink between the two.
+const fdPath = (handle) => `/proc/self/fd/${handle.fd}`;
+const directoryFlags =
+  constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+
+async function inDirectory(base, parts, action, create = false) {
+  let current = await open(
+    base,
+    base === "/" ? directoryFlags : constants.O_RDONLY | constants.O_DIRECTORY,
+  );
   try {
-    names = await readdir(directory);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    for (const part of parts) {
+      const child = join(fdPath(current), part);
+      if (create)
+        await mkdir(child).catch((error) => {
+          if (error.code !== "EEXIST") throw error;
+        });
+      const next = await open(child, directoryFlags);
+      await current.close();
+      current = next;
+    }
+    return await action(fdPath(current));
+  } finally {
+    await current.close();
   }
-  const entries = [];
-  for (const name of names) {
-    const meta = await readMeta(join(directory, name));
-    if (meta && !expired(meta)) entries.push(publicEntry(meta));
-  }
-  return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-async function entry(run, name) {
-  const directory = join(
-    await root(),
-    "runs",
-    String(runId(run)),
-    checkName(name),
+async function withRegularFile(path, action) {
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
+  try {
+    const info = await file.stat();
+    assert(
+      info.isFile() && info.nlink === 1,
+      "Expected a regular artifact file with one link.",
+    );
+    return await action(file);
+  } finally {
+    await file.close();
+  }
+}
+
+function checkedMetadata(meta, run, name) {
+  assert(
+    meta && meta.name === name && meta.runId === run,
+    "Artifact identity mismatch.",
+  );
+  return meta;
+}
+
+const pathParts = (path) => path.split(sep).slice(1);
+const missing = (error) => error.code === "ENOENT";
+
+// Every unexpired artifact of one workflow run, oldest first.
+export async function list(run = runId()) {
+  const id = runId(run);
+  const parts = [...pathParts(await root()), "runs", String(id)];
+  return inDirectory("/", parts, async (directory) => {
+    const entries = [];
+    for (const name of await readdir(directory)) {
+      checkName(name);
+      const meta = await inDirectory(directory, [name], async (entry) =>
+        withRegularFile(join(entry, META), async (file) =>
+          checkedMetadata(JSON.parse(await file.readFile("utf8")), id, name),
+        ),
+      ).catch((error) => {
+        if (!missing(error)) throw error;
+      });
+      if (meta && !expired(meta)) entries.push(publicEntry(meta));
+    }
+    return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }).catch((error) => {
+    if (missing(error)) return [];
+    throw error;
+  });
+}
+
+function restoreFiles(files, { expected, select }) {
+  assert(
+    Array.isArray(files) && files.length > 0,
+    "Artifact has no file list.",
+  );
+  const seen = new Set();
+  for (const file of files) {
+    assert(
+      typeof file === "string" &&
+        !/[\\:]/.test(file) &&
+        !file.includes("\0") &&
+        file
+          .split("/")
+          .every(
+            (part) => part && part !== "." && part !== ".." && part !== META,
+          ) &&
+        !seen.has(file),
+      "Invalid artifact file path.",
+    );
+    seen.add(file);
+  }
+  for (const file of files) {
+    const parts = file.split("/");
+    while (parts.length > 1) {
+      parts.pop();
+      assert(!seen.has(parts.join("/")), "Conflicting artifact paths.");
+    }
+  }
+  if (expected)
+    assert(
+      expected.length === files.length &&
+        files.every((file) => expected.includes(file)),
+      "Unexpected artifact files.",
+    );
+  return select ? files.filter((file) => select.includes(file)) : files;
+}
+
+async function copyOut(directory, files, target) {
+  for (const file of files) {
+    const parts = file.split("/");
+    const name = parts.pop();
+    await inDirectory(directory, parts, async (source) =>
+      withRegularFile(join(source, name), async (handle) =>
+        inDirectory(
+          "/",
+          [...pathParts(target), ...parts],
+          async (destination) => {
+            // Publish a new inode instead of writing through an existing link.
+            const staging = join(
+              destination,
+              `.lux-restore-${randomBytes(12).toString("hex")}`,
+            );
+            const output = await open(staging, "wx", 0o600);
+            try {
+              await pipeline(
+                createReadStream(fdPath(handle)),
+                output.createWriteStream(),
+              );
+              await rename(staging, join(destination, name));
+            } finally {
+              await output.close();
+              await rm(staging, { force: true });
+            }
+          },
+          true,
+        ),
+      ),
+    );
+  }
+}
+
+// Copies one artifact's files into target, with their stored relative paths.
+export async function get(run, name, target = ".", options = {}) {
+  const id = runId(run);
+  const parts = [
+    ...pathParts(await root()),
+    "runs",
+    String(id),
+    checkName(name),
+  ];
   // A replacement swaps two directories; a reader can land between the swaps.
   for (let attempt = 0; attempt < 10; attempt++) {
-    const meta = await readMeta(directory);
-    if (meta) {
-      assert(
-        !expired(meta),
-        `The CI artifact ${name} from run ${run} has expired.`,
-      );
-      return { directory, meta };
+    let started = false;
+    try {
+      return await inDirectory("/", parts, async (directory) => {
+        const meta = await withRegularFile(
+          join(directory, META),
+          async (file) =>
+            checkedMetadata(JSON.parse(await file.readFile("utf8")), id, name),
+        );
+        assert(
+          !expired(meta),
+          `The CI artifact ${name} from run ${run} has expired.`,
+        );
+        const files = restoreFiles(meta.files, options);
+        started = true;
+        await copyOut(directory, files, resolve(target));
+        return publicEntry(meta);
+      });
+    } catch (error) {
+      if (started || !missing(error)) throw error;
     }
     await new Promise((done) => setTimeout(done, 50));
   }
@@ -135,29 +284,14 @@ async function entry(run, name) {
   );
 }
 
-async function copyOut(directory, files, target) {
-  for (const file of files) {
-    const destination = join(target, file);
-    await mkdir(dirname(destination), { recursive: true });
-    await copyFile(join(directory, file), destination);
-  }
-}
-
-// Copies one artifact's files into target, with their stored relative paths.
-export async function get(run, name, target = ".") {
-  const { directory, meta } = await entry(run, name);
-  await copyOut(directory, meta.files, resolve(target));
-  return publicEntry(meta);
-}
-
 // Copies each matching artifact into its own folder, like download-artifact
 // with merge-multiple off.
-export async function getPattern(run, pattern, target = ".") {
+export async function getPattern(run, pattern, target = ".", options = {}) {
   const matches = (await list(run)).filter((item) =>
     matchesGlob(item.name, pattern),
   );
   for (const item of matches)
-    await get(run, item.name, join(target, item.name));
+    await get(run, item.name, join(target, item.name), options);
   return matches;
 }
 function matchesGlob(name, pattern) {
@@ -416,14 +550,21 @@ async function main(args) {
     const run = option(args, "--run") || process.env.GITHUB_RUN_ID;
     const target = option(args, "--dir") || ".";
     const pattern = option(args, "--pattern");
+    const expected = [];
+    while (args.includes("--file")) {
+      const file = option(args, "--file");
+      assert(file, "--file requires a path.");
+      expected.push(file);
+    }
+    const options = expected.length ? { expected } : {};
     if (pattern) {
-      const matches = await getPattern(run, pattern, target);
+      const matches = await getPattern(run, pattern, target, options);
       console.log(
         `Restored ${matches.length} CI artifacts matching ${pattern}.`,
       );
       return;
     }
-    await get(run, args[0], target);
+    await get(run, args[0], target, options);
     return;
   }
   if (command === "list") {
