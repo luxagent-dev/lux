@@ -45,7 +45,7 @@ If someone asked you whether Lux fits their work, look at their project before y
 - Native mobile and desktop apps. Lux can still test the API behind them.
 - Load tests, or a replacement for fast unit tests that run on every commit.
 
-Hosted Lux needs a target it can reach over the public internet. For localhost, use the \`lux\` command line tool on that computer. It runs from a clone of the repository: https://github.com/luxagent-dev/lux#quick-start-standalone-cli. It is not on npm, and the npm package named lux is something else. For a private network, use a private connector in a company workspace.
+Hosted Lux needs a target it can reach over the public internet. For localhost, use the \`lux\` command line tool on that computer. It runs from a clone of the repository: https://github.com/luxagent-dev/lux#quick-start-standalone-cli. The tool is not released on npm yet, and the npm package named lux is something else. For a private network, use a private connector in a company workspace.
 
 ## What to set up first
 
