@@ -1,0 +1,76 @@
+// Failures: the database is unreachable when the dashboard first loads, and the
+// page crashes on the server instead of saying so, which logs a false crash and
+// leaves the page blank until its scripts run; the browser then draws something
+// else than the server sent; a person in a company workspace gets no way to
+// their personal one, or a person who isn't in one is offered it.
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
+import { performanceDatabase } from "./performance-database.ts";
+import { freePort } from "../scripts/local.ts";
+
+const database = await performanceDatabase();
+process.env.LUX_TEST_DATABASE_URL = database.url;
+const lines: Record<string, unknown>[] = [];
+let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
+const browser = await chromium.launch();
+try {
+  const closed = await freePort();
+  app = await createHostedHTTPFixture(
+    // Nothing listens here, so every read of the database fails.
+    { DATABASE_URL: `postgresql://lux@127.0.0.1:${closed}/lux` },
+    (line) => {
+      try {
+        lines.push(JSON.parse(line) as Record<string, unknown>);
+      } catch {
+        // Framework output, not a Lux log line.
+      }
+    },
+  );
+  const { origin } = app;
+  for (const workspace of [undefined, "workspace:example"]) {
+    const name = workspace ? "company workspace" : "personal workspace";
+    const context = await browser.newContext();
+    await context.route(`${clerkBuildFixture().issuer}/**`, (route) =>
+      route.abort(),
+    );
+    await context.addCookies([
+      { name: "__session", value: app.token("user_load_failure"), url: origin },
+      {
+        name: "__client_uat",
+        value: String(Math.floor(Date.now() / 1000)),
+        url: origin,
+      },
+      ...(workspace
+        ? [{ name: "lux_workspace", value: workspace, url: origin }]
+        : []),
+    ]);
+
+    // Without scripts, a person sees only what the server drew.
+    const html = await (await context.request.get(origin)).text();
+    assert.match(html, /class="load-failure"/, `${name}: the server's page`);
+
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(origin);
+    await page.getByRole("button", { name: "Try again" }).waitFor();
+    const personal = page.getByRole("button", {
+      name: "Open personal workspace",
+    });
+    if (workspace) await personal.waitFor();
+    else assert.equal(await personal.count(), 0, name);
+    assert.deepEqual(errors, [], name);
+    await context.close();
+  }
+  assert.deepEqual(
+    lines.filter((line) => line.message === "A page crashed on the server"),
+    [],
+  );
+  console.log("ok - the dashboard says why it could not load");
+} finally {
+  await browser.close();
+  await app?.close();
+  await database.close();
+}
