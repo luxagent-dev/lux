@@ -37,6 +37,11 @@ test("the workflow matrix and receipt contract require the same complete partiti
           (shard: number) =>
             names!
               .replace("${{ matrix.shard }}", String(shard))
+              // The first machine also owns the partitions that are not split.
+              .replace(
+                /\$\{\{ matrix\.shard == 1 && '(.+?)' \|\| '' \}\}/,
+                shard === 1 ? "$1" : "",
+              )
               .match(/\w+ \d+/g)!
               .map((name: string) => name.replace(" ", "/")),
         );
@@ -45,8 +50,8 @@ test("the workflow matrix and receipt contract require the same complete partiti
   const plan = partitionPlan(
     {
       unit: ["test/a.test.ts", "test/d.test.ts"],
-      browser: ["test/b.ts"],
-      hosted: ["test/c.ts"],
+      browser: ["test/b.ts", "test/e.ts"],
+      hosted: ["test/c.ts", "test/f.ts", "test/g.ts"],
     },
     counts,
   );
@@ -177,7 +182,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
       "queue-app-${{ inputs.candidate }}",
       name === "checks"
         ? "node scripts/ci-artifact.mjs app"
-        : "node scripts/local.ts test-integration",
+        : "node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}",
     ].map((step) => names.indexOf(step));
     assert(order[0] >= 0 && order.every((at, i) => !i || at > order[i - 1]));
   }
@@ -190,6 +195,8 @@ test("validation waits for its artifacts without starving builds or omitting rec
     ),
   );
   for (const check of ["lint", "format:check", "check", "ci:security"])
-    assert(commands.some((run: string) => run.split(" ").includes(check)));
+    assert(
+      commands.some((run: string) => run.split(/[^\w:]+/).includes(check)),
+    );
   assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
 });
