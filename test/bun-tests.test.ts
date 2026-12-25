@@ -38,6 +38,7 @@ const planted = {
   "clean-up": 'test("planted",(t)=>{t.after(()=>{throw Error("after")})});',
   loading: 'throw Error("loading");',
   unreadable: "const = ;",
+  "no-tests": "",
   "exit-code": 'test("planted",()=>{process.exitCode=3});',
 };
 const passing = {
