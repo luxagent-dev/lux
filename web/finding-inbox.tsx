@@ -1,3 +1,4 @@
+import { historyPage, replaceAddress } from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -324,21 +325,12 @@ export function FindingInbox({
     setPage(1);
     setSelected([]);
   };
-  // Names the list's page in the browser's history, so Back can tell it apart
-  // from an older one with other filters.
+  // The list's page in the browser's history, so Back can tell it apart from an
+  // older one with other filters.
   const listPage = useRef("");
   // The address this list last read or wrote. Any other one belongs to a page
   // someone just chose, before the browser has announced it.
   const known = useRef("");
-  const nameListPage = () => {
-    const state = window.history.state;
-    listPage.current = state?.findingList ?? String(Math.random());
-    if (!state?.findingList)
-      window.history.replaceState(
-        { ...state, findingList: listPage.current },
-        "",
-      );
-  };
   useEffect(() => {
     const read = (event?: HashChangeEvent) => {
       if (!onFindings()) return;
@@ -348,12 +340,13 @@ export function FindingInbox({
         const saved = savedFindingView();
         let { hash } = window.location;
         if (!isFindingAddress(hash)) {
-          nameListPage();
+          listPage.current = historyPage();
           // Back from a finding whose list changed beside it.
           const left = savedListPage();
           if (left?.hash && left.page === listPage.current) {
             hash = left.hash;
-            window.history.replaceState(window.history.state, "", hash);
+            replaceAddress(hash);
+            listPage.current = historyPage();
             known.current = window.location.hash;
             saveListPage({ page: left.page });
           }
@@ -427,8 +420,9 @@ export function FindingInbox({
     }
     const url = new URL(window.location.href);
     url.hash = viewHash;
-    window.history.replaceState(window.history.state, "", url);
+    replaceAddress(url);
     known.current = window.location.hash;
+    listPage.current = historyPage();
   }, [locationReady, locationError, viewHash, workspaceOwner]);
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.

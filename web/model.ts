@@ -1,3 +1,4 @@
+import { pushAddress, replaceAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
 import { runFinished } from "../src/run-transitions.ts";
 import { repeatBugFinding } from "../src/bug-suggestions.ts";
@@ -521,7 +522,7 @@ export const navigate = (route: string, replace = false) => {
     url
   )
     return;
-  window.history[replace ? "replaceState" : "pushState"](null, "", url);
+  (replace ? replaceAddress : pushAddress)(url);
   window.dispatchEvent(new PopStateEvent("popstate"));
 };
 

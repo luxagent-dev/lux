@@ -6,6 +6,8 @@
 // - an operation has no recorded decision for company workspaces, or the
 //   server enforces something other than that decision;
 // - a route answers without a log line that explains a failure;
+// - a dashboard page writes the browser's history in a way Next repeats later,
+//   over a page someone has chosen meanwhile;
 // - a change commits PR evidence or a large screenshot or video.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -47,6 +49,18 @@ for (const file of [
   for (const match of source.matchAll(DOCKER_CLI))
     problems.push(
       `${file}:${lineOf(source, match.index)} use podman, not docker.`,
+    );
+}
+
+// The dashboard changes its address only through web/address.ts, which says why.
+const HISTORY_WRITE = /\b(?:push|replace)State\b/g;
+for (const file of files("web", /\.tsx?$/)) {
+  // The admin page's menu reads its address from Next.
+  if (["web/address.ts", "web/admin-overview.tsx"].includes(file)) continue;
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(HISTORY_WRITE))
+    problems.push(
+      `${file}:${lineOf(source, match.index)} change the address with web/address.ts.`,
     );
 }
 
