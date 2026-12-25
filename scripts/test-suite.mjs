@@ -409,7 +409,8 @@ try {
       );
       for (const { datname } of rows) {
         assert.match(datname, /^lux_test_ci_[a-f0-9]{16}_[a-f0-9]{16}$/);
-        await admin.query(`DROP DATABASE ${datname} WITH (FORCE)`);
+        // A stopping test file may have just removed its own.
+        await admin.query(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`);
       }
       databasesRemoved = true;
     } catch (error) {
