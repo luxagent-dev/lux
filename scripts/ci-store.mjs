@@ -20,6 +20,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -284,7 +285,7 @@ export async function put(
   const base = await root();
   const runDirectory = join(base, "runs", String(run));
   const target = join(runDirectory, name);
-  const existing = await readMeta(target);
+  let existing = await readMeta(target);
   if (
     existing &&
     !expired(existing) &&
@@ -330,12 +331,26 @@ export async function put(
       mode: 0o660,
     });
     await chmod(join(staging, META), 0o660);
-    if (existing) {
-      const trash = join(base, "tmp", `${basename(staging)}-old`);
-      await rename(target, trash);
-      await rename(staging, target);
-      await rm(trash, { recursive: true, force: true });
-    } else await rename(staging, target);
+    // Two jobs may replace the same artifact at once. The later one wins.
+    for (let attempts = 1; ; attempts++) {
+      const trash = join(base, "tmp", `${basename(staging)}-old-${attempts}`);
+      try {
+        if (existing) await rename(target, trash);
+        await rename(staging, target);
+        break;
+      } catch (error) {
+        // macOS reports some of these collisions as an invalid argument.
+        const raced = ["ENOTEMPTY", "EEXIST", "ENOENT", "EINVAL"].includes(
+          error.code,
+        );
+        if (!overwrite || !raced || attempts >= 20) throw error;
+        await new Promise((done) => setTimeout(done, 5 * attempts));
+        await makeDirectory(runDirectory);
+        existing = await readMeta(target);
+      } finally {
+        await rm(trash, { recursive: true, force: true });
+      }
+    }
     console.log(
       `Saved CI artifact ${name}: ${files.length} files, ${size} bytes.`,
     );
@@ -380,8 +395,8 @@ export async function prune({
       } else if (expired(meta, now)) await quietly(directory);
       else live.push({ directory, meta });
     }
-    if (!(await readdir(runDirectory).catch(() => [null])).length)
-      await rm(runDirectory, { recursive: true, force: true }).catch(() => {});
+    // Removes only an empty folder. Another job may be saving into it.
+    await rmdir(runDirectory).catch(() => {});
   }
   let total = live.reduce((sum, item) => sum + item.meta.size, 0);
   for (const item of live.sort((a, b) =>

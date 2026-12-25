@@ -230,6 +230,41 @@ test("missing outputs, conflicts, retries, and other runs are explicit", async (
   }
 });
 
+test("jobs that replace one artifact at the same time all succeed", async () => {
+  const f = await fixture();
+  try {
+    const writers = 6;
+    for (let writer = 0; writer < writers; writer++) {
+      const work = join(f.base, `writer-${writer}`);
+      await mkdir(work);
+      for (const file of ["one", "two"])
+        await writeFile(join(work, file), String(writer).repeat(3000000));
+    }
+    // The first round has nothing to replace. Later rounds replace each other.
+    for (let round = 0; round < 3; round++) {
+      await Promise.all(
+        Array.from({ length: writers }, (_, writer) =>
+          cli({ ...f, workspace: join(f.base, `writer-${writer}`) }, ["put"], {
+            INPUT_NAME: "queue-app",
+            INPUT_PATH: "one\ntwo",
+            INPUT_OVERWRITE: "true",
+          }),
+        ),
+      );
+      const out = join(f.base, `out-${round}`);
+      await cli(f, ["get", "queue-app", "--dir", out]);
+      const [one, two] = await Promise.all(
+        ["one", "two"].map((file) => readFile(join(out, file), "utf8")),
+      );
+      assert.equal(one!.length, 3000000);
+      assert.equal(one, two, "The files come from two different jobs.");
+    }
+    assert.deepEqual(await readdir(join(f.store, "tmp")), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
 test("pattern downloads keep one folder per artifact", async () => {
   const f = await fixture();
   try {

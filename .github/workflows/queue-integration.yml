@@ -34,17 +34,14 @@ env:
   LUX_CI_UI_SCOPE: candidate
   LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
 jobs:
-  prepare:
+  # Holds the Vercel token while the app is built on a GitHub machine. The build
+  # runs hundreds of packages, so it gets the settings from here, encrypted for
+  # it alone, and never the token. Nothing here installs a package of the app.
+  settings:
     needs: admit
+    if: "!startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')"
     environment: Production
-    # Built without emulation; the build pins and checks x86_64 functions. To
-    # build on the Mac mini, set LUX_APP_BUILD_RUNNER to lux-mini-build-arm64.
-    # That runner has its own account, apart from pull request code and the queue
-    # key. It saves the build itself, so nothing has to cross encrypted.
-    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'ubuntu-24.04-arm' }}
-    outputs:
-      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
-      sealed-sha256: ${{ steps.seal.outputs.sha256 }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env: &a4
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -96,31 +93,93 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
-      - &a3
-        uses: ./.github/actions/dependencies
-      - uses: ./.github/actions/browser-tools
+      - uses: oven-sh/setup-bun@v2
         with:
-          mode: browser
-      - run: bun scripts/ci-partitions.mjs plan
-      - name: Install the pinned Vercel CLI when needed
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - &cli
+        name: Install the pinned Vercel CLI when needed
         run: |
           if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
             bun add --global vercel@66.6.0
           fi
-      # The Vercel token is used only here, before the build runs any package.
       - name: Download the production settings
         run: node scripts/ci-vercel-build.mjs configure
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        id: public
-      - name: Make the key that encrypts this build
-        if: runner.environment == 'github-hosted'
-        run: node scripts/ci-sealed-build.mjs key
+      - run: node scripts/ci-sealed-build.mjs wait queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }} prepare
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Encrypt the settings for the build
+        run: node scripts/ci-sealed-build.mjs settings settings-key.txt sealed-settings.bin
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        id: seal-key
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+  prepare:
+    needs: admit
+    # Only the Mac mini reads the production secrets in this job.
+    environment: ${{ startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-') && 'Production' || '' }}
+    # Built without emulation; the build pins and checks x86_64 functions. To
+    # build on the Mac mini, set LUX_APP_BUILD_RUNNER to lux-mini-build-arm64.
+    # That runner has its own account, apart from pull request code and the queue
+    # key. It saves the build itself, so nothing has to cross encrypted.
+    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'ubuntu-24.04-arm' }}
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      machine: ${{ runner.environment }}
+      sealed-sha256: ${{ steps.seal.outputs.sha256 }}
+    timeout-minutes: 5
+    env: *a4
+    steps:
+      - *a1
+      - *a2
+      # Ask early: the settings arrive while this job installs its packages.
+      - name: Make a one-time key for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs ask settings-key.txt
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - &a3
+        uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: bun scripts/ci-partitions.mjs plan
+      - *cli
+      - name: Download the production settings on the Mac mini
+        if: runner.environment == 'self-hosted'
+        run: node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        id: public
+      - name: Wait for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs wait queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }} settings
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs receive sealed-settings.bin
+        id: settings
       # Only the Mac mini keeps the compiler cache. It comes from a build with
       # the production settings, and pull requests can read GitHub's cache.
       - name: Restore the local compiler cache
@@ -142,8 +201,6 @@ jobs:
         run: node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ inputs.candidate }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
       - uses: ./.github/actions/store
         if: runner.environment == 'self-hosted'
@@ -169,8 +226,6 @@ jobs:
         run: node scripts/ci-vercel-build.mjs create-deployable
         env:
           CANDIDATE: ${{ inputs.candidate }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - name: Retain at most 3 GiB of local compiler cache
         if: runner.environment == 'self-hosted'
         env:
@@ -190,15 +245,15 @@ jobs:
       # encrypted, for the deployable job.
       - name: Encrypt the deployable build
         if: runner.environment == 'github-hosted'
-        run: node scripts/ci-sealed-build.mjs seal
+        run: node scripts/ci-sealed-build.mjs seal sealed-build.bin
         env:
-          LUX_SEAL_KEY: ${{ steps.seal-key.outputs.key }}
+          LUX_SEAL_KEY: ${{ steps.settings.outputs.seal-key }}
         id: seal
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         if: runner.environment == 'github-hosted'
         with:
           path: sealed-build.bin
-          key: queue-sealed-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: ./.github/actions/store
         if: runner.environment == 'self-hosted'
         with:
@@ -243,7 +298,7 @@ jobs:
   # the Mac mini has. This job decrypts the build there and saves it.
   deployable:
     needs: [admit, prepare]
-    if: needs.prepare.outputs.sealed-sha256 != ''
+    if: needs.prepare.outputs.machine == 'github-hosted'
     environment: Production
     runs-on: lux-mini-build-arm64
     timeout-minutes: 5
@@ -258,10 +313,10 @@ jobs:
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: sealed-build.bin
-          key: queue-sealed-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
           fail-on-cache-miss: true
       - name: Decrypt the deployable build
-        run: node scripts/ci-sealed-build.mjs open
+        run: node scripts/ci-sealed-build.mjs open sealed-build.bin
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
@@ -274,25 +329,31 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   # Runs after a failure or a cancellation too. Only one release runs at a time,
-  # so this also removes a file that a force-cancelled run left behind.
+  # so this also removes files that a force-cancelled run left behind.
   remove-sealed:
-    needs: [prepare, deployable]
-    if: always() && !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
+    needs: [settings, prepare, deployable]
+    if: always() && needs.prepare.outputs.machine != 'self-hosted'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Delete the encrypted build
+      - name: Delete the encrypted settings and build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=queue-sealed-&ref=$GITHUB_REF&per_page=100" --jq '.actions_caches[].id'; }
-          for id in $(list); do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+          # GitHub can list a file for a moment after it is gone.
+          for _ in 1 2 3 4 5; do
+            left="$(list)"
+            [ -n "$left" ] || exit 0
+            for id in $left; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
+            done
+            sleep 3
           done
           left="$(list)"
-          test -z "$left"
+          [ -z "$left" ]
   # Ten minutes stops a runaway job without cutting a slow run short. Unit tests
   # need no build, so they leave the Mac mini to the jobs that do. To run them
   # there, set LUX_UNIT_RUNNER to lux-mini-arm64. The two halves then take turns,
@@ -673,6 +734,7 @@ jobs:
   gate:
     needs:
       - admit
+      - settings
       - prepare
       - deployable
       - remove-sealed
@@ -713,7 +775,7 @@ jobs:
           JS
       - run: bun scripts/ci-partitions.mjs verify
       - name: Require the deployable build and the removal of its encrypted copy
-        if: always() && needs.prepare.outputs.sealed-sha256 != '' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
+        if: always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
         run: |
           echo 'See the deployable and remove-sealed jobs.' >&2
           exit 1

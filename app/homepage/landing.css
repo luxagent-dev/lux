@@ -1,6 +1,7 @@
 /*
- * Styles for the signed-out homepage only. It shares the root layout, and so
- * web/style.css, with the product, so both directions are closed off here:
+ * Styles for the signed-out homepage, and for the sign-in and account pages
+ * (account-page.tsx). They share the root layout, and so web/style.css, with the
+ * product, so both directions are closed off here:
  *
  * - Every rule sits under .landing, the page's root element. Names that are
  *   global by nature (keyframes, registered properties) start with "landing-".
@@ -839,6 +840,19 @@ html[data-smooth]:has(.landing) {
 
   .cursor-tag {
     animation: landing-tag-in 0.75s ease-out;
+  }
+
+  /* A field in a sign-in or account form (account-look.ts). */
+  .account-field:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -1px;
+  }
+
+  /* Browsers paint a saved address blue. */
+  .account-field:autofill {
+    -webkit-text-fill-color: #f4f4f2;
+    box-shadow: inset 0 0 0 4rem #0a0a0a;
+    caret-color: #f4f4f2;
   }
 
   /* The console's scrolling views. At either end the page scrolls on. */
