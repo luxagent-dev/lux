@@ -115,9 +115,9 @@
   --text-color-kumo-danger: light-dark(#b4232c, #f2777e);
   --color-kumo-default: var(--color-default);
   --color-kumo-subtle: var(--color-subtle);
-  --color-kumo-brand: light-dark(#18181b, #f3efe6);
+  --color-kumo-brand: light-dark(#18181b, #ededee);
   --color-kumo-brand-hover: light-dark(#3f3f46, #ffffff);
-  --color-brand-active: light-dark(#000000, #e2ded5);
+  --color-brand-active: light-dark(#000000, #dedee2);
   --color-kumo-focus: light-dark(#3f3f46, #bdbdc5);
   --color-kumo-danger: light-dark(#b4232c, #f2777e);
   --color-kumo-success: light-dark(#1f7a45, #4cb862);
