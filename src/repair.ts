@@ -90,31 +90,34 @@ export async function prepareRepair(
     );
   }
   const api = injected || (await repairGithub(store, settings));
-  // A new version of an open fix keeps the repository and base branch of its PR.
-  const repository = previous?.repairResult
-    ? previous.repair!.repository
-    : settings.repository!;
+  // A new version of an open fix keeps the repository and base branch of its
+  // PR. So does a retry of a version that ended before it changed that PR.
+  const open = previous?.repairResult
+    ? previous.repairResult
+    : previous?.repair?.pullNumber
+      ? { number: previous.repair.pullNumber, commit: previous.repair.startSha }
+      : undefined;
+  const repository = open ? previous!.repair!.repository : settings.repository!;
   const repo = await validateRepairRepository(api, repository);
   const baseBranch =
-    (previous?.repairResult && previous.repair!.baseBranch) ||
-    repo.default_branch;
+    (open && previous!.repair!.baseBranch) || repo.default_branch;
   const base = gh.ref.parse(
     await api(`/repos/${repository}/git/ref/heads/${baseBranch}`),
   );
-  if (previous?.repairResult)
+  if (open)
     ensure(
-      previous.repair!.baseSha === base.object.sha,
+      previous!.repair!.baseSha === base.object.sha,
       `${baseBranch} changed. Review the current base before another fix version.`,
       409,
     );
-  if (previous?.repairResult) {
+  if (open) {
     const pr = gh.pull.parse(
-      await api(`/repos/${repository}/pulls/${previous.repairResult.number}`),
+      await api(`/repos/${repository}/pulls/${open.number}`),
     );
     ensure(
       pr.state === "open" &&
-        pr.head.sha === previous.repairResult.commit &&
-        pr.head.ref === previous.repair!.branch &&
+        pr.head.sha === open.commit &&
+        pr.head.ref === previous!.repair!.branch &&
         pr.base.ref === baseBranch,
       "The reviewed PR changed. Reload it before another attempt.",
       409,
@@ -149,14 +152,16 @@ export async function prepareRepair(
       baseBranch,
       workspace: repairWorkspaceConfig(settings),
       baseSha: base.object.sha,
-      startSha: previous?.repairResult?.commit || base.object.sha,
+      startSha: open?.commit || base.object.sha,
       branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
       title: finding.title.slice(0, 200),
       expected: finding.expected,
       actual: finding.actual,
       steps: finding.steps,
-      feedback: input.feedback,
-      pullNumber: previous?.repairResult?.number,
+      feedback:
+        input.feedback ||
+        (input.retry && open ? previous?.repair?.feedback : undefined),
+      pullNumber: open?.number,
       revision: (previous?.repair?.revision || 0) + 1,
     },
   };
