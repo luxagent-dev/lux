@@ -81,7 +81,7 @@ Ask Lux to check that the last bug is fixed on the live site.
 
 ## Before you start a test
 
-- **Tests use an AI model, which costs money.** [Buy Lux credits](/pricing) and start testing, or save your own OpenAI, Anthropic, or Google key in Lux. Don't paste a key into the chat.
+- **Tests use an AI model, which costs money.** [Buy Lux credits](/#pricing) and start testing, or save your own OpenAI, Anthropic, or Google key in Lux. Don't paste a key into the chat.
 - **Test only apps you own** or have written permission to test.
 - **Use a test account.** Lux signs in, submits forms, and changes data.
 - **Give it an address it can reach.** For `localhost`, use [the `lux` command](https://github.com/luxagent-dev/lux#quick-start-standalone-cli) on that computer.
