@@ -11,6 +11,11 @@ import { promisify } from "node:util";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import {
+  FINDING_INVITER_ACTIVE,
+  INVITATION_ENDED,
+  WORKSPACE_INVITER_ACTIVE,
+} from "./invitation-access.ts";
+import {
   personId,
   personOwner,
   requirePersonId,
@@ -299,9 +304,10 @@ export async function signIn(email: string, password: string) {
 export const INVITATION_LINKS = {
   workspaceInvite: `SELECT i.email,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
      WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
-       AND i.expires_at>now() AND w.deleted_at IS NULL`,
-  findingInvite: `SELECT email,'a shared findings queue' AS name FROM lux_finding_team_invites
-     WHERE token_hash=$1 AND cancelled_at IS NULL AND accepted_at IS NULL AND expires_at>now()`,
+       AND i.expires_at>now() AND w.deleted_at IS NULL AND ${WORKSPACE_INVITER_ACTIVE}`,
+  findingInvite: `SELECT i.email,'a shared findings queue' AS name FROM lux_finding_team_invites i
+     WHERE i.token_hash=$1 AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now()
+       AND ${FINDING_INVITER_ACTIVE}`,
 } as const;
 export type InvitationLink = keyof typeof INVITATION_LINKS;
 
@@ -338,11 +344,7 @@ export async function createAccountFromInvitation(
   await limitSignInAttempts();
   requirePasswords("Passwords are off.");
   const invitation = await pendingInvitation(link, token);
-  ensure(
-    invitation,
-    "This invitation has expired or was cancelled. Ask for a new link.",
-    404,
-  );
+  ensure(invitation, INVITATION_ENDED, 404);
   const chosen = chosenPassword(password);
   ensure(
     !(await findPersonByEmail(invitation.email)),

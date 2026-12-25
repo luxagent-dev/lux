@@ -1,3 +1,4 @@
+import "./clerk-accounts.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { enqueue } from "../src/hosted-runs.ts";
 // Failures: changing UI or using a token bypasses policy; old agent settings or
