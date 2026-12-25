@@ -25,3 +25,4 @@ jobs:
       - name: Let Compose reach Podman
         run: systemctl --user start podman.socket
       - run: bun run test:self-hosted
+      - run: for i in 1 2 3; do node test/self-hosted-release.ts > run.log 2>&1 || { tail -40 run.log; exit 1; }; tail -1 run.log; done
