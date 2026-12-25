@@ -1,0 +1,32 @@
+name: Reserved name proof
+on:
+  push:
+    branches: [ci/bench-slug]
+permissions:
+  contents: read
+jobs:
+  slug:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: throwaway
+          POSTGRES_DB: lux_test_slug
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      LUX_TEST_DATABASE_URL: postgresql://postgres:throwaway@127.0.0.1:5432/lux_test_slug
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - run: |
+          t() { bun test --no-env-file test/finding-codes.test.ts 2>&1 | grep -aE "^\((pass|fail)\)|design-thumbnails|^ *[0-9]+ (pass|fail)" | sort -u; }
+          echo "SLUG no folder, dev as it is"; t
+          mkdir -p public/design-thumbnails && touch public/design-thumbnails/manifest.json
+          echo "SLUG folder built, dev as it is"; t
+          cp scripts/bench-091.sql migrations/091_finding_codes.sql
+          echo "SLUG folder built, name reserved"; t
