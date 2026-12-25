@@ -114,12 +114,20 @@ async function limits() {
 // The downloads and structured data say what the page's table says.
 async function studyData(source: string, rows: Record<string, string>[]) {
   const { published, updated } = facts(source);
-  const changed = execFileSync(
-    "git",
-    ["log", "-1", "--format=%as", "--", "content/accuracy.md"],
-    { encoding: "utf8" },
-  ).trim();
-  assert.ok(updated >= changed, `Set "updated" to ${changed} or later.`);
+  // A shallow checkout, such as the release queue's, credits every file to its
+  // oldest commit, so only a full history knows when the study changed.
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { encoding: "utf8" }).trim();
+  if (git("rev-parse", "--is-shallow-repository") === "false") {
+    const changed = git(
+      "log",
+      "-1",
+      "--format=%as",
+      "--",
+      "content/accuracy.md",
+    );
+    assert.ok(updated >= changed, `Set "updated" to ${changed} or later.`);
+  }
   const json = JSON.parse(await read("/accuracy.json"));
   const response = await fetch(`${app.origin}/accuracy.csv`);
   assert.match(response.headers.get("content-type")!, /^text\/csv/);
