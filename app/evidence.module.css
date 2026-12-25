@@ -327,14 +327,6 @@
 .replaySteps {
   grid-area: steps;
 }
-/* On phones the picture is zoomed past its frame, so the words keep their own
-   ground above it. */
-.bugHead,
-.replaySteps {
-  position: relative;
-  z-index: 1;
-  background: var(--page-bg);
-}
 .replaySteps ol {
   margin-top: var(--space-3);
   padding: 0;

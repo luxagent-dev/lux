@@ -6,7 +6,7 @@ import { hrefFrom, PublicLink, useAtHome } from "./action-link.tsx";
 import { useGlide } from "./motion.tsx";
 import { LogoMark } from "./ui.tsx";
 
-type Section = { id: string; nav?: string };
+type Section = { id: string; nav?: string; page?: string };
 type Action = { label: string; href: string };
 
 /** Where the pills join on the way down and part on the way up. Far apart, so a small wobble never flips them. */
@@ -34,11 +34,15 @@ export function Nav({
   const items = [
     ...sections
       .filter((s) => s.nav)
-      .map((s) => ({ id: s.id, label: s.nav!, href: `#${s.id}` })),
+      .map((s) => ({
+        id: s.id,
+        label: s.nav!,
+        href: (!atHome && s.page) || `#${s.id}`,
+      })),
     ...pages.map((page) => ({ ...page, id: page.href.slice(1) })),
   ];
-  /** The page in the bar that this is, or that this belongs to. */
-  const open = pages.find(({ href }) => path === href)?.href.slice(1) ?? null;
+  /** The page in the bar that this is. */
+  const open = items.find(({ href }) => path === href)?.id ?? null;
   const [docked, setDocked] = useState(false);
   /** Nothing is lit until one of the sections is what the visitor is looking at. */
   const [current, setCurrent] = useState<string | null>(null);

@@ -25,13 +25,14 @@ export const site = {
 /**
  * Sections in page order. `nav` puts a section in the navigation, so the nav
  * always runs in the same order as the page and the highlight follows from it.
+ * `page` is where the link leads from other pages, for a section with a page of its own.
  */
-export const sections: { id: SectionId; nav?: string }[] = [
+export const sections: { id: SectionId; nav?: string; page?: string }[] = [
   { id: "product", nav: "Product" },
   { id: "how-it-works", nav: "How it works" },
   { id: "replay" },
   { id: "features", nav: "Features" },
-  { id: "pricing", nav: "Pricing" },
+  { id: "pricing", nav: "Pricing", page: "/pricing" },
 ];
 
 export const hero: { title: string[]; text: string; cta: LinkTo } = {

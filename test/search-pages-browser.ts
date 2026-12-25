@@ -56,12 +56,6 @@ const policy = {
       reason: "The skip link waits above the screen until it has focus.",
     },
     {
-      selector: "main section h2 + p",
-      rules: ["text-contrast"],
-      reason:
-        "On a phone, the bug pictures are zoomed past their frame, which clips them. The checker counts the hidden part as behind this text.",
-    },
-    {
       selector: "[data-glide]",
       rules: ["control-gap"],
       reason:
@@ -75,6 +69,7 @@ const policy = {
   ],
 };
 const paths = Object.keys(contentPages);
+const textPages = ["pricing", "privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
@@ -513,13 +508,18 @@ const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 async function looks(name: string, options: BrowserContextOptions) {
   const problems: string[] = [];
-  for (const path of paths) {
+  for (const path of [...paths, ...textPages]) {
     const { context, page, errors } = await open(path, {
       ...options,
       reducedMotion: "reduce",
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
+    // A zoomed bug picture reaches past its frame, which clips it. The checker
+    // counts the hidden part as behind the text, so measure it at its own size.
+    await page.addStyleTag({
+      content: `.landing [style*="scale("] { transform: none !important }`,
+    });
     const report = await checkPage(page, policy);
     await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
@@ -590,12 +590,21 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");
 
-  // The bar's links lead to the homepage's sections from any page.
+  // Pricing leads to its section on the homepage, and to its page from others.
+  const bar = page.getByRole("navigation", { name: "Primary" });
+  const pricing = bar.getByRole("link", { name: "Pricing" });
+  assert.equal(await pricing.getAttribute("href"), "#pricing");
   await page.goto(`${app.origin}/guides/test-mcp-server`);
-  await page
-    .getByRole("navigation", { name: "Primary" })
-    .getByRole("link", { name: "Features" })
-    .click();
+  await pricing.click();
+  await page.waitForURL("**/pricing");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.nav-bar [aria-current="page"]')?.textContent ===
+      "Pricing",
+  );
+
+  // The bar's other links lead to the homepage's sections from any page.
+  await bar.getByRole("link", { name: "Features" }).click();
   await page.waitForURL("**/home#features");
   await page.waitForFunction(
     () =>
