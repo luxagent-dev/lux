@@ -204,6 +204,9 @@ async function sandbox(
 
 const server = await selfHostedServer(output, provider);
 const { origin } = server;
+// Without this, Chromium refuses a picture taken before a new page's first frame:
+// https://github.com/microsoft/playwright/issues/44327
+process.env.PLAYWRIGHT_LEGACY_SCREENSHOT = "1";
 const browser = await chromium.launch({ headless: true });
 // Uncaught errors in any page fail the check at the end.
 const errors = pageErrors();
