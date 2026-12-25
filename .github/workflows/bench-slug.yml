@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/dependencies
       - run: |
-          t() { bun test --no-env-file test/finding-codes.test.ts 2>&1 | grep -aE "^\((pass|fail)\)|design-thumbnails|^ *[0-9]+ (pass|fail)" | sort -u; }
+          t() { node --test test/finding-codes.test.ts > out.txt 2>&1 || true; grep -aE "^(✔|✖) |design-thumbnails|^ℹ (pass|fail)|Error" out.txt | sort -u; }
           echo "SLUG no folder, dev as it is"; t
           mkdir -p public/design-thumbnails && touch public/design-thumbnails/manifest.json
           echo "SLUG folder built, dev as it is"; t
