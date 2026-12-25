@@ -5617,16 +5617,14 @@ ol.reproduction-steps li {
     min-height: 44px;
   }
   .finding-page-main .page-shell {
-    padding-block: var(--space-3) 0;
+    /* Room for the tab bar once the report ends. */
+    padding-block: var(--space-3)
+      calc(var(--mobile-menu-height) + env(safe-area-inset-bottom));
   }
   .finding-actions-bar {
     bottom: calc(var(--mobile-menu-height) + env(safe-area-inset-bottom));
     margin-inline: calc(var(--space-4) * -1);
     padding: var(--space-2) var(--space-4);
-    /* Room for the tab bar once the report ends. */
-    margin-bottom: calc(
-      var(--mobile-menu-height) + env(safe-area-inset-bottom)
-    );
   }
   .finding-actions button {
     min-height: 44px;
