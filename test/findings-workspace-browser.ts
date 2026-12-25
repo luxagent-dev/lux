@@ -496,6 +496,27 @@ try {
       0,
     );
     assert.equal(await page.locator(".finding-list-actions").count(), 0);
+    // The end of the report can be reached, clear of the phone's navigation.
+    await page.evaluate(() =>
+      window.scrollTo({ top: document.body.scrollHeight }),
+    );
+    await page
+      .getByRole("button", { name: "Bug history and grouping" })
+      .click({ trial: true });
+    assert(
+      await page
+        .getByRole("button", { name: "Bug history and grouping" })
+        .evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const top = document.elementFromPoint(
+            box.x + box.width / 2,
+            box.y + box.height / 2,
+          );
+          return !!top && element.contains(top);
+        }),
+      `The last row is covered at ${width}px`,
+    );
+    await page.evaluate(() => window.scrollTo({ top: 0 }));
     assert.deepEqual(
       (await app.audit(page, `viewer-${width}`)).findings,
       [],
