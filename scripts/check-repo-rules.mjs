@@ -53,6 +53,8 @@ for (const file of [
 // Every route writes one log line that says why a request failed, or is listed
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {
+  "app/accuracy.csv/route.ts": "Static study data.",
+  "app/accuracy.json/route.ts": "Static study data.",
   "app/llms.txt/route.ts": "Static text.",
   "app/markdown/[...path]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
