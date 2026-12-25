@@ -247,7 +247,7 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 4 }}
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 6 }}
     steps:
       - *a1
       - *a2

@@ -1,7 +1,8 @@
 // Failures: concurrent files share database locks, failure is swallowed, cleanup
 // drops the source database, finished files retain databases, or an interrupted
 // suite leaves temporary databases. Hosted files must also isolate their schema;
-// explicit concurrency must win over an environment default.
+// explicit concurrency must win over an environment default. A database the server
+// is still creating when the suite is cancelled must not outlive the clean-up.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -224,3 +225,75 @@ test('finished files release their databases before another file starts', async 
       }
     },
   );
+
+test(
+  "a cancelled suite removes a database that is still being created",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lux-ci-creating-"));
+    const admin = new Pool({
+      connectionString: process.env.LUX_TEST_DATABASE_URL,
+    });
+    const blocker = await admin.connect();
+    const creating = async () =>
+      (
+        await admin.query<{ query: string }>(
+          "SELECT query FROM pg_stat_activity WHERE pid = ANY(SELECT pid FROM pg_locks WHERE NOT granted) AND query LIKE 'CREATE DATABASE lux_test_ci_%'",
+        )
+      ).rows.map(({ query }) => query.split(" ")[2]!);
+    try {
+      execFileSync("git", ["init", "--quiet"], { cwd: root });
+      await mkdir(join(root, "test"));
+      await symlink(resolve("node_modules"), join(root, "node_modules"));
+      await writeFile(join(root, "package.json"), '{"type":"module"}');
+      await writeFile(
+        join(root, "test/slow.test.ts"),
+        "import test from 'node:test'; test('slow', () => {});",
+      );
+      const before = await creating();
+      // Creating a database writes this table, so it waits here.
+      await blocker.query("BEGIN");
+      await blocker.query("LOCK TABLE pg_database IN SHARE MODE");
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      delete env.GITHUB_SHA;
+      const child = spawn(
+        process.execPath,
+        [resolve("scripts/test-suite.mjs"), "unit", "test/slow.test.ts"],
+        { cwd: root, env, stdio: "ignore" },
+      );
+      const exit = new Promise((done) => child.once("exit", done));
+      let name: string | undefined;
+      const deadline = Date.now() + 20000;
+      while (!name) {
+        assert(Date.now() < deadline, "The suite must start its database");
+        await setTimeout(20);
+        name = (await creating()).find((found) => !before.includes(found));
+      }
+      child.kill("SIGTERM");
+      const code = await exit;
+      await blocker.query("ROLLBACK");
+      while ((await creating()).includes(name)) await setTimeout(20);
+      await setTimeout(500);
+      assert.equal(code, 130);
+      assert.deepEqual(
+        (
+          await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [
+            name,
+          ])
+        ).rows,
+        [],
+      );
+      assert.equal(
+        JSON.parse(
+          await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
+        ).databasesRemoved,
+        true,
+      );
+    } finally {
+      blocker.release();
+      await admin.end();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
