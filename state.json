@@ -30807,7 +30807,7 @@
       "number": 1495,
       "head": "15a8a85275a9fc2955c455bc2769de41d837d2bd",
       "devSha": "15a8a85275a9fc2955c455bc2769de41d837d2bd",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-25T09:41:38.277Z",
       "requestedAt": "2026-12-25T09:41:16.000Z",
       "separateRelease": true,
@@ -30819,7 +30819,53 @@
         "base": "9a79ba1b8d6222c47c729f87f248c0dff5b3fb41",
         "head": "15a8a85275a9fc2955c455bc2769de41d837d2bd",
         "branch": "lux-queue/candidate/1495-15a8a85275a9-9a79ba1b8d62"
-      }
+      },
+      "integrationRunId": 51764797560,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "2bdeb5a28c777c7caf9807219d8c42210e57c704",
+        "runId": "51764797560",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "local",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "images",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 1,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 2,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 3,
+            "kind": "failed"
+          },
+          {
+            "suite": "worker",
+            "shard": 4,
+            "kind": "failed"
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/51764797560 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
