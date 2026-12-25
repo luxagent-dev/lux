@@ -104,7 +104,7 @@ function CopyLink({ url, email }: { url: string; email: string }) {
 }
 
 export const accountNeeded =
-  "Only people who already have an account on this server can join. The server owner can invite anyone else.";
+  "Only people with an account on this server can join. The server owner can invite anyone else.";
 
 /** What happened to new invitations, with each link to copy if needed. */
 export function InvitationLinks({

@@ -5,6 +5,7 @@ import AuthPage, { authAppearance } from "../../auth-page";
 import { look } from "../../homepage/account-look.ts";
 import { authUrl, safeAuthRedirect } from "../../auth-redirect";
 import LocalAuthForm from "../../local-auth-form";
+import SendCodeForm from "../../send-code-form";
 import {
   createInvitedAccount,
   sendInvitedAccountCode,
@@ -68,66 +69,65 @@ async function InvitedAccount({
       </div>
     );
   const needsCode = invitation.proof === "code";
-  const sendCode = needsCode && !codeSent;
+  const email = {
+    label: "Email",
+    name: "email",
+    type: "email" as const,
+    autoComplete: "email",
+    value: invitation.email,
+  };
+  const password = {
+    label: "Password",
+    name: "password",
+    type: "password" as const,
+    autoComplete: "new-password",
+  };
+  const form = {
+    title: "Create your account",
+    subtitle: `To join ${invitation.joining}`,
+    lead: sso ? (
+      <SsoChoice name={sso.name} redirectUrl={redirectUrl} />
+    ) : undefined,
+    hidden: { redirect_url: redirectUrl },
+    footer: signInLink,
+  };
+  if (needsCode && !codeSent)
+    return (
+      <LocalAuthForm
+        key="send-code"
+        {...form}
+        action={sendInvitedAccountCode}
+        submit="Email me a code"
+        pending="Sending code…"
+        fields={[email]}
+      />
+    );
+  const create = {
+    ...form,
+    action: createInvitedAccount,
+    submit: "Create account",
+    pending: "Creating account…",
+  };
+  if (!needsCode)
+    return <LocalAuthForm {...create} fields={[email, password]} />;
+  const code = {
+    label: "Code",
+    name: "code",
+    type: "text" as const,
+    autoComplete: "one-time-code",
+  };
   return (
-    <LocalAuthForm
-      key={sendCode ? "send-code" : "create-account"}
-      title="Create your account"
-      subtitle={
-        needsCode && codeSent
-          ? `We emailed you a code to join ${invitation.joining}.`
-          : `To join ${invitation.joining}`
-      }
-      lead={
-        sso ? (
-          <SsoChoice name={sso.name} redirectUrl={redirectUrl} />
-        ) : undefined
-      }
-      action={sendCode ? sendInvitedAccountCode : createInvitedAccount}
-      submit={sendCode ? "Email me a code" : "Create account"}
-      pending={sendCode ? "Sending code…" : "Creating account…"}
-      hidden={{ redirect_url: redirectUrl }}
-      fields={[
-        {
-          label: "Email",
-          name: "email",
-          type: "email",
-          autoComplete: "email",
-          value: invitation.email,
-        },
-        ...(needsCode && codeSent
-          ? [
-              {
-                label: "Code from your email",
-                name: "code",
-                type: "text" as const,
-                autoComplete: "one-time-code",
-              },
-            ]
-          : []),
-        ...(sendCode
-          ? []
-          : [
-              {
-                label: "Password",
-                name: "password",
-                type: "password" as const,
-                autoComplete: "new-password",
-              },
-            ]),
-      ]}
-      footer={
-        needsCode && codeSent ? (
-          <>
-            <a href={authUrl("/sign-up", redirectUrl)}>Send a new code</a>
-            <br />
-            {signInLink}
-          </>
-        ) : (
-          signInLink
-        )
-      }
-    />
+    <>
+      <LocalAuthForm
+        key="create-account"
+        {...create}
+        subtitle={`We emailed you a code to join ${invitation.joining}.`}
+        fields={[email, code, password]}
+        footer={undefined}
+      />
+      <SendCodeForm redirectUrl={redirectUrl} />
+      <p className={look.footer}>{signInLink}</p>
+    </>
   );
 }
 

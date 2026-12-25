@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
 import { emailAvailable, sendEmail } from "./email.ts";
+import { log } from "./operational-logs.ts";
 import {
   personId,
   personOwner,
@@ -334,7 +335,7 @@ export const inviteesNeedAccount = (inviter: string) =>
 const invitationEnded =
   "This invitation has expired or was cancelled. Ask for a new link.";
 export const ownerMustInvite =
-  "This server can't send email, so only the server owner can invite someone who has no account yet. Ask the server owner for an invitation.";
+  "Only the server owner can invite people who don't have an account yet. Ask them for an invitation.";
 
 // The invitation behind a link, while someone can still use it to join.
 export async function pendingInvitation(link: InvitationLink, token: string) {
@@ -399,11 +400,19 @@ export async function sendActivationCode(link: InvitationLink, token: string) {
       ACTIVATION_MINUTES,
     ],
   );
-  await sendEmail({
-    to: invitation.email,
-    subject: "Your Lux verification code",
-    text: `Enter this code to create your Lux account: ${code}\n\nIt works for ${ACTIVATION_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
-  });
+  try {
+    await sendEmail({
+      to: invitation.email,
+      subject: "Your Lux verification code",
+      text: `Enter this code to create your Lux account: ${code}\n\nIt works for ${ACTIVATION_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
+    });
+  } catch (error) {
+    log.error("The account verification code was not emailed.", error);
+    throw new UserError(
+      "Lux couldn't email the code. Try again, or ask the server owner to check the email settings.",
+      502,
+    );
+  }
 }
 
 // Makes an account for the invited address. The person then joins through
@@ -439,7 +448,7 @@ export async function createAccountFromInvitation(
         );
         ensure(
           used.rowCount,
-          "Enter the code from your email. It works for a few minutes, so you may need a new one.",
+          "That code doesn't work. Check it, or send a new one.",
         );
       }
       await store.query(

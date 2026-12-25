@@ -39,11 +39,12 @@ test(
     await admin.query(`CREATE SCHEMA ${schema}`);
     url.searchParams.set("options", `-c search_path=${schema}`);
     const messages: { to: string[]; text: string }[] = [];
+    let mailStatus = 200;
     const mail = createServer(async (request, response) => {
       let body = "";
       for await (const chunk of request) body += chunk;
       messages.push(JSON.parse(body));
-      response.writeHead(200).end();
+      response.writeHead(mailStatus).end();
     });
     await new Promise<void>((resolve) => mail.listen(0, "127.0.0.1", resolve));
     Object.assign(process.env, {
@@ -199,7 +200,10 @@ test(
           "first@example.test",
           localOwner(member),
         );
-        await assert.rejects(join(fromMember), /Ask the server owner/);
+        await assert.rejects(
+          join(fromMember),
+          /Only the server owner can invite/,
+        );
         const fromOwner = await invite(
           "first@example.test",
           localOwner("owner"),
@@ -249,7 +253,8 @@ test(
             ],
           ] as const) {
             const joining = join(value!, undefined, link);
-            if (refused) await assert.rejects(joining, /Ask the server owner/);
+            if (refused)
+              await assert.rejects(joining, /Only the server owner can invite/);
             else assert(await personIn(await joining));
           }
         }
@@ -294,11 +299,22 @@ test(
           assert.deepEqual(message.to, [address]);
           return message.text.match(/\b[0-9a-f]{48}\b/)![0];
         };
-        await assert.rejects(join(first), /code from your email/);
+        await assert.rejects(join(first), /code doesn't work/);
+        mailStatus = 401;
+        await assert.rejects(
+          sendActivationCode(
+            "workspaceInvite",
+            await invite("unsent@example.test", localOwner(member)),
+          ),
+          (error: Error) =>
+            /couldn't email the code/.test(error.message) &&
+            !/\d/.test(error.message),
+        );
+        mailStatus = 200;
         const code = await codeFor(first);
-        await assert.rejects(join(second, code), /code from your email/);
+        await assert.rejects(join(second, code), /code doesn't work/);
         await pool.query("UPDATE lux_local_activations SET expires_at=now()");
-        await assert.rejects(join(first, code), /code from your email/);
+        await assert.rejects(join(first, code), /code doesn't work/);
         const fresh = await codeFor(second);
         assert(await personIn(await join(second, ` ${fresh.toUpperCase()} `)));
         await assert.rejects(join(second, fresh), /already has an account/);

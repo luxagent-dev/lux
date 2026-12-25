@@ -17,6 +17,8 @@ import { requireIdentity } from "./identity.ts";
 export interface FormResult {
   error?: string;
   done?: boolean;
+  // What to put back in the form, by field name. A form empties when it is sent.
+  kept?: Record<string, string>;
 }
 
 async function accounts() {
@@ -64,20 +66,30 @@ export async function signInWithEmail(
   redirect(safeAuthRedirect(field(form, "redirect_url")));
 }
 
-export async function sendInvitedAccountCode(
-  _previous: FormResult,
-  form: FormData,
-): Promise<FormResult> {
-  const destination = safeAuthRedirect(field(form, "redirect_url"));
-  const result = await attempt(async () => {
+const sendCode = (destination: string) =>
+  attempt(async () => {
     const { sendActivationCode, invitationInPath } = await accounts();
     const invitation = invitationInPath(destination);
     if (!invitation)
       throw new UserError("Open your invitation link to create an account.");
     await sendActivationCode(invitation.link, invitation.token);
   }, "Sending an account verification code failed.");
+
+export async function sendInvitedAccountCode(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  const destination = safeAuthRedirect(field(form, "redirect_url"));
+  const result = await sendCode(destination);
   if (result.error) return result;
   redirect(`${authUrl("/sign-up", destination)}&verify=1`);
+}
+
+export async function sendAnotherInvitedAccountCode(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  return sendCode(safeAuthRedirect(field(form, "redirect_url")));
 }
 
 // Creates the invited person's account, then returns to the invitation link,
@@ -101,7 +113,7 @@ export async function createInvitedAccount(
       ),
     );
   }, "Account creation failed.");
-  if (result.error) return result;
+  if (result.error) return { ...result, kept: { code: field(form, "code") } };
   redirect(destination);
 }
 

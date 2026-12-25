@@ -70,7 +70,7 @@ export default function LocalAuthForm({
           className: look.input,
           required: true,
           readOnly: value !== undefined,
-          defaultValue: value,
+          defaultValue: value ?? result.kept?.[field.name],
           autoFocus: index === firstEditable,
           "aria-invalid":
             result.error && value === undefined ? true : undefined,
