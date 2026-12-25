@@ -44,7 +44,7 @@ export async function findingReproduction(store: Storage, id: string) {
       ...(await Promise.all(
         available
           .slice(offset, offset + 8)
-          .map((item) => store.get("evidence", item.id)),
+          .map(async (item) => store.get("evidence", item.id)),
       )),
     );
   const recording = evidence.find((e) => e.observation.recording)?.observation

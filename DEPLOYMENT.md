@@ -4,7 +4,7 @@ Lux uses Next.js on Vercel, Clerk sign-in, PostgreSQL on Neon, and private S3 ev
 
 ## Service setup
 
-1. Import the repository root into Vercel as a Next.js project. Use Node.js 24, Bun 1.4.5 for installation, and `bun run build`. Set `APP_ORIGIN` to the stable production HTTPS origin, without a trailing slash. Use separate databases and credentials for previews.
+1. Import the repository root into Vercel as a Next.js project. Use Node.js 24, Bun 1.5.0 for installation, and `bun run build`. Set `APP_ORIGIN` to the stable production HTTPS origin, without a trailing slash. Use separate databases and credentials for previews.
 2. Create a Clerk production instance for your domain and enable email sign-in. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` before the build, and set `CLERK_SECRET_KEY` server-side. Send Clerk `user.deleted` events to `/api/clerk-webhook` and set `CLERK_WEBHOOK_SIGNING_SECRET`. Set a separate random `LUX_CSRF_SECRET`. Account ownership uses the stable Clerk user ID.
 3. Create a Neon database near the Vercel functions region. Set its TLS-enabled pooled URL as `DATABASE_URL`. Use a dedicated role with no access to other applications. With that URL in your local `.env`, run `bun run migrate`. Migration is explicit; builds and requests do not change schemas. Back up existing data before later migrations.
 4. Review and deploy `infra/s3.yaml`. It creates a private encrypted bucket, rejects non-TLS access, expires evidence after 30 days, and retains the bucket on stack deletion. Replace the bucket placeholder in `infra/s3-access-policy.json` and grant that policy to Vercel's AWS identity. Set `AWS_REGION`, `S3_BUCKET`, and the identity's credentials in Vercel. The AWS SDK also supports its standard temporary credential chain.

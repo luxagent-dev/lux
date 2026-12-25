@@ -34,6 +34,7 @@ import {
   apiFor,
   image,
   json,
+  joinWorkspace,
   listen,
   ownerEmail,
   pageErrors,
@@ -203,6 +204,9 @@ async function sandbox(
 
 const server = await selfHostedServer(output, provider);
 const { origin } = server;
+// Without this, Chromium refuses a picture taken before a new page's first frame:
+// https://github.com/microsoft/playwright/issues/44327
+process.env.PLAYWRIGHT_LEGACY_SCREENSHOT = "1";
 const browser = await chromium.launch({ headless: true });
 // Uncaught errors in any page fail the check at the end.
 const errors = pageErrors();
@@ -357,9 +361,7 @@ async function people(owner: Page, ownerApi: Api) {
   const firstMemberPassword = randomBytes(12).toString("base64url");
   await memberPage.getByLabel("Password").fill(firstMemberPassword);
   await memberPage.getByRole("button", { name: "Create account" }).click();
-  await memberPage.getByRole("button", { name: "Join Release team" }).click();
-  await memberPage.waitForURL((url) => !url.search.includes("workspaceInvite"));
-  await memberPage.waitForLoadState("networkidle");
+  await joinWorkspace(memberPage, "Release team");
   const memberApi = apiFor(memberPage);
   const joined = (await memberApi("/workspaces")).body.workspaces as {
     owner: string;
@@ -369,7 +371,11 @@ async function people(owner: Page, ownerApi: Api) {
   step("invited person made an account and joined the workspace");
 
   await memberPage.goto(`${origin}/admin`);
-  await memberPage.getByText("Admin access required").waitFor();
+  // Next.js repeats a new page heading in its screen reader announcer, so text
+  // alone can match twice.
+  await memberPage
+    .getByRole("heading", { name: "Admin access required" })
+    .waitFor();
   const signedOutAdmin = await browser.newPage();
   await signedOutAdmin.goto(`${origin}/admin/people`);
   await signedOutAdmin.waitForURL(/\/sign-in\?/);
@@ -386,7 +392,7 @@ async function people(owner: Page, ownerApi: Api) {
   await memberPage.getByLabel("Current password").fill(firstMemberPassword);
   await memberPage.getByLabel("New password").fill(secondMemberPassword);
   await memberPage.getByRole("button", { name: "Change password" }).click();
-  await memberPage.getByText("Password changed").waitFor();
+  await memberPage.getByRole("heading", { name: "Password changed" }).waitFor();
   await memberPage.goto(origin);
   await memberPage.waitForURL(`${origin}/`);
   await otherPage.goto(origin);

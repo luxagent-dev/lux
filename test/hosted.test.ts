@@ -2766,7 +2766,9 @@ test(
       // Concurrent actions are each counted once, with no action limit.
       const actionsBefore = (await alice.get("run", run.id)).actions;
       const reservations = await Promise.allSettled(
-        Array.from({ length: 5 }, () => remote.reserveAction(run.id, false)),
+        Array.from({ length: 5 }, async () =>
+          remote.reserveAction(run.id, false),
+        ),
       );
       assert.equal(
         reservations.filter((r) => r.status === "fulfilled").length,

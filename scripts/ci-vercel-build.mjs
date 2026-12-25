@@ -390,13 +390,18 @@ async function createApplication() {
     },
   });
   run("git", ["diff", "--exit-code", "HEAD"]);
-  const { clerkPublishableKey } = await readPublicConfiguration();
+  const { environment, clerkPublishableKey } = await readPublicConfiguration();
   const browserAssets = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   if (browserAssets)
     run(process.execPath, ["scripts/build-web.mjs"], {
       env: { ...process.env, LUX_BUILD_SOURCE_SHA: identity.sha },
     });
-  await saveProductionBuild({ clerkPublishableKey, browserAssets });
+  // Tests get a copy without the private keys and settings of this build.
+  await saveProductionBuild({
+    clerkPublishableKey,
+    browserAssets,
+    settings: { ...environment, VERCEL_TOKEN },
+  });
 }
 async function createDeployable() {
   const identity = productionBuildIdentity();

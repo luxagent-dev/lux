@@ -54,7 +54,7 @@ async function request(path, method = "GET", body, operation) {
       "content-type": "application/json",
       ...(operation ? { "idempotency-key": `${prefix}-${operation}` } : {}),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     redirect: "error",
     signal: AbortSignal.timeout(30000),
   });

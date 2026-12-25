@@ -205,6 +205,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
   "PUT /findings/workflow": workspaceQuery,
   "GET /findings/workflow": workspaceQuery,
+  "GET /findings/{id}/queue": workspaceQuery,
   "POST /findings/team/leave": workspaceQuery,
   "POST /findings/team/invites": workspaceQuery,
   "DELETE /findings/team/invites/{id}": workspaceQuery,

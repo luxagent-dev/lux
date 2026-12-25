@@ -20,9 +20,16 @@
 // Other machines reach the backup over Tailscale SSH:
 //   git remote add mini gavinmini@gavinmini-1:git/gholtzap/lux.git
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repository } from "../src/repository.ts";
 
@@ -140,21 +147,47 @@ export function ciCommands(directory, baseSha) {
     .split(/\s+/)
     .filter((word) => word && !word.startsWith("-")))
     commands.push(["bun", ["run", name]]);
-  if (workflow.includes("run: node scripts/ci-feedback.mjs --base")) {
+  if (workflow.includes("scripts/ci-feedback.mjs")) {
+    // A check that skips the tests must never look like one that passed them.
+    const feedback = workflow.match(
+      /run: (bun|node) scripts\/ci-feedback\.mjs --base/,
+    );
+    if (!feedback)
+      throw new Error("check.yml runs the affected tests in an unknown way.");
     if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
       throw new Error("Affected feedback needs the exact merge base.");
     commands.push([
-      process.execPath,
+      feedback[1],
       ["scripts/ci-feedback.mjs", "--base", baseSha],
     ]);
   }
   return commands;
 }
 
-function run(directory, command, args) {
+// GitHub installs the Bun version that the repository names. The Mac mini may
+// have another one, so put the same version in a folder of this check's own.
+export function useRepositoryBun(directory, tools, env = process.env) {
+  const { packageManager } = JSON.parse(
+    readFileSync(join(directory, "package.json"), "utf8"),
+  );
+  const version = /^bun@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1];
+  if (!version) throw new Error("package.json names no exact Bun version.");
+  const own = spawnSync("bun", ["--version"], { encoding: "utf8", env });
+  if (own.status === 0 && own.stdout.trim() === version) return env;
+  execFileSync(
+    "npm",
+    ["install", "--silent", "--no-save", "--prefix", tools, `bun@${version}`],
+    { env, stdio: ["ignore", "ignore", "inherit"] },
+  );
+  const bin = join(tools, "node_modules/.bin");
+  return { ...env, PATH: `${bin}${delimiter}${env.PATH}` };
+}
+
+function run(directory, command, args, env = process.env) {
   const started = Date.now();
   const child = spawnSync(command, args, {
     cwd: directory,
+    env,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -164,6 +197,20 @@ function run(directory, command, args) {
     seconds: (Date.now() - started) / 1000,
     outputTail: `${child.stdout}${child.stderr}`.slice(-4000),
   };
+}
+
+// GitHub refuses a status description longer than 140 characters.
+export function statusDescription(receipt) {
+  const failed = receipt.steps.find((step) => step.exitCode !== 0);
+  return (
+    receipt.passed
+      ? `Passed on ${receipt.host}: ${receipt.steps
+          .map((step) => step.command)
+          // The merge command alone would fill the text.
+          .filter((command) => !command.startsWith("git "))
+          .join(", ")}`
+      : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`
+  ).slice(0, 140);
 }
 
 export function check(args) {
@@ -205,6 +252,7 @@ export function check(args) {
     started: new Date().toISOString(),
     steps: [],
   };
+  const tools = mkdtempSync(join(tmpdir(), "lux-mini-check-"));
   git(root, "worktree", "add", "-q", "--detach", "--force", directory, baseSha);
   try {
     const merge = run(directory, "git", [
@@ -220,11 +268,12 @@ export function check(args) {
     receipt.steps.push(merge);
     if (merge.exitCode === 0) {
       receipt.mergeSha = git(directory, "rev-parse", "HEAD");
+      const env = useRepositoryBun(directory, tools);
       for (const [command, commandArgs] of [
         ["bun", ["install", "--frozen-lockfile"]],
         ...ciCommands(directory, baseSha),
       ]) {
-        const step = run(directory, command, commandArgs);
+        const step = run(directory, command, commandArgs, env);
         receipt.steps.push(step);
         if (
           step.exitCode !== 0 &&
@@ -242,13 +291,13 @@ export function check(args) {
     spawnSync("git", ["worktree", "remove", "--force", directory], {
       cwd: root,
     });
+    rmSync(tools, { recursive: true, force: true });
   }
   const output = join(root, "test-results/mini-ci");
   mkdirSync(output, { recursive: true });
   const file = join(output, `${head}.json`);
   writeFileSync(file, `${JSON.stringify(receipt, null, 2)}\n`);
   if (slug) {
-    const failed = receipt.steps.find((step) => step.exitCode !== 0);
     execFileSync(
       "gh",
       [
@@ -259,10 +308,7 @@ export function check(args) {
         "-f",
         "context=mini-ci",
         "-f",
-        `description=${receipt.passed ? `Passed on ${receipt.host}: ${ciScripts(root).join(", ")}` : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`}`.slice(
-          0,
-          140,
-        ),
+        `description=${statusDescription(receipt)}`,
       ],
       { cwd: root, stdio: "ignore" },
     );

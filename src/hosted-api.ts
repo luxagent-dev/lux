@@ -1,3 +1,4 @@
+import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
   listAlertRecipients,
@@ -33,6 +34,7 @@ import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
 import {
   workspacePolicy,
   requireWorkspaceRunPolicy,
+  requireWorkspacePolicy,
 } from "./workspace-policy.ts";
 import { workspaceDirectoryAPI } from "./workspace-directory.ts";
 import { workspaceSsoAPI } from "./workspace-sso.ts";
@@ -43,6 +45,7 @@ import { workspacePermission } from "./workspace-permissions.ts";
 import {
   withWorkspaceRequest,
   currentWorkspaceRequest,
+  requireWorkspaceGrant,
 } from "./workspace-request.ts";
 import { workspaceAPI } from "./workspaces.ts";
 import {
@@ -161,9 +164,10 @@ import {
   reviewRepositoriesSchema,
 } from "./review-inputs.ts";
 import { repairStatus } from "./repair.ts";
+import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
 import { repairGithub, validateRepairRepository } from "./repair-github.ts";
-import { runStartSchema, evidenceWithoutScreenshot } from "./domain.ts";
+import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import {
   saveRegression,
@@ -1437,7 +1441,19 @@ async function handleHostedAPI(
     await requireFindingTeamAdmin(workspace, userId);
     return send(await removeFindingTeamMember(workspace, memberDelete, userId));
   }
-  const queueItem = path.match(
+  // Only this read takes a code. Every other finding route takes the ID it
+  // returns, so approvals and spending checks see one form of address.
+  const findingCode = path.match(/^\/api\/findings\/([^/]+)\/queue$/)?.[1];
+  const queuePath =
+    method === "GET" && findingCode && findingCodePattern.test(findingCode)
+      ? `/api/findings/${await findingIdForCode(
+          store,
+          findingCode,
+          userId,
+          new URL(request.url).searchParams.get("workspaceOwner"),
+        )}/queue`
+      : path;
+  const queueItem = queuePath.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/(queue|activity)$/,
   );
   if (queueItem) {
@@ -1799,6 +1815,15 @@ async function handleHostedAPI(
   )?.[1];
   if (createRepair && method === "POST") {
     const input = repairRequestSchema.parse(await jsonBody(request));
+    if (input.retry) {
+      const settled = await settleRepairForRetry(store, createRepair);
+      if (settled?.outcome === "published")
+        return send(await store.get("run", settled.runId));
+      // Answer instead of throwing: an API request runs in one transaction, and
+      // a rollback would lose this result and a renewed GitHub sign-in.
+      if (settled && settled.outcome !== "cleared")
+        return send({ error: settled.message }, 409);
+    }
     const finding = await store.get("finding", createRepair);
     const source = await store.get("run", finding.runId);
     return send(
@@ -2233,30 +2258,35 @@ async function handleHostedAPI(
     return send(await planQuickstart(store, await jsonBody(request)));
   if (path === "/api/quickstart/approve" && method === "POST") {
     const input = quickstartApprovalSchema.parse(await jsonBody(request));
-    ensure(
-      !access ||
-        !input.credentials.length ||
-        access.scopes.includes("credentials"),
-      "Saving credentials requires the credentials permission.",
-      403,
-    );
-    await requireAgentExecution(store, input.agent, input.project);
-    ensure(
-      !scheduleEnabled(input.agent),
-      "Approve a manual software agent first, then edit its schedule.",
-    );
-    const required =
-      input.agent.software?.credentials.map((item) =>
-        softwareSecretName(item.variable),
-      ) ?? [];
-    ensure(
-      input.credentials.length === required.length &&
-        input.credentials.every((item) => required.includes(item.name)) &&
-        new Set(input.credentials.map((item) => item.name)).size ===
-          required.length,
-      "Save exactly the credentials in the approved plan.",
-    );
     return store.transaction(async () => {
+      if (input.credentials.length) {
+        // Read the effective role and policy while holding the workspace lock.
+        await requireWorkspaceGrant(store);
+        const context = currentWorkspaceRequest();
+        ensure(
+          context?.scopes.includes("credentials"),
+          "Saving credentials requires the credentials permission.",
+          403,
+        );
+        if (context?.company)
+          await requireWorkspacePolicy(store, context, "credentialRoles");
+      }
+      await requireAgentExecution(store, input.agent, input.project);
+      ensure(
+        !scheduleEnabled(input.agent),
+        "Approve a manual software agent first, then edit its schedule.",
+      );
+      const required =
+        input.agent.software?.credentials.map((item) =>
+          softwareSecretName(item.variable),
+        ) ?? [];
+      ensure(
+        input.credentials.length === required.length &&
+          input.credentials.every((item) => required.includes(item.name)) &&
+          new Set(input.credentials.map((item) => item.name)).size ===
+            required.length,
+        "Save exactly the credentials in the approved plan.",
+      );
       const existing = (await store.list("project")).find(
         (item) => item.origin === input.project.origin,
       );
@@ -2879,9 +2909,7 @@ async function handleHostedAPI(
     return send(await listGeneratedFiles(store, generatedFiles[1]!));
   const evidenceMatch = path.match(/^\/api\/evidence\/([a-f0-9-]+)$/);
   if (evidenceMatch && method === "GET")
-    return send(
-      evidenceWithoutScreenshot(await store.get("evidence", evidenceMatch[1]!)),
-    );
+    return send(evidenceDetail(await store.get("evidence", evidenceMatch[1]!)));
   const runMatch = path.match(
     /^\/api\/runs\/([a-f0-9-]+)(?:\/(control|export|continue|budget|cost|revision|trace|logs|diagnostics))?$/,
   );

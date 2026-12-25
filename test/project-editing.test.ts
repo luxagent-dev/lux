@@ -57,7 +57,7 @@ test(
               "idempotency-key": randomUUID(),
               ...headers,
             },
-            body: body === undefined ? undefined : JSON.stringify(body),
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           }),
           access,
           (request, s) => hostedAPI(request, owner, access, s),
@@ -160,6 +160,54 @@ test(
         ),
         /MCP tools configured/,
       );
+
+      // A project saved before connection names had to differ can still be
+      // edited. The rule applies once an edit changes its connections.
+      const twins = [
+        mcps[0],
+        { ...mcps[0], url: "https://archive.example.test/mcp" },
+      ];
+      await store.update("project", project.id, { mcps: twins } as never);
+      for (const body of [
+        { notes: "Two connections share a name." },
+        { name: "Docs archive", mcps: twins },
+      ])
+        assert.equal(
+          (await api(`/projects/${project.id}`, "PATCH", body)).status,
+          200,
+        );
+      for (const changed of [
+        [twins[0], { ...twins[1], url: "https://moved.example.test/mcp" }],
+        [...twins, { ...mcps[0], name: "metrics" }],
+      ])
+        assert.match(
+          await refused(
+            api(`/projects/${project.id}`, "PATCH", { mcps: changed }),
+            400,
+          ),
+          /Use each MCP connection name once/,
+        );
+      // The oldest connections also lack readOnlyTools.
+      await pool.query(
+        `UPDATE lux_records SET data=jsonb_set(data,'{mcps}',(
+           SELECT jsonb_agg(c-'readOnlyTools') FROM jsonb_array_elements(data->'mcps') c))
+         WHERE owner=$1 AND kind='project' AND id=$2`,
+        [owner, project.id],
+      );
+      assert.equal(
+        (await api(`/projects/${project.id}`, "PATCH", { name: "Docs old" }))
+          .status,
+        200,
+      );
+      const separate = [twins[0], { ...twins[1], name: "archive" }];
+      const renamedConnection = await (
+        await api(`/projects/${project.id}`, "PATCH", { mcps: separate })
+      ).json();
+      assert.deepEqual(renamedConnection.mcps, separate);
+      await api(`/projects/${project.id}`, "PATCH", {
+        name: "Docs site",
+        mcps,
+      });
 
       // While a run is active, notes change but reachable targets do not.
       await store.insert("run", {

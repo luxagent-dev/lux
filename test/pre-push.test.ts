@@ -23,13 +23,11 @@ async function fixture() {
   await writeFile(join(root, "src/a.ts"), "export const value = 2;\n");
   git("commit", "-am", "change");
   const head = git("rev-parse", "HEAD");
-  for (const tool of ["oxlint", "bun"]) {
-    await writeFile(
-      join(root, "node_modules/.bin", tool),
-      `#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path');const tool=path.basename(process.argv[1]);fs.appendFileSync('calls.jsonl',JSON.stringify({tool,args:process.argv.slice(2)})+'\\n');process.exit(process.env.FAIL_TOOL===tool?7:0);\n`,
-      { mode: 0o755 },
-    );
-  }
+  await writeFile(
+    join(root, "node_modules/.bin/bun"),
+    `#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path');const tool=path.basename(process.argv[1]);fs.appendFileSync('calls.jsonl',JSON.stringify({tool,args:process.argv.slice(2)})+'\\n');process.exit(process.env.FAIL_TOOL===process.argv[2]?7:0);\n`,
+    { mode: 0o755 },
+  );
   const run = (options: { fail?: string; base?: string; head?: string } = {}) =>
     spawnSync(process.execPath, [resolve("scripts/pre-push.mjs")], {
       cwd: root,
@@ -64,7 +62,7 @@ test("the actual pre-push entry checks changed files and writes a receipt", asyn
       calls.map((c) => [c.tool, c.args[0]]),
       [
         ["bun", "fmt"],
-        ["oxlint", "--type-aware"],
+        ["bun", "lint"],
         ["bun", "check"],
       ],
     );
@@ -83,7 +81,7 @@ test("the actual pre-push entry checks changed files and writes a receipt", asyn
 test("native failures and a dirty or different checkout reject the push", async () => {
   const f = await fixture();
   try {
-    assert.notEqual(f.run({ fail: "oxlint" }).status, 0);
+    assert.notEqual(f.run({ fail: "lint" }).status, 0);
     assert.notEqual(f.run({ head: f.base }).status, 0);
     await writeFile(join(f.root, "src/a.ts"), "export const value = 3;\n");
     assert.notEqual(f.run().status, 0);

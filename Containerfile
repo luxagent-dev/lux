@@ -1,7 +1,7 @@
 # The self-hosted Lux server. Build with:
 #   podman build -f Containerfile --ignorefile Containerfile.dockerignore -t lux .
 # compose.yaml runs it with PostgreSQL and MinIO.
-FROM docker.io/oven/bun:1.4.5 AS bun
+FROM docker.io/oven/bun:1.5.0 AS bun
 
 FROM docker.io/library/node:24-bookworm-slim AS dependencies
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
@@ -30,6 +30,8 @@ COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build /app/public ./public
 COPY --from=build /app/dist ./dist
 COPY next.config.ts tsconfig.json tsconfig.production.json ./
+# next.config.ts imports some of these when the server starts.
+COPY app/*.ts ./app/
 COPY migrations ./migrations
 COPY src ./src
 COPY scripts/serve.ts scripts/migrate.ts ./scripts/
