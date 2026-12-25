@@ -32,7 +32,7 @@ permissions:
 env:
   LUX_CI_SHARED_BROWSER_BUILD: "true"
   LUX_CI_UI_SCOPE: candidate
-  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":1,"hosted":1}'
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
 jobs:
   prepare:
     needs: admit
@@ -146,6 +146,15 @@ jobs:
             next-build.tgz
             next-build.json
           retention-days: 1
+      # GitHub's machines cannot read the CI artifact store. The app is built from
+      # public source and settings, so they get it from the Actions cache, which
+      # is free up to a fixed size. Its receipt is checked again after the copy.
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Assemble the deployable output of the same build
         run: node scripts/ci-vercel-build.mjs create-deployable
         env:
@@ -214,8 +223,8 @@ jobs:
         shard: [1, 2]
     runs-on: ${{ vars.LUX_UNIT_RUNNER || 'ubuntu-24.04-arm' }}
     outputs:
-      unit-1: ${{ steps.receipt.outputs.unit-1 }}
-      unit-2: ${{ steps.receipt.outputs.unit-2 }}
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -250,17 +259,21 @@ jobs:
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       # GitHub's machines cannot reach the CI artifact store, so the receipt goes
-      # to the gate as a job output. This workflow comes from main and the scripts
-      # from the candidate, so only the workflow may know about these outputs.
-      - id: receipt
+      # to the gate as a job output, compressed to stay far below size limits.
+      # This workflow comes from main and the scripts from the candidate, so only
+      # the workflow may know about these outputs.
+      - &send
+        name: Send the receipt to the gate
+        id: receipt
         if: always()
         env:
-          SHARD: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard || 1 }}
         run: |
           node --input-type=module - <<'JS'
           import {appendFileSync,readFileSync} from 'node:fs';
-          const receipt=JSON.parse(readFileSync('test-results/ci-partition.json','utf8'));
-          appendFileSync(process.env.GITHUB_OUTPUT,`unit-${process.env.SHARD}=${JSON.stringify(receipt)}\n`);
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
           JS
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
@@ -289,7 +302,16 @@ jobs:
   # Source checks use the time before the application is ready.
   checks:
     needs: admit
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_CHECKS_RUNNER && 1 || 2 }}
+      matrix:
+        shard: [1, 2]
+    # To run this on the Mac mini, set LUX_CHECKS_RUNNER to lux-mini-arm64.
+    runs-on: ${{ vars.LUX_CHECKS_RUNNER || 'ubuntu-24.04-arm' }}
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -302,8 +324,8 @@ jobs:
       CANDIDATE: ${{ inputs.candidate }}
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_SHARD: 1
-      LUX_TEST_SHARDS: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
       LUX_TEST_CONCURRENCY: "4"
       LUX_CI_SLOTS: "5"
     steps:
@@ -313,25 +335,75 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
+      # The design checks measure text, so install the fonts the Mac mini has.
+      - name: Install the browser's fonts
+        if: runner.environment == 'github-hosted'
+        run: node node_modules/playwright/cli.js install-deps chromium
       - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
+        if: matrix.shard == 1
+      - &own-store
+        name: Give a GitHub machine its own artifact store
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/lux-ci-store"
+          echo "LUX_CI_STORE=$RUNNER_TEMP/lux-ci-store" >> "$GITHUB_ENV"
+      - &wait-app
+        name: Wait until the app is built
+        if: runner.environment == 'github-hosted'
+        env:
+          KEY: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {execFileSync} from 'node:child_process';
+          import {setTimeout} from 'node:timers/promises';
+          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,KEY:key}=process.env;
+          const api=path=>JSON.parse(execFileSync('gh',['api',`repos/${repo}/actions/${path}`],{encoding:'utf8',timeout:15000}));
+          const deadline=Date.now()+300000;
+          for(;;) {
+            let failed=false;
+            try {
+              if(api(`caches?key=${key}`).actions_caches.some(cache=>cache.key===key)) break;
+              const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name==='prepare');
+              failed=build?.status==='completed'&&build.conclusion!=='success';
+            } catch(error) { console.log(`::warning::Could not read the build status from GitHub. Trying again: ${error.message}`); }
+            if(failed) throw Error('The app build failed.');
+            if(Date.now()>deadline) throw Error('The app was not built within five minutes.');
+            await setTimeout(3000);
+          }
+          JS
+      - &copy-app
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - &store-app
+        uses: ./.github/actions/store
+        if: runner.environment == 'github-hosted'
+        with:
+          name: queue-app-${{ inputs.candidate }}
+          path: |
+            next-build.tgz
+            next-build.json
+          if-no-files-found: error
+          retention-days: 1
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
-      - run: bun run --parallel --no-exit-on-error ci:security ci:browser ci:traces ci:review
-      - run: bun scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
+      # The first machine also runs the checks that are not split.
+      - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
+      - *send
       - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
         with:
-          name: queue-validation-checks-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: ./.github/actions/store
-        with:
-          name: queue-acceptance-checks-1-${{ inputs.candidate }}
+          name: queue-acceptance-checks-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
             test-results/
             artifacts/
@@ -339,14 +411,34 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.environment == 'github-hosted'
+        continue-on-error: true
+        with:
+          name: queue-acceptance-checks-${{ matrix.shard }}-${{ inputs.candidate }}
+          path: |-
+            test-results/suite-browser.json
+            test-results/failures-browser.json
+            test-results/durations-browser.json
+          retention-days: 3
   services:
-    needs: admit
+    needs: [admit, images]
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_SERVICES_RUNNER && 1 || 3 }}
+      matrix:
+        shard: [1, 2, 3]
     permissions:
       contents: read
       actions: read
       packages: read
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+    # The worker is an x86 image, which x86 machines run without emulation. To run
+    # this on the Mac mini, set LUX_SERVICES_RUNNER to lux-mini-arm64.
+    runs-on: ${{ vars.LUX_SERVICES_RUNNER || 'ubuntu-24.04' }}
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
+      receipt-3: ${{ steps.receipt.outputs.receipt-3 }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -359,8 +451,8 @@ jobs:
       CANDIDATE: ${{ inputs.candidate }}
       VALIDATE_MAIN: ${{ inputs.validate_main }}
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
-      LUX_TEST_SHARD: 1
-      LUX_TEST_SHARDS: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "3"
       LUX_TEST_CONCURRENCY: "4"
       LUX_CI_SLOTS: "5"
       LUX_CI_PRODUCTION_BUILD: "true"
@@ -375,25 +467,35 @@ jobs:
           mode: services
       - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
-      - run: node scripts/local.ts test-integration
+      - *own-store
+      - *wait-app
+      - *copy-app
+      - *store-app
+      - name: Read the worker image receipt
+        env:
+          RECEIPT: ${{ needs.images.outputs.worker }}
+        run: printf '%s' "$RECEIPT" > worker-image.json
+      - uses: ./.github/actions/store
+        with:
+          name: queue-image-worker-${{ inputs.candidate }}
+          path: worker-image.json
+          if-no-files-found: error
+          retention-days: 3
+      # The first machine also runs the worker and local checks.
+      - run: node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: bun scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3 worker 4 local 1
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
+      - *send
       - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
         with:
-          name: queue-validation-services-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: ./.github/actions/store
-        with:
-          name: queue-acceptance-services-1-${{ inputs.candidate }}
+          name: queue-acceptance-services-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
             test-results/
             artifacts/
@@ -401,7 +503,18 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.environment == 'github-hosted'
+        continue-on-error: true
+        with:
+          name: queue-acceptance-services-${{ matrix.shard }}-${{ inputs.candidate }}
+          path: |-
+            test-results/suite-hosted.json
+            test-results/failures-hosted.json
+            test-results/durations-hosted.json
+            test-results/worker-cases-*.json
+            test-results/local-browser.json
+          retention-days: 3
   images:
     needs: admit
     permissions:
@@ -417,7 +530,11 @@ jobs:
         include:
           - kind: worker
             shard: 1
-    runs-on: ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
+    # To run this on the Mac mini, set LUX_IMAGE_RUNNER to lux-mini-amd64.
+    runs-on: ${{ vars.LUX_IMAGE_RUNNER || 'ubuntu-24.04' }}
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      worker: ${{ steps.worker.outputs.receipt }}
     timeout-minutes: 5
     env: *a4
     steps:
@@ -429,24 +546,15 @@ jobs:
           mode: container
       - run: bun scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
-      - uses: ./.github/actions/store
-        with:
-          name: queue-image-${{ matrix.kind }}-${{ inputs.candidate }}
-          path: ${{ matrix.kind }}-image.json
-          if-no-files-found: error
-          retention-days: 3
+      - id: worker
+        run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
       - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
+      - *send
       - uses: ./.github/actions/store
-        with:
-          name: queue-validation-images-${{ matrix.shard }}-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
         with:
           name: queue-acceptance-images-${{ matrix.shard }}-${{ inputs.candidate }}
           path: |-
@@ -456,7 +564,6 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-        if: always()
   # L9 CI shares this machine. Take its build slot before the heavy jobs start;
   # see scripts/ci-shared-machine.sh. The timing budget starts once it is taken.
   admit:
@@ -482,20 +589,25 @@ jobs:
       - run: mkdir -p test-results
       - name: Read every validation partition from the CI artifact store
         run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
-      # A half that never wrote its receipt leaves no output, and the next step
+      # A job that never wrote its receipt leaves no output, and the next step
       # reports it as missing.
-      - name: Read the unit test receipts from their job outputs
+      - name: Read the receipts from the job outputs
         env:
-          CI_JOB_RECEIPTS: ${{ toJSON(needs.unit.outputs) }}
+          UNIT: ${{ toJSON(needs.unit.outputs) }}
+          CHECKS: ${{ toJSON(needs.checks.outputs) }}
+          SERVICES: ${{ toJSON(needs.services.outputs) }}
+          IMAGES: ${{ toJSON(needs.images.outputs) }}
         run: |
           node --input-type=module - <<'JS'
           import {mkdirSync,writeFileSync} from 'node:fs';
-          for(const [name,receipt] of Object.entries(JSON.parse(process.env.CI_JOB_RECEIPTS||'{}'))) {
-            if(!receipt) continue;
-            const directory=`.cache/ci-results/job-output-${name}`;
-            mkdirSync(directory,{recursive:true});
-            writeFileSync(`${directory}/ci-partition.json`,receipt);
-          }
+          import {gunzipSync} from 'node:zlib';
+          for(const job of ['UNIT','CHECKS','SERVICES','IMAGES'])
+            for(const [name,receipt] of Object.entries(JSON.parse(process.env[job]||'{}'))) {
+              if(!name.startsWith('receipt-')||!receipt) continue;
+              const directory=`.cache/ci-results/job-output-${job}-${name}`;
+              mkdirSync(directory,{recursive:true});
+              writeFileSync(`${directory}/ci-partition.json`,gunzipSync(Buffer.from(receipt,'base64')));
+            }
           JS
       - run: bun scripts/ci-partitions.mjs verify
       - run: node scripts/ci-budget.mjs
