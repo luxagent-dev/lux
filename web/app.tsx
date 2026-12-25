@@ -228,6 +228,7 @@ import {
 import { FindingCrumbs } from "./finding-crumbs.tsx";
 import { findingAge } from "./finding-list.tsx";
 import { pageKey } from "./page-keys.ts";
+import { lastSearchHref } from "./search-address.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
 import { LockedFeature } from "./locked-feature.tsx";
@@ -369,6 +370,10 @@ const Palette = lazy(() =>
 );
 const ActivityDialog = lazy(() =>
   import("./activity.tsx").then((m) => ({ default: m.ActivityDialog })),
+);
+const loadSearch = () => import("./search-page.tsx");
+const SearchPage = lazy(() =>
+  loadSearch().then((m) => ({ default: m.SearchPage })),
 );
 const loadFindingInbox = () => import("./finding-inbox.tsx");
 const FindingInbox = lazy(() =>
@@ -593,6 +598,14 @@ export function Dashboard({
           return;
         event.preventDefault();
         setDialog("search");
+      } else if (
+        event.key === "/" &&
+        stateRef.current &&
+        stateRef.current.role !== "billing" &&
+        pageKey(event)
+      ) {
+        event.preventDefault();
+        openSearch();
       }
     };
     document.addEventListener("keydown", open);
@@ -1438,11 +1451,7 @@ export function Dashboard({
           signOut={signOut}
         />
       }
-      search={
-        state && state.role !== "billing"
-          ? () => setDialog("search")
-          : undefined
-      }
+      search={state && state.role !== "billing" ? openSearch : undefined}
       newRun={
         state && state.role !== "billing" ? (
           <NewRunMenu
@@ -1570,6 +1579,12 @@ export function Dashboard({
   );
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
+    workspaceOwner: workspaces?.current,
+    searchScope: workspaces
+      ? `${workspaces.actor} ${workspaces.current}`
+      : state.hosted
+        ? undefined
+        : "local",
     returnFindingId,
     returnDisclosures,
     state,
@@ -1828,7 +1843,9 @@ export function Dashboard({
         ) : null}
         <div className="page-shell">
           {noticeBanner}
-          {!["reviews", "checks", "check", "findings"].includes(route.name) &&
+          {!["reviews", "checks", "check", "findings", "search"].includes(
+            route.name,
+          ) &&
           // A finding shows its own title, unless it could not be read.
           (route.name !== "finding" ||
             (detailError?.id === route.id &&
@@ -2215,6 +2232,15 @@ export function Dashboard({
   );
 }
 
+// The search page, with its field ready to type in.
+function openSearch() {
+  const field = document.querySelector<HTMLInputElement>(".search-page input");
+  if (field) {
+    field.focus();
+    field.select();
+  } else navigate("search");
+}
+
 function sectionFor(route: Route) {
   return route.name === "run" || route.name === "logs"
     ? "runs"
@@ -2313,7 +2339,9 @@ function WorkspaceFrame({
             shape="square"
             className="frame-action"
             aria-label="Search"
-            aria-keyshortcuts="Meta+K Control+K"
+            aria-keyshortcuts="/"
+            aria-current={section === "search" ? "page" : undefined}
+            onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
             onClick={search}
           />
@@ -2356,7 +2384,7 @@ function WorkspaceFrame({
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}${route.name === "finding" ? " finding-page-main" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${["findings", "search"].includes(route.name) ? " findings-inbox-page" : ""}${route.name === "finding" ? " finding-page-main" : ""}`;
 }
 
 function BootPage({
@@ -2424,6 +2452,7 @@ function pageCopy(
     return {
       title: "Runs",
     };
+  if (route.name === "search") return { title: "Search" };
   if (route.name === "workspace") return { title: "Settings" };
   if (route.name === "logs")
     return {
@@ -2858,6 +2887,10 @@ function WorkspaceView(props: {
   fixesRevision: number;
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
+  /** Whose recent searches this browser shows. Unknown while it loads. */
+  searchScope?: string;
+  /** The open workspace, for links that name it. */
+  workspaceOwner?: string;
 }) {
   if (props.route.name === "reviews")
     return <Reviews request={props.request} location={props.route} />;
@@ -2946,6 +2979,7 @@ function WorkspaceView(props: {
       </Waiting>
     );
   if (props.route.name === "findings") return <FindingsView {...props} />;
+  if (props.route.name === "search") return <SearchView {...props} />;
   if (props.route.name === "runs") return <RunsView {...props} />;
   return <AgentsView {...props} />;
 }
@@ -3041,6 +3075,7 @@ const STATIC_TITLES: Partial<Record<Route["name"], string>> = {
   reviews: "Reviews",
   checks: "Reviews",
   usage: "Usage and billing",
+  search: "Search",
 };
 
 // Shown before the workspace loads. The frame around it is already real.
@@ -3057,7 +3092,7 @@ function WorkspaceBoot({
   return (
     <>
       {/* Findings and a finding have their titles in their own layout. */}
-      {["findings", "finding"].includes(route.name) ? null : (
+      {["findings", "finding", "search"].includes(route.name) ? null : (
         <section className="page-top">
           <div>
             {title ? (
@@ -3077,6 +3112,8 @@ function WorkspaceBoot({
 function RoutePlaceholder({ route }: { route: Route }) {
   return route.name === "findings" ? (
     <FindingListPlaceholder label="Loading your workspace" />
+  ) : route.name === "search" ? (
+    <SearchPlaceholder />
   ) : route.name === "run" ? (
     <RunPlaceholder />
   ) : route.name === "finding" ? (
@@ -3085,6 +3122,22 @@ function RoutePlaceholder({ route }: { route: Route }) {
     <AgentPlaceholder />
   ) : (
     <PlaceholderRows label="Loading your workspace" />
+  );
+}
+
+// The search page's field, before its code is here to type in.
+function SearchPlaceholder() {
+  return (
+    <div className="finding-inbox search-page">
+      <header className="page-top">
+        <h1>Search</h1>
+      </header>
+      <div className="search-page-top" role="status" aria-label="Loading">
+        <div className="arc-search">
+          <SearchIcon />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -4859,6 +4912,29 @@ function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
       readOnly={
         !!props.state.permissions && !props.state.permissions.includes("write")
       }
+    />
+  );
+}
+
+function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
+  const titles = useMemo(
+    () => findingTitles(props.state.findings),
+    [props.state.findings],
+  );
+  return (
+    <SearchPage
+      request={props.request}
+      scope={props.searchScope}
+      owner={props.workspaceOwner}
+      describeRun={(run) => {
+        const facts = {
+          ...run,
+          newBugs: run.newBugs ?? 0,
+          repeatBugs: run.repeatBugs ?? 0,
+        };
+        const outcome = listRunOutcome(facts);
+        return { outcome, text: runOutcome(facts, titles, outcome) };
+      }}
     />
   );
 }
@@ -8067,6 +8143,8 @@ function findingReturn(origin?: Route) {
   if (origin?.name === "agent")
     return { href: `#agent/${origin.id}`, label: "Agent" };
   if (origin?.name === "runs") return { href: "#runs", label: "Runs" };
+  if (origin?.name === "search")
+    return { href: lastSearchHref(), label: "Search" };
   // The list as it was left, after a reload too.
   return {
     href: savedFindingView()?.hash ?? "#findings",

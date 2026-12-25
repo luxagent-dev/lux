@@ -32,6 +32,10 @@
       "sizes": [14]
     },
     {
+      "selector": ".search-group h2",
+      "sizes": [13]
+    },
+    {
       "selector": ".app-brand-label",
       "sizes": [16]
     },
@@ -115,6 +119,11 @@
       "selector": ".finding-list-area, .finding-crumb-area, .finding-crumb-area a",
       "rules": ["content-clipping"],
       "reason": "The page a finding was seen on stays one line. The tooltip holds the full address, which is also the link."
+    },
+    {
+      "selector": ".search-page > .sr-only",
+      "rules": ["content-clipping"],
+      "reason": "This line tells screen readers how many results are shown. It is never on screen, where the rows say the same."
     },
     {
       "selector": ".workspace-settings-more > button",
