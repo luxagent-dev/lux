@@ -7,6 +7,7 @@
 // 5. Two presses of one Start button start two paid runs.
 // 6. A saved run search cannot find its query on the next page.
 // 7. A credential typed into Discord is sent to Lux.
+// 8. An answer goes to the wrong readers.
 // Real PostgreSQL; the Discord API and provider model lookups are offline.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -309,6 +310,53 @@ test(
       );
       assert.match(JSON.stringify(secret), /Keep credentials in Lux settings/);
       assert.equal(discord.length, before);
+
+      // 8. A refusal has a short answer and a private reason.
+      const missing = randomUUID();
+      const refused = await send(
+        slash("status", [{ name: "run", type: 3, value: missing }]),
+      );
+      assert.deepEqual(refused.response, { type: 5, data: {} });
+      assert.deepEqual(
+        refused.followUps.map(({ method, body }) => [
+          method,
+          body.content,
+          body.flags,
+        ]),
+        [
+          ["PATCH", "Lux could not complete this action.", undefined],
+          ["POST", refused.followUps[1]!.body.content, 64],
+        ],
+      );
+      assert.match(refused.followUps[1]!.body.content, /not found/i);
+      for (const value of [
+        "limits",
+        "keys",
+        "api GET /account",
+        `preflight ${agentId}`,
+        'key "Dailyo" reset',
+      ]) {
+        const answer = await send(
+          slash("command", [{ name: "text", type: 3, value }]),
+        );
+        assert.deepEqual(answer.response, { type: 5, data: { flags: 64 } });
+        assert.equal(answer.followUps.length, 1, value);
+        assert.equal(answer.followUps[0]!.method, "PATCH", value);
+      }
+      const menu = await send(
+        interaction({
+          type: 3,
+          message: { id: snowflake(700), author: { id: application } },
+          data: {
+            custom_id: "lux:default-key:openai",
+            component_type: 3,
+            values: ["default"],
+          },
+        }),
+      );
+      assert.deepEqual(menu.response, { type: 5, data: { flags: 64 } });
+      assert.equal(menu.followUps.length, 1);
+      assert.equal(menu.followUps[0]!.method, "PATCH");
 
       Object.assign(receipt, {
         passed: true,

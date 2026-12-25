@@ -118,6 +118,51 @@ export function parseDiscordCommand(text: string): DiscordCommand {
     argument: value.slice(name.length).trim(),
   };
 }
+// Everyone in the channel reads the answer to these commands. Any other answer,
+// and every refusal, goes only to the person who asked.
+const CHANNEL_COMMANDS = new Set([
+  "activity",
+  "agent",
+  "agents",
+  "apply-schedule",
+  "cancel-fix",
+  "cancel-schedule",
+  "close",
+  "commands",
+  "configure",
+  "confirm-fix",
+  "create",
+  "create-form",
+  "default-model",
+  "delete-agent",
+  "delete-project",
+  "feed",
+  "findings",
+  "help",
+  "home",
+  "launch",
+  "message",
+  "model",
+  "models",
+  "pause",
+  "projects",
+  "results",
+  "resume",
+  "rules",
+  "run",
+  "runs",
+  "runs-search",
+  "save-form",
+  "settings",
+  "start",
+  "status",
+  "stop",
+  "tool-list",
+  "verify-fix",
+]);
+export const privateCommand = (text: string) =>
+  !CHANNEL_COMMANDS.has(parseDiscordCommand(text).name);
+
 // A start request returns a run, or a start waiting for an overlapping run.
 export function startResult(
   path: string,
