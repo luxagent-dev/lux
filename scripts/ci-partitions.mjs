@@ -354,6 +354,13 @@ export async function savePartitions(partitions, passed) {
     JSON.stringify(receipts.length === 1 ? receipts[0] : receipts, null, 2) +
       "\n",
   );
+  // A job on GitHub's machines cannot reach the CI artifact store. The gate
+  // reads its receipt from this job output instead.
+  if (process.env.GITHUB_OUTPUT)
+    await appendFile(
+      process.env.GITHUB_OUTPUT,
+      `receipt=${JSON.stringify(receipts)}\n`,
+    );
   const failure = results.find(({ receiptError }) => receiptError);
   if (failure) throw failure.receiptError;
 }
@@ -408,6 +415,10 @@ if (
           ),
         ].flat(),
       );
+    // An empty output means the job never wrote a receipt, which the plan
+    // below reports as a missing partition.
+    if (process.env.CI_UNIT_RECEIPT)
+      receipts.push(...JSON.parse(process.env.CI_UNIT_RECEIPT));
     const plan = partitionPlan(await fullInventory());
     const identity = productionBuildIdentity();
     await mkdir("test-results", { recursive: true });

@@ -122,14 +122,35 @@ test("validation waits for its artifacts without starving builds or omitting rec
           step.if === "always()",
       ),
     );
-    assert(
-      steps.some(
-        (step: any) =>
-          step.with?.name?.startsWith("queue-validation-") &&
-          step.if === "always()",
-      ),
-    );
+    // Unit tests run on a machine without the store, so the gate reads their
+    // receipt from the job's output.
+    if (name !== "unit")
+      assert(
+        steps.some(
+          (step: any) =>
+            step.with?.name?.startsWith("queue-validation-") &&
+            step.if === "always()",
+        ),
+      );
   }
+  assert(
+    jobs.unit.steps.some(
+      (step: any) =>
+        step.id === "receipt" &&
+        step.run === "node scripts/ci-partitions.mjs receipt unit 1" &&
+        step.if === "always()",
+    ),
+  );
+  assert.equal(
+    jobs.unit.outputs.receipt,
+    "${{ steps.receipt.outputs.receipt }}",
+  );
+  assert.equal(
+    jobs.gate.steps.find(
+      (step: any) => step.run === "node scripts/ci-partitions.mjs verify",
+    ).env.CI_UNIT_RECEIPT,
+    "${{ needs.unit.outputs.receipt }}",
+  );
   for (const check of ["lint", "format:check", "check", "ci:security"])
     assert(commands.some((run: string) => run.split(" ").includes(check)));
   assert(!commands.some((run: string) => run.includes("scripts/local.ts")));

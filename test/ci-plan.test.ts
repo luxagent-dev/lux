@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
-import { fullInventory } from "../scripts/ci-partitions.mjs";
+import { fullInventory, partitionPlan } from "../scripts/ci-partitions.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-plan-"));
@@ -474,6 +474,69 @@ test("the previous dependency-free workflow can compute its complete UI inventor
       "test/layout-browser.ts",
       "test/session-expiry-browser.ts",
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+// Failure cases: the unit job's receipt never arrives, says its tests failed,
+// comes from another run, or lists fewer tests, and the release still passes.
+test("the gate needs a passing unit receipt from this run, sent as a job output", async () => {
+  const f = await fixture();
+  try {
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: f.root,
+      encoding: "utf8",
+    }).trim();
+    const identity = { sourceSha: sha, runId: "42", runAttempt: "1" };
+    const counts = { unit: 1, browser: 1, hosted: 1 };
+    const receipts: any[] = partitionPlan(
+      await fullInventory({ root: f.root, env: {} }),
+      counts,
+    ).map((partition) => ({ ...identity, ...partition, passed: true }));
+    const unit = receipts.filter(({ suite }) => suite === "unit");
+    const stored = join(f.root, ".cache/ci-results/queue-validation-rest");
+    await mkdir(stored, { recursive: true });
+    await writeFile(
+      join(stored, "ci-partition.json"),
+      JSON.stringify(receipts.filter(({ suite }) => suite !== "unit")),
+    );
+    const verify = async (output: string) => {
+      await rm(join(f.root, "receipt.json"), { force: true });
+      const { status } = spawnSync(
+        process.execPath,
+        [resolve("scripts/ci-partitions.mjs"), "verify"],
+        {
+          cwd: f.root,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            NODE_ENV: "test",
+            GITHUB_RUN_ID: identity.runId,
+            GITHUB_RUN_ATTEMPT: identity.runAttempt,
+            LUX_CI_PARTITION_COUNTS: JSON.stringify(counts),
+            CI_UNIT_RECEIPT: output,
+          },
+        },
+      );
+      const receipt = await readFile(join(f.root, "receipt.json"), "utf8")
+        .then(JSON.parse)
+        .catch(() => null);
+      assert.equal(status === 0, receipt !== null);
+      return receipt;
+    };
+    assert.deepEqual(
+      (await verify(JSON.stringify(unit))).partitions.at(-1),
+      unit[0],
+    );
+    for (const output of [
+      "",
+      JSON.stringify([{ ...unit[0], passed: false }]),
+      JSON.stringify([{ ...unit[0], runId: "41" }]),
+      JSON.stringify([{ ...unit[0], tasks: unit[0].tasks.slice(1) }]),
+      JSON.stringify([...unit, ...unit]),
+    ])
+      assert.equal(await verify(output), null);
   } finally {
     await f.close();
   }

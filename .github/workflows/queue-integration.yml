@@ -201,11 +201,14 @@ jobs:
           include-hidden-files: true
           retention-days: 3
         if: always()
-  # The three test jobs share one machine, so each takes about as long as the
-  # whole run. Ten minutes stops a runaway job without cutting a slow run short.
+  # Ten minutes stops a runaway job without cutting a slow run short. Unit tests
+  # need no build, so they leave the Mac mini to the jobs that do. To run them
+  # there, set LUX_UNIT_RUNNER to lux-mini-arm64.
   unit:
     needs: admit
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+    runs-on: ${{ vars.LUX_UNIT_RUNNER || 'ubuntu-24.04-arm' }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
     timeout-minutes: 10
     env:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -235,18 +238,13 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt unit 1
+      - id: receipt
+        run: node scripts/ci-partitions.mjs receipt unit 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
       - uses: ./.github/actions/store
-        with:
-          name: queue-validation-unit-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
-        if: always()
-      - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
         with:
           name: queue-acceptance-unit-1-${{ inputs.candidate }}
           path: |-
@@ -256,7 +254,19 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-        if: always()
+      # Anyone can download files uploaded to GitHub from a public repository, so
+      # this has only the reports that pull request checks upload too. The gate
+      # never reads them, so a full storage quota must not fail the tests.
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.environment == 'github-hosted'
+        continue-on-error: true
+        with:
+          name: queue-acceptance-unit-1-${{ inputs.candidate }}
+          path: |-
+            test-results/suite-unit.json
+            test-results/failures-unit.json
+            test-results/durations-unit.json
+          retention-days: 3
   # Source checks use the time before the application is ready.
   checks:
     needs: admit
@@ -454,6 +464,8 @@ jobs:
       - name: Read every validation partition from the CI artifact store
         run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
       - run: node scripts/ci-partitions.mjs verify
+        env:
+          CI_UNIT_RECEIPT: ${{ needs.unit.outputs.receipt }}
       - run: node scripts/ci-budget.mjs
         if: always()
         env:
