@@ -73,6 +73,7 @@ test("the commands hand a build over without printing or keeping a secret", asyn
       cwd: root,
       encoding: "utf8",
       env: {
+        NODE_ENV: "test",
         PATH: process.env.PATH,
         TMPDIR: root,
         GITHUB_OUTPUT: outputs,

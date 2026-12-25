@@ -33,6 +33,7 @@ const lengths = { salt: 32, sender: 32, nonce: 12, tag: 16 };
 const header = lengths.salt + lengths.sender + lengths.nonce;
 
 // Binds a sealed build to its commit and workflow run.
+/** @param {Record<string, string | undefined>} environment */
 export function sealContext(environment = process.env) {
   const { CANDIDATE, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT } = environment;
   assert.match(CANDIDATE || "", /^[a-f0-9]{40}$/, "A candidate is required.");
