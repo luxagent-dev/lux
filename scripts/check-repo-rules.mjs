@@ -83,6 +83,7 @@ const MARKDOWN = new Set([
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "DEPLOYMENT.md",
+  "DESIGN.md",
   "README.md",
   "SECURITY.md",
 ]);
