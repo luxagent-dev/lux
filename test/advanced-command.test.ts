@@ -84,6 +84,15 @@ test("API paths allow root and trailing slashes but reject empty segments", () =
   }
 });
 
+test("a long API path that isn't allowed is refused quickly", () => {
+  const started = performance.now();
+  assert.throws(
+    () => parseAdvancedCommand(`api GET /${"a".repeat(28)}!`),
+    /Use an API path/,
+  );
+  assert(performance.now() - started < 500);
+});
+
 test("Slack formatting preserves command JSON and target URLs", () => {
   assert.equal(
     normalizeSlackCommand(
