@@ -1040,7 +1040,7 @@ export class Executor {
           ) {
             const reason = stopped("live stream");
             // The page retries a stream every few seconds. Say this once.
-            if (!identity.stopped.has(reason)) {
+            if (identity.stopped.size < 20 && !identity.stopped.has(reason)) {
               identity.stopped.add(reason);
               await failed(new Error(reason));
             }
@@ -1112,7 +1112,7 @@ export class Executor {
                 error.name === "TimeoutError"
               ) {
                 const reason = stopped("request after 60 seconds");
-                identity.stopped.add(reason);
+                if (identity.stopped.size < 20) identity.stopped.add(reason);
                 throw new Error(reason);
               }
               throw error;
