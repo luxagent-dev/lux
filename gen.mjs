@@ -4,7 +4,7 @@ import { parse, stringify } from "yaml";
 const load = (f) => parse(readFileSync(f, "utf8"), { merge: true });
 const TOKEN = "standintoken0123456789";
 const real = () => load(".github/workflows/queue-integration.yml");
-const flow = load("/tmp/ci/bench-flow-src.yml");
+const flow = load("/tmp/ci/bench-flow-src2.yml");
 const swap = (v, runner) => {
   let s = JSON.stringify(v);
   const pairs = [
@@ -107,12 +107,12 @@ const release = (needs) => ({
 });
 make("ok", "", (w, r) => {
   Object.assign(w.env, flow.env);
-  for (const n of ["unit", "services", "images", "security"])
+  for (const n of ["unit", "services", "images", "security", "server"])
     w.jobs[n] = structuredClone(flow.jobs[n]);
   w.jobs.checks = clean(r.jobs.checks, "");
   const g = clean(r.jobs.gate, "");
   g["runs-on"] = "ubuntu-24.04-arm";
-  g.needs = g.needs.filter((n) => n !== "server");
+
   g.steps = g.steps.filter(
     (s) =>
       !s.uses?.includes("/store") &&

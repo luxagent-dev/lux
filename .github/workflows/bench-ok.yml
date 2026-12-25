@@ -559,6 +559,24 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/dependencies
       - run: node scripts/ci-security.mjs
+  server:
+    needs: admit
+    runs-on: ${{ vars.LUX_SERVER_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
   checks:
     needs: admit
     strategy:
@@ -700,10 +718,12 @@ jobs:
       - admit
       - prepare
       - deployable
+      - remove-sealed
       - unit
       - checks
       - images
       - services
+      - server
     if: always()
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 3
@@ -747,10 +767,10 @@ jobs:
             }
           JS
       - run: bun scripts/ci-partitions.mjs verify
-      - name: Require the deployable build
-        if: always() && needs.prepare.outputs.sealed-sha256 != '' && needs.deployable.result != 'success'
+      - name: Require the deployable build and the removal of its encrypted copy
+        if: always() && needs.prepare.outputs.sealed-sha256 != '' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
         run: |
-          echo 'The deployable build did not reach the CI artifact store. See the deployable job.' >&2
+          echo 'See the deployable and remove-sealed jobs.' >&2
           exit 1
       - run: node -p "'GATE PASSED '+JSON.parse(fs.readFileSync('receipt.json')).partitions.map(p=>p.suite+'/'+p.shard+':'+p.tasks.length).join(' ')"
   release:
