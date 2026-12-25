@@ -126,7 +126,8 @@ export async function connectorCycle(client: ConnectorClient) {
     )
       continue;
     ensure(
-      task.origins.every((origin) => client.origins.includes(origin)),
+      task.origins.length > 0 &&
+        task.origins.every((origin) => client.origins.includes(origin)),
       "The customer host has not approved every run target.",
       403,
     );
@@ -141,6 +142,7 @@ export async function connectorCycle(client: ConnectorClient) {
       task.attemptId,
       task.token,
       task.expiresAt,
+      task.origins,
     );
   }
   client.state.attempts = client.state.attempts.filter(

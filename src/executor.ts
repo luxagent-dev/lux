@@ -63,6 +63,7 @@ import { totp } from "./totp.ts";
 import type { LoginCredentials, RunApiToken } from "./domain.ts";
 import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
+import type { ConnectorTargetPolicy } from "./connector-target-policy.ts";
 import { softwareSurface } from "./software-plan.ts";
 
 export function stripDependencyCredentials(headers: Record<string, string>) {
@@ -352,8 +353,10 @@ export class Executor {
     );
     return true;
   }
-  constructor(store: Storage) {
+  private readonly targetPolicy?: ConnectorTargetPolicy;
+  constructor(store: Storage, targetPolicy?: ConnectorTargetPolicy) {
     this.store = store;
+    this.targetPolicy = targetPolicy;
   }
   identity(run: Run, name: string): Identity {
     const key = `${run.id}:${run.phase}:${run.phase === "verify" ? run.candidateId || "" : ""}:${name}`;
@@ -432,6 +435,7 @@ export class Executor {
     body = "",
   ) {
     executionSignal()?.throwIfAborted();
+    this.targetPolicy?.checkRun(run);
     const current = countAction
       ? await this.reserve(run, cleanup)
       : await this.currentRun(run.id);
@@ -774,30 +778,34 @@ export class Executor {
         identity.blocked.push(message);
         await this.store.event(run.id, `Browser request blocked: ${message}`);
       };
-      identity.proxy ??= await startBrowserProxy(async (hostname, port) => {
-        const own = targetOrigins(run.snapshot).some((origin) => {
-          const u = new URL(origin);
-          return (
-            u.hostname.replace(/^\[|\]$/g, "") === hostname &&
-            (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
-          );
-        });
-        try {
-          ensure(
-            own || !run.snapshot.agent.strictBrowserScope,
-            `Outside scope: ${hostname}:${port}`,
-          );
-          return await checkedAddress(
-            hostname,
-            own && run.snapshot.project.allowLocal,
-          );
-        } catch (error) {
-          await blocked(
-            `${hostname}:${port}: ${error instanceof Error ? error.message : "Connection refused"}`,
-          );
-          throw error;
-        }
-      });
+      identity.proxy ??= await startBrowserProxy(
+        async (hostname, port, origin) => {
+          const own = targetOrigins(run.snapshot).some((target) => {
+            if (this.targetPolicy)
+              return target === origin && this.targetPolicy.allows(origin);
+            const u = new URL(target);
+            return (
+              u.hostname.replace(/^\[|\]$/g, "") === hostname &&
+              (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
+            );
+          });
+          try {
+            ensure(
+              own || !run.snapshot.agent.strictBrowserScope,
+              `Outside scope: ${hostname}:${port}`,
+            );
+            return await checkedAddress(
+              hostname,
+              own && run.snapshot.project.allowLocal,
+            );
+          } catch (error) {
+            await blocked(
+              `${hostname}:${port}: ${error instanceof Error ? error.message : "Connection refused"}`,
+            );
+            throw error;
+          }
+        },
+      );
       const viewport = identity.restore?.viewport ?? DEFAULT_VIEWPORT;
       const context = await this.browser.newContext({
         serviceWorkers: "block",
@@ -2144,6 +2152,8 @@ export class Executor {
       (c) => c.name === args.connection,
     );
     ensure(connection, "MCP connection is not configured.");
+    this.targetPolicy?.checkRun(run);
+    this.targetPolicy?.checkOrigin(new URL(connection.url).origin);
     ensure(
       !args.tool || !startsLuxRunThroughMcp(new URL(connection.url), args.tool),
       "Lux agents cannot start Lux runs.",
