@@ -42,6 +42,8 @@ import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
 import {
   historyPage,
+  listShownAt,
+  rememberListAt,
   savedFindingView,
   savedListPage,
   saveFindingView,
@@ -198,6 +200,14 @@ const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue =>
       }
     : queue;
 
+/** The open findings, in the usual order. */
+const usualView = () =>
+  findingViewQuerySchema.parse({
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    snooze: "active",
+    feedStatus: "needs_review",
+  });
+
 /** Whether the address is still the list's, or a finding's beside it. */
 const onFindings = () =>
   ["findings", "finding"].includes(routeFromLocation(window.location).name);
@@ -330,6 +340,8 @@ export function FindingInbox({
   // sooner could write over a page they have just chosen.
   const listPage = useRef(savedListPage()?.page ?? "");
   const listAddress = useRef("");
+  // The page and address that the filters on screen belong to.
+  const shownEntry = useRef("");
   // Whether the next render shows what an address asked for, or an edit.
   const applied = useRef(false);
   const shownQuery = useRef<string>(undefined);
@@ -344,40 +356,46 @@ export function FindingInbox({
         if (!isFindingAddress(hash)) {
           listPage.current = historyPage();
           const left = savedListPage();
-          const back = left?.page === listPage.current;
           // Back from a finding whose list changed beside it.
-          if (back && left.hash) {
+          if (left?.hash && left.page === listPage.current) {
             hash = left.hash;
             window.history.replaceState(null, "", hash);
             listPage.current = historyPage();
           }
           // What another page left is of no use from here on.
           saveListPage({ page: listPage.current });
-          // Already on screen.
-          const same =
-            event &&
-            ((back && isFindingAddress(event.oldURL)) ||
-              (hash && hash === shownHash.current));
           listAddress.current = hash;
-          if (same) return;
+          const entry = listPage.current + hash;
+          // As this page last showed it: here before, or before a reload.
+          hash =
+            listShownAt(entry) ?? (saved?.entry === entry ? saved.hash : hash);
+          // Already on screen.
+          if (event && hash && hash === shownHash.current) {
+            shownEntry.current = entry;
+            return;
+          }
         } else if (event) {
           if (!isFindingAddress(event.oldURL))
             saveListPage({ page: listPage.current });
           return;
         }
-        // Beside a finding opened by its own address, or after a reload or a
-        // return, the list as it was left.
-        if (isFindingAddress(hash)) hash = saved?.hash ?? "";
-        else if (saved?.entry === listPage.current + hash) hash = saved.hash;
-        const view = findingViewLocation(hash);
-        if (view) {
-          if (saved?.hash === hash) restore.current = saved;
-          linkWorkspace.current = view.workspaceOwner || "";
-          if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
-          applyView(view.query);
-          applied.current = true;
-          if (restore.current) setPage(restore.current.page);
+        // Beside a finding opened by its own address, the list as it was left.
+        if (isFindingAddress(hash)) {
+          hash = saved?.hash ?? "";
+          shownEntry.current = saved?.entry ?? "";
         }
+        // An address without filters asks for the usual ones, not for those on
+        // screen: a filter nobody asked for would hide findings.
+        const view = findingViewLocation(hash) ?? { query: usualView() };
+        if (saved?.hash === hash) restore.current = saved;
+        linkWorkspace.current = view.workspaceOwner || "";
+        if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
+        // The queue on screen may be one this workspace can't open.
+        else if (event)
+          window.dispatchEvent(new Event("lux:finding-workspace"));
+        applyView(view.query);
+        applied.current = true;
+        if (restore.current) setPage(restore.current.page);
       } catch (cause) {
         setLocationError(
           cause instanceof Error ? cause.message : "Could not open this view.",
@@ -425,13 +443,20 @@ export function FindingInbox({
     shownQuery.current = query;
     if (!viewHash) return;
     shownHash.current = viewHash;
-    if (!edited.current) return;
+    // Opened beside a finding, the list still belongs to the page before it.
+    if (listAddress.current)
+      shownEntry.current = listPage.current + listAddress.current;
+    if (!edited.current) {
+      rememberListAt(shownEntry.current, viewHash);
+      return;
+    }
     edited.current = false;
     // An open finding keeps its own address.
     if (isFindingAddress(window.location.hash)) {
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
+      rememberListAt(shownEntry.current, viewHash);
       return;
     }
     // Any other address belongs to a page someone just chose.
@@ -439,6 +464,8 @@ export function FindingInbox({
     window.history.replaceState(null, "", viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
+    shownEntry.current = listPage.current + viewHash;
+    rememberListAt(shownEntry.current, viewHash);
   });
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.
@@ -459,7 +486,7 @@ export function FindingInbox({
     const save = () => {
       saveFindingView({
         hash: viewHash,
-        entry: listPage.current + listAddress.current,
+        entry: shownEntry.current,
         page,
         top,
         ids,
@@ -1011,6 +1038,8 @@ export function FindingInbox({
           ids: [item.id],
           workspaceOwner: item.workspaceOwner,
         });
+      // The list stays beside the finding, so it won't take the window along.
+      close();
       window.location.hash = findingHref(item.findingId);
     } catch (cause) {
       setError(

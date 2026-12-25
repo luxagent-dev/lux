@@ -68,10 +68,51 @@ export function forgetFindingView() {
 /** Where a finding leads back to: the list as it is now. */
 export const findingListHref = () => savedFindingView()?.hash ?? "#findings";
 
-/** Tells one page in the browser's history from another, also after a reload. */
-export const historyPage = () =>
+const browserEntry = () =>
   (window as { navigation?: { currentEntry?: { key: string } | null } })
-    .navigation?.currentEntry?.key ?? `${visit()}${window.location.hash}`;
+    .navigation?.currentEntry?.key;
+
+/**
+ * Tells one page in the browser's history from another, also after a reload.
+ * The open workspace is part of it: switching keeps the browser's entry, and
+ * the filters of one workspace never belong to another.
+ */
+export const historyPage = () => {
+  const workspace = /(?:^|; )lux_workspace=([^;]*)/.exec(document.cookie)?.[1];
+  return `${workspace ?? ""} ${browserEntry() ?? `${visit()}${window.location.hash}`}`;
+};
+
+// What the list showed at each page of the browser's history, since the
+// address of a page can say less. Without the Navigation API two pages with
+// one address can't be told apart, so nothing is kept: a list then shows what
+// its address says, and never fewer findings than that.
+const PAGES_KEY = "lux-findings-pages";
+const PAGES_KEPT = 50;
+
+function listsShown(): [entry: string, hash: string][] {
+  try {
+    const lists = JSON.parse(sessionStorage.getItem(PAGES_KEY) || "[]");
+    return Array.isArray(lists) ? lists : [];
+  } catch {
+    return [];
+  }
+}
+
+export const listShownAt = (entry: string) =>
+  listsShown().find(([at]) => at === entry)?.[1];
+
+export function rememberListAt(entry: string, hash: string) {
+  if (!entry || !browserEntry() || listShownAt(entry) === hash) return;
+  const others = listsShown().filter(([at]) => at !== entry);
+  try {
+    sessionStorage.setItem(
+      PAGES_KEY,
+      JSON.stringify([[entry, hash], ...others].slice(0, PAGES_KEPT)),
+    );
+  } catch {
+    // The list then shows what its address says.
+  }
+}
 
 // Browsers without the Navigation API tell pages apart by address. The same
 // address opened anew is another page; a reload or a return is not.
