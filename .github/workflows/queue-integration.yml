@@ -310,11 +310,36 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
+      # This download can stall on the Mac mini's network. Good ones take under 20
+      # seconds, so stop after a minute and try once more. A file that arrives but
+      # fails its check, in the next step, is never tried again.
+      - name: Download the encrypted build
+        id: download
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: &sealed-build
           path: sealed-build.bin
           key: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
           fail-on-cache-miss: true
+      - name: Report the stalled download
+        if: steps.download.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count)"
+          if [ "$found" = 0 ]; then
+            echo '::error::The encrypted build is missing.'
+            exit 1
+          fi
+          rm -f sealed-build.bin
+          echo '::warning::The download of the encrypted build stalled or lost its connection. Trying once more.'
+      - name: Download the encrypted build again
+        if: steps.download.outcome != 'success'
+        timeout-minutes: 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: *sealed-build
       - name: Decrypt the deployable build
         run: node scripts/ci-sealed-build.mjs open sealed-build.bin
         env:

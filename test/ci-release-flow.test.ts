@@ -379,6 +379,27 @@ test("the build never gets the Vercel token, and private files cross only encryp
       assert(step.with.key.startsWith("queue-sealed-"));
 });
 
+// A stalled download may be tried once more. A file that fails its check may not.
+test("only the download of the encrypted build is tried a second time", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const { steps, "timeout-minutes": limit } = jobs.deployable;
+  const at = steps.findIndex((step: any) => step.id === "download");
+  const [first, report, second, check] = steps.slice(at);
+  assert.equal(first["continue-on-error"], true);
+  for (const step of [report, second])
+    assert.equal(step.if, "steps.download.outcome != 'success'");
+  assert.match(report.run, /::warning::/);
+  assert.deepEqual(second.with, first.with);
+  assert(first["timeout-minutes"] + second["timeout-minutes"] < limit);
+  assert.match(check.run, /ci-sealed-build\.mjs open/);
+  // Nothing else in these jobs may hide a failure.
+  for (const { steps } of [jobs.settings, jobs.prepare, jobs.deployable])
+    for (const step of steps)
+      assert.equal(Boolean(step["continue-on-error"]), step === first);
+});
+
 // Without this the jobs would fail only when both run on the Mac mini.
 test("a job on the Mac mini gets an app that was built on GitHub", async () => {
   const { jobs } = parse(
