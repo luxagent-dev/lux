@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
-"""Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM."""
+"""Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM.
+
+Before upgrading, drain the queue and uninstall the old runner services and
+privileged repository registrations. Stop the amd64 runner before replacing
+its container. Quarantine the legacy store; rerun pending integrations rather
+than importing their artifacts.
+
+Create the lux-trusted organization runner group with access only to this
+repository. Allow only the workflows in TRUSTED_WORKFLOWS on refs/heads/main
+and individually approved, protected diagnostic refs. Run the self-hosted
+runner check and confirm PR feedback cannot access this group or the trusted
+store before resuming releases.
+"""
 import json
 import plistlib
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-REPOSITORY = "luxagent-dev/lux"
+ORGANIZATION = "luxagent-dev"
+REPOSITORY = f"{ORGANIZATION}/lux"
 VM = "l9-ci"
 RUNNERS = {
     "lux-mini-control": ["lux-mini-control"],
@@ -23,19 +37,55 @@ RUNNERS = {
 # Setup installs every package, because apt-get through sudo is equivalent to root.
 ACCOUNTS = {
     "lux-mini-control": "lux-actions",
+    "lux-mini-feedback": "lux-validation",
     "lux-mini-app-build": "lux-app-build",
 }
 # Pull request checks and release control are short, and someone is waiting for
 # them. They come before release tests when the machine is busy.
 FAST = ["lux-mini-feedback", "lux-mini-control"]
 # CI artifacts stay on this machine instead of GitHub's monthly artifact quota.
-# Every Lux runner account joins one group that owns the shared store.
-STORE = "/srv/lux-ci-store"
-STORE_GROUP = "lux-ci"
+# Never seed these stores with artifacts from the legacy group-writable root.
+STORE = "/srv/lux-ci-trusted-store"
+STORE_GROUP = "lux-ci-trusted"
+FEEDBACK_STORE = "/srv/lux-ci-feedback-store"
+FEEDBACK_GROUP = "lux-ci-feedback"
+TRUSTED_RUNNER_GROUP = "lux-trusted"
+TRUSTED_WORKFLOWS = {
+    "access-verification", "check", "ci-cache", "ci-host-check",
+    "ci-runner-check", "database-backup", "queue", "queue-integration",
+    "queue-recovery", "queue-release", "queue-secrets", "scheduled-release",
+}
 
 
 def github(path, *arguments):
     return json.loads(subprocess.check_output(["gh", "api", path, *arguments]))
+
+
+def trusted_runner_group():
+    """Require GitHub to enforce the workflow boundary before starting runners."""
+    path = f"orgs/{ORGANIZATION}/actions/runner-groups"
+    groups = github(f"{path}?per_page=100")["runner_groups"]
+    group = next((item for item in groups if item["name"] == TRUSTED_RUNNER_GROUP), None)
+    if group is None:
+        raise RuntimeError(f"Configure the {TRUSTED_RUNNER_GROUP} organization runner group first.")
+    group = github(f"{path}/{group['id']}")
+    if not group["restricted_to_workflows"] or group["visibility"] != "selected":
+        raise RuntimeError("Restrict the trusted runner group to selected workflows and repositories.")
+    repositories = github(f"{path}/{group['id']}/repositories?per_page=100")
+    if repositories["total_count"] != 1 or repositories["repositories"][0]["full_name"] != REPOSITORY:
+        raise RuntimeError(f"Restrict the trusted runner group to {REPOSITORY}.")
+    workflow_prefix = f"{REPOSITORY}/.github/workflows/"
+    required = {f"{workflow_prefix}{name}.yml@refs/heads/main" for name in TRUSTED_WORKFLOWS}
+    selected = set(group["selected_workflows"])
+    diagnostic = re.escape(f"{workflow_prefix}queue-integration.yml@refs/heads/ci/diagnostic/") + "[a-z0-9-]+"
+    if not required <= selected or not all(re.fullmatch(diagnostic, entry) for entry in selected - required):
+        raise RuntimeError("Restrict trusted runners to the documented workflow refs.")
+    return f"{path}/{group['id']}/runners"
+
+
+def require_runner(path, name):
+    runners = github(f"{path}?per_page=100")["runners"]
+    return next((runner for runner in runners if runner["name"] == name), None)
 
 
 def guest(script):
@@ -85,9 +135,20 @@ def main():
                json.loads(line).get("status") == "Running"
                for line in instances.splitlines() if line.strip()), "Start the existing l9-ci VM first."
     assert shutil.disk_usage(Path.home()).free > 3_000_000_000, "CI needs at least 3 GB free on the Mac mini."
+    trusted_runners = trusted_runner_group()
+    trusted_ids = {runner["id"] for runner in github(f"{trusted_runners}?per_page=100")["runners"]}
+    privileged_names = (set(RUNNERS) - {"lux-mini-feedback"}) | {"lux-mini-build"}
+    repository_runners = github(f"repos/{REPOSITORY}/actions/runners?per_page=100")["runners"]
+    if any(runner["name"] in privileged_names and runner["id"] not in trusted_ids
+           for runner in repository_runners):
+        raise RuntimeError("Remove legacy privileged runner registrations before provisioning.")
     downloads = github(f"repos/{REPOSITORY}/actions/runners/downloads")
     archive = next(item for item in downloads if item["os"] == "linux" and item["architecture"] == "arm64")
     guest(f"""
+if systemctl list-unit-files --no-legend 'actions.runner.luxagent-dev-lux.lux-mini-*.service' | grep -q .; then
+  echo "Uninstall the old Lux runner services before provisioning separated stores." >&2
+  exit 1
+fi
 test "$(uname -m)" = aarch64
 test "$(awk '/MemTotal:/ {{print $2}}' /proc/meminfo)" -ge 5242880
 test "$(df -Pk / | awk 'NR == 2 {{print $4}}')" -gt 3145728
@@ -98,7 +159,13 @@ printf '%s\\n' {shlex.quote(archive['sha256_checksum'] + '  runner.tar.gz')} | s
 apt-get update -qq
 apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
 getent group {STORE_GROUP} >/dev/null || groupadd --system {STORE_GROUP}
+getent group {FEEDBACK_GROUP} >/dev/null || groupadd --system {FEEDBACK_GROUP}
+test ! -L {STORE} && test ! -L {FEEDBACK_STORE} || exit 1
 install -d -o root -g {STORE_GROUP} -m 2770 {STORE}
+install -d -o root -g {FEEDBACK_GROUP} -m 2770 {FEEDBACK_STORE}
+if id lux-validation >/dev/null 2>&1; then
+  if id -Gn lux-validation | grep -qw {STORE_GROUP}; then exit 1; fi
+fi
 cat > /etc/systemd/system/luxfast.slice <<'SLICE'
 [Unit]
 Description=Lux pull request checks and release control
@@ -110,12 +177,19 @@ SLICE
 systemctl daemon-reload
 """)
     for name, labels in RUNNERS.items():
-        account = ACCOUNTS.get(name, "lux-validation")
-        directory = "/home/lux-actions/runner" if name == "lux-mini-control" else f"/home/{account}/{name}"
+        feedback = name == "lux-mini-feedback"
+        account = ACCOUNTS.get(name, "lux-integration")
+        store, group = (FEEDBACK_STORE, FEEDBACK_GROUP) if feedback else (STORE, STORE_GROUP)
+        registration = f"repos/{REPOSITORY}" if feedback else f"orgs/{ORGANIZATION}"
+        runners = f"{registration}/actions/runners" if feedback else trusted_runners
+        url = f"https://github.com/{REPOSITORY if feedback else ORGANIZATION}"
+        group_arg = "" if feedback else f"--runnergroup {TRUSTED_RUNNER_GROUP}"
+        directory = f"/home/{account}/{name}"
+        service = f"lux-ci-{name}.service"
         guest(f"""
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
-usermod -aG {STORE_GROUP} {account}
+usermod -aG {group} {account}
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
 {account} ALL=(root) NOPASSWD: /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
@@ -125,59 +199,54 @@ test ! -d {directory} || test "$(stat -c %U {directory})" = {account}
 """)
         configured = guest(f"test -f {directory}/.runner && echo configured || true").strip()
         if not configured:
-            token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
+            token = github(f"{registration}/actions/runners/registration-token", "-X", "POST")["token"]
             guest(f"""
 install -d -o {account} -g {account} -m 700 {directory}
-tar -xzf /var/cache/lux-actions/runner.tar.gz -C {directory}
-chown -R {account}:{account} {directory}
+sudo -u {account} tar -xzf - -C {directory} < /var/cache/lux-actions/runner.tar.gz
 cd {directory}
-sudo -u {account} ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
-./svc.sh install {account}
+sudo -u {account} ./config.sh --unattended --url {url} {group_arg} --token {shlex.quote(token)} --name {name} --labels lux-mini-bootstrap --work _work
 """)
-        identity = json.loads(guest(f"cat {directory}/.runner").lstrip("\ufeff"))
-        assert identity["agentName"] == name and identity["gitHubUrl"] == f"https://github.com/{REPOSITORY}", "The runner directory belongs to another registration."
+        identity = json.loads(guest(f"sudo -u {account} cat {directory}/.runner").lstrip("\ufeff"))
+        assert identity["agentName"] == name and identity["gitHubUrl"] == url, "The runner directory belongs to another registration."
+        runner = require_runner(runners, name)
+        assert runner is not None and runner["id"] == identity["agentId"], f"{name} is not registered in its required runner scope."
         guest(f"""
 cd {directory}
-sed -i '/^NODE_OPTIONS=/d' .env
-printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
-./svc.sh start
-# A runner started before it joined the store group cannot write artifacts.
-service=$(cat .service)
-pid=$(systemctl show -p MainPID --value "$service")
-gid=$(getent group {STORE_GROUP} | cut -d: -f3)
-grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
+if ! sudo -u {account} grep -Fxq 'LUX_CI_STORE={store}' .env; then
+  if systemctl is-active --quiet {service}; then systemctl stop {service}; fi
+  sudo -u {account} sh -c 'sed -i "/^LUX_CI_STORE=/d" .env && echo "LUX_CI_STORE={store}" >> .env'
+fi
+cat > /etc/systemd/system/{service} <<'UNIT'
+[Unit]
+Description=Lux GitHub Actions runner {name}
+After=network-online.target
+[Service]
+ExecStart={directory}/bin/runsvc.sh
+User={account}
+WorkingDirectory={directory}
+Environment=NODE_OPTIONS=--max-old-space-size=1536
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+{"Slice=luxfast.slice" if name in FAST else ""}
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now {service}
+pid=$(systemctl show -p MainPID --value {service})
+gid=$(getent group {group} | cut -d: -f3)
+grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart {service}
 """)
-        if name in FAST:
-            use_fast_lane(name, directory)
-        registered = github(f"repos/{REPOSITORY}/actions/runners")["runners"]
-        runner = next(item for item in registered if item["name"] == name)
         subprocess.run(["gh", "api", "-X", "PUT",
-                        f"repos/{REPOSITORY}/actions/runners/{runner['id']}/labels", "--input", "-"],
+                        f"{registration}/actions/runners/{runner['id']}/labels", "--input", "-"],
                        input=json.dumps({"labels": labels}), text=True, check=True,
                        stdout=subprocess.DEVNULL)
         print(f"Configured {name}: {', '.join(labels)}")
     guest("rm /var/cache/lux-actions/runner.tar.gz")
     compress_swap()
-    install_build_runner()
+    install_build_runner(trusted_runners)
     configure_autostart()
-
-
-def use_fast_lane(name, directory):
-    """Move one runner into the fast lane. A running job is never interrupted."""
-    print(guest(f"""
-service=$(cat {directory}/.service)
-install -d "/etc/systemd/system/$service.d"
-printf '[Service]\\nSlice=luxfast.slice\\n' > "/etc/systemd/system/$service.d/lane.conf"
-systemctl daemon-reload
-if test "$(systemctl show -p ControlGroup --value "$service")" = "/luxfast.slice/$service"; then
-  echo "{name} is in the fast lane"
-elif pgrep -f "^{directory}/bin/Runner.Worker" >/dev/null; then
-  echo "{name} is busy; run setup again to move it to the fast lane"
-else
-  systemctl restart "$service"
-  echo "Moved {name} to the fast lane"
-fi
-""").strip())
 
 
 def configure_autostart():
@@ -191,14 +260,16 @@ def configure_autostart():
     path.write_bytes(plistlib.dumps(config))
 
 
-def install_build_runner():
+def install_build_runner(trusted_runners):
     """Run amd64 builds with Rosetta in a dedicated rootless Podman account."""
     mounted = f"podman inspect lux-build-runner --format '{{{{range .Mounts}}}}{{{{.Destination}}}} {{{{end}}}}' | grep -qw {STORE}"
     existing = guest(f"systemctl is-active --quiet lux-build-runner.service && uid=$(id -u lux-build) && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner test -f /opt/actions-runner/.runner && runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid {mounted} && echo configured || true").strip()
     if existing:
+        assert require_runner(trusted_runners, "lux-mini-build"), "The build runner must belong to the trusted group."
         guest("systemctl is-active lux-build-runner.service")
         print("Kept the existing lux-mini-build runner; active jobs were not interrupted")
         return
+    guest("if systemctl is-active --quiet lux-build-runner.service; then exit 1; fi")
     containerfile = Path(__file__).resolve().parent.parent / ".github/mini-ci.Containerfile"
     guest(f"""
 id lux-build >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash lux-build
@@ -220,25 +291,28 @@ if ! runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman container
     -v /home/lux-build/bun:/root/.bun \\
     -v /home/lux-build/cache:/root/.cache \\
     -v /run/user/$uid/podman/podman.sock:/run/podman/podman.sock \\
-    -v {STORE}:{STORE} --runtime crun --group-add keep-groups \\
+    --env LUX_CI_STORE={STORE} -v {STORE}:{STORE} --runtime crun --group-add keep-groups \\
     localhost/lux-actions-amd64:2.338.2
 fi
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman start lux-build-runner
 """)
     configured = guest("uid=$(id -u lux-build); runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner sh -c 'test ! -f .runner || echo configured'").strip()
     if not configured:
-        token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
+        token = github(f"orgs/{ORGANIZATION}/actions/runners/registration-token", "-X", "POST")["token"]
         guest(f"""
 uid=$(id -u lux-build)
-runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name lux-mini-build --replace --labels lux-mini-bootstrap --work /home/lux-build/work
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{ORGANIZATION} --runnergroup {TRUSTED_RUNNER_GROUP} --token {shlex.quote(token)} --name lux-mini-build --replace --labels lux-mini-bootstrap --work /home/lux-build/work
 """)
+    runner = require_runner(trusted_runners, "lux-mini-build")
+    assert runner is not None, "The build runner must belong to the trusted group."
     guest("""
 uid=$(id -u lux-build)
 runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman stop --time 30 lux-build-runner
-touch /home/lux-build/ready
-chown lux-build:lux-build /home/lux-build/ready
-runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman cp /home/lux-build/ready lux-build-runner:/opt/actions-runner/.ready
-rm /home/lux-build/ready
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid sh -ec '
+  ready=$(mktemp)
+  trap "rm -f $ready" EXIT
+  podman cp "$ready" lux-build-runner:/opt/actions-runner/.ready
+'
 cat > /etc/systemd/system/lux-build-runner.service <<EOF
 [Unit]
 Description=Lux amd64 GitHub Actions runner in rootless Podman
@@ -258,8 +332,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now lux-build-runner.service
 """)
-    runner = next(item for item in github(f"repos/{REPOSITORY}/actions/runners")["runners"] if item["name"] == "lux-mini-build")
-    subprocess.run(["gh", "api", "-X", "PUT", f"repos/{REPOSITORY}/actions/runners/{runner['id']}/labels", "--input", "-"], input=json.dumps({"labels": ["lux-mini-amd64"]}), text=True, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["gh", "api", "-X", "PUT", f"orgs/{ORGANIZATION}/actions/runners/{runner['id']}/labels", "--input", "-"], input=json.dumps({"labels": ["lux-mini-amd64"]}), text=True, check=True, stdout=subprocess.DEVNULL)
     print("Configured lux-mini-build: linux/amd64 in rootless Podman")
 
 
