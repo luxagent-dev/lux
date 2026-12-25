@@ -478,6 +478,7 @@ try {
 
       if (width === 1440) {
         await fresh();
+        await list.waitFor();
         await go(address(`severity=high&${usual}`));
         await shows("a filter, to switch workspace", ["High"]);
         const switchTo = async (name: RegExp) => {

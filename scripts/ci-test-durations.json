@@ -92,7 +92,7 @@
     "test/hosted-browser.ts#journey=token": 9860,
     "test/linear-sync-browser.ts": 11039,
     "test/mcp-query-values-http.ts": 3200,
-    "test/finding-list-filters-browser.ts": 120000,
+    "test/finding-list-filters-browser.ts": 230000,
     "test/next-address-browser.ts": 45000,
     "test/sign-in-page-browser.ts": 40000,
     "test/operational-health-http.ts": 3034,
