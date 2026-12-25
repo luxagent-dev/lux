@@ -11414,11 +11414,21 @@ input[type="search"]::-webkit-search-cancel-button {
   padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 0.875);
   gap: calc(var(--u) * 0.75);
 }
+.search-page-top > .arc-search > input {
+  font-size: var(--text-console);
+}
 .search-page-top > .arc-search > svg {
   width: calc(var(--u) * 1.25);
   height: calc(var(--u) * 1.25);
 }
+/* One row, which scrolls where five types don't fit. */
+.search-page-top > .lux-filter-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
 .search-page-top > .lux-filter-pills > button {
+  flex: none;
   min-height: calc(var(--u) * 2);
   padding: 0 calc(var(--u) * 0.75);
   border-radius: var(--radius-button);
@@ -11430,6 +11440,16 @@ input[type="search"]::-webkit-search-cancel-button {
   > button:is([aria-pressed="true"], :hover) {
   background: var(--console-active);
   color: var(--color-strong);
+}
+/* The outline stays inside the row that scrolls. */
+.search-page-top > .lux-filter-pills > button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 1023px) {
+  .search-page-top > .lux-filter-pills > button {
+    min-height: calc(var(--u) * 2.5);
+    padding: 0 calc(var(--u) * 0.5);
+  }
 }
 .search-group {
   display: flex;

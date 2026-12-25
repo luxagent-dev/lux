@@ -314,6 +314,16 @@ try {
       await settled(page, "shop");
       await page.getByText("Can't search", { exact: true }).waitFor();
 
+      if (width === 390) {
+        await page.setViewportSize({ width: 320, height: 700 });
+        // Five types stay on one row there, and the last can be reached.
+        const last = page
+          .locator(".search-page-top")
+          .getByRole("button", { name: "Projects", exact: true });
+        await last.scrollIntoViewIfNeeded();
+        const box = (await last.boundingBox())!;
+        assert(box.x + box.width <= 320 && box.height >= 40);
+      }
       assert.equal(
         await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
