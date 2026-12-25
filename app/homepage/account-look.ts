@@ -54,7 +54,7 @@ export const clerkLook = {
   rootBox: "w-full",
   cardBox:
     "block w-full max-w-none overflow-visible rounded-none border-0 bg-transparent shadow-none",
-  card: "relative flex flex-col gap-0 overflow-visible rounded-none border-0 bg-transparent p-0 text-left shadow-none [&:has(.cl-alert)_.cl-main]:mt-0",
+  card: "relative flex flex-col gap-0 overflow-visible rounded-none border-0 bg-transparent p-0 text-left shadow-none [&:has(.cl-alert)_.cl-main]:mt-0 [&_#clerk-captcha]:relative [&_#clerk-captcha]:top-3",
   header: "block text-left",
   headerTitle: `block text-left ${look.title}`,
   headerSubtitle: `block text-left ${look.subtitle} empty:hidden`,

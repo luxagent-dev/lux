@@ -57,7 +57,7 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
     form_password_incorrect: "Incorrect password. Try again.",
     form_password_pwned: "Found in a data breach. Choose another.",
     passwordComplexity: { sentencePrefix: "Use" },
-    zxcvbn: { goodPassword: "This password meets the requirements." },
+    zxcvbn: { goodPassword: "Meets the requirements." },
   },
 };
 
