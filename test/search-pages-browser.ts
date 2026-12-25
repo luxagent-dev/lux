@@ -6,7 +6,7 @@
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
 // the guide promises limits the product doesn't have; Copy says it worked when
-// it didn't; the top bar moves, reloads or loses its links between the homepage
+// it didn't; Back loses the visitor's place; the top bar moves, reloads or loses its links between the homepage
 // and a guide; or a page breaks the UI policy, logs an error, or scrolls
 // sideways.
 //
@@ -418,6 +418,54 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
+// Back returns to the place the visitor left, though the page they come from is
+// shorter. The mistake depends on timing, so this tries many times.
+async function goingBack(name: string, options: BrowserContextOptions) {
+  const { context, page, errors } = await open("", options);
+  const footer = page.getByRole("contentinfo");
+  const place = () => page.evaluate(() => scrollY);
+  for (const link of ["Privacy", "Terms", "Test an MCP server"])
+    for (let round = 0; round < 6; round++) {
+      // Some rounds start on a fresh page, which still has parts to load.
+      if (round % 3 === 0) await page.goto(`${app.origin}/`);
+      await footer.getByRole("link", { name: link }).scrollIntoViewIfNeeded();
+      await page.evaluate(() =>
+        scrollTo({ top: document.body.scrollHeight, behavior: "instant" }),
+      );
+      await page.waitForTimeout([400, 900, 200][round % 3]!);
+      const left = await place();
+      await footer.getByRole("link", { name: link }).click();
+      await page.waitForURL((address) => address.pathname !== "/");
+      await page.waitForTimeout(round % 2 ? 700 : 100);
+      await page.goBack();
+      await page.getByRole("region", { name: "Product" }).waitFor();
+      await page.waitForTimeout(900);
+      const back = await place();
+      assert.ok(
+        Math.abs(back - left) < 60,
+        `Back from ${link} came to ${back}, not ${left} (round ${round + 1}).`,
+      );
+    }
+  // Forward keeps the other page's place, and a page opened from a link starts
+  // at its top.
+  await page.goto(`${app.origin}/`);
+  await footer.getByRole("link", { name: "Privacy" }).click();
+  await page.waitForURL(`${app.origin}/privacy`);
+  await page.waitForTimeout(700);
+  assert.equal(await place(), 0);
+  await page.evaluate(() => scrollTo({ top: 700, behavior: "instant" }));
+  await page.waitForTimeout(400);
+  await page.goBack();
+  await page.getByRole("region", { name: "Product" }).waitFor();
+  await page.goForward();
+  await page.waitForURL(`${app.origin}/privacy`);
+  await page.waitForTimeout(900);
+  assert.ok(Math.abs((await place()) - 700) < 2);
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: Back and Forward keep the visitor's place`);
+}
+
 // "/" is the dashboard for someone who is signed in, so the other public pages
 // offer that, and no links to the homepage. The page itself is the same.
 async function signedIn(name: string, options: BrowserContextOptions) {
@@ -514,6 +562,8 @@ try {
     signedIn("phone", phone),
     signedIn("desktop", desktop),
     oneAddress(),
+    goingBack("phone", phone),
+    goingBack("desktop", desktop),
   ]);
   // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)

@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hrefFrom, PublicLink, useAtHome } from "./action-link.tsx";
+import { useKeptPlace } from "./kept-place.ts";
 import { useGlide } from "./motion.tsx";
 import { LogoMark } from "./ui.tsx";
 
@@ -34,6 +35,7 @@ export function Nav({
 }) {
   const path = usePathname();
   const atHome = useAtHome();
+  useKeptPlace(path);
   const items = [
     ...sections
       .filter((s) => s.nav)
@@ -179,45 +181,49 @@ export function Nav({
             <span className="serif wordmark">{brand}</span>
           </span>
         </PublicLink>
-        <div
-          className={`nav-pill nav-links ${pages.length ? "" : "for-visitors"}`}
-        >
+        {items.length > 0 && (
           <div
-            ref={links}
-            className="nav-track"
-            onPointerLeave={() => setPreview(null)}
-            onBlur={() => setPreview(null)}
+            className={`nav-pill nav-links ${pages.length ? "" : "for-visitors"}`}
           >
-            <span
-              className="glide rounded-[0.4375rem] bg-[#232323]"
-              aria-hidden="true"
-            />
-            {items.map(({ id, label, href }) => (
-              <PublicLink
-                key={id}
-                href={hrefFrom(atHome, href)}
-                data-glide={id}
-                data-section={id}
-                data-lit={(preview ?? lit) === id || undefined}
-                aria-current={
-                  lit !== id ? undefined : id === open ? "page" : "true"
-                }
-                onPointerEnter={(e) =>
-                  e.pointerType === "mouse" && setPreview(id)
-                }
-                onFocus={(e) =>
-                  e.currentTarget.matches(":focus-visible") && setPreview(id)
-                }
-                onClick={
-                  atHome && href.startsWith("#") ? () => choose(id) : undefined
-                }
-                className={`nav-link ${href.startsWith("#") ? "for-visitors" : ""}`}
-              >
-                {label}
-              </PublicLink>
-            ))}
+            <div
+              ref={links}
+              className="nav-track"
+              onPointerLeave={() => setPreview(null)}
+              onBlur={() => setPreview(null)}
+            >
+              <span
+                className="glide rounded-[0.4375rem] bg-[#232323]"
+                aria-hidden="true"
+              />
+              {items.map(({ id, label, href }) => (
+                <PublicLink
+                  key={id}
+                  href={hrefFrom(atHome, href)}
+                  data-glide={id}
+                  data-section={id}
+                  data-lit={(preview ?? lit) === id || undefined}
+                  aria-current={
+                    lit !== id ? undefined : id === open ? "page" : "true"
+                  }
+                  onPointerEnter={(e) =>
+                    e.pointerType === "mouse" && setPreview(id)
+                  }
+                  onFocus={(e) =>
+                    e.currentTarget.matches(":focus-visible") && setPreview(id)
+                  }
+                  onClick={
+                    atHome && href.startsWith("#")
+                      ? () => choose(id)
+                      : undefined
+                  }
+                  className={`nav-link ${href.startsWith("#") ? "for-visitors" : ""}`}
+                >
+                  {label}
+                </PublicLink>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
         <div className="nav-pill nav-account">
           <a href={signIn.href} className="nav-link for-visitors">
             {signIn.label}
