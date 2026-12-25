@@ -73,7 +73,7 @@ jobs:
       QUEUE_ATTEMPT: 1
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 4 }}
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 6 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,14 +85,14 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: full
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-unit
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -170,7 +170,7 @@ jobs:
       - name: Install the browser's fonts
         if: runner.environment == 'github-hosted'
         run: node node_modules/playwright/cli.js install-deps chromium
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
       - name: Give a GitHub machine its own artifact store
@@ -223,7 +223,7 @@ jobs:
       - run: |-
           bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:traces ci:review' || '' }}
           node -e 'require("fs").writeFileSync("test-results/ci-security.json",JSON.stringify({sourceSha:process.env.CANDIDATE,passed:true}))'
-      - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -304,7 +304,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: services
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - name: Give a GitHub machine its own artifact store
         if: runner.environment == 'github-hosted'
@@ -368,7 +368,7 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -444,14 +444,14 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: container
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: node -e
           'require("fs").writeFileSync("worker-image.json",JSON.stringify({bench:true,sha:process.env.CANDIDATE}))'
       - id: worker
         run: printf 'receipt=%s\n' "$(node -p
           'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')"
           >> "$GITHUB_OUTPUT"
-      - run: node scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -545,7 +545,7 @@ jobs:
             }
           JS
       - run: ls -la .cache/ci-results/*
-      - run: node scripts/ci-partitions.mjs verify
+      - run: bun scripts/ci-partitions.mjs verify
       - run: node -p "'GATE PASSED
           '+JSON.parse(fs.readFileSync('receipt.json')).partitions.map(p=>p.suite+'/'+p.shard+':'+p.tasks.length).join('
           ')"
@@ -555,7 +555,7 @@ jobs:
           rm -f receipt.json; mv .cache/ci-results/job-output-CHECKS-receipt-1
           /tmp/held
 
-          if node scripts/ci-partitions.mjs verify >/dev/null 2>&1; then echo
+          if bun scripts/ci-partitions.mjs verify >/dev/null 2>&1; then echo
           "WRONGLY PASSED"; exit 1; fi
 
           echo "REFUSED without CHECKS"; mv /tmp/held
@@ -566,7 +566,7 @@ jobs:
           rm -f receipt.json; mv .cache/ci-results/job-output-SERVICES-receipt-1
           /tmp/held
 
-          if node scripts/ci-partitions.mjs verify >/dev/null 2>&1; then echo
+          if bun scripts/ci-partitions.mjs verify >/dev/null 2>&1; then echo
           "WRONGLY PASSED"; exit 1; fi
 
           echo "REFUSED without SERVICES"; mv /tmp/held
@@ -577,7 +577,7 @@ jobs:
           rm -f receipt.json; mv .cache/ci-results/job-output-IMAGES-receipt-1
           /tmp/held
 
-          if node scripts/ci-partitions.mjs verify >/dev/null 2>&1; then echo
+          if bun scripts/ci-partitions.mjs verify >/dev/null 2>&1; then echo
           "WRONGLY PASSED"; exit 1; fi
 
           echo "REFUSED without IMAGES"; mv /tmp/held
