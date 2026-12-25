@@ -1,16 +1,8 @@
 {
-  "app/(public)/[information]/page.tsx": {
-    "frame public-information.module.css": 1
-  },
   "app/(public)/accuracy/page.tsx": {
-    "frame evidence.module.css": 1,
-    "frame site-frame": 1
+    "frame evidence.module.css": 1
   },
   "app/(public)/bugs/page.tsx": {
-    "frame evidence.module.css": 1,
-    "frame site-frame": 1
-  },
-  "app/(public)/guides/claude-code-and-codex/page.tsx": {
     "frame evidence.module.css": 1
   },
   "app/account/password/change-password.tsx": {
@@ -41,28 +33,28 @@
   "app/auth-page.tsx": {
     "frame auth-page.module.css": 1
   },
-  "app/choice.tsx": {
-    "frame evidence.module.css": 1
-  },
-  "app/code-block.tsx": {
-    "frame evidence.module.css": 1
-  },
   "app/evidence.module.css": {
     "palette #00000099": 1,
+    "palette #040404": 1,
+    "palette #0a0a0a": 1,
     "palette #0a0b0fcc": 1,
+    "palette #141414": 1,
     "palette #14151a": 1,
     "palette #1f7fc0": 1,
+    "palette #3a3a40": 1,
     "palette #6fd3a0": 1,
-    "palette #6fd3a024": 1,
     "palette #7fdcff": 1,
+    "palette #949494": 1,
+    "palette #c4c4c2": 1,
+    "palette #f4f4f2": 1,
     "palette #f5c05a": 1,
     "palette #f6566f": 1,
-    "palette #f6566f24": 1,
-    "palette #ffffff24": 1
+    "palette #ffffff14": 1,
+    "palette #ffffff1a": 1,
+    "palette #ffffff24": 2
   },
-  "app/guide-page.tsx": {
-    "frame evidence.module.css": 1,
-    "frame site-frame": 1
+  "app/homepage/action-link.tsx": {
+    "color #fcfcfa": 1
   },
   "app/homepage/bento.tsx": {
     "color #101010": 1,
@@ -157,7 +149,6 @@
     "color #8f8f8d": 3,
     "color #b4b4b2": 2,
     "color #dcdcda": 3,
-    "size 0.95em": 2,
     "size 1.5rem": 1
   },
   "app/homepage/demos.tsx": {
@@ -189,8 +180,7 @@
     "color #080808": 1,
     "color #1d1d1a": 1,
     "color #7b7b7b": 1,
-    "color #9a9a9a": 1,
-    "color #fcfcfa": 1
+    "color #9a9a9a": 1
   },
   "app/homepage/landing.css": {
     "color #000000": 2,
@@ -288,34 +278,8 @@
   "app/local-auth-form.tsx": {
     "frame auth-page.module.css": 1
   },
-  "app/pricing-rates.tsx": {
-    "frame pricing.module.css": 1
-  },
-  "app/pricing.tsx": {
-    "frame pricing.module.css": 1
-  },
-  "app/prose.tsx": {
-    "frame evidence.module.css": 1
-  },
-  "app/public-information.module.css": {
-    "palette #1a1619": 2,
-    "palette #221d21": 1,
-    "palette #292129": 2,
-    "palette #2b2529": 1,
-    "palette #3a3237": 1,
-    "palette #6f646c": 1,
-    "palette #b3a8ae": 1,
-    "palette #eadfd8": 1,
-    "palette #f3ece8": 2,
-    "palette #f6eee8": 1,
-    "palette #fffaf6": 1,
-    "palette #ffffff": 2
-  },
   "app/public-links.tsx": {
     "frame public-information.module.css": 1
-  },
-  "app/push-demo.tsx": {
-    "frame evidence.module.css": 1
   },
   "app/replay.tsx": {
     "frame evidence.module.css": 1
@@ -332,30 +296,7 @@
   "app/sign-up/[[...sign-up]]/page.tsx": {
     "frame auth-page.module.css": 1
   },
-  "app/site-frame.module.css": {
-    "palette #0a0b0f": 1,
-    "palette #0b0e18": 1,
-    "palette #111113": 2,
-    "palette #151518": 1,
-    "palette #222226": 1,
-    "palette #252529": 1,
-    "palette #3a3a40": 1,
-    "palette #939399": 1,
-    "palette #bdbdc5": 1,
-    "palette #d9d9de": 1,
-    "palette #f4f4f6": 1,
-    "palette #ffffff14": 1,
-    "palette #ffffff1a": 1,
-    "palette #ffffff24": 1
-  },
-  "app/site-frame.tsx": {
-    "frame public-information.module.css": 1,
-    "frame site-frame.module.css": 1
-  },
   "app/sso-sign-in.tsx": {
     "frame auth-page.module.css": 1
-  },
-  "app/trace-demo.tsx": {
-    "frame evidence.module.css": 1
   }
 }

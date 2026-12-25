@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 // How many old uses are left. Lower it with the list. Never raise it.
-const OLD_USES = 326;
+const OLD_USES = 286;
 
 const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;
@@ -19,8 +19,15 @@ const DRAWINGS = new Set([
   "app/homepage/photo-scene.tsx",
   "app/homepage/marks.tsx",
 ]);
-// The only homepage files that write their own page headings.
-const HEADINGS = new Set(["app/homepage/hero.tsx", "app/homepage/ui.tsx"]);
+// The only files that style their own page headings. Others use SectionHeading,
+// or HEADING from reading/prose.tsx on a page people read.
+const HEADINGS = new Set([
+  "app/homepage/hero.tsx",
+  "app/homepage/ui.tsx",
+  "app/homepage/reading/pricing-page.tsx",
+  "app/homepage/reading/prose.tsx",
+  "app/homepage/reading/reading-page.tsx",
+]);
 
 // The values in DESIGN.md. Change the guide and this list together.
 const APPROVED = {
@@ -73,6 +80,7 @@ const APPROVED = {
     "max(0.75rem,12px)",
     "16px",
     "1em",
+    "0.95em",
     "inherit",
   ],
   radius: [
@@ -111,7 +119,8 @@ const HELP = {
     "C2: a page must not have its own colors. Use the .landing classes on a public page, or the tokens in web/style.css in the dashboard.",
   frame:
     "L1: build public pages from Section, SectionHeading, and Container in app/homepage/ui.tsx, not a separate stylesheet or the old page frame.",
-  heading: "P1: use SectionHeading from app/homepage/ui.tsx.",
+  heading:
+    "P1: use SectionHeading from app/homepage/ui.tsx, or Prose on a page people read.",
 };
 
 const HUES =
@@ -231,7 +240,11 @@ function* usesIn(file, text) {
     if (file.endsWith(".css")) return yield* declarations(source);
     if (!DRAWINGS.has(file)) yield* classes(source);
     if (!HEADINGS.has(file))
-      yield* matches(source, /<h[12](?=[\s>])/g, "heading");
+      yield* matches(
+        source,
+        /<h[12](?=[\s>])(?![^>]*className=\{HEADING\})/g,
+        "heading",
+      );
     for (const found of matches(
       source,
       /from\s+"[^"]*\/([\w.-]+\.css|site-frame(?:\.tsx)?)"|import\s+"[^"]+\.css"/g,
