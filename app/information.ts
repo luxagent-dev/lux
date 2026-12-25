@@ -1,7 +1,4 @@
-import { pricingSummary } from "./pricing-content.ts";
-
-// The words of the information pages. The pricing page's own words are in
-// pricing-content.ts.
+// The words of the information pages.
 export const SUPPORT_EMAIL = "holtzapplegavin@gmail.com";
 
 export type PublicPage = {
@@ -13,12 +10,6 @@ export type PublicPage = {
 };
 
 export const informationPages: Record<string, PublicPage> = {
-  pricing: {
-    title: "Pricing",
-    intro: "",
-    description: pricingSummary,
-    sections: [],
-  },
   privacy: {
     title: "Privacy",
     intro: "",

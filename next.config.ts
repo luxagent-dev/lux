@@ -35,7 +35,10 @@ const config: NextConfig = {
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {
-    return [{ source: "/home", destination: "/", permanent: true }];
+    return [
+      { source: "/home", destination: "/", permanent: true },
+      { source: "/pricing(.md)?", destination: "/#pricing", permanent: true },
+    ];
   },
   async rewrites() {
     return [

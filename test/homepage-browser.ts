@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
-import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
+import { exampleCost } from "../app/pricing-example.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { startProductionApp } from "./production-app.ts";
 
@@ -38,8 +38,7 @@ const phone = {
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "See what a test costs": "/pricing",
-  "Use your own key": "/sign-up",
+  "Buy Lux credits": "/sign-up",
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
@@ -249,7 +248,7 @@ try {
       HEADLINE,
       "Bank check drops the discount",
       "You set your own limits",
-      "Use your own AI key",
+      "Start with Lux credits",
     ])
       assert.ok(
         (await page.locator("main").innerText())
@@ -375,6 +374,31 @@ try {
   }
 
   {
+    // Old links to the prices still work, a link can open them, and nobody
+    // needs scripts to read them.
+    for (const path of ["/pricing", "/pricing.md"]) {
+      const old = await fetch(app.origin + path, { redirect: "manual" });
+      assert.equal(old.status, 308, path);
+      assert.equal(old.headers.get("location"), "/#pricing", path);
+    }
+    for (const javaScriptEnabled of [true, false]) {
+      const context = await browser.newContext({ javaScriptEnabled });
+      const page = await context.newPage();
+      await page.goto(`${app.origin}/#pricing`);
+      const table = page.locator("#pricing").getByRole("table");
+      const more = page.getByText("See all prices", { exact: true });
+      assert.equal(await table.isVisible(), false);
+      await more.click();
+      await table.waitFor();
+      await page.goto("about:blank");
+      await page.goto(`${app.origin}/#prices`);
+      await table.waitFor();
+      await context.close();
+    }
+    checks.push("prices: old links, a direct link, and no scripts all work");
+  }
+
+  {
     // The path an agent takes: read the homepage, then follow its link.
     const response = await fetch(`${app.origin}/llms.txt`);
     assert.equal(response.status, 200);
@@ -387,7 +411,7 @@ try {
       "## What to set up first",
       `${DEFAULT_TEST.maxMinutes} minutes`,
       `$${(DEFAULT_TEST.maxCostCents / 100).toFixed(2)}`,
-      `usage plus ${HOSTED_MARKUP_PERCENT}%`,
+      `costs ${exampleCost(Date.now())} with Lux credits`,
       "/mcp",
       "/demo): the Lux dashboard",
       "- Pull request checks:",
@@ -395,6 +419,9 @@ try {
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);
+    const home = await (await fetch(app.origin)).text();
+    for (const words of [text, home])
+      assert.doesNotMatch(words, /markup|plus 30|adds nothing/i);
     checks.push("agents: llms.txt has the facts");
   }
 } finally {

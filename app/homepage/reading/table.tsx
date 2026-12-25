@@ -11,7 +11,8 @@ export function Table({
   /** Whether the last row adds up the others. */
   total?: boolean;
 }) {
-  const cell = "px-4 py-3 text-right first:text-left sm:px-6 lg:px-8";
+  const cell =
+    "px-1.5 py-3 text-right first:pl-4 first:text-left last:pr-4 sm:px-6 sm:first:pl-6 sm:last:pr-6 lg:px-8 lg:first:pl-8 lg:last:pr-8";
   return (
     <div className="mt-6 overflow-x-auto rounded-[1.25rem] border border-line-strong bg-card">
       <table className="w-full border-collapse sm:table-fixed text-[1.0625rem] leading-6 tabular-nums">

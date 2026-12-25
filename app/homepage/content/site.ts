@@ -185,25 +185,24 @@ export const features: Heading & { cells: FeatureCell[] } = {
   ],
 };
 
-/** Facts from /pricing and /llms.txt. */
-export const pricing: Heading & {
-  ways: { title: string; text: string; button: LinkTo }[];
-} = {
+/** The only place on the site with prices. The numbers come from the code that charges. */
+export const pricing = {
   label: "Pricing",
   title: "Pay for what you use",
-  text: "Your AI provider bills you directly, and there is no subscription.",
-  ways: [
-    {
-      title: "Use your own AI key",
-      text: `Already have an OpenAI, Anthropic, or Google key? Connect it and point ${NAME} at your app. ${NAME} adds no markup.`,
-      button: { label: "Use your own key", href: "/sign-up" },
-    },
-    {
-      title: "Set a cost for each test",
-      text: `${NAME} stops a test at the time and cost you choose. Late usage can add more.`,
-      button: { label: "See what a test costs", href: "/pricing" },
-    },
-  ],
+  text: "There is no subscription.",
+  credits: {
+    title: `Start with ${NAME} credits`,
+    text: (from: string, shortTest: string) =>
+      `Buy credits from ${from}. You don't need an AI provider account. A short test costs ${shortTest}.`,
+    button: { label: `Buy ${NAME} credits`, href: "/sign-up" },
+    ownKey:
+      "Or save your own OpenAI, Anthropic, or Google key, and your provider bills you directly.",
+  },
+  limits: {
+    title: "Set a limit for each test",
+    text: `${NAME} stops a test at the time and cost you choose. Late usage can add more. Work already done is charged.`,
+  },
+  all: "See all prices",
 };
 
 export const footer = {

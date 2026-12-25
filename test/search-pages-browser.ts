@@ -67,7 +67,7 @@ const policy = {
   ],
 };
 const paths = Object.keys(contentPages);
-const textPages = ["pricing", "privacy", "terms", "support"];
+const textPages = ["privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
