@@ -4,8 +4,11 @@
  * By then someone may have chosen another page, and would be taken back.
  *
  * The state is always null: Next ignores such an entry on Back, but reloads the
- * page for any other state it did not write. All of this is safe only while no
- * dashboard page uses Next's own links or router.
+ * page for any other state it did not write.
+ *
+ * This is safe only in a page that Next's router never leaves or refreshes.
+ * Signing in arrives through that router, so app/account-history.tsx loads the
+ * dashboard afresh. A lint rule keeps Next's links and router out of the rest.
  */
 const write =
   (name: "pushState" | "replaceState") =>

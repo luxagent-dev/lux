@@ -64,6 +64,25 @@ for (const file of files("web", /\.tsx?$/)) {
     );
 }
 
+// Next's router must not open or refresh the dashboard: it does not know the
+// addresses above. The account pages may, because app/account-history.tsx then
+// loads the next page afresh.
+for (const file of [...files("app", /\.tsx?$/), ...files("web", /\.tsx?$/)]) {
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(/"next\/link"|\buseRouter\b/g))
+    problems.push(
+      `${file}:${lineOf(source, match.index)} use a plain link or location.assign, not Next's router.`,
+    );
+  if (
+    file !== "app/local-session.ts" &&
+    /^\s*"use server"/m.test(source) &&
+    /\bredirect\(/.test(source)
+  )
+    problems.push(
+      `${file} redirects from a server action. Only app/local-session.ts may.`,
+    );
+}
+
 // Every route writes one log line that says why a request failed, or is listed
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {

@@ -109,8 +109,9 @@ try {
       await context.route(`${clerk.issuer}/**`, (route) => route.abort());
       await context.addCookies(
         [
-          { name: "__session", value: app.token(user) },
+          // Not later than the session, or Clerk asks its own site again.
           { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
+          { name: "__session", value: app.token(user) },
           ...(workspace ? [{ name: "lux_workspace", value: workspace }] : []),
         ].map((cookie) => ({ ...cookie, url: origin })),
       );
@@ -219,7 +220,15 @@ try {
           await page.evaluate((path) => location.assign(path), path);
           await page.waitForURL((url) => !url.hash);
           await page.waitForLoadState();
+          // A signed-in person is sent on from /signed-out to the dashboard,
+          // which can add a page of its own once it starts.
+          if (path === "/signed-out") {
+            await row.waitFor();
+            await page.waitForURL(/#findings\?/);
+          }
           await page.goBack();
+          if (path === "/signed-out" && new URL(page.url()).hash !== hash)
+            await page.goBack();
           await row.waitFor();
           assert.equal(new URL(page.url()).hash, hash, `${at}: ${path}`);
           await page.locator("#runs-nav").click();
