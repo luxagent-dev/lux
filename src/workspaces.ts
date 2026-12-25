@@ -10,7 +10,11 @@ import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
 import {
-  cancelInvitationsFrom,
+  cancelInvitationsTo,
+  endAdministratorAccess,
+  personAddresses,
+} from "./administrator-access.ts";
+import {
   INVITATION_ENDED,
   inviterAccountActive,
   WORKSPACE_INVITER_ACTIVE,
@@ -393,12 +397,19 @@ export async function workspaceAPI(
         [store.owner, member, role],
       );
       if (role !== "admin")
-        await cancelInvitationsFrom(store, current.actor, store.owner);
+        await endAdministratorAccess(store, current.actor, store.owner);
       return respond({ id: member, role });
     });
   }
   if (member && method === "DELETE") {
     await requireManualMembership(store);
+    const person = (
+      await store.query(
+        "SELECT actor FROM lux_workspace_members WHERE owner=$1 AND id=$2",
+        [store.owner, z.uuid().parse(member)],
+      )
+    ).rows[0];
+    const addresses = person ? await personAddresses(person.actor) : [];
     return store.transaction(async () => {
       const target = (
         await store.query(
@@ -416,7 +427,8 @@ export async function workspaceAPI(
         "UPDATE lux_workspace_members SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2",
         [store.owner, member],
       );
-      await cancelInvitationsFrom(store, target.actor, store.owner);
+      await endAdministratorAccess(store, target.actor, store.owner);
+      await cancelInvitationsTo(store, target.actor, addresses, store.owner);
       return respond({ revoked: true });
     });
   }
@@ -466,6 +478,7 @@ export async function revokeActorWorkspaces(
   actor: string,
   by = "system:clerk",
 ) {
+  const addresses = await personAddresses(actor);
   const personal = new PostgresStore(actor);
   const memberships = await personal.query(
     "SELECT owner FROM lux_workspace_members WHERE actor=$1 AND revoked_at IS NULL ORDER BY owner",
@@ -478,7 +491,8 @@ export async function revokeActorWorkspaces(
         "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
         [owner, actor],
       );
-      await cancelInvitationsFrom(store, actor, owner);
+      await endAdministratorAccess(store, actor, owner);
+      await cancelInvitationsTo(store, actor, addresses, owner);
       await recordWorkspaceAudit(store, {
         actor: by,
         action: "workspace.member.revoked",
@@ -487,5 +501,5 @@ export async function revokeActorWorkspaces(
     });
   }
   // Findings queues, and invitations left from a company they left earlier.
-  await cancelInvitationsFrom(personal, actor);
+  await endAdministratorAccess(personal, actor);
 }

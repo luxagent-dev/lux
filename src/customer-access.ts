@@ -1,3 +1,4 @@
+import { TOKEN_CREATOR_ACTIVE } from "./administrator-conditions.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { isOperator } from "./account-allowances.ts";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -62,6 +63,7 @@ export async function authenticateCustomer(
       `WITH credential AS (
        SELECT t.id,t.owner,t.scopes,t.service_account_id,t.last_used_at FROM lux_customer_tokens t
        WHERE t.token_hash=$1 AND t.revoked_at IS NULL AND t.expires_at>now()
+         AND ${TOKEN_CREATOR_ACTIVE}
          AND (t.service_account_id IS NULL OR EXISTS (
            SELECT 1 FROM lux_workspace_service_accounts s JOIN lux_workspaces w USING(owner)
            WHERE s.owner=t.owner AND s.id=t.service_account_id AND s.revoked_at IS NULL AND w.deleted_at IS NULL))
