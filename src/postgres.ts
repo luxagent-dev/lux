@@ -530,7 +530,8 @@ export class PostgresStore implements Storage {
       [this.owner, kind, row.id, JSON.stringify(saved)],
     );
     // The database numbers findings as it saves them.
-    if (kind === "finding") row = { ...row, code: inserted.rows[0]?.code ?? undefined };
+    if (kind === "finding")
+      row = { ...row, code: inserted.rows[0]?.code ?? undefined };
     if (
       kind === "event" &&
       (row as Records["event"]).details?.outcome === "recorded"

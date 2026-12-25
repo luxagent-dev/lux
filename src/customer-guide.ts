@@ -328,7 +328,7 @@ export const customerGuide = {
       "GET",
       "/workspaces",
       "read",
-      "List your personal and company workspaces. slug is the short name of each workspace and formerSlugs lists names it had before it was renamed.",
+      "List your personal and company workspaces. slug is a workspace's short name. formerSlugs are the ones it had before a rename.",
     ],
     [
       "POST",
@@ -1370,7 +1370,7 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/queue",
       "read",
-      "Read queue priority, state, assignee, workflow, resolution, and change history for one finding. id may be the finding's code, such as NOR-12, which counts up within one workspace. Other finding actions need the UUID this returns as finding.id. For a code in a finding queue shared with you, add the query workspaceOwner.",
+      "Read queue priority, state, assignee, workflow, resolution, and change history for one finding. id may also be the finding's code, such as NOR-12. Other finding actions need its UUID. To use a code from a finding queue shared with you, add workspaceOwner to the query.",
     ],
     [
       "GET",

@@ -125,9 +125,10 @@ export async function workspaceAPI(
         action: "workspace.created",
         resourceId: owner,
       });
-      const names = await store.query(`SELECT ${workspaceSlugSql("$1::text")}`, [
-        owner,
-      ]);
+      const names = await store.query(
+        `SELECT ${workspaceSlugSql("$1::text")}`,
+        [owner],
+      );
       return respond({ owner, name, ...names.rows[0] }, 201);
     });
   }
