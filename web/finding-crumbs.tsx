@@ -6,6 +6,7 @@ import { ExternalLink, urlLabel, webUrl } from "./finding-links.tsx";
 import { findingHref } from "./finding-address.ts";
 import {
   FINDING_VIEW_SAVED,
+  findingListHref,
   savedFindingView,
   updateFindingView,
   type SavedFindingView,
@@ -53,7 +54,11 @@ export function FindingCrumbs({
       event.preventDefault();
       // The list is the page before this one, so its history stays short.
       if (leave.current.previous) window.history.back();
-      else window.location.hash = leave.current.href;
+      else
+        window.location.hash =
+          leave.current.label === "Findings"
+            ? findingListHref()
+            : leave.current.href;
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);

@@ -40,7 +40,13 @@ import { FindingList } from "./finding-list.tsx";
 import { FINDINGS_PAGE } from "./finding-list-page.ts";
 import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
-import { savedFindingView, saveFindingView } from "./finding-view-memory.ts";
+import {
+  savedFindingView,
+  savedListPage,
+  saveFindingView,
+  saveListPage,
+  updateFindingView,
+} from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { LockedFeature } from "./locked-feature.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
@@ -57,6 +63,7 @@ import type {
   FindingWorkspace,
   RequestFn,
 } from "./model.ts";
+import { routeFromLocation } from "./model.ts";
 
 type Filters = FindingDates & {
   state: string;
@@ -190,6 +197,10 @@ const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue =>
       }
     : queue;
 
+/** Whether the address is still the list's, or a finding's beside it. */
+const onFindings = () =>
+  ["findings", "finding"].includes(routeFromLocation(window.location).name);
+
 export function FindingInbox({
   request,
   search,
@@ -313,12 +324,41 @@ export function FindingInbox({
     setPage(1);
     setSelected([]);
   };
+  // Names the list's page in the browser's history, so Back can tell it apart
+  // from an older one with other filters.
+  const listPage = useRef("");
+  // The address this list last read or wrote. Any other one belongs to a page
+  // someone just chose, before the browser has announced it.
+  const known = useRef("");
+  const nameListPage = () => {
+    const state = window.history.state;
+    listPage.current = state?.findingList ?? String(Math.random());
+    if (!state?.findingList)
+      window.history.replaceState(
+        { ...state, findingList: listPage.current },
+        "",
+      );
+  };
   useEffect(() => {
-    const read = (event?: Event) => {
+    const read = (event?: HashChangeEvent) => {
+      if (!onFindings()) return;
+      known.current = window.location.hash;
       try {
         setLocationError("");
         const saved = savedFindingView();
         let { hash } = window.location;
+        if (!isFindingAddress(hash)) {
+          nameListPage();
+          // Back from a finding whose list changed beside it.
+          const left = savedListPage();
+          if (left?.hash && left.page === listPage.current) {
+            hash = left.hash;
+            window.history.replaceState(window.history.state, "", hash);
+            known.current = window.location.hash;
+            saveListPage({ page: left.page });
+          }
+        } else if (event && !isFindingAddress(event.oldURL))
+          saveListPage({ page: listPage.current });
         // Leaving for a finding, or back to the list already on screen.
         if (
           event &&
@@ -374,12 +414,21 @@ export function FindingInbox({
     : "";
   useEffect(() => {
     if (!locationReady || locationError || !viewHash || !workspaceOwner) return;
+    const before = shownHash.current;
     shownHash.current = viewHash;
+    if (!onFindings() || window.location.hash !== known.current) return;
     // An open finding keeps its own address.
-    if (isFindingAddress(window.location.hash)) return;
+    if (isFindingAddress(window.location.hash)) {
+      if (!before || before === viewHash) return;
+      updateFindingView({ hash: viewHash, page: 1, top: 0 });
+      const left = savedListPage();
+      if (left) saveListPage({ page: left.page, hash: viewHash });
+      return;
+    }
     const url = new URL(window.location.href);
     url.hash = viewHash;
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(window.history.state, "", url);
+    known.current = window.location.hash;
   }, [locationReady, locationError, viewHash, workspaceOwner]);
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.
@@ -950,7 +999,7 @@ export function FindingInbox({
           ids: [item.id],
           workspaceOwner: item.workspaceOwner,
         });
-      window.location.hash = findingHref(item.findingId);
+      if (onFindings()) window.location.hash = findingHref(item.findingId);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Cannot open notification.",

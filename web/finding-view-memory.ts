@@ -63,6 +63,31 @@ export function forgetFindingView() {
   }
 }
 
+/** Where a finding leads back to: the list as it is now. */
+export const findingListHref = () => savedFindingView()?.hash ?? "#findings";
+
+// The page in the browser's history that a finding was opened from. That page's
+// address can't be changed while the finding is open, so a list that changes
+// beside the finding leaves its new address here for the way back.
+const LIST_KEY = "lux-findings-list";
+type ListPage = { page: string; hash?: string };
+
+export function savedListPage(): ListPage | undefined {
+  try {
+    return JSON.parse(sessionStorage.getItem(LIST_KEY) || "null") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveListPage(list: ListPage) {
+  try {
+    sessionStorage.setItem(LIST_KEY, JSON.stringify(list));
+  } catch {
+    // Back opens the list with the filters it had before.
+  }
+}
+
 /**
  * The open findings, those of one project, or every finding with a word in it.
  * Built by hand: src/finding-view-inputs.ts would add its validator to the

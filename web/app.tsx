@@ -224,7 +224,7 @@ import { editorTitle } from "./editor-title.ts";
 import {
   forgetFindingView,
   openFindingsRoute,
-  savedFindingView,
+  findingListHref,
 } from "./finding-view-memory.ts";
 import { FindingCrumbs } from "./finding-crumbs.tsx";
 import { findingAge } from "./finding-list.tsx";
@@ -976,11 +976,12 @@ export function Dashboard({
         window.history.replaceState(
           null,
           "",
-          `${window.location.pathname}#findings`,
+          window.location.pathname + window.location.hash,
         );
         window.dispatchEvent(new Event("lux:finding-workspace"));
         notify("You joined the finding queue.");
-        navigate("findings");
+        // Unless they opened another page meanwhile.
+        if (window.location.hash === hash) navigate("findings");
       })
       .catch((cause) => {
         acceptedInvite.current = "";
@@ -8204,7 +8205,7 @@ function findingReturn(origin?: Route) {
   if (origin?.name === "runs") return { href: "#runs", label: "Runs" };
   // The list as it was left, after a reload too.
   return {
-    href: savedFindingView()?.hash ?? "#findings",
+    href: findingListHref(),
     label: "Findings",
     previous: origin?.name === "findings",
   };

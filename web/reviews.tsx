@@ -18,7 +18,7 @@ import {
   defaultComparisonPreferences,
 } from "./review-comparison.tsx";
 import { ReviewTabs } from "./check-list.tsx";
-import { navigate, type RequestFn } from "./model.ts";
+import { navigate, routeFromLocation, type RequestFn } from "./model.ts";
 import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
@@ -633,7 +633,9 @@ function ReviewSession({
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      navigate(reviewPath(repository, selected?.id), true);
+      // Someone may have chosen another page meanwhile.
+      if (routeFromLocation(window.location).name === "reviews")
+        navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
     } finally {
