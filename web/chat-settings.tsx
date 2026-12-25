@@ -192,8 +192,9 @@ function ChatDestination({
       ) : null}
       {status?.needsReconnect ? (
         <p className="hint">
-          {status.oauthManaged ? "Reconnect" : "Connect"} Slack to enable run
-          threads and mentions.
+          {status.commandsNeedReconnect
+            ? `Reconnect ${name} to use Lux commands in this channel. New bugs still post here.`
+            : `${status.oauthManaged ? "Reconnect" : "Connect"} ${name} to enable run threads and mentions.`}
         </p>
       ) : null}
       {status?.lastError ? (
@@ -217,8 +218,8 @@ function ChatDestination({
           <Button disabled={busy || !loaded} onClick={connect}>
             {status.needsReconnect
               ? status.oauthManaged
-                ? "Reconnect Slack"
-                : "Connect Slack"
+                ? `Reconnect ${name}`
+                : `Connect ${name}`
               : "Choose another channel"}
           </Button>
           {choice === "other" ? (

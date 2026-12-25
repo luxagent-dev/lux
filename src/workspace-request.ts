@@ -12,6 +12,7 @@ import { scopes } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
 
 export type WorkspaceRequest = {
+  chatConnectionId?: string;
   accessId?: string;
   accessKind?: "token" | "oauth";
   sessionId?: string;
