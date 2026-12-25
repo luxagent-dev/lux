@@ -25,6 +25,7 @@ export interface WorkerHost {
     attempt: string,
     token: string,
     expiresAt: number,
+    approvedOrigins?: readonly string[],
   ): Promise<WorkerMachine>;
   destroy(
     machine: WorkerMachine,
