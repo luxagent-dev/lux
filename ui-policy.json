@@ -115,6 +115,11 @@
       "selector": ".finding-list-area, .finding-crumb-area, .finding-crumb-area a",
       "rules": ["content-clipping"],
       "reason": "The page a finding was seen on stays one line. The tooltip holds the full address, which is also the link."
+    },
+    {
+      "selector": ".workspace-settings-more > button",
+      "rules": ["control-gap"],
+      "reason": "These entries continue the settings list above them, whose rows touch. Each row is a full 32px target, and a gap here would break the list's rhythm."
     }
   ]
 }
