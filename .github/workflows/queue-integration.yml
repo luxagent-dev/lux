@@ -203,11 +203,13 @@ jobs:
         if: always()
   # Ten minutes stops a runaway job without cutting a slow run short. Unit tests
   # need no build, so they leave the Mac mini to the jobs that do. To run them
-  # there, set LUX_UNIT_RUNNER to lux-mini-arm64.
+  # there, set LUX_UNIT_RUNNER to lux-mini-arm64. The two halves then take turns,
+  # so the other test jobs keep their runners.
   unit:
     needs: admit
     strategy:
       fail-fast: false
+      max-parallel: ${{ vars.LUX_UNIT_RUNNER && 1 || 2 }}
       matrix:
         shard: [1, 2]
     runs-on: ${{ vars.LUX_UNIT_RUNNER || 'ubuntu-24.04-arm' }}
@@ -228,7 +230,7 @@ jobs:
       QUEUE_ATTEMPT: ${{ inputs.attempt }}
       LUX_TEST_SHARD: ${{ matrix.shard }}
       LUX_TEST_SHARDS: "2"
-      LUX_TEST_CONCURRENCY: "4"
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 4 }}
     steps:
       - *a1
       - *a2
