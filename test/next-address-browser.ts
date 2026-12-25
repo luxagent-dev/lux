@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
+import { newTab } from "./new-tab.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
@@ -160,17 +161,17 @@ try {
           exact: true,
         });
       const opened = width === 1440 ? /^#findings\?.*projectId=/ : /^#agents$/;
-      const stays = async (what: string) => {
+      const stays = async (what: string, shown = page) => {
         if (width === 1440)
-          await page
+          await shown
             .getByRole("button", { name: /project filter: Shop/ })
             .waitFor();
         else
-          await page
+          await shown
             .getByRole("heading", { name: "Agents", level: 1, exact: true })
             .waitFor();
-        await page.waitForTimeout(500);
-        assert.match(new URL(page.url()).hash, opened, `${at}: ${what}`);
+        await shown.waitForTimeout(500);
+        assert.match(new URL(shown.url()).hash, opened, `${at}: ${what}`);
       };
       let start = () => {};
       const code = new Promise<void>((resolve) => (start = resolve));
@@ -226,11 +227,15 @@ try {
         { modifiers: ["ControlOrMeta" as const] },
         { button: "middle" as const },
       ]) {
-        const [tab] = await Promise.all([
-          context.waitForEvent("page"),
-          press.click(click),
-        ]);
-        await tab.waitForURL((url) => opened.test(url.hash));
+        const { address } = await newTab(
+          page,
+          () => press.click(click),
+          (address) =>
+            URL.canParse(address) && opened.test(new URL(address).hash),
+        );
+        const tab = await context.newPage();
+        await tab.goto(address);
+        await stays("a link opened in a new tab", tab);
         await tab.close();
         assert.equal(new URL(page.url()).hash, "#findings", at);
       }

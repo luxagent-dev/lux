@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
+import { newTab } from "./new-tab.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
   reviewBoxlessControlContrast,
@@ -245,19 +246,19 @@ try {
           body: "<title>GitHub issue form fixture</title><h1>Review issue</h1>",
         }),
       );
-      const popup = page.waitForEvent("popup");
       await dialog
         .getByRole("link", { name: "Open GitHub draft", exact: true })
         .focus();
-      await page.keyboard.press("Enter");
-      const external = await popup;
-      await external.waitForLoadState();
+      const external = await newTab(
+        page,
+        () => page.keyboard.press("Enter"),
+        (address) => address.startsWith("https://github.com/"),
+      );
       assert.equal(
-        new URL(external.url()).searchParams.get("title"),
+        new URL(external.address).searchParams.get("title"),
         finding.title,
       );
-      assert.equal(await external.evaluate(() => window.opener), null);
-      await external.close();
+      assert.equal(external.canReachOpener, false);
       await page.keyboard.press("Escape");
       await page
         .getByRole("button", { name: "More actions", exact: true })
