@@ -286,8 +286,11 @@ try {
     const shared = await context.newPage();
     await shared.goto(address);
     await heading(shared, data.titles[56]!).waitFor();
-    // The link brings its list along.
-    await row(shared, target).locator('[aria-current="true"]').waitFor();
+    // It is past the first page of the list, so there is no place to show.
+    await rows(shared, 50);
+    assert.equal(await shared.locator(".finding-steps").count(), 0);
+    await shared.goto(new URL(`#finding/${data.ids[20]}`, address).href);
+    await row(shared, data.ids[20]!).locator('[aria-current="true"]').waitFor();
     assert.match(await place(shared), / of 60$/);
     // A finding that is not there says so in one place, at the top.
     await shared.goto("about:blank");
