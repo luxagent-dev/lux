@@ -46,6 +46,8 @@ export async function runBunTests({
     {
       env: { ...env, LUX_TEST_NODE: process.execPath },
       signal,
+      // A test that starts a browser makes Bun ignore gentler signals.
+      killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -92,19 +94,20 @@ export async function runBunTests({
     }
   if (code && !failed.size)
     onFailure({ file: null, name: `bun test stopped with code ${code}` });
-  return code;
+  return code || (failed.size ? 1 : 0);
 }
 
 function suitesIn(report) {
   if (!existsSync(report)) return [];
   return [
     ...readFileSync(report, "utf8").matchAll(
-      /<testsuite name="(test\/[\w-]+\.test\.ts)"[^>]*? failures="(\d+)"[^>]*? time="([\d.]+)"/g,
+      /<testsuite name="(test\/[\w-]+\.test\.ts)"[^>]*? tests="(\d+)"[^>]*? failures="(\d+)"[^>]*? time="([\d.]+)"/g,
     ),
-  ].map(([, file, failures, seconds]) => ({
+  ].map(([, file, tests, failures, seconds]) => ({
     file,
     elapsedMs: Number(seconds) * 1000,
-    passed: failures === "0",
+    // Bun reports a file it cannot parse as one with no tests and no failures.
+    passed: failures === "0" && tests !== "0",
   }));
 }
 

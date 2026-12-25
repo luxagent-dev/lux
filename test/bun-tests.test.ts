@@ -37,6 +37,7 @@ const planted = {
   timeout: 'test("planted",{timeout:50},()=>wait(5000));',
   "clean-up": 'test("planted",(t)=>{t.after(()=>{throw Error("after")})});',
   loading: 'throw Error("loading");',
+  unreadable: "const = ;",
   "exit-code": 'test("planted",()=>{process.exitCode=3});',
 };
 const passing = {
@@ -120,7 +121,7 @@ ${body}\n`,
       await writeFile(
         join(root, `test/${name}.test.ts`),
         `import test from "node:test";import {writeFileSync} from "node:fs";
-test("slow",async()=>{writeFileSync("${name}.started","");await new Promise((done)=>setTimeout(done,30000))});\n`,
+test("slow",async()=>{writeFileSync("${name}.started","");${name === "slow" ? 'process.on("SIGTERM",()=>{});' : ""}await new Promise((done)=>setTimeout(done,30000))});\n`,
       );
     await rm(join(root, "test-results/suite-unit.json"), { force: true });
     const cancelled = spawn(
@@ -128,7 +129,7 @@ test("slow",async()=>{writeFileSync("${name}.started","");await new Promise((don
       [
         resolve("scripts/test-suite.mjs"),
         "unit",
-        "--concurrency=3",
+        "--concurrency=2",
         "test/slow.test.ts",
         "test/verify-parallel.test.ts",
       ],
@@ -141,8 +142,11 @@ test("slow",async()=>{writeFileSync("${name}.started","");await new Promise((don
       );
     while (!started() && cancelled.exitCode === null)
       await new Promise((done) => setTimeout(done, 20));
+    const asked = Date.now();
     cancelled.kill("SIGTERM");
     assert.equal((await exit)[0], 130);
+    // The tests sleep for 30 seconds, and one ignores the signal.
+    assert.ok(Date.now() - asked < 15_000, "The run did not stop.");
     const report = JSON.parse(
       await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
     );
