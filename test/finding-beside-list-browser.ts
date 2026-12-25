@@ -4,7 +4,7 @@
 // "Unread only" vanishes from it; stepping past a page leaves the list behind;
 // a row under the pointer hides its state; a filter, sort or page chosen beside
 // a finding is lost on Back or Escape; a page chosen while the list loads is
-// replaced by the list; a finding that arrives closes the menu opened meanwhile;
+// replaced by the list; a finding that arrives takes the focus from a menu opened meanwhile;
 // a refresh or a resize closes a dialog and drops what was typed in it;
 // a new finding is not counted until a reload; a view-only member, who cannot
 // save what they read, is told everything is unread; a narrow screen shows both.
@@ -499,6 +499,10 @@ try {
       else {
         await page.waitForTimeout(300);
         assert(await menu.isVisible(), `${label}: the menu closed by itself`);
+        assert(
+          await menu.evaluate((menu) => menu.contains(document.activeElement)),
+          `${label}: the finding took the focus from the menu`,
+        );
         await page.keyboard.press("Escape");
       }
     }
