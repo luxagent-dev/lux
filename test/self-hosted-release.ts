@@ -34,6 +34,7 @@ import {
   apiFor,
   image,
   json,
+  joinWorkspace,
   listen,
   ownerEmail,
   pageErrors,
@@ -357,9 +358,7 @@ async function people(owner: Page, ownerApi: Api) {
   const firstMemberPassword = randomBytes(12).toString("base64url");
   await memberPage.getByLabel("Password").fill(firstMemberPassword);
   await memberPage.getByRole("button", { name: "Create account" }).click();
-  await memberPage.getByRole("button", { name: "Join Release team" }).click();
-  await memberPage.waitForURL((url) => !url.search.includes("workspaceInvite"));
-  await memberPage.waitForLoadState("networkidle");
+  await joinWorkspace(memberPage, "Release team");
   const memberApi = apiFor(memberPage);
   const joined = (await memberApi("/workspaces")).body.workspaces as {
     owner: string;
