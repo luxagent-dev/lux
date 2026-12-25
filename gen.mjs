@@ -168,3 +168,24 @@ make("cancel", "", (w) => {
     run: "sleep 240",
   });
 });
+// Slows downloads on purpose. Nothing but large packets is limited.
+const slow = (seconds) => ({
+  name: "Slow this machine's network",
+  run: `sudo iptables -I INPUT -p tcp --sport 443 -m length --length 500:65535 -m hashlimit --hashlimit-above 60kb/s --hashlimit-name slow -j DROP
+${seconds ? `sudo setsid -f bash -c 'sleep ${seconds}; iptables -D INPUT 1' >/dev/null 2>&1` : ":"}`,
+});
+for (const [name, seconds] of [
+  ["stall", 62],
+  ["stalled", 0],
+])
+  make(name, "", (w) => {
+    const job = w.jobs.deployable;
+    job["runs-on"] = "ubuntu-24.04-arm";
+    job.steps.splice(
+      job.steps.findIndex((s) => s.id === "download"),
+      0,
+      slow(seconds),
+    );
+    // The store exists only on the Mac mini.
+    job.steps = job.steps.filter((s) => !s.uses?.includes("/store"));
+  });
