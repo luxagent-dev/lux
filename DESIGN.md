@@ -5,7 +5,6 @@ Read this before you change anything people see. It covers public pages and the 
 - Use only the values and components below. Rules have codes so a review can point at one.
 - If nothing fits, use the closest component here and say so in the pull request. You must not invent a style, a color, or a size.
 - If the homepage and the console disagree, the homepage wins.
-- **Provisional** rules wait for the dashboard redesign in [#1419](https://github.com/luxagent-dev/lux/pull/1419). Follow them in new work, but don't block a review on them.
 
 File names below are in `app/homepage` unless they have a path.
 
@@ -186,13 +185,15 @@ Monospace is only for code and commands.
 
 **D1.** Colors, sizes, spacing and corners must come from the tokens in [web/style.css](web/style.css), and controls from `web/ui.tsx` or Kumo. `bun run lint` checks this.
 
-These are **provisional** until #1419 merges:
+**D2.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. Unread is a neutral dot in its own column and a brighter title. Each color token in [web/style.css](web/style.css) holds its light and its dark value, and people choose light, dark or system.
 
-- **D2.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. The light theme stays.
-- **D3.** The dashboard is inbox first. It must open on Findings, a full-width list with nothing open. A finding must open as its own page.
-- **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. The main content must sit in a rounded panel on a darker frame.
-- **D5.** Search will be its own page, with type filters across the top.
-- **D6.** The type scale is 12, 13, 14, 16 and 24px. Controls are 32px high and headers 48px. Buttons and menus come from `web/arc`.
+**D3.** The dashboard is inbox first. It must open on Findings, a full-width list with nothing open. A row is one line where it fits: state, title, severity, page, age. In a narrow list, severity and page go on a second line. A finding must open as its own page, with its place in the list ("2 of 7") and the steps to its neighbors at the top right. Everything else a list can do is in its one filter menu, and what is on shows as chips.
+
+**D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
+
+**D5.** Search will be its own page, with type filters across the top.
+
+**D6.** Lengths in the dashboard are multiples of `--u`, the size the homepage gives one `rem` in the same window. Text uses `--text-console`, `--text-menu`, `--text-title`, `--text-page` or `--text-answer`, and `--text-xs` for a label. Corners use the `--radius-*` tokens. Buttons, menus, selects and inputs come from `web/arc`, and icons from [web/icons.tsx](web/icons.tsx).
 
 ## Do and don't
 
