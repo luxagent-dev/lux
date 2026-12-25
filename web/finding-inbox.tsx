@@ -484,6 +484,17 @@ export function FindingInbox({
     const { ids, total } = shown.current;
     let top = position() ?? 0;
     const save = () => {
+      // The finding being opened is on another page, already saved with these.
+      const saved = savedFindingView();
+      const route = routeFromLocation(window.location);
+      const opening = route.name === "finding" && route.id;
+      if (
+        opening &&
+        !ids.includes(opening) &&
+        saved?.hash === viewHash &&
+        [opening, ...ids].every((id) => saved.ids.includes(id))
+      )
+        return;
       saveFindingView({
         hash: viewHash,
         entry: shownEntry.current,

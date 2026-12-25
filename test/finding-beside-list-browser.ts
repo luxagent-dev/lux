@@ -610,7 +610,31 @@ try {
       }
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    // The list is read again while the next finding, on its next page, opens.
+    await page.goto("about:blank");
+    await page.goto(`${origin}/#findings`);
+    await ready(page).waitFor();
+    await page.locator(".finding-list-title a").last().click();
+    const place = (value: number) =>
+      page.locator(".finding-place").getByText(new RegExp(`^${value} of `));
+    await place(FINDINGS_PAGE).waitFor();
+    await page.evaluate(() => {
+      (window as Late).late = true;
+      (window as Late).announce = undefined;
+    });
+    await page.getByRole("button", { name: "Next finding" }).click();
+    await page.waitForFunction(() => (window as Late).announce);
+    const again = page.waitForResponse("**/api/findings/search");
+    await comeBack(page);
+    await again;
+    await page.waitForTimeout(500);
+    await page.evaluate(() => (window as Late).announce!());
+    await place(FINDINGS_PAGE + 1)
+      .waitFor()
+      .catch(() => assert.fail(`${label}: the list stayed on its first page`));
+
     // Too narrow for both: the list, then the finding.
+    await page.goto("about:blank");
     await page.goto(`${origin}/#findings`);
     await page.setViewportSize({ width: 1023, height: 800 });
     await ready(page).waitFor();
