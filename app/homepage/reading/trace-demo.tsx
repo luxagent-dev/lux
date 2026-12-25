@@ -64,7 +64,7 @@ export function TraceDemo({ trace }: { trace: Trace }) {
               />
               {wrong && (
                 <span
-                  className={`pop pointer-events-none absolute inset-y-1 ${wrongMark}`}
+                  className={`pop pointer-events-none absolute inset-y-0 ${wrongMark}`}
                   style={{ left: `${start}ch`, width: `${found[0].length}ch` }}
                 />
               )}

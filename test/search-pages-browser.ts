@@ -51,6 +51,11 @@ const policy = {
         "The bar floats over the page and the footer over a photograph, so the checker cannot measure what is behind their text.",
     },
     {
+      selector: ".nav-skip",
+      rules: ["viewport-bounds"],
+      reason: "The skip link waits above the screen until it has focus.",
+    },
+    {
       selector: "[data-glide]",
       rules: ["control-gap"],
       reason:
@@ -370,7 +375,7 @@ async function replays() {
   const { context, page, errors } = await open("bugs", {
     reducedMotion: "reduce",
   });
-  const bugs = page.locator("article, section").filter({
+  const bugs = page.locator("section").filter({
     has: page.getByRole("button", { name: /^(Play|Play the fix|Play again):/ }),
   });
   const names = await page

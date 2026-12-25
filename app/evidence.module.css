@@ -460,7 +460,7 @@
     transform: scale(calc(0.6 / var(--zoom)));
   }
 }
-.stageControl {
+.page .stageControl {
   position: absolute;
   right: var(--space-3);
   bottom: var(--space-3);
@@ -556,7 +556,7 @@
   .replaySteps ol button::before {
     top: 18px;
   }
-  .stageControl {
+  .page .stageControl {
     height: 44px;
   }
   .legend {
