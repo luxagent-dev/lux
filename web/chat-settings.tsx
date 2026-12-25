@@ -194,9 +194,9 @@ function ChatDestination({
         <p className="hint">
           {
             {
-              unknown: `Reconnect ${name} to use Lux commands in this channel. New bugs still post here.`,
-              left: `The person who connected this channel is no longer in this company. Reconnect ${name} to use Lux commands here. New bugs still post here.`,
-              sso: "Lux commands are not available in this channel because this company requires single sign-on. New bugs still post here.",
+              unknown: `Reconnect ${name} to use Lux commands in this channel.`,
+              left: `The person who connected this channel left this workspace. Reconnect ${name} to use Lux commands here.`,
+              sso: "Lux commands don't work in this channel because this workspace requires single sign-on.",
             }[status.commandsStopped]
           }
         </p>

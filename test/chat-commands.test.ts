@@ -15,7 +15,9 @@ import { prepareChatRun, startChatRun } from "../src/chat-run.ts";
 import { createWorkspaceAutomation } from "../src/service-accounts.ts";
 import { withWorkspaceRequest } from "../src/workspace-request.ts";
 import { defaultWorkspacePolicy } from "../src/workspace-policy-inputs.ts";
-import { executeChatCommand } from "../src/chat-commands.ts";
+import { chatAPI, executeChatCommand } from "../src/chat-commands.ts";
+import { writeProviderKey } from "../src/provider-key-storage.ts";
+import { createAgentModalOptions } from "../src/discord-forms.ts";
 
 test(
   "connected chat commands share the public contract and isolate the channel",
@@ -180,6 +182,37 @@ test(
       );
       for (const text of ["limits 2 50", "keys", "default-model gpt-6-luna"])
         await executeChatCommand({ ...input, text, messageId: randomUUID() });
+      await store.transaction(async () => {
+        for (const id of ["default", "acme"])
+          await writeProviderKey(store, "anthropic", id, `fixture-${id}`);
+      });
+      await executeChatCommand({
+        ...input,
+        text: "default-key anthropic acme",
+        messageId: randomUUID(),
+      });
+      // The Discord create form opens with these choices and saves an agent.
+      const { api } = await chatAPI(input);
+      const options = await createAgentModalOptions(api);
+      assert.equal(options?.defaultModel, "gpt-6-luna");
+      assert.deepEqual(
+        options.keys.filter((key) => key.isDefault).map((key) => key.id),
+        ["acme"],
+      );
+      const agents = (await store.list("agent")).length;
+      await executeChatCommand({
+        ...input,
+        text: 'create-form {"url":"https://form.example","instructions":"Check it"}',
+        messageId: randomUUID(),
+      });
+      assert.equal((await store.list("agent")).length, agents + 1);
+      // The previous version, still running during an upgrade, saves no name.
+      await store.query(
+        "UPDATE lux_webhooks SET connected_actor=NULL WHERE owner=$1",
+        [store.owner],
+      );
+      await assert.rejects(executeChatCommand(input), /Reconnect this channel/);
+      assert.equal((await listWebhooks(store))[0]?.commandsStopped, "unknown");
 
       const company = new PostgresStore(`workspace:${randomUUID()}`);
       const actor = `clerk:${randomUUID()}`;
@@ -316,9 +349,9 @@ test(
       );
       await assert.rejects(
         executeChatCommand(companyInput),
-        /Chat commands are not available for this workspace/,
+        /Chat commands aren't available for this workspace/,
       );
-      await assert.rejects(start(), /Chat commands are not available/);
+      await assert.rejects(start(), /Chat commands aren't available/);
       assert.deepEqual(await stopped(), ["sso", undefined]);
       await company.query("DELETE FROM lux_workspace_sso WHERE owner=$1", [
         company.owner,
