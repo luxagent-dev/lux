@@ -1,0 +1,394 @@
+// Every finding has a short code (NOR-12) and every workspace a short name
+// (northwind), so addresses can be short. Failures checked:
+// 1. Findings saved before the migration stay unnumbered, are not numbered
+//    oldest first, or lose or change anything else.
+// 2. Simultaneous findings share or skip a number, or a deleted finding's
+//    number returns.
+// 3. The version of Lux before this change stops numbering during a release.
+// 4. Two workspaces get the same name, or one takes a public path's name.
+// 5. An unusual name breaks creation, or a personal one shows who owns it.
+// 6. A renamed workspace loses its old name or changes its finding codes.
+// 7. A code opens another workspace's finding, or tells an outsider that the
+//    finding exists. Saved links with the finding's ID stop working.
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { Pool } from "pg";
+import { contentPages } from "../app/content-pages.ts";
+import { migrate } from "../scripts/migrate.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import { failure, hostedAPI } from "../src/hosted-api.ts";
+import { PostgresStore } from "../src/postgres.ts";
+
+const MIGRATION = 91;
+const url = process.env.LUX_TEST_DATABASE_URL;
+const options = { skip: !url };
+const migrations = new URL("../migrations/", import.meta.url);
+
+async function schema(t: TestContext) {
+  assert.match(new URL(url!).pathname, /^\/lux_test_[a-z0-9_]+$/);
+  const name = `codes_${randomUUID().replaceAll("-", "")}`;
+  const admin = new Pool({ connectionString: url, max: 1 });
+  await admin.query(`CREATE SCHEMA ${name}`);
+  const pool = new Pool({
+    connectionString: url,
+    options: `-c search_path=${name}`,
+    max: 10,
+  });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${name} CASCADE`);
+    await admin.end();
+  });
+  return pool;
+}
+const findingData = (createdAt: string, title = "Bank check drops it") => ({
+  id: randomUUID(),
+  createdAt,
+  title,
+  status: "confirmed",
+  projectId: randomUUID(),
+  runId: randomUUID(),
+  evidenceIds: [],
+});
+// What every version of Lux before this change runs to save a finding.
+async function save(pool: Pool, owner: string, data = findingData("2026")) {
+  await pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+    [owner, data.id, data],
+  );
+  return data.id;
+}
+const workspace = async (pool: Pool, name: string) => {
+  const owner = `workspace:${randomUUID()}`;
+  await pool.query(
+    "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,$2,'clerk:user_a')",
+    [owner, name],
+  );
+  return owner;
+};
+const slug = async (pool: Pool, owner: string) =>
+  (await pool.query("SELECT lux_workspace_slug($1) AS slug", [owner])).rows[0]
+    .slug as string;
+const codes = async (pool: Pool, owner: string) =>
+  (
+    await pool.query(
+      "SELECT data->>'code' AS code FROM lux_records WHERE owner=$1 AND kind='finding' ORDER BY data->>'createdAt',sequence",
+      [owner],
+    )
+  ).rows.map((row) => row.code as string);
+
+test("saved findings are numbered oldest first", options, async (t) => {
+  const pool = await schema(t);
+  const files = (await readdir(migrations))
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+  for (const file of files.slice(0, MIGRATION - 1))
+    await pool.query(await readFile(new URL(file, migrations), "utf8"));
+  const company = await workspace(pool, "Northwind");
+  const twin = await workspace(pool, "NORTHWIND");
+  const personal = "clerk:user_someone";
+  // Saved out of order, so the order of saving alone gives another answer.
+  for (const month of ["03", "01", "02"]) {
+    await save(pool, company, findingData(`2026-${month}-01T00:00:00.000Z`));
+    await save(pool, personal, findingData(`2026-${month}-01T00:00:00.000Z`));
+  }
+  const read = async () =>
+    (
+      await pool.query(
+        "SELECT owner,id,data,sequence FROM lux_records ORDER BY sequence",
+      )
+    ).rows;
+  const before = await read();
+  const revision = async () =>
+    Number(
+      (
+        await pool.query(
+          "SELECT revision FROM lux_state_revisions WHERE owner=$1",
+          [company],
+        )
+      ).rows[0].revision,
+    );
+  const revisionBefore = await revision();
+
+  await migrate(pool);
+  assert.deepEqual(await codes(pool, company), ["NOR-1", "NOR-2", "NOR-3"]);
+  assert.deepEqual(await codes(pool, personal), ["PER-1", "PER-2", "PER-3"]);
+  const after = await read();
+  assert.deepEqual(
+    after.map((row) => {
+      const { code, ...data } = row.data;
+      assert.match(code, /^(NOR|PER)-[123]$/);
+      return { ...row, data };
+    }),
+    before,
+  );
+  assert.equal(await revision(), revisionBefore + 1);
+  assert.equal(await slug(pool, company), "northwind");
+  assert.equal(await slug(pool, twin), "northwind-2");
+
+  const file = files.find((name) => name.startsWith(`0${MIGRATION}`))!;
+  await pool.query(await readFile(new URL(file, migrations), "utf8"));
+  assert.deepEqual(await read(), after, "Applying it twice changes nothing");
+  await save(pool, company);
+  assert.equal((await codes(pool, company)).length, 4);
+  assert((await codes(pool, company)).includes("NOR-4"));
+});
+
+test("simultaneous findings get consecutive codes", options, async (t) => {
+  const pool = await schema(t);
+  await migrate(pool);
+  const [a, b] = [
+    await workspace(pool, "Northwind"),
+    await workspace(pool, "Northwind"),
+  ];
+  await Promise.all(
+    Array.from({ length: 60 }, (_, index) => save(pool, index % 2 ? a : b)),
+  );
+  const expected = Array.from({ length: 30 }, (_, index) => `NOR-${index + 1}`);
+  const byNumber = (list: string[]) =>
+    list.sort((x, y) => Number(x.slice(4)) - Number(y.slice(4)));
+  for (const owner of [a, b])
+    assert.deepEqual(byNumber(await codes(pool, owner)), expected);
+
+  // A finding that was not saved uses no number, and a deleted one keeps it.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const data = findingData("2026");
+    await client.query(
+      "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+      [a, data.id, data],
+    );
+    await client.query("ROLLBACK");
+  } finally {
+    client.release();
+  }
+  await pool.query(
+    "DELETE FROM lux_records WHERE owner=$1 AND data->>'code'='NOR-30'",
+    [a],
+  );
+  await save(pool, a);
+  const next = byNumber(await codes(pool, a));
+  assert.deepEqual(next.slice(-2), ["NOR-29", "NOR-31"]);
+});
+
+test("every workspace name gives a usable short name", options, async (t) => {
+  const pool = await schema(t);
+  await migrate(pool);
+  for (const [name, expected, key] of [
+    ["Acme, Inc.", "acme-inc", "ACM"],
+    ["ACME (Inc)", "acme-inc-2", "ACM"],
+    ["  Café Łódź  ", "cafe-lodz", "CAF"],
+    ["Ben's Team", "bens-team", "BEN"],
+    ["X", "x-team", "LUX"],
+    ["3M", "3m", "LUX"],
+    ["HP", "hp", "HP"],
+    ["Assembly", "assembly", "AS"],
+    ["Pricing", "pricing-2", "PRI"],
+    ["API", "api-2", "API"],
+    ["a".repeat(100), "a".repeat(30), "AAA"],
+    ["日本語", /^team-[0-9a-f]{6}$/, "LUX"],
+    ["!!!", /^team-[0-9a-f]{6}$/, "LUX"],
+    ["jane@acme.test", /^team-[0-9a-f]{6}$/, "JAN"],
+  ] as const) {
+    const owner = await workspace(pool, name);
+    const actual = await slug(pool, owner);
+    if (typeof expected === "string") assert.equal(actual, expected, name);
+    else assert.match(actual, expected, name);
+    await save(pool, owner);
+    assert.deepEqual(await codes(pool, owner), [`${key}-1`], name);
+  }
+  const together = await Promise.all(
+    Array.from({ length: 8 }, async () =>
+      slug(pool, await workspace(pool, "Busy")),
+    ),
+  );
+  assert.equal(new Set(together).size, 8);
+
+  const personal = "clerk:user_JaneDoe";
+  const both = await Promise.all([slug(pool, personal), slug(pool, personal)]);
+  assert.equal(both[0], both[1]);
+  assert.match(both[0], /^personal-[0-9a-f]{6}$/);
+
+  // Renaming adds a name. The old one stays with this workspace for good.
+  const renamed = await workspace(pool, "Fieldwork");
+  await save(pool, renamed);
+  const rename = (name: string) =>
+    pool.query("UPDATE lux_workspaces SET name=$2 WHERE owner=$1", [
+      renamed,
+      name,
+    ]);
+  await rename("Meadow");
+  assert.equal(await slug(pool, renamed), "meadow");
+  await save(pool, renamed);
+  assert.deepEqual(await codes(pool, renamed), ["FIE-1", "FIE-2"]);
+  assert.equal(
+    await slug(pool, await workspace(pool, "Fieldwork")),
+    "fieldwork-2",
+  );
+  await rename("Fieldwork");
+  assert.equal(await slug(pool, renamed), "fieldwork");
+});
+
+test("no workspace can take a path Lux uses", options, async (t) => {
+  const pool = await schema(t);
+  await migrate(pool);
+  const app = new URL("../app/", import.meta.url);
+  const folders = async (directory: URL) =>
+    (await readdir(directory, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  const paths = new Set([
+    ...(await folders(app)),
+    ...(await folders(new URL("(public)/", app))),
+    ...(await folders(new URL("../public/", import.meta.url))),
+    ...Object.keys(contentPages).map((path) => path.split("/")[0]!),
+    // Pages built from one template, and the words the app's own pages use.
+    ..."pricing privacy terms support".split(" "),
+    ..."home agents runs findings reviews checks usage feed".split(" "),
+    ..."agent run finding check logs workspace new-workspace".split(" "),
+  ]);
+  // Route groups and file names cannot be a workspace's name.
+  const names = [...paths].filter((path) => /^[a-z0-9-]+$/.test(path));
+  assert(names.includes("sign-in") && names.includes("guides"));
+  const open = (
+    await pool.query(
+      "SELECT name FROM unnest($1::text[]) name WHERE NOT lux_reserved_slug(name)",
+      [names],
+    )
+  ).rows.map((row) => row.name);
+  assert.deepEqual(open, [], "Add these to lux_reserved_slug in a migration");
+});
+
+test("a code opens only a finding the person may read", options, async (t) => {
+  const pool = await schema(t);
+  await migrate(pool);
+  process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
+  process.env.APP_ORIGIN = "https://lux.test";
+  // Workspace membership is read through the shared pool.
+  const shared = new URL(url!);
+  const { rows } = await pool.query("SELECT current_schema() AS name");
+  shared.searchParams.set("options", `-c search_path=${rows[0].name}`);
+  process.env.DATABASE_URL = shared.toString();
+
+  const [alice, viewer, outsider] = ["alice", "viewer", "outsider"].map(
+    (name) => `clerk:user_${name}`,
+  ) as [string, string, string];
+  const [company, other] = [
+    await workspace(pool, "Northwind"),
+    await workspace(pool, "Northwind"),
+  ];
+  for (const [owner, actor, role] of [
+    [company, alice, "admin"],
+    [company, viewer, "viewer"],
+    [other, outsider, "admin"],
+  ])
+    await pool.query(
+      "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES($1,$2,$3,$4)",
+      [randomUUID(), owner, actor, role],
+    );
+  const [first] = [await save(pool, company), await save(pool, company)];
+  const elsewhere = await save(pool, other);
+  const mine = await save(pool, alice);
+
+  const get = async (actor: string, path: string, owner?: string) => {
+    const response = await hostedAPI(
+      new Request(`https://lux.test/api${path}`, {
+        headers: owner ? { "x-lux-workspace": owner } : {},
+      }),
+      actor,
+      undefined,
+      new PostgresStore(actor, pool),
+    ).catch(failure);
+    return { status: response.status, body: await response.json() };
+  };
+  for (const actor of [alice, viewer])
+    for (const id of ["NOR-1", "nor-1", first]) {
+      const read = await get(actor, `/findings/${id}/queue`, company);
+      assert.equal(read.status, 200, JSON.stringify(read.body));
+      assert.equal(read.body.finding.id, first);
+      assert.equal(read.body.finding.code, "NOR-1");
+    }
+  // The same code names a different finding in each workspace.
+  const theirs = await get(outsider, "/findings/NOR-1/queue", other);
+  assert.equal(theirs.body.finding.id, elsewhere);
+  // NOR-2 exists only in the first workspace and NOR-99 in neither.
+  const hidden = await get(outsider, "/findings/NOR-2/queue", other);
+  const missing = await get(outsider, "/findings/NOR-99/queue", other);
+  assert.equal(hidden.status, 404);
+  assert.deepEqual(hidden, missing);
+  assert.equal(
+    (await get(outsider, "/findings/NOR-1/queue", company)).status,
+    403,
+  );
+  assert.deepEqual(
+    await get(outsider, "/findings/NOR-1/queue", company),
+    await get(outsider, "/findings/NOR-99/queue", company),
+  );
+  // Naming the other workspace in the query is not a way in either.
+  assert.deepEqual(
+    await get(
+      outsider,
+      `/findings/NOR-2/queue?workspaceOwner=${company}`,
+      other,
+    ),
+    missing,
+  );
+
+  // A personal finding: its owner, a person invited to its queue, a stranger.
+  assert.equal(
+    (await get(alice, "/findings/PER-1/queue")).body.finding.id,
+    mine,
+  );
+  const sharedPath = `/findings/PER-1/queue?workspaceOwner=${alice}`;
+  const refused = await get(viewer, sharedPath);
+  assert.equal(refused.status, 404);
+  assert.deepEqual(
+    refused,
+    await get(viewer, sharedPath.replace("PER-1", "PER-9")),
+  );
+  await pool.query(
+    "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,'user_viewer','viewer@example.test','member')",
+    [alice],
+  );
+  assert.equal((await get(viewer, sharedPath)).body.finding.id, mine);
+
+  // Agents can use the code in the same place, and only there.
+  const access = { id: "local", owner: alice, scopes: ["read"] };
+  const tool = (name: string, id: string) =>
+    callCustomerTool(name, { id }, access, undefined, (request, owner) =>
+      hostedAPI(request, owner, undefined, new PostgresStore(owner, pool)),
+    );
+  assert.match(
+    JSON.stringify(await tool("lux_get_findings_by_id_queue", "PER-1")),
+    new RegExp(mine),
+  );
+  assert(
+    (await tool("lux_get_findings_by_id_activity", "PER-1")).isError,
+    "Other finding tools take the ID",
+  );
+
+  // The workspace list carries the short names that addresses will use.
+  await pool.query("UPDATE lux_workspaces SET name='Meadow' WHERE owner=$1", [
+    company,
+  ]);
+  const { workspaces } = (await get(viewer, "/workspaces")).body;
+  assert.equal(workspaces.length, 2);
+  assert.match(workspaces[0].slug, /^personal-/);
+  assert.deepEqual(workspaces[0].formerSlugs, []);
+  assert.equal(workspaces[1].slug, "meadow");
+  assert.deepEqual(workspaces[1].formerSlugs, ["northwind"]);
+
+  // Saving a finding returns its code, and nothing can change it later.
+  const store = new PostgresStore(company, pool);
+  await store.update("finding", first, {
+    code: "NOR-7",
+    note: "Seen on phones",
+  });
+  const saved = await store.get("finding", first);
+  assert.equal(saved.code, "NOR-1");
+  assert.equal(saved.note, "Seen on phones");
+});
