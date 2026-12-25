@@ -9,6 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { performanceDatabase } from "./performance-database.ts";
 import {
+  provisionBackupRole,
   provisionRuntimeRole,
   requireRestrictedDatabase,
 } from "../src/database-permissions.ts";
@@ -21,6 +22,82 @@ import { promisify, parseEnv } from "node:util";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+test(
+  "backup provisioning rejects effective sequence writes and allows SELECT",
+  { timeout: 30000 },
+  async () => {
+    const db = await performanceDatabase({ isolation: "database" });
+    const name = `lux_backup_${randomUUID().replaceAll("-", "")}`;
+    const group = `${name}_group`;
+    const password = randomBytes(32).toString("hex");
+    const sequence = "public.lux_backup_permission_seq";
+    const client = await db.pool.connect();
+    const provision = () => provisionBackupRole(client, { name, password });
+    try {
+      await client.query(`CREATE ROLE ${name} NOLOGIN NOINHERIT;
+        CREATE ROLE ${group} NOLOGIN;
+        CREATE SEQUENCE ${sequence};
+        -- PostgreSQL 14 and older let every role create tables here.
+        REVOKE CREATE ON SCHEMA public FROM PUBLIC`);
+      // PostgreSQL 16 added the membership options. Before it, this NOINHERIT
+      // login reaches the group's grants only through SET ROLE.
+      const version = Number(
+        (await client.query("SHOW server_version_num")).rows[0]
+          .server_version_num,
+      );
+      const memberships =
+        version >= 160000
+          ? [" WITH INHERIT TRUE, SET FALSE", " WITH INHERIT FALSE, SET TRUE"]
+          : [""];
+      for (const [privilege, grantee, membership] of [
+        ["UPDATE", name],
+        ["USAGE", name],
+        ["UPDATE", "PUBLIC"],
+        ...memberships.flatMap((options) => [
+          ["UPDATE", group, options],
+          ["USAGE", group, options],
+        ]),
+      ]) {
+        if (membership !== undefined)
+          await client.query(`GRANT ${group} TO ${name}${membership}`);
+        await client.query(
+          `GRANT ${privilege} ON SEQUENCE ${sequence} TO ${grantee}`,
+        );
+        await assert.rejects(
+          provision(),
+          /backup database role can still change data/i,
+        );
+        await client.query(
+          `REVOKE ${privilege} ON SEQUENCE ${sequence} FROM ${grantee}`,
+        );
+        if (membership !== undefined)
+          await client.query(`REVOKE ${group} FROM ${name}`);
+      }
+      const login = () =>
+        client.query("SELECT rolcanlogin FROM pg_roles WHERE rolname=$1", [
+          name,
+        ]);
+      assert.equal((await login()).rows[0].rolcanlogin, false);
+      await provision();
+      assert.equal((await login()).rows[0].rolcanlogin, true);
+      const privileges = await client.query(
+        `SELECT has_sequence_privilege($1,$2,'SELECT') AS readable,
+                has_sequence_privilege($1,$2,'USAGE,UPDATE') AS writable`,
+        [name, sequence],
+      );
+      assert.deepEqual(privileges.rows[0], { readable: true, writable: false });
+    } finally {
+      try {
+        await client.query(`DROP OWNED BY ${name}, ${group};
+          DROP ROLE ${name}, ${group}`);
+      } finally {
+        client.release();
+        await db.close();
+      }
+    }
+  },
+);
 
 test(
   "a non-superuser migration owner can repeat private CLI provisioning",
