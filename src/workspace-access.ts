@@ -142,6 +142,8 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /operator/accounts/{userId}/cost-reconciliation": { roles: [] },
   "DELETE /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /quickstart/plan": { roles: ["admin", "operator", "viewer"] },
+  // In the open workspace, saving credential values also requires admin and
+  // the credentials policy. Approval without values uses the roles below.
   "POST /quickstart/approve": { roles: ["admin", "operator"] },
   "GET /reviews/media": { roles: ["admin", "operator", "viewer"] },
   "GET /findings/{id}/linear/context": {
