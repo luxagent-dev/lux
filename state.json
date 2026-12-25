@@ -31310,7 +31310,7 @@
       "number": 1503,
       "head": "a63fe257b38ee1fd3b5612ad2687ff4a9f929515",
       "devSha": "a63fe257b38ee1fd3b5612ad2687ff4a9f929515",
-      "phase": "merging",
+      "phase": "merged",
       "queuedAt": "2026-12-25T11:38:12.420Z",
       "requestedAt": "2026-12-25T11:37:58.000Z",
       "separateRelease": true,
@@ -31324,7 +31324,9 @@
         "branch": "lux-queue/candidate/1503-a63fe257b38e-b9206d4b6483"
       },
       "integrationRunId": 51779108249,
-      "integrationConclusion": "success"
+      "integrationConclusion": "success",
+      "mainSha": "23b328a1be0b5257d6eaf540fa306d9d6d2db497",
+      "mergedAt": "2026-12-25T11:44:31.965Z"
     }
   ],
   "release": null,
