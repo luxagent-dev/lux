@@ -595,7 +595,7 @@ export function FindingInbox({
     setQueue((current) => current && markRead(current, new Set([read.id])));
   }, [read]);
   const loadWorkspaces = useCallback(async () => {
-    const values = await request<FindingWorkspace[]>(
+    const all = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
     ).catch((cause) => {
       if (alive.current)
@@ -604,8 +604,12 @@ export function FindingInbox({
         );
       return null;
     });
-    if (!values) return;
+    if (!all) return;
     if (!alive.current) return;
+    // A company workspace opens only its own findings. Queues shared with the
+    // person stay behind in their personal workspace.
+    const own = all.find((w) => w.current);
+    const values = own?.owner.startsWith("workspace:") ? [own] : all;
     setWorkspaces(values);
     setWorkspaceOwner((current) =>
       linkWorkspace.current || values.some((w) => w.owner === current)

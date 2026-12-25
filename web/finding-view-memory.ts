@@ -65,6 +65,18 @@ export function forgetFindingView() {
   }
 }
 
+/** Another workspace starts with its own list, not with one shown before. */
+export function forgetLists() {
+  forgetFindingView();
+  try {
+    sessionStorage.removeItem(PAGES_KEY);
+    sessionStorage.removeItem(LIST_KEY);
+    localStorage.removeItem("lux-finding-workspace");
+  } catch {
+    // Nothing was saved.
+  }
+}
+
 /** Where a finding leads back to: the list as it is now. */
 export const findingListHref = () => savedFindingView()?.hash ?? "#findings";
 

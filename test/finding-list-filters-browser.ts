@@ -454,17 +454,20 @@ try {
       await shows("Back from a notification", ["All findings", shop, "High"]);
 
       // Another queue, then another workspace.
-      await first.getByRole("button", { name: /^Filter and view/ }).click();
-      await first
-        .getByRole("menuitem", { name: /^Findings of/ })
-        .press("Enter");
-      await first
-        .getByRole("menuitemradio")
-        .filter({ hasNotText: "Personal" })
-        .last()
-        .press("Enter");
-      await first.keyboard.press("Escape");
-      await first.keyboard.press("Escape");
+      const openShared = async () => {
+        await first.getByRole("button", { name: /^Filter and view/ }).click();
+        await first
+          .getByRole("menuitem", { name: /^Findings of/ })
+          .press("Enter");
+        await first
+          .getByRole("menuitemradio")
+          .filter({ hasNotText: "Personal" })
+          .last()
+          .press("Enter");
+        await first.keyboard.press("Escape");
+        await first.keyboard.press("Escape");
+      };
+      await openShared();
       await shows("a shared queue", [], { queue: queues.shared });
       await first.reload();
       await shows("reload the shared queue", [], { queue: queues.shared });
@@ -511,6 +514,36 @@ try {
         await shows("Back to the start in the other workspace", [], {
           queue: queues.company,
         });
+
+        // A shared queue stays behind in the personal workspace.
+        await switchTo(/^Personal/);
+        await shows("personal, before a shared queue", []);
+        await openShared();
+        await shows("a shared queue, to switch workspace", [], {
+          queue: queues.shared,
+        });
+        await switchTo(/^Northwind/);
+        await shows("the company's own findings", [], {
+          queue: queues.company,
+        });
+        await first.reload();
+        await shows("reload the company's findings", [], {
+          queue: queues.company,
+        });
+        // Another tab may have shown the shared queue last.
+        await first.evaluate(
+          (queue) => localStorage.setItem("lux-finding-workspace", queue),
+          colleague,
+        );
+        const third = await context.newPage();
+        await third.goto(origin);
+        await shows("the company in a new tab", [], {
+          page: third,
+          queue: queues.company,
+        });
+        await third.close();
+        await switchTo(/^Personal/);
+        await shows("personal, after a shared queue", []);
       }
     }
     await context.close();
