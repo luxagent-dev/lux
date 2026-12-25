@@ -626,7 +626,7 @@ export function Dashboard({
             ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
             ...headers,
           },
-          body: data === undefined ? undefined : JSON.stringify(data),
+          ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         });
       let response: Response;
       try {

@@ -459,7 +459,7 @@ export default function DesignGallery() {
                 renderValue={(value) => (
                   <>
                     <span className="design-select-label">State</span>
-                    {stateNames[value as SampleState]}
+                    {stateNames[value]}
                   </>
                 )}
                 items={Object.fromEntries(
