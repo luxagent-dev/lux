@@ -1,7 +1,8 @@
 /*
  * The look of every sign-in and account form, as classes from this page's
  * tokens. Lux's own forms, the card shown while Clerk loads, and Clerk's
- * components all read it, so nothing changes between them. It has no imports,
+ * components all read it, so nothing changes between them. The controls follow
+ * Arc's button, form field, password field, code entry and alert (web/arc). It has no imports,
  * so server and browser components can both use it.
  */
 
@@ -24,7 +25,7 @@ export const look = {
   subtitle: `mt-3 ${small} text-[#a4a4a2]`,
   /** Space under the heading that is always there, so an error moves nothing. */
   message: "flex min-h-16 items-center py-3",
-  error: `${small} text-danger`,
+  error: `flex items-start gap-2 ${small} text-danger [&>svg]:mt-0.5 [&>svg]:shrink-0`,
   strong: `${button} border-transparent bg-cream text-[#141414] hover:bg-white disabled:opacity-60 disabled:hover:bg-cream`,
   quiet: `${button} border-white/[0.1] bg-white/[0.04] text-[#ededeb] hover:border-white/[0.22] hover:text-white`,
   divider: `my-6 ${divider}`,
@@ -32,15 +33,18 @@ export const look = {
   field: "min-h-[7rem] lg:min-h-[6.75rem]",
   label: `pb-2 ${label}`,
   input: `account-field ${control} max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`,
+  /** A password field, and the button inside it that shows what was typed. */
+  passwordShell: "relative [&>input]:pr-11",
+  reveal:
+    "absolute right-1 top-1/2 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:text-white lg:size-9",
   footer: `mt-6 ${small} text-[#a4a4a2] ${links}`,
+  /** A button on its own, under text. */
+  action: "mt-8 [form+&]:mt-3",
   /** Text in place of a form. */
   note: `mt-4 ${small} text-[#a4a4a2] ${links}`,
-  noteError: `mt-4 ${small} text-danger`,
-  notice: `mb-8 rounded-[0.75rem] border border-line-strong bg-card px-4 py-3 ${small} text-[#a4a4a2]`,
+  noteError: `mt-4 flex items-start gap-2 ${small} text-danger [&>svg]:mt-0.5 [&>svg]:shrink-0`,
+  notice: `mb-8 rounded-[0.75rem] border border-line-strong bg-card px-4 py-3 flex items-start gap-3 ${small} text-[#a4a4a2] [&>svg]:mt-0.5 [&>svg]:shrink-0`,
   noticeTitle: "font-medium text-[#ededeb]",
-  failed: "font-ui text-[1.0625rem] font-medium leading-6 text-[#ededeb]",
-  failedText: `mt-1 ${small} text-[#a4a4a2]`,
-  actions: "mt-6 grid gap-3 sm:grid-cols-2",
   /** Stands in for text that is not known yet. */
   bar: "block h-2 rounded-[0.25rem] bg-[#262626]",
 };
@@ -56,7 +60,7 @@ export const clerkLook = {
   headerSubtitle: `block text-left ${look.subtitle} empty:hidden`,
   main: "mt-16 flex flex-col gap-6",
   alert: `m-0 rounded-none border-0 bg-transparent px-0 shadow-none ${look.message}`,
-  alertText: `text-left ${look.error}`,
+  alertText: `text-left ${small} text-danger`,
   socialButtons: "flex flex-col gap-3",
   socialButtonsBlockButton: `${look.quiet} shadow-none`,
   socialButtonsBlockButtonText:
@@ -66,11 +70,14 @@ export const clerkLook = {
   dividerText: `${small} text-[#858585]`,
   form: "flex flex-col gap-0 [&>div]:gap-0",
   formFieldRow: `gap-0 ${look.field}`,
+  formFieldRow__signOutOfOtherSessions: "mb-6 min-h-0!",
+  formFieldInput__signOutOfOtherSessions:
+    "size-4! shrink-0 rounded-[0.25rem]! p-0! checked:border-cream checked:bg-cream",
   formFieldLabel: label,
   formFieldInput: look.input,
   formFieldInputGroup: "border-0 bg-transparent shadow-none [&_input]:pr-11",
   formFieldInputShowPasswordButton: "mr-1 text-[#a4a4a2] hover:text-white",
-  formFieldErrorText: `mt-1.5 ${look.error}`,
+  formFieldErrorText: `mt-1.5 ${small} text-danger`,
   formFieldInfoText: `mt-1.5 ${small} text-[#a4a4a2]`,
   formFieldSuccessText: `mt-1.5 ${small} text-success`,
   formFieldWarningText: `mt-1.5 ${small} text-warning`,
@@ -80,10 +87,12 @@ export const clerkLook = {
   spinner:
     "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent",
   identityPreview:
-    "m-0 mt-1 flex justify-start gap-2 border-0 bg-transparent p-0",
+    "m-0 mt-2 flex justify-start gap-2 border-0 bg-transparent p-0",
   identityPreviewText: `${small} text-[#ededeb]`,
   otpCodeField:
     "flex min-h-[5.25rem] w-full flex-col items-stretch self-stretch gap-0 lg:min-h-[5rem] [&>div]:justify-start",
+  otpCodeFieldErrorText: `mt-1.5 ${small} text-danger`,
+  otpCodeFieldSuccessText: `mt-1.5 ${small} text-success`,
   otpCodeFieldInputs: "flex justify-start gap-2",
   otpCodeFieldInput:
     "size-12 max-h-none rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] font-ui text-[1.0625rem] text-ink lg:size-11 shadow-none! data-[feedback=error]:border-danger data-[focus-within=true]:outline-2 data-[focus-within=true]:outline-accent data-[focus-within=true]:-outline-offset-1",
@@ -94,6 +103,8 @@ export const clerkLook = {
   buttonArrowIcon: "hidden",
   footer: "m-0 block bg-none bg-transparent p-0 text-left",
   footerAction: `m-0 flex justify-start gap-1 p-0 ${look.footer}`,
+  /** Its help page only repeats the Support link under the form. */
+  footerAction__alternativeMethods: "hidden",
   footerItem:
     "m-0 mt-5 flex justify-start border-0 p-0 [&_div]:justify-start [&_p]:text-[max(0.75rem,12px)]",
   footerActionText: `${small} text-[#a4a4a2]`,

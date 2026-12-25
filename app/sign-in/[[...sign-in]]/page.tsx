@@ -2,6 +2,7 @@ import { ClerkFailed, ClerkLoading, SignIn } from "@clerk/nextjs";
 import { identityKind } from "../../../src/identity.ts";
 import { AuthCardFailed, AuthCardPending } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
+import { Alert } from "../../../web/arc/alert.tsx";
 import { look } from "../../homepage/account-look.ts";
 import {
   authUrl,
@@ -40,10 +41,12 @@ export default async function Page({
   const switchUrl = authUrl("/sign-up", redirectUrl);
   const ended =
     params.reason === SESSION_ENDED_REASON ? (
-      <div className={look.notice} role="status">
-        <p className={look.noticeTitle}>Your session ended</p>
-        <p>Sign in again to go back to where you were.</p>
-      </div>
+      <Alert
+        tone="info"
+        className={look.notice}
+        titleClassName={look.noticeTitle}
+        title="Your session ended"
+      />
     ) : null;
   if (identityKind() === "local") {
     const sso = await pageSso();

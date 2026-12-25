@@ -313,8 +313,13 @@ try {
         await page.getByRole("link", { name: other }).getAttribute("href"),
         `${path === "/sign-up" ? "/sign-in" : "/sign-up"}?redirect_url=%2Fadmin`,
       );
-      for (const link of ["Pricing", "Privacy", "Terms", "Support"])
-        await page.getByRole("link", { name: link, exact: true }).waitFor();
+      assert.deepEqual(
+        await page
+          .getByRole("navigation", { name: "Lux information" })
+          .getByRole("link")
+          .allInnerTexts(),
+        ["Privacy", "Terms", "Support"],
+      );
       assert.equal(
         await page.locator("canvas").isVisible(),
         name === "desktop",

@@ -1,4 +1,6 @@
 import AuthPage from "../auth-page";
+import { Alert } from "../../web/arc/alert.tsx";
+import { Button } from "../../web/arc/button.tsx";
 import { look } from "../homepage/account-look.ts";
 import { readRecipientLink } from "../../src/alert-recipients";
 
@@ -21,13 +23,17 @@ function Choice({
 }) {
   return (
     <form
+      className={look.action}
       method="post"
       action={`/api/alert-emails?token=${encodeURIComponent(token)}&action=${action}`}
     >
-      {/* design-system: native button: matches the sign-in buttons on this public page and works without scripts. */}
-      <button type="submit" className={secondary ? look.quiet : look.strong}>
+      <Button
+        variant={secondary ? "secondary" : "primary"}
+        type="submit"
+        className={secondary ? look.quiet : look.strong}
+      >
         {label}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -64,10 +70,11 @@ export default async function Page({
           </p>
         ) : null}
         {full && link?.state === "unsubscribed" ? (
-          <p className={look.noteError} role="alert">
-            This Lux account already emails the most people it can. Ask the
-            person who added you to remove someone.
-          </p>
+          <Alert
+            tone="danger"
+            className={look.noteError}
+            title="This Lux account already emails the most people it can. Ask the person who added you to remove someone."
+          />
         ) : null}
         {link?.state === "pending" ? (
           <>

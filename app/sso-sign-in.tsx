@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { Alert } from "../web/arc/alert.tsx";
+import { LinkButton } from "../web/arc/button.tsx";
 import { look } from "./homepage/account-look.ts";
 import { authUrl } from "./auth-redirect";
 
@@ -19,9 +21,12 @@ export function SsoButton({
   redirectUrl: string;
 }) {
   return (
-    <a className={look.quiet} href={authUrl("/sso/start", redirectUrl)}>
+    <LinkButton
+      className={look.quiet}
+      href={authUrl("/sso/start", redirectUrl)}
+    >
       Continue with {name}
-    </a>
+    </LinkButton>
   );
 }
 
@@ -48,10 +53,14 @@ export async function SsoFailureNotice({
       : undefined;
   if (!message) return null;
   return (
-    <div className={look.notice} role="alert">
-      <p className={look.noticeTitle}>Couldn't sign you in</p>
-      <p>{message}</p>
-    </div>
+    <Alert
+      tone="danger"
+      className={look.notice}
+      titleClassName={look.noticeTitle}
+      title="Couldn't sign you in"
+    >
+      {message}
+    </Alert>
   );
 }
 

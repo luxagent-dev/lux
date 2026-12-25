@@ -43,7 +43,11 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
     password: { subtitle: "" },
     emailCode: { subtitle: codeSent },
     forgotPassword: { subtitle: codeSent, subtitle_email: codeSent },
-    forgotPasswordAlternativeMethods: { title: "Forgot password?" },
+    forgotPasswordAlternativeMethods: {
+      title: "Forgot password?",
+      label__alternativeMethods: "or",
+    },
+    resetPassword: { formButtonPrimary: "Reset password" },
     alternativeMethods: { subtitle: "" },
   },
   formFieldInputPlaceholder__emailAddress: "",
@@ -57,13 +61,11 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
   },
 };
 
-const informationLinks = [
-  ...Object.entries(publicPages).map(([path, label]) => ({
-    label,
-    href: `/${path}`,
-  })),
-  { label: "For agents", href: "/llms.txt" },
-];
+// Someone making an account needs the policies and a way to get help. The
+// public pages keep the full list in public-links.tsx.
+const informationLinks = (["privacy", "terms", "support"] as const).map(
+  (path) => ({ label: publicPages[path], href: `/${path}` }),
+);
 
 export default function AuthPage({ children }: { children: ReactNode }) {
   return (

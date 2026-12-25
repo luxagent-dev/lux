@@ -592,7 +592,8 @@ html[data-smooth]:has(.landing) {
     animation: landing-live-dot 2s ease-in-out infinite;
   }
 
-  .spin {
+  .spin,
+  .arc-spinner {
     animation: landing-spin 0.7s linear infinite;
   }
 

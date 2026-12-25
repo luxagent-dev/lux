@@ -1,6 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { Alert } from "../web/arc/alert.tsx";
+import { Button } from "../web/arc/button.tsx";
 import { Pending, SLOW_AFTER_MS, useSlow } from "../web/loading.tsx";
 import { look } from "./homepage/account-look.ts";
 
@@ -91,27 +93,21 @@ export function AuthCardFailed({
 }) {
   return (
     <Card flow={flow} switchUrl={switchUrl}>
-      <div role="alert">
-        <h2 className={look.failed}>
-          {flow === "sign-in" ? "Sign-in" : "Sign-up"} didn’t load
-        </h2>
-        <p className={look.failedText}>
-          Check your connection, then try again.
-        </p>
-        <div className={look.actions}>
-          {/* design-system: native button: the same button as Clerk's form, from the homepage's look. */}
-          <button
-            type="button"
-            className={look.strong}
-            onClick={() => window.location.reload()}
-          >
-            Try again
-          </button>
-          <a className={look.quiet} href="/support">
-            Contact support
-          </a>
-        </div>
-      </div>
+      <Alert
+        tone="danger"
+        className={look.notice}
+        titleClassName={look.noticeTitle}
+        title={`${flow === "sign-in" ? "Sign-in" : "Sign-up"} didn’t load`}
+      >
+        Check your connection, then try again.
+      </Alert>
+      <Button
+        className={look.strong}
+        variant="primary"
+        onClick={() => window.location.reload()}
+      >
+        Try again
+      </Button>
     </Card>
   );
 }
