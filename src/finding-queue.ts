@@ -1,4 +1,9 @@
-import { identityKind, isPersonOwner, memberId } from "./identity.ts";
+import {
+  identityKind,
+  isPersonOwner,
+  memberId,
+  personOwner,
+} from "./identity.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -14,6 +19,12 @@ import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { ensure, UserError } from "./domain.ts";
+import {
+  cancelInvitationsFrom,
+  FINDING_INVITER_ACTIVE,
+  INVITATION_ENDED,
+  inviterAccountActive,
+} from "./invitation-access.ts";
 import type { Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
@@ -570,7 +581,7 @@ export async function createFindingTeamInvite(
       [store.owner],
     );
     const pendingCount = await store.query(
-      "SELECT count(*)::int AS count FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now()",
+      `SELECT count(*)::int AS count FROM lux_finding_team_invites i WHERE i.owner=$1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at>now() AND ${FINDING_INVITER_ACTIVE}`,
       [store.owner],
     );
     ensure(
@@ -613,12 +624,12 @@ export async function acceptFindingTeamInvite(
   const token = findingTeamInviteAcceptSchema.parse(raw).token;
   const invite = (
     await store.query(
-      `SELECT owner,email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
+      `SELECT owner,email,role,created_by AS "createdBy",accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
      FROM lux_finding_team_invites WHERE token_hash=$1 AND cancelled_at IS NULL`,
       [digest(token)],
     )
   ).rows[0];
-  ensure(invite, "This invitation is not valid.", 404);
+  ensure(invite, INVITATION_ENDED, 404);
   ensure(
     invite.email === email.trim().toLowerCase(),
     "Sign in with the email address that received this invitation.",
@@ -632,14 +643,16 @@ export async function acceptFindingTeamInvite(
     );
     return { joined: true, workspaceOwner: invite.owner };
   }
+  ensure(await inviterAccountActive(invite.createdBy), INVITATION_ENDED, 404);
   const result = new PostgresStore(invite.owner, store.pool);
   await result.transaction(async () => {
     await lockWorkspace(result);
     const current = (
       await result.query(
-        `SELECT email,role,accepted_user_id AS "acceptedUserId",accepted_at AS "acceptedAt"
-         FROM lux_finding_team_invites WHERE owner=$1 AND token_hash=$2
-         AND cancelled_at IS NULL AND expires_at>now() FOR UPDATE`,
+        `SELECT i.email,i.role,i.accepted_user_id AS "acceptedUserId",i.accepted_at AS "acceptedAt",
+           ${FINDING_INVITER_ACTIVE} AS "inviterActive"
+         FROM lux_finding_team_invites i WHERE i.owner=$1 AND i.token_hash=$2
+         AND i.cancelled_at IS NULL AND i.expires_at>now() FOR UPDATE`,
         [invite.owner, digest(token)],
       )
     ).rows[0];
@@ -657,11 +670,15 @@ export async function acceptFindingTeamInvite(
       );
       return;
     }
+    ensure(current.inviterActive, INVITATION_ENDED, 404);
     await result.query(
       `INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$3,$4)
        ON CONFLICT(owner,user_id) DO UPDATE SET email=EXCLUDED.email,role=EXCLUDED.role`,
       [invite.owner, userId, email.trim().toLowerCase(), current.role],
     );
+    // Joining again with a lower role ends the right to invite.
+    if (current.role !== "admin")
+      await cancelInvitationsFrom(result, personOwner(userId), invite.owner);
     const accepted = await result.query(
       "UPDATE lux_finding_team_invites SET accepted_at=now(),accepted_user_id=$3 WHERE owner=$1 AND token_hash=$2 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() RETURNING id",
       [invite.owner, digest(token), userId],
@@ -806,7 +823,7 @@ export async function findingTeam(store: PostgresStore) {
       [store.owner],
     ),
     store.query(
-      'SELECT id,email,role,created_by AS "createdBy",created_at AS "createdAt",expires_at AS "expiresAt" FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() ORDER BY created_at DESC',
+      `SELECT id,email,role,created_by AS "createdBy",created_at AS "createdAt",expires_at AS "expiresAt" FROM lux_finding_team_invites i WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at>now() AND ${FINDING_INVITER_ACTIVE} ORDER BY created_at DESC`,
       [store.owner],
     ),
   ]);
@@ -842,6 +859,7 @@ export async function removeFindingTeamMember(
       [store.owner, userId],
     );
     ensure(result.rowCount, "Team member not found.", 404);
+    await cancelInvitationsFrom(store, personOwner(userId), store.owner);
     await store.query(
       "DELETE FROM lux_finding_notifications WHERE owner=$1 AND recipient_user_id=$2",
       [store.owner, userId],

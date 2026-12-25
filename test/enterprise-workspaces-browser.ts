@@ -5,6 +5,7 @@
 // loses the page, or a screen fails the UI policy at phone or desktop width.
 // Browser uses the built app and real PostgreSQL handlers. Only Clerk identity
 // is supplied by this fixture; no provider calls or customer resources are used.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

@@ -3,6 +3,7 @@
 // duplicates membership, an invitation demotes a member, transfer removes the
 // last owner, or user deletion destroys company data. Exercise real HTTP
 // handlers and PostgreSQL throughout.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
