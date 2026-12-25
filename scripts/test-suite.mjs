@@ -403,6 +403,16 @@ try {
       max: 1,
     });
     try {
+      // A stopped file may have left the server still creating its database,
+      // which would appear after the list below was read.
+      const { rows: creating } = await admin.query(
+        "SELECT pg_terminate_backend(pid, 10000) AS ended FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND state = 'active' AND query ILIKE 'CREATE DATABASE%' AND strpos(query, $1) > 0",
+        [namespace],
+      );
+      assert(
+        creating.every(({ ended }) => ended),
+        "A test database is still being created.",
+      );
       const { rows } = await admin.query(
         "SELECT datname FROM pg_database WHERE starts_with(datname, $1)",
         [namespace],
