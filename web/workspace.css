@@ -2285,9 +2285,14 @@ span.frame-action {
   background: var(--color-kumo-elevated);
   border-radius: var(--radius-lg);
 }
+/* Menus and dialogs are measured from the top of the page. From its end, where
+   they are in the document, a change of the page's height would move them. */
 [data-base-ui-portal] {
-  position: relative;
+  position: absolute;
   z-index: 50;
+  top: 0;
+  right: 0;
+  left: 0;
 }
 /* Create agent changes height as Examples come and go, and the plan review
    follows it. Anchor their tops so the field being typed in stays still and
