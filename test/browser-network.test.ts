@@ -14,7 +14,7 @@ import { WebSocketServer } from "ws";
 import { Store } from "./sqlite-store.ts";
 import { startBrowserProxy } from "../src/browser-network.ts";
 import { Runner } from "../src/runner.ts";
-import { agentSchema, projectSchema } from "../src/domain.ts";
+import { canAssert, agentSchema, projectSchema } from "../src/domain.ts";
 
 // Ways live pages can fail or escape Lux:
 // 1. A long-poll that the server holds open for more than 15 seconds is cut off.
@@ -417,6 +417,30 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       ),
       log,
     );
+
+    await t.test("a changing path stops at 20 reasons", async () => {
+      await page.evaluate(async () => {
+        for (let n = 0; n < 40; n++)
+          await fetch(`/private-${n}`, {
+            headers: { accept: "text/event-stream" },
+          }).catch(() => {});
+      });
+      await browser("inspect", {});
+      // Later results stay short, and what they show can still be reported.
+      const evidence = await runner.executor.browserAction(run, {
+        identity: "browser",
+        action: "inspect",
+      });
+      assert.equal(evidence.observation.stopped!.length, 20);
+      assert.deepEqual(evidence.observation.blocked, []);
+      assert(
+        canAssert(evidence, {
+          field: "body",
+          operator: "contains",
+          value: "Connection failed",
+        }),
+      );
+    });
   } finally {
     await runner.executor.close();
     names.forEach((name, index) => {
