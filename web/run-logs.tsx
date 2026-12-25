@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { Input } from "@cloudflare/kumo/components/input";
-import { Loader } from "@cloudflare/kumo/components/loader";
-import { Select } from "@cloudflare/kumo/components/select";
+import { SearchField } from "./arc/field.tsx";
+import { Pending, Placeholder } from "./loading.tsx";
+import { Select } from "./arc/select.tsx";
 import type {
   RunLog,
   RunLogCounts,
@@ -57,6 +57,9 @@ const NO_FILTERS: Filters = {
 };
 
 /** The address a record's own link opens: the logs page with that record open. */
+// Bars that make the chart worth reading beside a finding.
+const SHAPE_BINS = 6;
+
 export const runLogHref = (
   runId: string,
   findingId?: string,
@@ -217,10 +220,9 @@ export function RunLogs({
     : "Linked to a finding";
 
   const search = (
-    <Input
+    <SearchField
       className="run-logs-search"
-      type="search"
-      aria-label="Search records"
+      label="Search records"
       placeholder="Search by address, action or text"
       value={typed}
       onValueChange={setTyped}
@@ -260,11 +262,15 @@ export function RunLogs({
         </Button>
       </div>
     ) : !data ? (
-      <div className="run-logs-message">
-        <span className="loading-line">
-          <Loader /> Loading records…
-        </span>
-      </div>
+      <Pending label="Loading records" className="run-logs-list">
+        {["46%", "58%", "38%"].map((width) => (
+          <div className="run-log run-log-row" key={width}>
+            <Placeholder width={64} />
+            <Placeholder width={72} />
+            <Placeholder width={width} />
+          </div>
+        ))}
+      </Pending>
     ) : !data.total ? (
       <div className="run-logs-message">
         <p>No records were saved from this run.</p>
@@ -345,9 +351,14 @@ export function RunLogs({
       </>
     );
 
-  const timeline = data?.timeline ? (
-    <RunLogTimeline timeline={data.timeline} />
-  ) : null;
+  // Beside a finding the chart earns its place only when it has a shape to
+  // show; a bar or two says less than the list under it.
+  const timeline =
+    data?.timeline &&
+    (page ||
+      data.timeline.bins.filter((bin) => bin.count).length >= SHAPE_BINS) ? (
+      <RunLogTimeline timeline={data.timeline} />
+    ) : null;
 
   if (!page)
     return (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { Button } from "./arc/button.tsx";
+import { Menu } from "./arc/menu.tsx";
 import { workspaceRoleLabels } from "../src/workspace-roles.ts";
 import type { WorkspaceSummary } from "../src/workspace-inputs.ts";
 import { navigate, type RequestFn } from "./model.ts";
@@ -81,8 +81,8 @@ export function WorkspaceSwitcher({
   // Nothing to name yet: the list has not loaded and no name was saved.
   if (!label) return null;
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger
+    <Menu>
+      <Menu.Trigger
         render={
           <Button variant="ghost" className="workspace-switcher">
             <WorkspaceTile name={label} />
@@ -91,11 +91,11 @@ export function WorkspaceSwitcher({
           </Button>
         }
       />
-      <DropdownMenu.Content align={align} className="workspace-switcher-menu">
+      <Menu.Content align={align} className="workspace-switcher-menu">
         {accountEmail ? (
           <div className="workspace-switcher-account">{accountEmail}</div>
         ) : null}
-        <DropdownMenu.RadioGroup
+        <Menu.RadioGroup
           value={list?.current}
           onValueChange={(owner) => {
             const next = list?.workspaces.find((w) => w.owner === owner);
@@ -104,7 +104,7 @@ export function WorkspaceSwitcher({
           }}
         >
           {list?.workspaces.map((workspace) => (
-            <DropdownMenu.RadioItem
+            <Menu.RadioItem
               key={workspace.owner}
               value={workspace.owner}
               icon={<WorkspaceTile name={workspaceName(workspace)} />}
@@ -119,29 +119,25 @@ export function WorkspaceSwitcher({
                       workspace.role as keyof typeof workspaceRoleLabels
                     ]}
               </span>
-              <DropdownMenu.RadioItemIndicator className="workspace-switcher-indicator" />
-            </DropdownMenu.RadioItem>
+            </Menu.RadioItem>
           ))}
-        </DropdownMenu.RadioGroup>
-        <DropdownMenu.Item
-          icon={<PlusIcon />}
-          onClick={() => go("new-workspace")}
-        >
+        </Menu.RadioGroup>
+        <Menu.Item icon={<PlusIcon />} onClick={() => go("new-workspace")}>
           Create company workspace
-        </DropdownMenu.Item>
+        </Menu.Item>
         {company ? (
           <>
-            <DropdownMenu.Separator />
+            <Menu.Separator />
             {current.role === "admin" ? (
-              <DropdownMenu.Item
+              <Menu.Item
                 icon={<UserPlusIcon />}
                 onClick={() => go("workspace/members?invite")}
               >
                 Invite people
-              </DropdownMenu.Item>
+              </Menu.Item>
             ) : null}
             {current.role === "billing" ? null : (
-              <DropdownMenu.Item
+              <Menu.Item
                 icon={<SettingsIcon />}
                 onClick={() =>
                   go(
@@ -152,11 +148,11 @@ export function WorkspaceSwitcher({
                 }
               >
                 Workspace settings
-              </DropdownMenu.Item>
+              </Menu.Item>
             )}
           </>
         ) : null}
-      </DropdownMenu.Content>
-    </DropdownMenu>
+      </Menu.Content>
+    </Menu>
   );
 }

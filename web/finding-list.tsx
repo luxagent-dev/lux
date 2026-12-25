@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
 import { CheckIcon, DownIcon, UserPlusIcon, MoreIcon } from "./icons.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
@@ -132,7 +132,7 @@ export function FindingList({
             open={expanded || state.category === "open" || ordered.length === 1}
           >
             <summary>
-              <DownIcon size={14} className="finding-list-chevron" />
+              <DownIcon size={12} className="finding-list-chevron" />
               <FindingStateMark state={state} workflow={workflow} />
               <h3>{state.name}</h3>
               <span className="finding-list-count">{rows.length}</span>
@@ -179,14 +179,8 @@ export function FindingList({
                           );
                     }}
                   >
-                    {selection ? (
-                      <span className="finding-list-select">
-                        {selection(item)}
-                      </span>
-                    ) : (
-                      <FindingStateMark state={state} workflow={workflow} />
-                    )}
-                    <div className="finding-list-title">
+                    {/* A column of its own, so every title starts on one line. */}
+                    <span className="finding-list-lead">
                       {!read ? (
                         <span
                           className="unread-dot"
@@ -194,7 +188,11 @@ export function FindingList({
                           aria-label="Unread"
                         />
                       ) : null}
+                      {selection?.(item)}
+                    </span>
+                    <div className="finding-list-title">
                       <a
+                        title={item.title}
                         href={`#finding/${item.id}`}
                         aria-current={openId === item.id ? "true" : undefined}
                         onClick={
@@ -213,9 +211,11 @@ export function FindingList({
                     </time>
                     <div className="finding-list-meta">
                       <SeverityMark level={item.severity} />
-                      <span className="finding-list-path">{path}</span>
+                      <span className="finding-list-path" title={path}>
+                        {path}
+                      </span>
                       {isFindingSnoozed(item) ? (
-                        <span className="finding-list-path">
+                        <span className="finding-list-snooze">
                           Snoozed until {date(item.snoozedUntil!)}
                         </span>
                       ) : null}
@@ -252,46 +252,37 @@ export function FindingList({
                         ["confirmed", "suspected"].includes(item.status) ? (
                           <ControlTooltip label="Mark fixed">
                             <Button
-                              variant="secondary"
+                              variant="ghost"
+                              shape="square"
                               size="sm"
                               icon={<CheckIcon size={14} />}
                               aria-label={`Mark fixed: ${item.title}`}
                               disabled={actions.disabled}
                               onClick={() => actions.markFixed!(item)}
-                            >
-                              <span className="finding-list-action-label">
-                                Mark fixed
-                              </span>
-                            </Button>
+                            />
                           </ControlTooltip>
                         ) : null}
                         <ControlTooltip label="Assign">
                           <Button
-                            variant="secondary"
+                            variant="ghost"
+                            shape="square"
                             size="sm"
                             icon={<UserPlusIcon size={14} />}
                             aria-label={`Assign ${item.title}`}
                             disabled={actions.disabled}
                             onClick={(event) => actions.assign(item, event)}
-                          >
-                            <span className="finding-list-action-label">
-                              Assign
-                            </span>
-                          </Button>
+                          />
                         </ControlTooltip>
                         <ControlTooltip label="Manage">
                           <Button
-                            variant="secondary"
+                            variant="ghost"
+                            shape="square"
                             size="sm"
                             icon={<MoreIcon size={14} />}
                             aria-label={`Manage ${item.title}`}
                             disabled={actions.disabled}
                             onClick={(event) => actions.manage(item, event)}
-                          >
-                            <span className="finding-list-action-label">
-                              Manage
-                            </span>
-                          </Button>
+                          />
                         </ControlTooltip>
                       </div>
                     ) : null}

@@ -60,6 +60,18 @@ import {
   webUrl,
 } from "./finding-links.tsx";
 import { FindingEvidence, findingEvidenceItem } from "./finding-evidence.tsx";
+import { FindingListPlaceholder } from "./finding-list-placeholder.tsx";
+import {
+  FindingPlaceholder,
+  ScreenshotPlaceholder,
+} from "./finding-placeholder.tsx";
+import {
+  Button as ArcButton,
+  LinkButton as ArcLinkButton,
+} from "./arc/button.tsx";
+import { EmptyState as ArcEmptyState } from "./arc/empty-state.tsx";
+import { Input as ArcInput } from "./arc/field.tsx";
+import { Select as ArcSelect } from "./arc/select.tsx";
 import {
   Fragment,
   Suspense,
@@ -92,6 +104,8 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
+  CloseIcon,
+  WarningIcon,
   FullscreenIcon,
   AdminIcon,
   HomeIcon,
@@ -1892,7 +1906,18 @@ export function Dashboard({
                     id={firstFinding.id}
                     version={firstFinding.version}
                   />
-                ) : null
+                ) : findingsAlone ? null : firstFinding.empty ? (
+                  <div className="finding-none">
+                    <ArcEmptyState
+                      icon={<BugIcon size={20} />}
+                      title="No finding open"
+                    >
+                      Findings in the list open here.
+                    </ArcEmptyState>
+                  </div>
+                ) : (
+                  <FindingPlaceholder />
+                )
               ) : (
                 <WorkspaceView {...viewProps} />
               )}
@@ -2319,17 +2344,17 @@ function SidebarProjects({
   return (
     <Sidebar.Group className="sidebar-projects">
       <div className="sidebar-projects-heading">
-        <Button
+        <ArcButton
           variant="ghost"
           aria-expanded={shown}
           onClick={() => setShown((value) => !value)}
         >
           <span>Projects</span>
           <DownIcon size={12} />
-        </Button>
+        </ArcButton>
         {add ? (
           <ControlTooltip label="Add project" portal>
-            <Button
+            <ArcButton
               variant="ghost"
               shape="square"
               aria-label="Add project"
@@ -2925,7 +2950,8 @@ function DetailUnavailable({
 }) {
   const [retrying, setRetrying] = useState(false);
   return (
-    <EmptyState
+    <ArcEmptyState
+      icon={<WarningIcon size={20} />}
       title={
         error.notFound
           ? `${kind === "run" ? "Run" : "Finding"} not found`
@@ -2933,7 +2959,7 @@ function DetailUnavailable({
       }
       action={
         <div className="empty-actions">
-          <Button
+          <ArcButton
             variant="secondary"
             loading={retrying}
             onClick={() => {
@@ -2942,11 +2968,11 @@ function DetailUnavailable({
             }}
           >
             Try again
-          </Button>
+          </ArcButton>
           {error.notFound && hosted && signOut ? (
-            <Button variant="ghost" onClick={signOut}>
+            <ArcButton variant="ghost" onClick={signOut}>
               Sign out
-            </Button>
+            </ArcButton>
           ) : null}
         </div>
       }
@@ -2958,7 +2984,7 @@ function DetailUnavailable({
           : accountEmail
             ? `You're signed in as ${accountEmail}, and this ${kind} isn't in that account.`
             : `This ${kind} isn't in the account you're signed in to.`}
-    </EmptyState>
+    </ArcEmptyState>
   );
 }
 
@@ -3095,64 +3121,6 @@ function RunPlaceholder() {
         </div>
       </div>
     </Pending>
-  );
-}
-
-function FindingListPlaceholder({ label = "Loading findings" }) {
-  return (
-    <div className="finding-inbox">
-      <header className="page-top">
-        <div className="finding-inbox-title">
-          <h1>Findings</h1>
-        </div>
-      </header>
-      <PlaceholderRows label={label} />
-    </div>
-  );
-}
-
-// Laid out like FindingView, with the title when the workspace already has it.
-function FindingPlaceholder({ title }: { title?: string }) {
-  return (
-    <div className="finding-page finding-queue-detail">
-      <div className="queue-detail-card">
-        <div className="finding-bar pending" aria-hidden="true">
-          <div className="finding-location">
-            <p className="sub">
-              <Placeholder width={180} />
-            </p>
-          </div>
-          <div className="finding-report-actions">
-            {[56, 72, 56].map((width, index) => (
-              <PlaceholderButton key={index} width={width} />
-            ))}
-          </div>
-        </div>
-        <div className="finding-heading">
-          {title ? (
-            <h1>{title}</h1>
-          ) : (
-            <div className="pending">
-              <Placeholder width="62%" size="title" />
-            </div>
-          )}
-          <Pending label="Loading finding" className="finding-facts">
-            <Placeholder width={220} />
-          </Pending>
-        </div>
-        <div className="pending finding-placeholder-text">
-          <Placeholder width="58%" />
-          <div className="finding-comparison">
-            {["Expected", "Happened"].map((name) => (
-              <section key={name}>
-                <h3>{name}</h3>
-                <Placeholder width="72%" />
-              </section>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -4978,13 +4946,17 @@ function BugFeedEmpty({
             : "No bugs found yet.";
   return (
     <div data-bug-feed-empty>
-      <EmptyState
+      <ArcEmptyState
+        icon={<BugIcon size={20} />}
         title={title}
         action={
           active || failed ? (
-            <Button onClick={() => navigate(`run/${(active || latest)!.id}`)}>
+            <ArcButton
+              variant="primary"
+              onClick={() => navigate(`run/${(active || latest)!.id}`)}
+            >
               View run
-            </Button>
+            </ArcButton>
           ) : agent ? (
             <RunButton
               agentId={agent.id}
@@ -4994,15 +4966,15 @@ function BugFeedEmpty({
               {latest ? "Run again" : `Run ${agent.name}`}
             </RunButton>
           ) : (
-            <Button
+            <ArcButton
               id="start-testing"
-              className="primary-action"
+              variant="primary"
               onClick={() =>
                 openEditor({ type: state.projects.length ? "agent" : "setup" })
               }
             >
               Start testing
-            </Button>
+            </ArcButton>
           )
         }
       />
@@ -5027,7 +4999,7 @@ function FindingLocation({
       : "";
   return (
     <div className="finding-location">
-      <p className="sub">
+      <p className="sub" title={`${prefix}${label}`}>
         {prefix}
         {url ? <ExternalLink href={url.href}>{label}</ExternalLink> : label}
       </p>
@@ -5275,6 +5247,30 @@ function FindingView({
       setMarkingFixed(false);
     }
   };
+  // One filled button: Mark fixed, or creating the issue where that is not
+  // on offer.
+  const linearFirst = canEdit && canSnooze && !canMarkFixed && !fixStatus;
+  const linear = ["confirmed", "suspected", "duplicate"].includes(
+    finding.status,
+  ) ? (
+    <DeferredContent
+      placeholder={
+        <Pending inline label="Loading Linear">
+          <PlaceholderButton width={108} />
+        </Pending>
+      }
+    >
+      <LinearFindingAction
+        key={finding.id}
+        finding={finding}
+        request={request}
+        readOnly={readOnly}
+        primary={linearFirst}
+        resume={resumeLinearFindingId === id}
+        onResumeHandled={clearResumeLinearFinding}
+      />
+    </DeferredContent>
+  ) : null;
   const saved = runDetail?.evidence ?? [];
   const screenshot = findingEvidenceItem(finding, saved);
   const hasScreenshot = !!(
@@ -5347,13 +5343,13 @@ function FindingView({
             <div>
               <h3>Note</h3>
               {canEdit ? (
-                <Button
+                <ArcButton
                   variant="ghost"
                   size="sm"
                   onClick={() => setNoteOpen(true)}
                 >
                   Edit note
-                </Button>
+                </ArcButton>
               ) : null}
             </div>
             <p>{finding.note}</p>
@@ -5366,7 +5362,7 @@ function FindingView({
           {canEdit ? (
             <>
               <div className="queue-controls">
-                <Select
+                <ArcSelect
                   label="Priority"
                   value={finding.priority || "normal"}
                   items={{
@@ -5379,7 +5375,7 @@ function FindingView({
                     void update({ priority: String(value) })
                   }
                 />
-                <Select
+                <ArcSelect
                   label="Assignee"
                   value={finding.assigneeId || ""}
                   items={{ "": "Unassigned", ...memberItems }}
@@ -5414,8 +5410,8 @@ function FindingView({
         <section className="finding-screenshot" aria-label="Screenshot">
           <h3>Screenshot</h3>
           {evidenceState.state === "loading" ? (
-            <Pending inline label="Loading screenshot">
-              <Placeholder width="42%" />
+            <Pending label="Loading screenshot">
+              <ScreenshotPlaceholder />
             </Pending>
           ) : evidenceState.state === "failed" ? (
             <p className="hint">Screenshot could not be loaded.</p>
@@ -5430,24 +5426,25 @@ function FindingView({
         <section className="finding-evidence-section" aria-label="Evidence">
           <header>
             <h3>Evidence</h3>
-            <LinkButton
+            <ArcLinkButton
               variant="ghost"
               size="sm"
               icon={<FullscreenIcon size={14} />}
+              className="finding-evidence-link"
               href={runLogHref(finding.runId, finding.id)}
             >
               Open full logs
-            </LinkButton>
+            </ArcLinkButton>
           </header>
           {evidenceState.state === "failed" ? (
             <div role="alert">
               <p>{evidenceState.message}</p>
-              <Button
+              <ArcButton
                 variant="secondary"
                 onClick={() => setEvidenceAttempt((value) => value + 1)}
               >
                 Retry evidence
-              </Button>
+              </ArcButton>
             </div>
           ) : runDetail?.evidenceExpired ? (
             <p className="hint">Evidence expired.</p>
@@ -5601,39 +5598,23 @@ function FindingView({
             </p>
           ) : null}
           <div className="finding-actions">
-            {["confirmed", "suspected", "duplicate"].includes(
-              finding.status,
-            ) ? (
-              <DeferredContent
-                placeholder={
-                  <Pending inline label="Loading Linear">
-                    <PlaceholderButton width={56} />
-                  </Pending>
-                }
-              >
-                <LinearFindingAction
-                  key={finding.id}
-                  finding={finding}
-                  request={request}
-                  readOnly={readOnly}
-                  resume={resumeLinearFindingId === id}
-                  onResumeHandled={clearResumeLinearFinding}
-                />
-              </DeferredContent>
-            ) : null}
+            {linearFirst ? linear : null}
             {canMarkFixed ? (
-              <Button
-                variant="secondary"
-                icon={<CheckIcon size={14} />}
+              <ArcButton
+                variant="primary"
+                className="finding-mark-fixed"
+                icon={<CheckIcon size={16} />}
                 loading={markingFixed}
                 onClick={() => void markFixed()}
               >
                 Mark fixed
-              </Button>
+              </ArcButton>
             ) : null}
             {canEdit ? (
-              <Select
+              <ArcSelect
                 aria-label="State"
+                className="finding-state-select"
+                icon={<FindingStateMark state={current} workflow={workflow} />}
                 value={finding.queueState || "triage"}
                 items={Object.fromEntries(
                   workflow.map((item) => [item.key, item.name]),
@@ -5659,6 +5640,7 @@ function FindingView({
                 }}
               />
             ) : null}
+            {linearFirst ? null : linear}
             {hasMoreActions ? (
               <Collapsible.Root
                 className="finding-action-menu"
@@ -5673,15 +5655,16 @@ function FindingView({
               >
                 <Collapsible.Trigger
                   render={
-                    <Button
+                    <ArcButton
                       variant="secondary"
                       className="finding-more-trigger"
+                      icon={<MoreIcon />}
                       aria-label="More finding actions"
                       ref={actionsTrigger}
                     />
                   }
                 >
-                  More
+                  <span>More</span>
                 </Collapsible.Trigger>
                 <Collapsible.Panel
                   className="finding-action-list"
@@ -5689,30 +5672,33 @@ function FindingView({
                   aria-label="Finding actions"
                 >
                   {!finding.note ? (
-                    <Button
+                    <ArcButton
                       variant="ghost"
+                      icon={<EditIcon />}
                       onClick={() => {
                         closeActions();
                         setNoteOpen(true);
                       }}
                     >
                       Add note
-                    </Button>
+                    </ArcButton>
                   ) : null}
                   {canSnooze ? (
-                    <Button
+                    <ArcButton
                       variant="ghost"
+                      icon={<HistoryIcon />}
                       onClick={() => {
                         closeActions();
                         setSnoozeOpen(true);
                       }}
                     >
                       Snooze finding
-                    </Button>
+                    </ArcButton>
                   ) : null}
                   {canMarkNotABug ? (
-                    <Button
+                    <ArcButton
                       variant="ghost"
+                      icon={<CloseIcon />}
                       onClick={() => {
                         closeActions();
                         setError("");
@@ -5724,10 +5710,10 @@ function FindingView({
                       }}
                     >
                       Not a bug
-                    </Button>
+                    </ArcButton>
                   ) : null}
                   {canSendToTracker ? (
-                    <Button
+                    <ArcButton
                       variant="ghost"
                       icon={<ServiceLogo service="github" />}
                       onClick={() => {
@@ -5736,10 +5722,10 @@ function FindingView({
                       }}
                     >
                       GitHub issue
-                    </Button>
+                    </ArcButton>
                   ) : null}
                   {canSendToTracker ? (
-                    <Button
+                    <ArcButton
                       variant="ghost"
                       icon={<ServiceLogo service="jira" />}
                       onClick={() => {
@@ -5748,7 +5734,7 @@ function FindingView({
                       }}
                     >
                       Jira issue
-                    </Button>
+                    </ArcButton>
                   ) : null}
                   {canVerify &&
                   (finding.status === "confirmed" ||
@@ -5794,15 +5780,15 @@ function FindingView({
             }}
             footer={
               <>
-                <Button
+                <ArcButton
                   variant="secondary"
                   disabled={transition.phase === "saving"}
                   onClick={() => setTransition(undefined)}
                 >
                   Cancel
-                </Button>
-                <Button
-                  className="primary-action"
+                </ArcButton>
+                <ArcButton
+                  variant="primary"
                   type="submit"
                   form="finding-transition-form"
                   disabled={
@@ -5814,7 +5800,7 @@ function FindingView({
                     : transitionNotABug
                       ? "Mark not a bug"
                       : "Move bug"}
-                </Button>
+                </ArcButton>
               </>
             }
           >
@@ -5835,7 +5821,7 @@ function FindingView({
                 else setTransition({ ...transition, phase: "editing" });
               }}
             >
-              <Input
+              <ArcInput
                 label={transitionNotABug ? "Why is this expected?" : "Reason"}
                 required
                 autoFocus
@@ -5991,7 +5977,7 @@ function FindingHistoryPanel({
                 }}
               />
             ) : (
-              <Select
+              <ArcSelect
                 aria-label="Original bug"
                 value={target || null}
                 onValueChange={(value) => setTarget(String(value || ""))}
@@ -6006,7 +5992,7 @@ function FindingHistoryPanel({
                 }}
               />
             )}
-            <Input
+            <ArcInput
               aria-label="Grouping reason"
               placeholder="Reason for this change"
               required
@@ -6014,9 +6000,9 @@ function FindingHistoryPanel({
               value={reason}
               onValueChange={setReason}
             />
-            <Button type="submit" disabled={!target || !reason.trim()}>
+            <ArcButton type="submit" disabled={!target || !reason.trim()}>
               Save grouping
-            </Button>
+            </ArcButton>
           </form>
         ) : null}
       </Collapsible.DefaultPanel>
@@ -6052,16 +6038,18 @@ function FindingResolution({
         active={Boolean(active)}
       />
       {regression ? (
-        <LinkButton
+        <ArcLinkButton
           variant="ghost"
+          icon={<AgentIcon />}
           href={`#agent/${regression.id}`}
           onClick={closeActions}
         >
           Open regression test
-        </LinkButton>
+        </ArcLinkButton>
       ) : (
-        <Button
+        <ArcButton
           variant="ghost"
+          icon={<AgentIcon />}
           disabled={Boolean(active)}
           onClick={() => {
             closeActions();
@@ -6076,16 +6064,17 @@ function FindingResolution({
           }}
         >
           Save as regression test
-        </Button>
+        </ArcButton>
       )}
       {finding.fixRunId ? (
-        <LinkButton
+        <ArcLinkButton
           variant="ghost"
+          icon={<CheckIcon />}
           href={`#run/${finding.fixRunId}`}
           onClick={closeActions}
         >
           Latest verification
-        </LinkButton>
+        </ArcLinkButton>
       ) : null}
     </>
   );
@@ -7319,9 +7308,9 @@ function FindingAttachments({
           <p>No screenshots or network records saved.</p>
         )}
         <div className="actions">
-          <Button variant="secondary" onClick={() => void save()}>
+          <ArcButton variant="secondary" onClick={() => void save()}>
             Save attachments
-          </Button>
+          </ArcButton>
           <span role="status">{status}</span>
         </div>
       </Collapsible.DefaultPanel>

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { createPortal } from "react-dom";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
-import { ViewsIcon } from "./icons.tsx";
+import { Input } from "./arc/field.tsx";
+import { LinkIcon, SaveViewIcon, ViewsIcon } from "./icons.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import {
@@ -40,6 +41,7 @@ export function FindingViews({
   workspaceOwner,
   query,
   filtered,
+  slot,
   apply,
   readOnly = false,
 }: {
@@ -49,6 +51,8 @@ export function FindingViews({
   workspaceOwner: string;
   query: FindingViewQuery;
   filtered: boolean;
+  /** Where the actions for the current view go. */
+  slot: HTMLElement | null;
   apply: (query: FindingViewQuery) => void;
 }) {
   const [panel, setPanel] = useState<Panel>({ kind: "closed" });
@@ -159,47 +163,56 @@ export function FindingViews({
           }}
         />
       </ControlTooltip>
-      {filtered ? (
-        <>
-          {readOnly ? null : (
-            <Button
-              variant="ghost"
-              onClick={(event) => {
-                trigger.current = event.currentTarget;
-                setPanel({
-                  kind: "edit",
-                  phase: "editing",
-                  id: crypto.randomUUID(),
-                  name: "",
-                  query,
-                  rename: false,
-                });
-              }}
-            >
-              Save view
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            onClick={() => {
-              const link = new URL(
-                window.location.pathname,
-                window.location.origin,
-              );
-              link.hash = findingViewHash(query, workspaceOwner);
-              void navigator.clipboard.writeText(link.href).then(
-                () => setCopyMessage("View link copied."),
-                () =>
-                  setCopyMessage(
-                    "Could not copy the link. Copy the page address instead.",
-                  ),
-              );
-            }}
-          >
-            Copy view link
-          </Button>
-        </>
-      ) : null}
+      {filtered && slot
+        ? createPortal(
+            <>
+              {readOnly ? null : (
+                <ControlTooltip label="Save view" portal placement="below">
+                  <Button
+                    variant="ghost"
+                    shape="square"
+                    icon={<SaveViewIcon />}
+                    aria-label="Save view"
+                    onClick={(event) => {
+                      trigger.current = event.currentTarget;
+                      setPanel({
+                        kind: "edit",
+                        phase: "editing",
+                        id: crypto.randomUUID(),
+                        name: "",
+                        query,
+                        rename: false,
+                      });
+                    }}
+                  />
+                </ControlTooltip>
+              )}
+              <ControlTooltip label="Copy view link" portal placement="below">
+                <Button
+                  variant="ghost"
+                  shape="square"
+                  icon={<LinkIcon />}
+                  aria-label="Copy view link"
+                  onClick={() => {
+                    const link = new URL(
+                      window.location.pathname,
+                      window.location.origin,
+                    );
+                    link.hash = findingViewHash(query, workspaceOwner);
+                    void navigator.clipboard.writeText(link.href).then(
+                      () => setCopyMessage("View link copied."),
+                      () =>
+                        setCopyMessage(
+                          "Could not copy the link. Copy the page address instead.",
+                        ),
+                    );
+                  }}
+                />
+              </ControlTooltip>
+            </>,
+            slot,
+          )
+        : null}
       {copyMessage ? (
         <span className="finding-view-feedback" role="status">
           {copyMessage}
@@ -232,6 +245,7 @@ export function FindingViews({
                     Cancel
                   </Button>
                   <Button
+                    variant="primary"
                     type="submit"
                     form="finding-view-form"
                     disabled={busy || !panel.name.trim()}
@@ -253,7 +267,7 @@ export function FindingViews({
                     Cancel
                   </Button>
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() => void remove()}
                   >

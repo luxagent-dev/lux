@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "./arc/select.tsx";
 import { DialogFrame } from "./ui.tsx";
 import type { FindingWorkspace, RequestFn } from "./model.ts";
 
@@ -161,7 +161,7 @@ export function FindingQueueSettingsDialog({
                 <span className="sub">{member.role}</span>
                 {isAdmin && member.role !== "owner" ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() =>
                       void perform(() =>
@@ -186,7 +186,7 @@ export function FindingQueueSettingsDialog({
                 </span>
                 {isAdmin ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy}
                     onClick={() =>
                       void perform(() =>
@@ -221,7 +221,11 @@ export function FindingQueueSettingsDialog({
                   items={{ member: "Member", admin: "Admin" }}
                   onValueChange={(value) => setRole(String(value))}
                 />
-                <Button type="submit" disabled={busy || !email}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  disabled={busy || !email}
+                >
                   Create invitation
                 </Button>
               </form>
@@ -230,7 +234,7 @@ export function FindingQueueSettingsDialog({
             )}
             {!workspace.current ? (
               <Button
-                variant="secondary-destructive"
+                variant="danger"
                 disabled={busy}
                 onClick={() =>
                   void perform(() =>
@@ -297,7 +301,7 @@ export function FindingQueueSettingsDialog({
                 />
                 {isAdmin ? (
                   <Button
-                    variant="secondary-destructive"
+                    variant="danger"
                     disabled={busy || states.length <= 2}
                     onClick={() =>
                       setStates(
@@ -330,6 +334,7 @@ export function FindingQueueSettingsDialog({
             ) : null}
             {isAdmin ? (
               <Button
+                variant="primary"
                 className="queue-save-workflow"
                 disabled={busy}
                 onClick={saveWorkflow}

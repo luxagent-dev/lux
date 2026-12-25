@@ -1,9 +1,9 @@
 import { VerifyFixIcon } from "./icons.tsx";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { useEffect, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./arc/field.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { DialogFrame, SettingsRow } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
@@ -136,6 +136,7 @@ export function VerifyFinding({
                     Cancel
                   </Button>
                   <Button
+                    variant="primary"
                     disabled={
                       view.state === "starting" ||
                       Number(minutes) !== view.review.maxMinutes
@@ -340,7 +341,7 @@ export function VerificationSettings({
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={busy}>
+                  <Button variant="primary" type="submit" disabled={busy}>
                     {busy ? "Saving…" : "Save verification"}
                   </Button>
                 </div>

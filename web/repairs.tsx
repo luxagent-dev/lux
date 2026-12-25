@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import type { RequestFn } from "./model.ts";
 import type {
@@ -235,7 +235,7 @@ export function Repairs({
       <LayerCard className="panel repair-panel finding-fix-panel">
         <h3>{heading}</h3>
         <LinkButton
-          className="primary-action fix-primary"
+          className="fix-primary"
           variant="secondary"
           href={latest.result.url}
           target="_blank"
@@ -337,7 +337,7 @@ export function Repairs({
                   </p>
                   <Button
                     variant="secondary"
-                    className="primary-action fix-primary"
+                    className="fix-primary"
                     onClick={configure}
                   >
                     <Sparkles size={16} aria-hidden="true" />
@@ -348,7 +348,7 @@ export function Repairs({
               {phase === "ready" && !readOnly ? (
                 <Button
                   variant="secondary"
-                  className="primary-action fix-primary"
+                  className="fix-primary"
                   disabled={busy}
                   onClick={() =>
                     void act(() =>
@@ -363,7 +363,7 @@ export function Repairs({
               {active && latest ? (
                 <LinkButton
                   variant="secondary"
-                  className="primary-action fix-primary"
+                  className="fix-primary"
                   href={`#run/${latest.id}`}
                 >
                   View progress

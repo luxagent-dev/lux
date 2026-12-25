@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { date, type FindingQueueDetail, type RequestFn } from "./model.ts";
 
 type FixStatus = NonNullable<FindingQueueDetail["fixStatus"]>;

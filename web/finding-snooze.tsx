@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { Input } from "@cloudflare/kumo/components/input";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Input } from "./arc/field.tsx";
+import { Select } from "./arc/select.tsx";
 import { DialogFrame } from "./ui.tsx";
 import {
   date,
@@ -117,6 +117,7 @@ export function FindingSnoozeDialog({
               Cancel
             </Button>
             <Button
+              variant="primary"
               type="submit"
               form="finding-snooze-form"
               disabled={busy || draft === ""}

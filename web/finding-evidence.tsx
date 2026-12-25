@@ -47,7 +47,7 @@ function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
     <figure className="finding-evidence-preview">
       {screenshot ? (
         <>
-          <figcaption>
+          <figcaption className="finding-evidence-caption">
             <span>Saved screenshot</span>
             <Link
               href={`/api/evidence/${item.id}/screenshot`}
@@ -57,20 +57,24 @@ function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
               View capture
             </Link>
           </figcaption>
-          {unavailable ? (
-            <p role="status">Screenshot unavailable.</p>
-          ) : (
-            <img
-              src={`/api/evidence/${item.id}/screenshot`}
-              alt={`Saved evidence for ${title}`}
-              loading="lazy"
-              onError={() => setUnavailable(true)}
-            />
-          )}
+          <div className="finding-evidence-ground">
+            {unavailable ? (
+              <p role="status">Screenshot unavailable.</p>
+            ) : (
+              <img
+                src={`/api/evidence/${item.id}/screenshot`}
+                alt={`Saved evidence for ${title}`}
+                loading="lazy"
+                onError={() => setUnavailable(true)}
+              />
+            )}
+          </div>
         </>
       ) : (
         <>
-          <figcaption>Saved evidence</figcaption>
+          <figcaption className="finding-evidence-caption">
+            Saved evidence
+          </figcaption>
           <p>
             {facts.action}{" "}
             {facts.target === "Target not saved" ? "" : facts.target}

@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Menu } from "./arc/menu.tsx";
+import { Input } from "./arc/field.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { Select } from "@cloudflare/kumo/components/select";
+import { Select } from "./arc/select.tsx";
 import type { Finding } from "../src/domain.ts";
 import type { RequestFn } from "./model.ts";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
@@ -97,7 +97,7 @@ export function LinearConnection({
         ) : null}
         {status?.connected ? (
           <Button
-            variant="secondary-destructive"
+            variant="danger"
             icon={<LinearMark />}
             disabled={busy}
             onClick={() => void disconnect()}
@@ -153,7 +153,10 @@ export function LinearFindingAction({
   resume,
   onResumeHandled,
   readOnly = false,
+  primary = false,
 }: {
+  /** The filled button of the bar it sits in. */
+  primary?: boolean;
   /** Shows a linked issue without offering to create one. */
   readOnly?: boolean;
   finding: LinearFinding;
@@ -235,7 +238,7 @@ export function LinearFindingAction({
     return (
       <div className="linear-finding-action">
         <Pending inline label="Loading Linear">
-          <PlaceholderButton width={132} />
+          <PlaceholderButton width={108} />
         </Pending>
       </div>
     );
@@ -243,18 +246,18 @@ export function LinearFindingAction({
     <div
       className="linear-finding-action"
       data-linear-ready={context ? true : undefined}
+      data-primary={(primary && !context?.link && !readOnly) || undefined}
     >
       <div className="linear-finding-buttons">
         {context?.link ? (
-          <a
-            className="linear-linked-issue"
+          <LinkButton
             href={context.link.url}
             target="_blank"
             rel="noreferrer"
+            icon={<LinearMark />}
           >
-            <LinearMark />
             Open {context.link.identifier}
-          </a>
+          </LinkButton>
         ) : null}
         {context?.link?.state ? (
           <span
@@ -267,7 +270,7 @@ export function LinearFindingAction({
         {context?.link || readOnly ? null : (
           <div className="linear-create" role="group" aria-label="Linear">
             <Button
-              variant="secondary"
+              variant={primary ? "primary" : "secondary"}
               icon={<LinearMark />}
               disabled={operation.state === "creating"}
               onClick={() => {
@@ -288,18 +291,20 @@ export function LinearFindingAction({
                 }
               }}
             >
-              {needsConnection
-                ? "Connect Linear"
-                : operation.state === "creating"
-                  ? checking
-                    ? "Checking Linear…"
-                    : "Creating issue…"
-                  : checking
-                    ? "Check Linear issue"
-                    : "Create Linear issue"}
+              <span className="linear-create-label">
+                {needsConnection
+                  ? "Connect Linear"
+                  : operation.state === "creating"
+                    ? checking
+                      ? "Checking Linear…"
+                      : "Creating issue…"
+                    : checking
+                      ? "Check Linear issue"
+                      : "Create Linear issue"}
+              </span>
             </Button>
             {context?.connected ? (
-              <DropdownMenu
+              <Menu
                 onOpenChange={(value, details) => {
                   if (!value && details.reason === "escape-key")
                     requestAnimationFrame(() =>
@@ -312,30 +317,29 @@ export function LinearFindingAction({
                   portal
                   placement="below"
                 >
-                  <DropdownMenu.Trigger
+                  <Menu.Trigger
                     render={
                       <Button
                         ref={optionsTrigger}
-                        variant="secondary"
+                        variant={primary ? "primary" : "secondary"}
                         shape="square"
                         className="linear-more-trigger"
                         aria-label="More Linear actions"
                         disabled={operation.state === "creating"}
-                      >
-                        <DownIcon aria-hidden="true" />
-                      </Button>
+                        icon={<DownIcon size={12} />}
+                      />
                     }
                   />
                 </ControlTooltip>
-                <DropdownMenu.Content align="end" className="linear-more-menu">
-                  <DropdownMenu.Item onClick={() => setOpen("create")}>
+                <Menu.Content align="end" side="top">
+                  <Menu.Item onClick={() => setOpen("create")}>
                     Choose a team
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item onClick={() => setOpen("link")}>
+                  </Menu.Item>
+                  <Menu.Item onClick={() => setOpen("link")}>
                     Link an existing issue
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu>
+                  </Menu.Item>
+                </Menu.Content>
+              </Menu>
             ) : null}
           </div>
         )}
@@ -489,6 +493,7 @@ export function LinearFindingDialog({
                 Cancel
               </Button>
               <Button
+                variant="primary"
                 disabled={phase !== "editing" || !teamId}
                 onClick={() => void send({ teamId })}
               >
@@ -510,6 +515,7 @@ export function LinearFindingDialog({
                 sync. You return here after you approve access in Linear.
               </p>
               <Button
+                variant="primary"
                 icon={<LinearMark />}
                 onClick={() =>
                   leaveFor(

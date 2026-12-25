@@ -1,4 +1,4 @@
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button, LinkButton } from "./arc/button.tsx";
 import { LinkIcon, CopyIcon, DownloadIcon } from "./icons.tsx";
 import type { Finding } from "../src/domain.ts";
 import { ControlTooltip } from "./ui.tsx";
