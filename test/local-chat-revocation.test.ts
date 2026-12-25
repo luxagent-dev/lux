@@ -22,6 +22,7 @@ test(
     url.searchParams.set("options", `-c search_path=${schema}`);
     process.env.DATABASE_URL = url.href;
     process.env.LUX_IDENTITY = "local";
+    process.env.APP_ORIGIN = "https://lux.example.test";
     const pool = database();
     try {
       await migrate(pool);
@@ -55,10 +56,10 @@ test(
         pool.query(
           `INSERT INTO lux_webhooks
            (id,owner,kind,target_box,oauth_managed,connected_user_id,
-            slack_team_id,slack_channel_id,slack_mentions_enabled,discord_guild_id,discord_channel_id)
+            slack_team_id,slack_channel_id,slack_mentions_enabled,discord_guild_id,discord_channel_id,connected_actor)
            VALUES($1,$2,$3,'unused',true,$4,
                   CASE WHEN $3='slack' THEN $5 END,CASE WHEN $3='slack' THEN $6 END,$3='slack',
-                  CASE WHEN $3='discord' THEN $5 END,CASE WHEN $3='discord' THEN $6 END)`,
+                  CASE WHEN $3='discord' THEN $5 END,CASE WHEN $3='discord' THEN $6 END,$2)`,
           [
             id,
             account,

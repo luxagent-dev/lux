@@ -3,10 +3,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { ensure } from "./domain.ts";
 import type { PostgresStore } from "./postgres.ts";
 
-export async function isAccountDeleted(store: PostgresStore): Promise<boolean> {
+export async function isAccountDeleted(
+  store: PostgresStore,
+  actor = store.owner,
+): Promise<boolean> {
   const deleted = await store.query(
     "SELECT 1 FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL",
-    [store.owner],
+    [actor],
   );
   return !!deleted.rowCount;
 }
