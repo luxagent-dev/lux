@@ -15,5 +15,5 @@ ALTER TABLE lux_local_people ADD COLUMN IF NOT EXISTS email_verified boolean NOT
 UPDATE lux_local_people SET email_verified=true
 WHERE sso_subject IS NOT NULL AND password_hash IS NULL AND NOT email_verified;
 
-INSERT INTO lux_migrations VALUES(92) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations VALUES(93) ON CONFLICT DO NOTHING;
 COMMIT;

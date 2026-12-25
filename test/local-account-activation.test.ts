@@ -85,7 +85,7 @@ test(
     try {
       const migrations = new URL("../migrations/", import.meta.url);
       for (const file of (await readdir(migrations)).toSorted())
-        if (/^\d+_.*\.sql$/.test(file) && Number(file.slice(0, 3)) < 92)
+        if (/^\d+_.*\.sql$/.test(file) && Number(file.slice(0, 3)) < 93)
           await pool.query(await readFile(new URL(file, migrations), "utf8"));
       const addPerson = async (address: string, subject?: string) => {
         const id = randomUUID();
@@ -120,7 +120,7 @@ test(
       );
 
       await t.test("existing members keep their access", async () => {
-        assert.deepEqual((await migrate(pool)).applied, [92]);
+        assert.deepEqual((await migrate(pool)).applied, [93]);
         assert.equal(await personIn(memberSession), member);
         assert.equal(
           await personIn(await signIn("member@example.test", password)),
