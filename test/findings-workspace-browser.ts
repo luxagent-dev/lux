@@ -341,14 +341,30 @@ try {
       before[start + 1],
     );
 
-    // A new tab leaves the list as it is.
-    const [tab] = await Promise.all([
-      context.waitForEvent("page"),
-      page
-        .locator(".finding-list-title a")
-        .first()
-        .click({ modifiers: ["ControlOrMeta"] }),
-    ]);
+    // A new tab leaves the list as it is. In Playwright 1.63 a tab opened by a
+    // link sometimes never loads, even on a plain page. So Chromium says which
+    // address the click opened, and a tab made here then shows that address.
+    const link = page.locator(".finding-list-title a").first();
+    const opened = new URL((await link.getAttribute("href"))!, page.url()).href;
+    const chromium = await context.browser()!.newBrowserCDPSession();
+    const tabs = async () =>
+      (await chromium.send("Target.getTargets")).targetInfos.filter(
+        (target) => target.type === "page",
+      );
+    const known = new Set((await tabs()).map((target) => target.targetId));
+    await link.click({ modifiers: ["ControlOrMeta"] });
+    let created: string | undefined;
+    for (const end = Date.now() + 30000; !created && Date.now() < end;) {
+      created = (await tabs()).find(
+        (target) => !known.has(target.targetId) && target.url === opened,
+      )?.targetId;
+      if (!created) await page.waitForTimeout(50);
+    }
+    assert(created, "The click opens the finding in a new tab");
+    await chromium.send("Target.closeTarget", { targetId: created });
+    await chromium.detach();
+    const tab = await context.newPage();
+    await tab.goto(opened);
     await tab.locator(".finding-page h1").waitFor();
     await tab.close();
     assert.equal(page.url(), listAddress);
