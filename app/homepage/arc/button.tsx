@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes } from "react";
-import { LoadingIcon } from "../../../web/icons.tsx";
+import { spinner } from "../account-look.ts";
 
 /**
  * Adapted from Arc (LICENSE in this folder): color answers a hover or a press,
@@ -25,7 +25,7 @@ export function Button({
       aria-busy={loading || undefined}
       className={className}
     >
-      {loading ? <LoadingIcon size={16} className="spin" /> : null}
+      {loading ? <span className={spinner} aria-hidden="true" /> : null}
       {children}
     </button>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type InputHTMLAttributes } from "react";
-import { HideIcon, ShowIcon } from "../../../web/icons.tsx";
+import { Icon } from "../icons.tsx";
 
 /**
  * Adapted from Arc's password field (LICENSE in this folder): the button inside the
@@ -30,7 +30,7 @@ export function PasswordInput({
         aria-label={shown ? "Hide characters" : "Show characters"}
         onClick={() => setShown(!shown)}
       >
-        {shown ? <HideIcon size={16} /> : <ShowIcon size={16} />}
+        <Icon name={shown ? "hide" : "show"} className="size-4" />
       </button>
     </div>
   );

@@ -20,6 +20,10 @@ const link =
 const links =
   "[&_a]:rounded-[0.25rem] [&_a]:font-medium [&_a]:text-[#ededeb] [&_a]:underline [&_a]:decoration-white/25 [&_a]:underline-offset-[0.1875rem] [&_a]:transition-colors [&_a:hover]:text-white [&_a:hover]:decoration-white/80";
 
+/** Stands beside a button's label while it works. */
+export const spinner =
+  "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent";
+
 export const look = {
   title: "serif text-[2.25rem] leading-[1.1] text-ink lg:text-[2.5rem]",
   subtitle: `mt-3 ${small} text-[#a4a4a2]`,
@@ -84,8 +88,7 @@ export const clerkLook = {
   formFieldAction: `${small} ${link}`,
   backLink: `${small} ${link}`,
   formButtonPrimary: `${look.strong} shadow-none! before:hidden after:hidden`,
-  spinner:
-    "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent",
+  spinner,
   identityPreview:
     "m-0 mt-2 flex justify-start gap-2 border-0 bg-transparent p-0",
   identityPreviewText: `${small} text-[#ededeb]`,

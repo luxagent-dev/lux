@@ -1,5 +1,3 @@
-"use client";
-
 import type { Icon, IconProps } from "@phosphor-icons/react";
 import { BugIcon as Bug } from "@phosphor-icons/react/dist/csr/Bug";
 import { HouseIcon as House } from "@phosphor-icons/react/dist/csr/House";
@@ -35,9 +33,6 @@ import { MinusIcon as Minus } from "@phosphor-icons/react/dist/csr/Minus";
 import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { TrashIcon as Trash } from "@phosphor-icons/react/dist/csr/Trash";
 import { PencilSimpleIcon as PencilSimple } from "@phosphor-icons/react/dist/csr/PencilSimple";
-import { EyeIcon as Eye } from "@phosphor-icons/react/dist/csr/Eye";
-import { EyeSlashIcon as EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
-import { WarningCircleIcon as WarningCircle } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
 import { FunnelSimpleIcon as FunnelSimple } from "@phosphor-icons/react/dist/csr/FunnelSimple";
 import { ArrowClockwiseIcon as ArrowClockwise } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
@@ -124,9 +119,6 @@ export const CloseIcon = icon(X);
 export const TrashIcon = icon(Trash);
 export const EditIcon = icon(PencilSimple);
 export const InfoIcon = icon(Info);
-export const WarningIcon = icon(WarningCircle);
-export const ShowIcon = icon(Eye);
-export const HideIcon = icon(EyeSlash);
 export const FilterIcon = icon(FunnelSimple);
 export const RefreshIcon = icon(ArrowClockwise);
 export const MoveBackIcon = icon(SortDescending);
