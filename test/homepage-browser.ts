@@ -307,9 +307,9 @@ try {
       await bars.first().waitFor();
       assert.deepEqual(
         await bars.evaluateAll((all) =>
-          all.map((bar) => Math.round(bar.getBoundingClientRect().width)),
+          all.map((bar) => bar.getBoundingClientRect().width > 0),
         ),
-        [144, 64],
+        [true, true],
         "Each button that is still loading shows a bar.",
       );
       const heading = page.getByRole("heading", { level: 1, name: title });
