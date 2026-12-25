@@ -41,7 +41,7 @@ async function call(
       "x-lux-csrf": csrf(workspace || owner),
       ...(workspace ? { "x-lux-workspace": workspace } : {}),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   let response: Response;
   try {

@@ -106,7 +106,7 @@ test(
             origin: "https://lux.test",
             "x-lux-csrf": csrf(owner),
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         }),
         owner,
       );
@@ -147,7 +147,7 @@ test(
             "idempotency-key": key,
             ...extraHeaders,
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
         return customerRequest(
           request,

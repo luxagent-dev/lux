@@ -101,7 +101,7 @@ test(
         new Request(`https://lux.test/api/v1${path}`, {
           method,
           headers: { "content-type": "application/json" },
-          body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+          ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
         }),
         store.owner,
         {
