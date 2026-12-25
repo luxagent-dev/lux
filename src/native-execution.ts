@@ -213,9 +213,9 @@ export function hostedPolicyError(
     ? undefined
     : nativePolicyError(agent);
 }
-// The hosted sandbox tells connections apart by name, so the ones an agent uses
-// must differ. Connections it does not use may still share a name.
-export function connectionNameError(
+// The hosted sandbox tells connections apart by name. A run whose agent uses two
+// with the same name still starts, but may reach only one of them.
+export function connectionNameWarning(
   connections: readonly { name: string; tools: readonly string[] }[],
   mcpTools: readonly string[],
 ) {
@@ -224,15 +224,8 @@ export function connectionNameError(
   );
   const repeated = names.find((name, index) => names.indexOf(name) !== index);
   return repeated
-    ? `This agent uses two tool connections named "${repeated}". Rename one in the project's settings.`
+    ? `This agent uses two tool connections named "${repeated}". It may reach only one of them. Rename one in the project's settings.`
     : undefined;
-}
-export function requireDistinctConnections(
-  connections: Parameters<typeof connectionNameError>[0],
-  mcpTools: readonly string[],
-) {
-  const error = connectionNameError(connections, mcpTools);
-  if (error) throw new UnsupportedExecutionPolicy(error, 409);
 }
 export function requireHostedPolicy(
   agent: Parameters<typeof hostedPolicyError>[0],

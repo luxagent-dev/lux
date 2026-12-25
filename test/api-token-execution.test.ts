@@ -491,8 +491,8 @@ test(
       );
       receipt.connectionToken = true;
 
-      // A project from before connection names had to differ. Only an agent
-      // that uses both connections is refused, before its run is saved.
+      // A project from before connection names had to differ. Its runs still
+      // start; the launch check warns an agent that uses both connections.
       const shared = { name: "docs", readOnlyTools: [] };
       await store.update("project", publicProject.id, {
         mcps: [
@@ -520,16 +520,12 @@ test(
         const connection = checks.find(
           (check: { label: string }) => check.label === "Tool connections",
         );
-        assert.equal(connection?.status, mcpTools.length ? "fail" : undefined);
-        const started = await call(`/agents/${hosted.id}/runs`, "POST", {});
-        if (mcpTools.length) {
-          assert.equal(started.status, 409, JSON.stringify(started));
-          assert.match(started.body.error, /two tool connections named "docs"/);
-        } else assert.equal(started.status, 201, JSON.stringify(started));
         assert.equal(
-          (await store.listRuns({ agentId: hosted.id })).length,
-          mcpTools.length ? 0 : 1,
+          connection?.status,
+          mcpTools.length ? "warning" : undefined,
         );
+        if (mcpTools.length)
+          assert.match(connection.detail, /two tool connections named "docs"/);
       }
       receipt.sharedConnectionNames = true;
 
@@ -668,19 +664,8 @@ test("hosted sessions route API tokens through the browser and tool connections"
   }
 
   const mcps = [logsConnection, { ...otherConnection, apiToken: undefined }];
-  const duplicateMessage = /Use each MCP connection name once/;
   assert.throws(
     () => projectSchema.parse({ origin: logsConnection.url, mcps }),
-    duplicateMessage,
+    /Use each MCP connection name once/,
   );
-  // Only connections the agent uses must have different names.
-  assert.throws(
-    () => request({ ...access, mcps }),
-    /two tool connections named "logs"/,
-  );
-  const unused = { ...otherConnection, tools: ["purge"], readOnlyTools: [] };
-  const labels = request({ ...access, mcps: [logsConnection, unused] })
-    .agent.tools.filter((tool) => tool.type === "mcp")
-    .map((tool) => tool.server_label);
-  assert.equal(labels.filter((label) => label === "logs").length, 1);
 });

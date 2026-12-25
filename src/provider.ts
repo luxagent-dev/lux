@@ -4,7 +4,6 @@ import { cliRuntime } from "./cli-runtime.ts";
 import type { CliId } from "./cli-catalog.ts";
 import {
   nativePolicyError,
-  requireDistinctConnections,
   UnsupportedExecutionPolicy,
 } from "./native-execution.ts";
 import { executionSignal } from "./execution-scope.ts";
@@ -213,7 +212,6 @@ export class AgentsAPI {
     ensure(access?.browser, "Browser runtime authorization is required.", 503);
     const policyError = access.policy && nativePolicyError(access.policy);
     if (policyError) throw new UnsupportedExecutionPolicy(policyError, 409);
-    requireDistinctConnections(access.mcps, access.mcpTools);
     const browser = nativeBrowserRuntime(access.browser);
     const clis = cliRuntime(access.clis);
     if (browser.tool.type === "mcp") {

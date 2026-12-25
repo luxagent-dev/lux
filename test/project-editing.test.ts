@@ -187,6 +187,18 @@ test(
           ),
           /Use each MCP connection name once/,
         );
+      // The oldest connections also lack readOnlyTools.
+      await pool.query(
+        `UPDATE lux_records SET data=jsonb_set(data,'{mcps}',(
+           SELECT jsonb_agg(c-'readOnlyTools') FROM jsonb_array_elements(data->'mcps') c))
+         WHERE owner=$1 AND kind='project' AND id=$2`,
+        [owner, project.id],
+      );
+      assert.equal(
+        (await api(`/projects/${project.id}`, "PATCH", { name: "Docs old" }))
+          .status,
+        200,
+      );
       const separate = [twins[0], { ...twins[1], name: "archive" }];
       const renamedConnection = await (
         await api(`/projects/${project.id}`, "PATCH", { mcps: separate })

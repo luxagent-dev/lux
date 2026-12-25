@@ -1,6 +1,6 @@
 import { log } from "./operational-logs.ts";
 import {
-  connectionNameError,
+  connectionNameWarning,
   hostedPolicyError,
   nativePolicyError,
 } from "./native-execution.ts";
@@ -72,18 +72,18 @@ export async function preflight(
           !agent.regression)
       ? nativePolicyError(agent)
       : undefined;
-  const connectionError =
+  const connectionWarning =
     agent.execution === "openai_hosted" ||
     (hostedServer && agent.execution !== "local_worker")
-      ? connectionNameError(project.mcps, agent.mcpTools)
+      ? connectionNameWarning(project.mcps, agent.mcpTools)
       : undefined;
   const checks: PreflightCheck[] = [
-    ...(connectionError
+    ...(connectionWarning
       ? [
           {
             label: "Tool connections",
-            status: "fail" as const,
-            detail: connectionError,
+            status: "warning" as const,
+            detail: connectionWarning,
           },
         ]
       : []),

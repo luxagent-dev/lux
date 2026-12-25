@@ -196,14 +196,21 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
   const login = untrusted
     ? undefined
     : await readLogin(store, run.snapshot.project.id);
+  // Each token belongs to one object in this list, so the session must use the
+  // same list. Reloading the run below makes new objects.
+  const { mcps } = run.snapshot.project;
   // Project runs keep saved access idle, so admission's token checks still hold.
   const connectionTokens = untrusted
     ? undefined
     : (
-        await runApiTokens(store, run.snapshot.project, {
-          ...run.snapshot.agent,
-          execution: "openai_hosted",
-        })
+        await runApiTokens(
+          store,
+          { ...run.snapshot.project, mcps },
+          {
+            ...run.snapshot.agent,
+            execution: "openai_hosted",
+          },
+        )
       ).connections;
   const credentials: Record<string, string> = {};
   const allowed = untrusted
@@ -399,7 +406,7 @@ async function start(store: PostgresStore, run: Run, api: AgentsAPI) {
               ),
             }
           : {}),
-        mcps: run.snapshot.project.mcps,
+        mcps,
         mcpTools: run.snapshot.agent.mcpTools,
         browser: {
           origin: process.env.APP_ORIGIN || "",

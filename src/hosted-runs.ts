@@ -26,7 +26,6 @@ import {
   nativeExecution,
   NATIVE_RUN_SQL,
   requireHostedPolicy,
-  requireDistinctConnections,
   UnsupportedExecutionPolicy,
   type PreviewPreparation,
 } from "./native-execution.ts";
@@ -483,7 +482,6 @@ export async function enqueue(
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
     const project =
       fix?.snapshot.project || (await store.get("project", agent.projectId));
-    if (!local) requireDistinctConnections(project.mcps, agent.mcpTools);
     await runApiTokens(store, project, agent);
     await lockHostedAdmission(store);
     if (!local) await requireHostedCapacity(store);
@@ -941,11 +939,6 @@ export async function continueRun(
       run.snapshot.project.id,
       run.snapshot.agent.inputFiles,
     );
-    if (!local)
-      requireDistinctConnections(
-        run.snapshot.project.mcps,
-        run.snapshot.agent.mcpTools,
-      );
     await runApiTokens(store, run.snapshot.project, {
       ...run.snapshot.agent,
       execution: local ? "local_worker" : "openai_hosted",

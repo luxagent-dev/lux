@@ -19,7 +19,8 @@ export function editProject(
   others: readonly ProjectInput[],
   agents: readonly Pick<Agent, "mcpTools">[],
 ) {
-  const next = savedProjectSchema.parse({
+  // Defaults a saved project lacks are not a change.
+  const saved = savedProjectSchema.parse({
     name: current.name,
     origin: current.origin,
     notes: current.notes,
@@ -28,10 +29,10 @@ export function editProject(
     testAccount: current.testAccount,
     sourceRepository: current.sourceRepository,
     mcps: current.mcps,
-    ...patch,
   });
+  const next = savedProjectSchema.parse({ ...saved, ...patch });
   ensure(
-    isDeepStrictEqual(current.mcps, next.mcps) ||
+    isDeepStrictEqual(saved.mcps, next.mcps) ||
       uniqueMcpConnectionNames(next.mcps),
     duplicateMcpConnectionMessage,
   );
@@ -47,7 +48,7 @@ export function editProject(
     409,
   );
   const accessChanged = projectAccessFields.some(
-    (field) => !isDeepStrictEqual(current[field], next[field]),
+    (field) => !isDeepStrictEqual(saved[field], next[field]),
   );
   if (accessChanged)
     for (const agent of agents) validateAgentProject(agent, next);
