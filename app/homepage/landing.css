@@ -78,7 +78,8 @@ html[data-signed-in] .landing .nav .for-members {
 }
 
 /* Without the links in the middle, two pills have one gap to close. */
-html[data-signed-in] .landing .nav:has(.nav-links.for-visitors) {
+html[data-signed-in] .landing .nav:has(.nav-links.for-visitors),
+html .landing .nav:not(:has(.nav-links)) {
   --shift: calc(var(--gap) / 2);
 }
 
