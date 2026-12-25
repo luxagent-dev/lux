@@ -89,6 +89,9 @@ try {
       await externalSDK;
       await route.abort();
     });
+    // Read before the session is signed. Clerk sends a browser to its own site
+    // when the session is older than this.
+    const signedInAt = String(Math.floor(Date.now() / 1000));
     await context.addCookies([
       {
         name: "__session",
@@ -99,7 +102,7 @@ try {
       },
       {
         name: "__client_uat",
-        value: String(Math.floor(Date.now() / 1000)),
+        value: signedInAt,
         url: origin,
       },
     ]);

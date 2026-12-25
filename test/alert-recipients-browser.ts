@@ -227,12 +227,15 @@ try {
       deviceScaleFactor: 2,
     });
     await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    // Read before the session is signed. Clerk sends a browser to its own site
+    // when the session is older than this.
+    const signedInAt = String(Math.floor(Date.now() / 1000));
     if (who)
       await context.addCookies([
         { name: "__session", value: app!.token(who.id), url: origin },
         {
           name: "__client_uat",
-          value: String(Math.floor(Date.now() / 1000)),
+          value: signedInAt,
           url: origin,
         },
         ...(workspace
