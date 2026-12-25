@@ -134,7 +134,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 | Links                | Medium, `#ededeb`, always underlined                              | `Jump`                              |
 | Code in a sentence   | Monospace, 0.95em. The tint behind it, white at 7%, is **new**    | `Command` in `console-settings.tsx` |
 
-**R3.** Code must use `CodeBlock`: a `bg-card` box with a `0.625rem` corner, and a Copy button for commands and prompts. Long lines must scroll inside the box. Mark a wrong or right line with `DIFF_LOOK`.
+**R3.** Code must use `CodeBlock`: a `bg-card` box with a `0.625rem` corner, and a Copy button for commands and prompts. Long lines must scroll inside the box, and wrap below 640px. Mark a wrong or right line with `DIFF_LOOK`.
 
 **R4.** Tables must use [table.tsx](app/homepage/reading/table.tsx): one card, a line between rows, numbers on the right. A table that doesn't fit a phone must scroll inside its card. The homepage has no table, so the card's row spacing is **new**.
 
