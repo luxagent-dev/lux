@@ -19,11 +19,73 @@ jobs:
       admitted_at: "0"
     steps:
       - run: "true"
+  settings:
+    needs: admit
+    if: "!startsWith('', 'lux-')"
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
+      - name: Stand in for Vercel's service
+        run: |-
+          echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
+      - name: Download the production settings
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+          VERCEL_ORG_ID: team_bench
+          VERCEL_PROJECT_ID: prj_bench
+      - run: node scripts/ci-sealed-build.mjs wait queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }} prepare
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Encrypt the settings for the build
+        run: node scripts/ci-sealed-build.mjs settings settings-key.txt sealed-settings.bin
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Search the memory of this machine for the token
+        if: runner.environment == 'github-hosted'
+        run: sudo python3 scripts/bench-memory.py settings
   prepare:
     needs: admit
     runs-on: ${{ '' || 'ubuntu-24.04-arm' }}
     outputs:
       receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      machine: ${{ runner.environment }}
       sealed-sha256: ${{ steps.seal.outputs.sha256 }}
       digest: ${{ steps.digest.outputs.sha256 }}
     timeout-minutes: 5
@@ -45,6 +107,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
+      - name: Make a one-time key for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs ask settings-key.txt
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: ./.github/actions/dependencies
       - uses: ./.github/actions/browser-tools
         with:
@@ -59,19 +129,27 @@ jobs:
         run: |-
           echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
           echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
-      - name: Download the production settings
+      - name: Download the production settings on the Mac mini
+        if: runner.environment == 'self-hosted'
         run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
         env:
-          VERCEL_TOKEN: standintoken0123456789
-          VERCEL_ORG_ID: team_bench
-          VERCEL_PROJECT_ID: prj_bench
+          VERCEL_TOKEN: ""
+          VERCEL_ORG_ID: ""
+          VERCEL_PROJECT_ID: ""
         id: public
-      - name: Make the key that encrypts this build
+      - name: Wait for the production settings
         if: runner.environment == 'github-hosted'
-        run: node scripts/ci-sealed-build.mjs key
-        env:
-          VERCEL_TOKEN: standintoken0123456789
-        id: seal-key
+        run: node scripts/ci-sealed-build.mjs wait queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }} settings
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs receive sealed-settings.bin
+        id: settings
       - name: Restore the local compiler cache
         if: "runner.environment == 'self-hosted' "
         env:
@@ -91,8 +169,6 @@ jobs:
         run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ github.sha }}
-          VERCEL_ORG_ID: team_bench
-          VERCEL_PROJECT_ID: prj_bench
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
       - uses: ./.github/actions/store
         if: runner.environment == 'self-hosted'
@@ -113,8 +189,6 @@ jobs:
         run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-deployable
         env:
           CANDIDATE: ${{ github.sha }}
-          VERCEL_ORG_ID: team_bench
-          VERCEL_PROJECT_ID: prj_bench
       - name: Retain at most 3 GiB of local compiler cache
         if: runner.environment == 'self-hosted'
         env:
@@ -137,21 +211,24 @@ jobs:
           found="$(grep -rlF --exclude-dir=.git --exclude-dir=_temp "$T" "$GITHUB_WORKSPACE" 2>/dev/null | grep -v '/.github/workflows/bench-\|/gen.mjs' || true)"
           echo "PROOF build: files with the token in the workspace: ${found:-none}"
           if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then echo "PROOF build: files with the token in home and tmp: $(grep -rlF "$T" "$HOME/.local" "$HOME/.config" "$HOME/.vercel" "$HOME/.bun" /tmp 2>/dev/null | head -5 | tr '\n' ' ')."; fi
+      - name: Search the memory of this machine for the token
+        if: runner.environment == 'github-hosted'
+        run: sudo python3 scripts/bench-memory.py build
       - name: Look for private keys and settings
         run: node scripts/bench-keys.mjs
       - id: digest
         run: echo "sha256=$(sha256sum vercel-build.tgz | cut -d" " -f1)" >> "$GITHUB_OUTPUT"
       - name: Encrypt the deployable build
         if: runner.environment == 'github-hosted'
-        run: node scripts/ci-sealed-build.mjs seal
+        run: node scripts/ci-sealed-build.mjs seal sealed-build.bin
         env:
-          LUX_SEAL_KEY: ${{ steps.seal-key.outputs.key }}
+          LUX_SEAL_KEY: ${{ steps.settings.outputs.seal-key }}
         id: seal
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         if: runner.environment == 'github-hosted'
         with:
           path: sealed-build.bin
-          key: queue-sealed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: ./.github/actions/store
         if: runner.environment == 'self-hosted'
         with:
@@ -187,11 +264,12 @@ jobs:
           include-hidden-files: true
           retention-days: 3
         if: always() && runner.environment == 'self-hosted'
+    environment: ${{ startsWith('', 'lux-') && 'Production' || '' }}
   deployable:
     needs:
       - admit
       - prepare
-    if: needs.prepare.outputs.sealed-sha256 != ''
+    if: needs.prepare.outputs.machine == 'github-hosted'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env:
@@ -211,10 +289,10 @@ jobs:
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: sealed-build.bin
-          key: queue-sealed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           fail-on-cache-miss: true
       - name: Decrypt the deployable build
-        run: node scripts/ci-sealed-build.mjs open
+        run: node scripts/ci-sealed-build.mjs open sealed-build.bin
         env:
           VERCEL_TOKEN: standintoken0123456789
           LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
@@ -228,21 +306,28 @@ jobs:
           retention-days: 3
   remove-sealed:
     needs:
+      - settings
       - prepare
       - deployable
-    if: always() && !startsWith('', 'lux-')
+    if: always() && needs.prepare.outputs.machine != 'self-hosted'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Delete the encrypted build
+      - name: Delete the encrypted settings and build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=queue-sealed-&ref=$GITHUB_REF&per_page=100" --jq '.actions_caches[].id'; }
-          for id in $(list); do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+          # GitHub can list a file for a moment after it is gone.
+          for _ in 1 2 3 4 5; do
+            left="$(list)"
+            [ -n "$left" ] || exit 0
+            for id in $left; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
+            done
+            sleep 3
           done
           left="$(list)"
-          test -z "$left"
+          [ -z "$left" ]

@@ -45,18 +45,37 @@ if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then echo "PROOF ${where}: files w
 const make = (name, runner, edit) => {
   const r = real();
   const jobs = { admit: flow.jobs.admit };
-  for (const n of ["prepare", "deployable", "remove-sealed"])
+  for (const n of ["settings", "prepare", "deployable", "remove-sealed"])
     jobs[n] = clean(r.jobs[n], runner);
   const p = jobs.prepare.steps;
-  const at = p.findIndex((s) => s.name?.startsWith("Install the pinned"));
-  p.splice(at + 1, 0, {
+  if (!runner) {
+    // Without the environment GitHub gives this job empty values.
+    for (const s of p)
+      for (const k of Object.keys(s.env ?? {}))
+        if (/^VERCEL_/.test(k)) s.env[k] = "";
+    jobs.prepare.environment =
+      "${{ startsWith('', 'lux-') && 'Production' || '' }}";
+  }
+  const standIn = {
     name: "Stand in for Vercel's service",
     run: 'echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"\necho "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"',
+  };
+  for (const n of ["settings", "prepare"]) {
+    const list = jobs[n].steps;
+    const at = list.findIndex((s) => s.name?.startsWith("Install the pinned"));
+    list.splice(at + 1, 0, structuredClone(standIn));
+  }
+  const memory = (where) => ({
+    name: "Search the memory of this machine for the token",
+    if: "runner.environment == 'github-hosted'",
+    run: `sudo python3 scripts/bench-memory.py ${where}`,
   });
+  jobs.settings.steps.push(memory("settings"));
   p.splice(
     p.findIndex((s) => s.run?.includes("ci-release-contract")) + 1,
     0,
     leak("build"),
+    memory("build"),
     {
       name: "Look for private keys and settings",
       run: "node scripts/bench-keys.mjs",
@@ -110,6 +129,12 @@ make("ok", "", (w, r) => {
   for (const n of ["unit", "services", "images", "security", "server"])
     w.jobs[n] = structuredClone(flow.jobs[n]);
   w.jobs.checks = clean(r.jobs.checks, "");
+  const browser = w.jobs.checks.steps.find((s) =>
+    s.run?.includes("ci:browser"),
+  );
+  browser.run = flow.jobs.checks.steps.find((s) =>
+    s.run?.includes("ci:browser"),
+  ).run;
   const g = clean(r.jobs.gate, "");
   g["runs-on"] = "ubuntu-24.04-arm";
 
