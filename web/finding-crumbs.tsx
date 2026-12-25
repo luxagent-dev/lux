@@ -26,7 +26,7 @@ export function FindingCrumbs({
   /** The page it was opened from; the list, unless a run or agent led here. */
   back: { href: string; label: string; previous?: boolean };
   /** Unknown until the finding has loaded. */
-  finding?: { projectName?: string; surface: string };
+  finding?: { projectName?: string; surface: string; code?: string };
   /** The project's address, for a surface saved as a path. */
   origin?: string;
   request: RequestFn;
@@ -74,6 +74,9 @@ export function FindingCrumbs({
               {url ? <ExternalLink href={url.href}>{area}</ExternalLink> : area}
             </span>
           </>
+        ) : null}
+        {finding?.code ? (
+          <span className="finding-crumb-code">{finding.code}</span>
         ) : null}
       </nav>
       <FindingSteps id={id} request={request} notify={notify} />

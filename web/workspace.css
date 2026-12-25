@@ -11301,6 +11301,9 @@ input[type="search"]::-webkit-search-cancel-button {
   white-space: nowrap;
 }
 .finding-list-age {
+  /* Above the row's menu, which is invisible until the age gives way to it. */
+  position: relative;
+  z-index: 1;
   grid-column: 3;
   grid-row: 1;
   color: var(--color-subtle);
@@ -11560,6 +11563,11 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--console-name);
   font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;
+}
+.finding-crumb-code {
+  flex: none;
+  margin-left: calc(var(--em) * 0.4);
+  font-variant-numeric: tabular-nums;
 }
 .finding-steps {
   display: flex;
@@ -12238,11 +12246,7 @@ a.finding-log-row:hover {
     grid-template-columns: 4.8em 1.25em minmax(0, 1fr) auto;
   }
   .finding-log-kind > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    display: none;
   }
   .queue-detail-card .finding-fix-status {
     grid-template-columns: minmax(0, 1fr);
@@ -12258,6 +12262,7 @@ a.finding-log-row:hover {
   }
 }
 @media (max-width: 560px) {
+  .finding-crumb-code,
   .finding-crumb-back:not(:last-child) ~ .finding-crumb-project,
   .finding-crumb-back ~ .finding-crumb-step:has(+ .finding-crumb-project) {
     display: none;

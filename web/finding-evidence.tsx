@@ -249,7 +249,7 @@ export function FindingLog({
               >
                 {timeOfDay(log.at)}
               </time>
-              <span className="finding-log-kind">
+              <span className="finding-log-kind" role="img" aria-label={label}>
                 <Icon />
                 <span>{label}</span>
               </span>
