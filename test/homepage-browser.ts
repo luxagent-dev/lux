@@ -183,6 +183,18 @@ try {
     // The address is fixed at build time, so only its path is this server's.
     const picture = await fetch(app.origin + new URL(image).pathname);
     assert.equal(picture.headers.get("content-type"), "image/jpeg");
+    // Search engines skip an icon that is not square.
+    const icon = (await meta('link[rel="icon"]', "href"))!;
+    for (const path of [new URL(icon, app.origin).pathname, "/favicon.ico"]) {
+      const response = await fetch(app.origin + path);
+      assert.equal(response.headers.get("content-type"), "image/png", path);
+      const header = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(
+        [header.readUInt32BE(16), header.readUInt32BE(20)],
+        [96, 96],
+        path,
+      );
+    }
     const data = JSON.parse(
       await page.locator('script[type="application/ld+json"]').innerText(),
     );
