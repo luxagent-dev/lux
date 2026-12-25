@@ -25,10 +25,7 @@ function Choice({
       action={`/api/alert-emails?token=${encodeURIComponent(token)}&action=${action}`}
     >
       {/* design-system: native button: matches the sign-in buttons on this public page and works without scripts. */}
-      <button
-        type="submit"
-        className={secondary ? look.quiet : look.strong}
-      >
+      <button type="submit" className={secondary ? look.quiet : look.strong}>
         {label}
       </button>
     </form>

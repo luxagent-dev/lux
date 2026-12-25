@@ -1,12 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import {
-  Pending,
-  Placeholder,
-  SLOW_AFTER_MS,
-  useSlow,
-} from "../web/loading.tsx";
+import { Pending, SLOW_AFTER_MS, useSlow } from "../web/loading.tsx";
 import { look } from "./homepage/account-look.ts";
 
 // Holds the place of Clerk's form while its script loads, with the same parts
@@ -43,10 +38,7 @@ function Card({
       <div className={look.message} />
       {children}
       <p className={look.footer}>
-        {text.switchText}{" "}
-        <a href={switchUrl}>
-          {text.switchLabel}
-        </a>
+        {text.switchText} <a href={switchUrl}>{text.switchLabel}</a>
       </p>
     </div>
   );
@@ -75,16 +67,15 @@ export function AuthCardPending({
     <Card flow={flow} switchUrl={switchUrl}>
       <Pending
         label={flow === "sign-in" ? "Loading sign-in" : "Loading sign-up"}
-        className={look.pending}
       >
         <div className={look.quiet}>
-          <Placeholder width={144} />
+          <span className={`${look.bar} w-36`} />
         </div>
         <p className={look.divider}>or</p>
         <Field label="Email address" />
         {flow === "sign-up" ? <Field label="Password" /> : null}
         <div className={look.quiet}>
-          <Placeholder width={64} />
+          <span className={`${look.bar} w-16`} />
         </div>
       </Pending>
     </Card>
@@ -104,7 +95,9 @@ export function AuthCardFailed({
         <h2 className={look.failed}>
           {flow === "sign-in" ? "Sign-in" : "Sign-up"} didn’t load
         </h2>
-        <p className={look.failedText}>Check your connection, then try again.</p>
+        <p className={look.failedText}>
+          Check your connection, then try again.
+        </p>
         <div className={look.actions}>
           {/* design-system: native button: the same button as Clerk's form, from the homepage's look. */}
           <button

@@ -30,6 +30,20 @@ export const authAppearance = {
   elements: clerkLook,
 } satisfies ComponentProps<typeof SignIn>["appearance"];
 
+// Clerk's defaults for the first five only repeat the heading and the field
+// labels. The rest are cut to one line, the room there is under a field.
+const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
+  signIn: { start: { subtitle: "" } },
+  signUp: { start: { subtitle: "" } },
+  formFieldInputPlaceholder__emailAddress: "",
+  formFieldInputPlaceholder__password: "",
+  formFieldInputPlaceholder__signUpPassword: "",
+  unstable__errors: {
+    form_password_pwned: "This password was in a data breach. Choose another.",
+    zxcvbn: { goodPassword: "This password meets the requirements." },
+  },
+};
+
 const informationLinks = [
   ...Object.entries(publicPages).map(([path, label]) => ({
     label,
@@ -40,7 +54,7 @@ const informationLinks = [
 
 export default function AuthPage({ children }: { children: ReactNode }) {
   return (
-    <AuthProvider>
+    <AuthProvider localization={authCopy}>
       {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
       <AccountPage links={identityKind() === "local" ? [] : informationLinks}>
         {children}

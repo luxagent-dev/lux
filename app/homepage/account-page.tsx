@@ -25,47 +25,46 @@ export function AccountPage({
   children: ReactNode;
 }) {
   return (
-    <main
-      className={`landing ${typefaces} min-h-svh lg:grid lg:grid-cols-2`}
-      data-mode="dark"
-    >
-      <div className="flex min-h-svh min-w-0 flex-col px-5 py-6 sm:px-6 lg:p-8">
-        <a
-          href="/"
-          aria-label="Lux home"
-          className="inline-flex items-center gap-3 self-start rounded-[0.25rem]"
-        >
-          <LogoMark size={34} />
-          <span
-            aria-hidden="true"
-            className="serif wordmark text-[1.5rem] leading-8 text-ink"
+    <main className={`landing ${typefaces}`} data-mode="dark">
+      <div className="min-h-svh lg:grid lg:grid-cols-2">
+        <div className="flex min-h-svh min-w-0 flex-col px-5 py-6 sm:px-6 lg:p-8">
+          <a
+            href="/"
+            aria-label="Lux home"
+            className="inline-flex items-center gap-3 self-start rounded-[0.25rem]"
           >
-            {NAME}
-          </span>
-        </a>
-        <div className="mx-auto w-full max-w-[25rem] pb-12 pt-12 sm:pt-[max(3rem,13svh)]">
-          {children}
+            <LogoMark size={34} />
+            <span
+              aria-hidden="true"
+              className="serif wordmark text-[1.5rem] leading-8 text-ink"
+            >
+              {NAME}
+            </span>
+          </a>
+          <div className="mx-auto w-full max-w-[25rem] pb-12 pt-12 sm:pt-[max(3rem,13svh)]">
+            {children}
+          </div>
+          {links.length > 0 && (
+            <nav
+              aria-label="Lux information"
+              className="mx-auto mt-auto flex w-full max-w-[25rem] flex-wrap gap-x-5"
+            >
+              {links.map(({ label, href }) => (
+                <a
+                  key={href}
+                  href={href}
+                  className="inline-flex h-10 items-center rounded-[0.25rem] font-ui text-[max(0.875rem,13px)] text-[#858585] transition-colors duration-200 hover:text-white lg:h-8"
+                >
+                  {label}
+                </a>
+              ))}
+            </nav>
+          )}
         </div>
-        {links.length > 0 && (
-          <nav
-            aria-label="Lux information"
-            className="mx-auto mt-auto flex w-full max-w-[25rem] flex-wrap gap-x-5"
-          >
-            {links.map(({ label, href }) => (
-              <a
-                key={href}
-                href={href}
-                className="inline-flex h-10 items-center rounded-[0.25rem] font-ui text-[max(0.875rem,13px)] text-[#858585] transition-colors duration-200 hover:text-white lg:h-8"
-              >
-                {label}
-              </a>
-            ))}
-          </nav>
-        )}
-      </div>
-      <div className="p-4 pl-0 max-lg:hidden">
-        <div className="sticky top-4 isolate h-[calc(100svh-2rem)] overflow-hidden rounded-[1.25rem] border border-line-strong">
-          <PhotoScene photo={lighthouse} grain={grain} />
+        <div className="p-4 pl-0 max-lg:hidden">
+          <div className="sticky top-4 isolate h-[calc(100svh-2rem)] overflow-hidden rounded-[1.25rem] border border-line-strong">
+            <PhotoScene photo={lighthouse} grain={grain} />
+          </div>
         </div>
       </div>
     </main>

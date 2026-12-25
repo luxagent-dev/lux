@@ -9,6 +9,8 @@ const control =
   "h-12 w-full rounded-[0.5rem] font-ui text-[16px] leading-6 lg:h-11 lg:text-[max(0.9375rem,13px)]";
 const button = `${control} flex cursor-pointer items-center justify-center gap-2 border px-4 font-medium transition duration-200 active:scale-[0.98] disabled:cursor-default disabled:active:scale-100`;
 const small = "font-ui text-[max(0.875rem,13px)] leading-5";
+const label = `block ${small} font-medium text-[#c4c4c2]`;
+const divider = `flex items-center gap-3 ${small} text-[#858585] before:h-px before:flex-1 before:bg-line before:content-[''] after:h-px after:flex-1 after:bg-line after:content-['']`;
 /** A link inside a sentence, as in the console. */
 const link =
   "cursor-pointer rounded-[0.25rem] font-medium text-[#ededeb] underline decoration-white/25 underline-offset-[0.1875rem] transition-colors hover:text-white hover:decoration-white/80";
@@ -25,11 +27,11 @@ export const look = {
   error: `${small} text-danger`,
   strong: `${button} border-transparent bg-cream text-[#141414] hover:bg-white disabled:opacity-60 disabled:hover:bg-cream`,
   quiet: `${button} border-white/[0.1] bg-white/[0.04] text-[#ededeb] hover:border-white/[0.22] hover:text-white`,
-  divider: `my-6 flex items-center gap-3 ${small} text-[#858585] before:h-px before:flex-1 before:bg-line before:content-[''] after:h-px after:flex-1 after:bg-line after:content-['']`,
+  divider: `my-6 ${divider}`,
   /** One field with room for a line about it underneath. */
-  field: "min-h-[6.625rem] lg:min-h-[6.25rem]",
-  label: `mb-2 block ${small} font-medium text-[#c4c4c2]`,
-  input: `account-field ${control} border border-white/[0.1] bg-white/[0.04] px-3 text-ink outline-none transition-colors duration-200 hover:border-white/[0.22] aria-invalid:border-danger`,
+  field: "min-h-[6.625rem] lg:min-h-[6.375rem]",
+  label: `pb-2 ${label}`,
+  input: `account-field ${control} max-h-none border border-white/[0.1] bg-white/[0.04] px-3 text-ink shadow-none outline-none transition-colors duration-200 focus:shadow-none! hover:border-white/[0.22] aria-invalid:border-danger`,
   footer: `mt-6 ${small} text-[#a4a4a2] ${links}`,
   /** Text in place of a form. */
   note: `mt-4 ${small} text-[#a4a4a2] ${links}`,
@@ -39,8 +41,8 @@ export const look = {
   failed: "font-ui text-[1.0625rem] font-medium leading-6 text-[#ededeb]",
   failedText: `mt-1 ${small} text-[#a4a4a2]`,
   actions: "mt-6 grid gap-3 sm:grid-cols-2",
-  /** The colors of the bars that stand in for unknown text. */
-  pending: "[--placeholder:#1d1d1d] [--placeholder-sheen:#262626]",
+  /** Stands in for text that is not known yet. */
+  bar: "block h-2 rounded-[0.25rem] bg-[#262626]",
 };
 
 /** Clerk's parts by name. `.landing` puts these above Clerk's own styles. */
@@ -48,21 +50,23 @@ export const clerkLook = {
   rootBox: "w-full",
   cardBox:
     "block w-full max-w-none overflow-visible rounded-none border-0 bg-transparent shadow-none",
-  card: "relative flex flex-col gap-0 overflow-visible rounded-none border-0 bg-transparent p-0 text-left shadow-none",
+  card: "relative flex flex-col gap-0 overflow-visible rounded-none border-0 bg-transparent p-0 text-left shadow-none [&:has(.cl-alert)_.cl-main]:mt-0",
   header: "block text-left",
   headerTitle: `block text-left ${look.title}`,
   headerSubtitle: `block text-left ${look.subtitle} empty:hidden`,
-  main: "mt-16 flex flex-col gap-0 [.cl-alert+&]:mt-0",
+  main: "mt-16 flex flex-col gap-6",
   alert: `m-0 rounded-none border-0 bg-transparent px-0 shadow-none ${look.message}`,
   alertText: `text-left ${look.error}`,
   socialButtons: "flex flex-col gap-3",
-  socialButtonsBlockButton: look.quiet,
-  socialButtonsBlockButtonText: "font-medium text-inherit",
-  dividerRow: look.divider,
+  socialButtonsBlockButton: `${look.quiet} shadow-none`,
+  socialButtonsBlockButtonText:
+    "text-[length:inherit] font-medium leading-6 text-inherit",
+  dividerRow: divider,
   dividerLine: "hidden",
   dividerText: `${small} text-[#858585]`,
-  form: "flex flex-col gap-0",
-  formFieldLabel: look.label,
+  form: "flex flex-col gap-0 [&>div]:gap-0",
+  formFieldRow: `gap-0 ${look.field}`,
+  formFieldLabel: label,
   formFieldInput: look.input,
   formFieldInputGroup: "border-0 bg-transparent shadow-none",
   formFieldErrorText: `mt-1.5 ${look.error}`,
@@ -70,10 +74,25 @@ export const clerkLook = {
   formFieldSuccessText: `mt-1.5 ${small} text-success`,
   formFieldWarningText: `mt-1.5 ${small} text-warning`,
   formFieldAction: link,
-  formButtonPrimary: `${look.strong} shadow-none before:hidden after:hidden`,
+  formButtonPrimary: `${look.strong} shadow-none! before:hidden after:hidden`,
+  spinner:
+    "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent",
+  identityPreview:
+    "m-0 mt-1 flex justify-start gap-2 border-0 bg-transparent p-0",
+  identityPreviewText: `${small} text-[#ededeb]`,
+  otpCodeField:
+    "flex min-h-[4.875rem] flex-col items-start gap-0 lg:min-h-[4.625rem]",
+  otpCodeFieldInputs: "flex justify-start gap-2",
+  otpCodeFieldInput:
+    "size-12 max-h-none rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] font-ui text-[1.0625rem] text-ink lg:size-11",
+  formResendCodeLink: `min-h-0 justify-start p-0 ${small} text-[#a4a4a2]`,
+  alternativeMethodsBlockButton: `${look.quiet} shadow-none`,
+  alternativeMethodsBlockButtonText:
+    "text-[length:inherit] font-medium leading-6 text-inherit",
   buttonArrowIcon: "hidden",
   footer: "m-0 block bg-none bg-transparent p-0 text-left",
   footerAction: `m-0 flex justify-start gap-1 p-0 ${look.footer}`,
+  footerItem: "m-0 mt-5 flex justify-start border-0 p-0 [&_div]:justify-start",
   footerActionText: `${small} text-[#a4a4a2]`,
   footerActionLink: `${small} ${link}`,
 };
