@@ -235,6 +235,7 @@ export const footer = {
           label: "Claude Code and Codex",
           href: "/guides/claude-code-and-codex",
         },
+        { label: "Keep bugs fixed", href: "/guides/keep-bugs-fixed" },
       ],
     },
     {

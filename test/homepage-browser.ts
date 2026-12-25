@@ -46,6 +46,7 @@ const LINKS: Record<string, string> = {
   "Test an MCP server": "/guides/test-mcp-server",
   "Test pull requests": "/guides/preview-deployments",
   "Claude Code and Codex": "/guides/claude-code-and-codex",
+  "Keep bugs fixed": "/guides/keep-bugs-fixed",
   Support: "/support",
   Privacy: "/privacy",
   Terms: "/terms",
