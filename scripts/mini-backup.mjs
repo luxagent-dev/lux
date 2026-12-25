@@ -17,11 +17,26 @@
 //     GitHub; branches deleted on GitHub are deleted here; a branch changed on
 //     both sides is reported and left alone. Nothing is ever force-pushed.
 //
+// Provision the worker from a trusted checkout before running checks:
+//   podman build -t localhost/lux-mini-check:node24-bun1.4.5 -f .github/mini-check.Containerfile .github
+// On macOS use a running Podman machine. The engine must not inject host
+// mounts or secrets via its own configuration.
+//
 // Other machines reach the backup over Tailscale SSH:
 //   git remote add mini gavinmini@gavinmini-1:git/gholtzap/lux.git
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repository } from "../src/repository.ts";
@@ -127,11 +142,7 @@ export function sync(repo = BACKUP, github = GITHUB) {
 
 // The commands GitHub runs for a pull request, read from the workflow so the
 // Mac mini cannot drift from CI.
-export function ciCommands(directory, baseSha) {
-  const workflow = readFileSync(
-    join(directory, ".github/workflows/check.yml"),
-    "utf8",
-  );
+export function ciCommands(workflow, baseSha) {
   const line = workflow.match(/run: .*bun run --parallel ([^\n]+)/);
   if (!line) throw new Error("check.yml has no parallel bun run step.");
   /** @type {Array<[string, string[]]>} */
@@ -143,27 +154,139 @@ export function ciCommands(directory, baseSha) {
   if (workflow.includes("run: node scripts/ci-feedback.mjs --base")) {
     if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
       throw new Error("Affected feedback needs the exact merge base.");
-    commands.push([
-      process.execPath,
-      ["scripts/ci-feedback.mjs", "--base", baseSha],
-    ]);
+    commands.push(["node", ["scripts/ci-feedback.mjs", "--base", baseSha]]);
   }
   return commands;
 }
 
-function run(directory, command, args) {
-  const started = Date.now();
-  const child = spawnSync(command, args, {
-    cwd: directory,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return {
-    command: [command, ...args].join(" "),
-    exitCode: child.status ?? 1,
-    seconds: (Date.now() - started) / 1000,
-    outputTail: `${child.stdout}${child.stderr}`.slice(-4000),
-  };
+const workerImage = "localhost/lux-mini-check:node24-bun1.4.5";
+const checkout = "/home/node/checkout";
+const sha = /^[a-f0-9]{40}$/;
+
+// Transfer only objects reachable from the two selected commits. The worker
+// never gets a mount of the controller checkout, Git directory, or home.
+function makePack(path, base, head) {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    execFileSync("git", ["pack-objects", "--stdout", "--revs"], {
+      cwd: root,
+      input: `${base}\n${head}\n`,
+      stdio: ["pipe", fd, "pipe"],
+    });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function runChecks(receipt) {
+  if (!sha.test(receipt.baseSha) || !sha.test(receipt.head))
+    throw new Error("Backup checks require exact commit IDs.");
+  const dir = mkdtempSync(join(tmpdir(), "lux-mini-check-"));
+  const container = `lux-mini-check-${randomUUID()}`;
+  const pack = join(dir, "commits.pack");
+  const podman = (...args) =>
+    execFileSync("podman", args, { cwd: root, encoding: "utf8" }).trim();
+  let createdContainer = false;
+  try {
+    makePack(pack, receipt.baseSha, receipt.head);
+    podman(
+      "create",
+      "--name",
+      container,
+      "--pull=never",
+      "--user=1000:1000",
+      "--cap-drop=all",
+      "--security-opt=no-new-privileges",
+      "--image-volume=ignore",
+      "--http-proxy=false",
+      "--unsetenv-all",
+      "--env=HOME=/home/node",
+      "--env=PATH=/usr/local/bin:/usr/bin:/bin",
+      "--network=private",
+      "--entrypoint=/usr/bin/sleep",
+      workerImage,
+      "infinity",
+    );
+    createdContainer = true;
+    const mounts = JSON.parse(
+      podman("inspect", "--format", "{{json .Mounts}}", container),
+    );
+    if (mounts?.length)
+      throw new Error("Backup check worker must not mount host files.");
+    podman("start", container);
+    podman("exec", container, "git", "init", "-q", checkout);
+    const fd = openSync(pack, "r");
+    try {
+      execFileSync(
+        "podman",
+        [
+          "exec",
+          "-i",
+          "--workdir",
+          checkout,
+          container,
+          "git",
+          "index-pack",
+          "--stdin",
+        ],
+        { cwd: root, stdio: [fd, "pipe", "pipe"] },
+      );
+    } finally {
+      closeSync(fd);
+    }
+    const inCheckout = ["exec", "--workdir", checkout, container];
+    podman(...inCheckout, "git", "checkout", "-q", "--detach", receipt.baseSha);
+
+    const run = (command, args) => {
+      const started = Date.now();
+      const child = spawnSync("podman", [...inCheckout, command, ...args], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      const step = {
+        command: [command, ...args].join(" "),
+        exitCode: child.status ?? 1,
+        seconds: (Date.now() - started) / 1000,
+        outputTail:
+          `${child.stdout ?? ""}${child.stderr ?? ""}${child.error ?? ""}`.slice(
+            -4000,
+          ),
+      };
+      receipt.steps.push(step);
+      return step.exitCode === 0;
+    };
+
+    if (
+      !run("git", [
+        "-c",
+        "user.name=Lux Mac mini CI",
+        "-c",
+        "user.email=mini-ci@lux.invalid",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        receipt.head,
+      ])
+    )
+      return;
+    receipt.mergeSha = podman(...inCheckout, "git", "rev-parse", "HEAD");
+    const workflow = podman(
+      ...inCheckout,
+      "git",
+      "show",
+      "HEAD:.github/workflows/check.yml",
+    );
+    const commands = ciCommands(workflow, receipt.baseSha);
+    if (!run("bun", ["install", "--frozen-lockfile"])) return;
+    for (const [command, args] of commands) run(command, args);
+  } finally {
+    try {
+      if (createdContainer) podman("rm", "--force", container);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 export function check(args) {
@@ -191,11 +314,6 @@ export function check(args) {
     head = git(root, "rev-parse", `${remote}/${head}`);
   }
   const baseSha = git(root, "rev-parse", `${remote}/${base}`);
-  const directory = join(
-    homedir(),
-    "dev/worktrees/lux",
-    `mini-check-${head.slice(0, 12)}`,
-  );
   const receipt = {
     host: hostname(),
     pr,
@@ -205,44 +323,11 @@ export function check(args) {
     started: new Date().toISOString(),
     steps: [],
   };
-  git(root, "worktree", "add", "-q", "--detach", "--force", directory, baseSha);
-  try {
-    const merge = run(directory, "git", [
-      "-c",
-      "user.name=Lux Mac mini CI",
-      "-c",
-      "user.email=mini-ci@lux.invalid",
-      "merge",
-      "--no-ff",
-      "--no-edit",
-      head,
-    ]);
-    receipt.steps.push(merge);
-    if (merge.exitCode === 0) {
-      receipt.mergeSha = git(directory, "rev-parse", "HEAD");
-      for (const [command, commandArgs] of [
-        ["bun", ["install", "--frozen-lockfile"]],
-        ...ciCommands(directory, baseSha),
-      ]) {
-        const step = run(directory, command, commandArgs);
-        receipt.steps.push(step);
-        if (
-          step.exitCode !== 0 &&
-          command === "bun" &&
-          commandArgs[0] === "install"
-        )
-          break;
-      }
-    }
-  } finally {
-    receipt.finished = new Date().toISOString();
-    receipt.passed =
-      receipt.steps.length > 1 &&
-      receipt.steps.every((step) => step.exitCode === 0);
-    spawnSync("git", ["worktree", "remove", "--force", directory], {
-      cwd: root,
-    });
-  }
+  runChecks(receipt);
+  receipt.finished = new Date().toISOString();
+  receipt.passed =
+    receipt.steps.length > 2 &&
+    receipt.steps.every((step) => step.exitCode === 0);
   const output = join(root, "test-results/mini-ci");
   mkdirSync(output, { recursive: true });
   const file = join(output, `${head}.json`);
@@ -259,10 +344,14 @@ export function check(args) {
         "-f",
         "context=mini-ci",
         "-f",
-        `description=${receipt.passed ? `Passed on ${receipt.host}: ${ciScripts(root).join(", ")}` : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`}`.slice(
-          0,
-          140,
-        ),
+        `description=${
+          receipt.passed
+            ? `Passed on ${receipt.host}: ${receipt.steps
+                .slice(2)
+                .map((step) => step.command)
+                .join(", ")}`
+            : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`
+        }`.slice(0, 140),
       ],
       { cwd: root, stdio: "ignore" },
     );
