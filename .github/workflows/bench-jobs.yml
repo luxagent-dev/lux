@@ -1,0 +1,76 @@
+name: Release jobs on GitHub machines
+on: {push: {branches: [ci/bench-jobs]}}
+permissions: {contents: read, actions: read}
+env:
+  LUX_CI_SHARED_BROWSER_BUILD: "true"
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":1,"hosted":1}'
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+  LUX_WORKER_PLATFORM: linux/amd64
+  LUX_CI_IMAGE_REGISTRY: "true"
+  LUX_CI_CASES: "true"
+  GH_TOKEN: ${{ github.token }}
+  CANDIDATE: ${{ github.sha }}
+  VALIDATE_MAIN: "true"
+  LUX_TEST_SHARD: "1"
+  LUX_TEST_SHARDS: "1"
+jobs:
+  app:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - {uses: actions/checkout@v4, with: {persist-credentials: false, fetch-depth: 2}}
+      - uses: ./.github/actions/dependencies
+      - {uses: ./.github/actions/browser-tools, with: {mode: browser}}
+      - run: node scripts/bench-app.mjs
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: bench-app-${{ github.sha }}-${{ github.run_id }}
+  checks:
+    needs: app
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04-arm, ubuntu-24.04]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env: {LUX_TEST_CONCURRENCY: "4", LUX_CI_SLOTS: "5"}
+    steps: &setup
+      - {uses: actions/checkout@v4, with: {persist-credentials: false, fetch-depth: 2}}
+      - uses: ./.github/actions/dependencies
+      - {uses: ./.github/actions/browser-tools, with: {mode: full}}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: bench-app-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - run: node scripts/ci-partitions.mjs plan
+      - run: node scripts/ci-production-build.mjs restore-browser
+        if: github.job == 'checks'
+      - run: fc-list | sort | head -60; fc-match sans-serif; fc-match monospace; fc-match system-ui
+        if: github.job == 'checks'
+      - name: Browser checks
+        if: github.job == 'checks'
+        run: bun run --parallel --no-exit-on-error ci:browser ci:traces ci:review
+      - name: Service checks
+        if: github.job == 'services'
+        run: scripts/ci-clean-local.sh && node scripts/local.ts test-integration
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ github.job }}-${{ matrix.os }}", retention-days: 1, path: "test-results/*.json"}
+  services:
+    needs: app
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04, ubuntu-24.04-arm]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env: {LUX_TEST_CONCURRENCY: "4", LUX_CI_SLOTS: "5", LUX_CI_PRODUCTION_BUILD: "true"}
+    steps: *setup
+  tools:
+    runs-on: lux-mini-feedback
+    timeout-minutes: 1
+    steps:
+      - run: |
+          command -v zstd && zstd --version || echo "no zstd"
+          fc-match sans-serif; fc-match monospace; fc-match system-ui
+          fc-list | sed 's/.*: //' | sort -u | head -40
