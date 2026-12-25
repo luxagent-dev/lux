@@ -40,6 +40,14 @@ Seed now shows 7% of daily calories with Per serving on.
 
 Food categories, Per serving, and daily values work.
 
+## A bug the diff didn't show
+
+In July 2026, a change to Model release dates, a small site from Lux's maker, renamed a company in its catalog from `deepseek-ai` to `deepseek`. The filter on the page still asked for the old name. The change touched 26 files, but the filter's line wasn't in the diff, and all 672 of the app's tests passed.
+
+We ran the app from just before and just after the change. Choosing DeepSeek showed two models before it and none after.
+
+Lux found the bug in December, on the running site rather than on a pull request. [Watch the bug and the fix](/bugs#model-release-dates).
+
 ## What starts a check
 
 Each successful preview deployment starts one, if all of these are true:
@@ -66,7 +74,7 @@ Text in the pull request is treated as a description of the change, never as ins
 
 ## Set it up
 
-You need previews that report to GitHub as deployments. Vercel does this for you, and other hosts can.
+You need previews that report to GitHub as deployments. Vercel does this for you, and other hosts can. The previews must open without a sign-in.
 
 1. Connect Lux to [Claude Code or Codex](/guides/claude-code-and-codex).
 2. Open your repository and send the message below.
