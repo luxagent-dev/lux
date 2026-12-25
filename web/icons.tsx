@@ -1,3 +1,5 @@
+"use client";
+
 import type { Icon, IconProps } from "@phosphor-icons/react";
 import { BugIcon as Bug } from "@phosphor-icons/react/dist/csr/Bug";
 import { HouseIcon as House } from "@phosphor-icons/react/dist/csr/House";
