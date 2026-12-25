@@ -4,7 +4,7 @@ import type { ComponentType } from "react";
 import { siteOrigin } from "../site-origin.ts";
 import { Bento } from "./bento.tsx";
 import { Console } from "./console.tsx";
-import { hero, sections, signIn, site } from "./content/site.ts";
+import { features, hero, sections, signIn, site } from "./content/site.ts";
 import type { SectionId } from "./content/types.ts";
 import { Footer } from "./footer.tsx";
 import { Hero } from "./hero.tsx";
@@ -64,14 +64,42 @@ export const homepageMetadata: Metadata = {
 
 export const homepageViewport: Viewport = { themeColor: "#040404" };
 
+// Who makes Lux, what this site is called, and what the product is. Search
+// engines read the site name from the WebSite entry. Prices are on /pricing.
+const home = `${siteOrigin}/`;
+const maker = { "@id": `${home}#organization` };
 const structuredData = JSON.stringify({
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  name: site.brand,
-  url: `${siteOrigin}/`,
-  description: site.description,
-  applicationCategory: "DeveloperApplication",
-  operatingSystem: "Web",
+  "@graph": [
+    {
+      "@type": "Organization",
+      ...maker,
+      name: site.brand,
+      url: home,
+      logo: `${siteOrigin}/brand/lux-avatar.png`,
+      sameAs: ["https://github.com/luxagent-dev"],
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${home}#website`,
+      name: site.brand,
+      alternateName: new URL(siteOrigin).host,
+      url: home,
+      publisher: maker,
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${home}#software`,
+      name: site.brand,
+      url: home,
+      description: site.description,
+      applicationCategory: "DeveloperApplication",
+      operatingSystem: "Web",
+      image: `${siteOrigin}${picture.url}`,
+      featureList: features.cells.map(({ title }) => title),
+      publisher: maker,
+    },
+  ],
 }).replaceAll("<", "\\u003c");
 
 const SECTIONS: Record<SectionId, ComponentType> = {
