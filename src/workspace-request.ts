@@ -12,6 +12,7 @@ import { scopes } from "./customer-permissions.ts";
 import { ensure } from "./domain.ts";
 
 export type WorkspaceRequest = {
+  chatConnectionId?: string;
   accessId?: string;
   accessKind?: "token" | "oauth";
   sessionId?: string;
@@ -69,6 +70,10 @@ export async function withWorkspaceRequest<T>(
     method: request.method,
     path: url.pathname,
     selectedOwner,
+    chatConnectionId:
+      owner === actor
+        ? undefined
+        : access?.id.match(/^chat:(?:slack|discord):([a-f0-9-]{36})$/)?.[1],
     serviceAccountId: access?.serviceAccountId,
     serviceTokenId:
       access?.serviceAccountId && /^[a-f0-9-]{36}$/.test(access.id)

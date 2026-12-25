@@ -10,6 +10,7 @@ import {
   mkdir,
   writeFile,
   readFile,
+  realpath,
   rm,
   symlink,
   access,
@@ -18,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { spawn, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { Pool } from "pg";
 
 for (const kind of ["unit", "hosted"])
@@ -250,7 +252,12 @@ test(
         join(root, "test/slow.test.ts"),
         "import test from 'node:test'; test('slow', () => {});",
       );
-      const before = await creating();
+      // The lock below also holds up other test files that start meanwhile. A
+      // database's name ends with its file's hash, which tells them apart.
+      const own = createHash("sha256")
+        .update(join(await realpath(root), "test/slow.test.ts"))
+        .digest("hex")
+        .slice(0, 16);
       // Creating a database writes this table, so it waits here.
       await blocker.query("BEGIN");
       await blocker.query("LOCK TABLE pg_database IN SHARE MODE");
@@ -268,7 +275,7 @@ test(
       while (!name) {
         assert(Date.now() < deadline, "The suite must start its database");
         await setTimeout(20);
-        name = (await creating()).find((found) => !before.includes(found));
+        name = (await creating()).find((found) => found.endsWith(own));
       }
       child.kill("SIGTERM");
       const code = await exit;

@@ -1,3 +1,4 @@
+import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { plannedScheduleStop } from "./agent-status.ts";
 import { wantsBugAlerts } from "./bug-alerts.ts";
@@ -73,6 +74,7 @@ type WebhookRow = {
   slack_channel_id: string | null;
   slack_token_box: string | null;
   slack_mentions_enabled: boolean;
+  connected_actor: string | null;
 };
 type DeliveryRow = {
   id: string;
@@ -108,6 +110,10 @@ export type WebhookStatus = {
   configurationUrl?: string;
   oauthManaged?: boolean;
   needsReconnect?: boolean;
+  // Bugs still post to the channel, but Lux refuses commands from it: it does
+  // not know who connected it, that person left the company, or the company
+  // requires single sign-on.
+  commandsStopped?: "unknown" | "left" | "billing" | "sso";
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";
@@ -201,9 +207,21 @@ type StatusRow = WebhookRow & {
   last_delivery_at: Date | string | null;
   last_delivery_status: WebhookStatus["lastDeliveryStatus"] | null;
   last_error: string | null;
+  sso_required: boolean;
+  connector_role: string | null;
 };
 
+function commandsStopped(row: StatusRow): WebhookStatus["commandsStopped"] {
+  if (!row.oauth_managed || !["slack", "discord"].includes(row.kind)) return;
+  if (!row.owner.startsWith("workspace:")) return;
+  if (row.sso_required) return "sso";
+  if (!row.connected_actor) return "unknown";
+  if (!row.connector_role) return "left";
+  if (row.connector_role === "billing") return "billing";
+}
+
 function statusFromRow(row: StatusRow): WebhookStatus {
+  const stopped = commandsStopped(row);
   return {
     configured: true,
     kind: row.kind,
@@ -232,6 +250,9 @@ function statusFromRow(row: StatusRow): WebhookStatus {
       !row.slack_mentions_enabled)
       ? { needsReconnect: true }
       : {}),
+    // Reconnecting does not help a company that requires single sign-on.
+    ...(stopped ? { commandsStopped: stopped } : {}),
+    ...(stopped && stopped !== "sso" ? { needsReconnect: true } : {}),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(row.last_delivery_at
       ? { lastDeliveryAt: new Date(row.last_delivery_at).toISOString() }
@@ -248,7 +269,12 @@ export async function listWebhooks(
 ): Promise<WebhookStatus[]> {
   const rows = (
     await store.query(
-      "SELECT * FROM lux_webhooks WHERE owner=$1 AND kind<>'recipient' ORDER BY kind",
+      `SELECT w.*,
+         EXISTS(SELECT 1 FROM lux_workspace_sso s
+           WHERE s.owner=w.owner AND s.required_since IS NOT NULL) AS sso_required,
+         (SELECT m.role FROM lux_workspace_members m
+           WHERE m.owner=w.owner AND m.actor=w.connected_actor AND m.revoked_at IS NULL) AS connector_role
+       FROM lux_webhooks w WHERE w.owner=$1 AND w.kind<>'recipient' ORDER BY w.kind`,
       [store.owner],
     )
   ).rows as StatusRow[];
@@ -279,6 +305,17 @@ async function replaceWebhook(
   details?: ConnectedDetails,
 ) {
   await requireAccountNotDeleted(store);
+  const workspace = currentWorkspaceRequest();
+  const connectedActor = details
+    ? store.owner.startsWith("workspace:")
+      ? workspace?.owner === store.owner &&
+        workspace.company &&
+        !workspace.serviceAccountId
+        ? workspace.actor
+        : null
+      : store.owner
+    : null;
+  ensure(!details || connectedActor, "Sign in to connect this channel.", 403);
   if (value.kind === "discord") {
     const previous = (
       await store.query(
@@ -310,8 +347,8 @@ async function replaceWebhook(
        (id,owner,kind,target_box,secret_box,channel_name,workspace_name,
         connected_user_id,configuration_url,oauth_managed,mention_id,
         discord_channel_id,discord_guild_id,slack_team_id,slack_channel_id,slack_token_box,
-        slack_mentions_enabled)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        slack_mentions_enabled,connected_actor)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [
         id,
         store.owner,
@@ -334,6 +371,7 @@ async function replaceWebhook(
           ? seal(details.botToken, `${store.owner}:webhook:${id}:slack-token`)
           : null,
         value.kind === "slack" && Boolean(details?.botToken),
+        connectedActor,
       ],
     );
     return (await listWebhooks(store)).find((row) => row.kind === value.kind)!;

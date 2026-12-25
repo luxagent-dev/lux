@@ -369,6 +369,7 @@ export interface WebhookStatus {
   configurationUrl?: string;
   oauthManaged?: boolean;
   needsReconnect?: boolean;
+  commandsStopped?: "unknown" | "left" | "billing" | "sso";
   updatedAt?: string;
   lastDeliveryAt?: string;
   lastDeliveryStatus?: "retrying" | "delivered" | "failed";

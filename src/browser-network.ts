@@ -2,11 +2,35 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensure } from "./domain.ts";
+
+// Whether the installed Playwright has Lux's patch, which sends every redirect
+// hop through context.route.
+export function browserRoutesRedirects() {
+  try {
+    const require = createRequire(
+      // The bundled browser server is CommonJS, where import.meta.url is empty.
+      typeof __filename === "string" ? __filename : import.meta.url,
+    );
+    const fromPlaywright = createRequire(
+      require.resolve("playwright/package.json"),
+    );
+    const manifest: { luxRoutesChromiumRedirects?: boolean } = JSON.parse(
+      readFileSync(
+        fromPlaywright.resolve("playwright-core/package.json"),
+        "utf8",
+      ),
+    );
+    return manifest.luxRoutesChromiumRedirects === true;
+  } catch {
+    return false;
+  }
+}
 
 // Chromium normally starts within seconds. One that hangs seldom hangs again, so
 // stop it early and try once more.
