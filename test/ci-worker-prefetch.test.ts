@@ -1,5 +1,6 @@
 // Failures: prefetch becomes authority for a worker, silently ignores registry
 // authentication/transport failures, or defeats an explicitly cold-cache run.
+// The first download of a new layer is stopped while it still makes progress.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -15,9 +16,21 @@ test("worker prefetch caches only dependency layers and preserves strict final-i
       await promisify(execFile)("git", ["rev-parse", "HEAD"])
     ).stdout.trim();
     const platform = join(root, "platform.mjs");
+    const limits = join(root, "limits.jsonl");
     await writeFile(
       platform,
-      "Object.defineProperty(process,'platform',{value:'linux'});",
+      `import childProcess from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+Object.defineProperty(process, "platform", { value: "linux" });
+const { spawnSync } = childProcess;
+childProcess.spawnSync = (command, args, options) => {
+  if (args[0] === "pull")
+    appendFileSync(${JSON.stringify(limits)}, options.timeout + "\\n");
+  return spawnSync(command, args, options);
+};
+syncBuiltinESMExports();
+`,
     );
     await writeFile(
       join(root, "podman"),
@@ -66,6 +79,11 @@ if(args[0]==='pull'&&process.env.PREFETCH_ERROR){const once=process.env.PREFETCH
     assert.match(
       commands[1].at(-1),
       /^ghcr.io\/luxagent-dev\/lux-ci-worker:deps-[a-f0-9]{64}$/,
+    );
+    const [limit] = (await readFile(limits, "utf8")).split("\n").map(Number);
+    assert(
+      limit! > 170_000 && limit! <= 180_000,
+      "A new layer has three minutes to download, not one.",
     );
     const recovered = await run({
       PREFETCH_ERROR:
