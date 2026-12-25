@@ -1,5 +1,7 @@
 import AuthPage from "../auth-page";
-import styles from "../auth-page.module.css";
+import { Alert } from "../homepage/arc/alert.tsx";
+import { Button } from "../homepage/arc/button.tsx";
+import { look } from "../homepage/account-look.ts";
 import { readRecipientLink } from "../../src/alert-recipients";
 
 export const metadata = {
@@ -21,16 +23,13 @@ function Choice({
 }) {
   return (
     <form
+      className={look.action}
       method="post"
       action={`/api/alert-emails?token=${encodeURIComponent(token)}&action=${action}`}
     >
-      {/* design-system: native button: matches the sign-in buttons on this public page and works without scripts. */}
-      <button
-        type="submit"
-        className={secondary ? styles.ssoButton : styles.localSubmit}
-      >
+      <Button type="submit" className={secondary ? look.quiet : look.strong}>
         {label}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -58,19 +57,20 @@ export default async function Page({
       }[link.state];
   return (
     <AuthPage>
-      <div className={styles.localCard}>
-        <h1 className={styles.cardTitle}>{title}</h1>
-        {link ? <p className={styles.localFooter}>{link.email}</p> : null}
+      <div>
+        <h1 className={look.title}>{title}</h1>
+        {link ? <p className={look.note}>{link.email}</p> : null}
         {link?.state === "expired" ? (
-          <p className={styles.localFooter}>
+          <p className={look.note}>
             Ask the person who added you to send a new one.
           </p>
         ) : null}
         {full && link?.state === "unsubscribed" ? (
-          <p className={styles.localError} role="alert">
-            This Lux account already emails the most people it can. Ask the
-            person who added you to remove someone.
-          </p>
+          <Alert
+            tone="danger"
+            className={look.noteError}
+            title="This Lux account already emails the most people it can. Ask the person who added you to remove someone."
+          />
         ) : null}
         {link?.state === "pending" ? (
           <>

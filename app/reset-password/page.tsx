@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { identityKind } from "../../src/identity.ts";
 import AuthPage from "../auth-page";
-import styles from "../auth-page.module.css";
+import { look } from "../homepage/account-look.ts";
 import LocalAuthForm from "../local-auth-form";
 import { resetPasswordWithLink } from "../local-session";
 
@@ -44,13 +44,13 @@ export default async function Page({
           ]}
         />
       ) : (
-        <div className={styles.localCard}>
-          <h1 className={styles.cardTitle}>Choose a new password</h1>
-          <p className={styles.localFooter}>
+        <div>
+          <h1 className={look.title}>Choose a new password</h1>
+          <p className={look.note}>
             This reset link has expired or was already used. Ask the server
             owner for a new one.
           </p>
-          <p className={styles.localFooter}>
+          <p className={look.note}>
             <a href="/sign-in">Sign in</a>
           </p>
         </div>
