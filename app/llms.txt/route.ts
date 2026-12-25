@@ -72,7 +72,7 @@ Review the first findings before you add a schedule, pull request checks, or dra
    - Claude Code: \`claude mcp add --transport http lux ${siteOrigin}/mcp\`, then \`/mcp\` to sign in.
    - Codex: \`codex mcp add lux --url ${siteOrigin}/mcp\`.
 3. Call \`lux_get_guide\` for setup details. It exposes each API operation as a \`lux_*\` tool, limited to the access the user approved.
-4. Before the first run, the user saves an OpenAI, Anthropic, or Google key in Lux, or buys Lux credits there. Don't ask for a key in chat.
+4. Tests use an AI model, which costs money. Before the first run, the user buys Lux credits, or saves their own OpenAI, Anthropic, or Google key in Lux. Don't ask for a key in chat.
 5. Save the app as a project with an agent, or reuse one that fits. Run its preflight, which costs nothing and names what is missing. Then start one run.
 
 Ask the user before you create an account, connect Lux, or start a run that spends money. The REST API at ${siteOrigin}/api/v1 accepts a scoped token from Lux settings.
