@@ -341,6 +341,18 @@ async function looks(name: string, options: BrowserContextOptions) {
       ...errors.map((error) => `${path}: ${error}`),
     );
     if ((await sideways(page)) > 0) problems.push(`${path} scrolls sideways`);
+    // The page clips a picture that is too wide, so it never scrolls. The
+    // replays on the bugs page zoom into theirs on purpose.
+    const wide = await page.locator("main img").evaluateAll((images) =>
+      images
+        .filter((image) => {
+          const box = image.getBoundingClientRect();
+          return box.left < 0 || box.right > innerWidth;
+        })
+        .map((image) => image.getAttribute("src")),
+    );
+    if (path !== "bugs" && wide.length)
+      problems.push(`${path} cuts off ${wide.join(", ")}`);
     await context.close();
   }
   assert.equal(problems.join("\n"), "", name);

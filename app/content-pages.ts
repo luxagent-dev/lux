@@ -8,5 +8,6 @@ export const contentPages = {
   "guides/test-mcp-server": "Test an MCP server",
   "guides/preview-deployments": "Test preview deployments",
   "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",
+  "guides/keep-bugs-fixed": "Keep a bug fixed with a Playwright test",
 } as const;
 export type ContentPath = keyof typeof contentPages;
