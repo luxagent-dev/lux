@@ -135,6 +135,9 @@ make("ok", "", (w, r) => {
   browser.run = flow.jobs.checks.steps.find((s) =>
     s.run?.includes("ci:browser"),
   ).run;
+  // The old workflow gives every build step the token.
+  w.jobs.old = structuredClone(flow.jobs.app);
+  w.jobs.old.env.LUX_BENCH_OLD = "1";
   const g = clean(r.jobs.gate, "");
   g["runs-on"] = "ubuntu-24.04-arm";
 

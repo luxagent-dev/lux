@@ -73,7 +73,11 @@ if (args[0] === "build") {
   console.log(
     `PROOF build: token in environment=${"VERCEL_TOKEN" in process.env} in settings=${settings} in ${seen} of ${read} processes`,
   );
-  if ("VERCEL_TOKEN" in process.env || settings || seen) process.exit(9);
+  if (
+    !process.env.LUX_BENCH_OLD &&
+    ("VERCEL_TOKEN" in process.env || settings || seen)
+  )
+    process.exit(9);
 }
 const result = spawnSync(process.env.REAL_VERCEL, args, { stdio: "inherit" });
 process.exit(result.status ?? 1);

@@ -756,7 +756,7 @@ jobs:
             next-build.tgz
             next-build.json
           if-no-files-found: error
-          overwrite: "true"
+          keep: "true"
           retention-days: 1
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
@@ -800,6 +800,35 @@ jobs:
             test-results/failures-browser.json
             test-results/durations-browser.json
           retention-days: 3
+  old:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      CANDIDATE: ${{ github.sha }}
+      VERCEL_TOKEN: standintoken0123456789
+      VERCEL_ORG_ID: team_bench
+      VERCEL_PROJECT_ID: prj_bench
+      LUX_CI_SHARED_BROWSER_BUILD: "true"
+      LUX_BENCH_OLD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: |
+          bun add --global vercel@66.6.0
+          echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
+      - run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
+      - run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-application
+      - run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-deployable
+      - run: node scripts/ci-release-contract.mjs
+      - run: node scripts/bench-keys.mjs
   gate:
     needs:
       - admit
