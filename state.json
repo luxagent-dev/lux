@@ -30606,11 +30606,19 @@
       "number": 1469,
       "head": "d33feefb06bee7b0088732118e01d5eb0ae70ad9",
       "devSha": "d33feefb06bee7b0088732118e01d5eb0ae70ad9",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-25T06:59:20.594Z",
       "requestedAt": "2026-12-25T06:58:53.000Z",
       "separateRelease": true,
-      "checkId": 159960298103
+      "checkId": 159960298103,
+      "base": "9a79ba1b8d6222c47c729f87f248c0dff5b3fb41",
+      "candidate": {
+        "sha": "420e7cc72b3237d1cf23be5762f45c0d72c265e5",
+        "tree": "78c1249ab5ea405e8558ef3456d9be36ae811e5c",
+        "base": "9a79ba1b8d6222c47c729f87f248c0dff5b3fb41",
+        "head": "d33feefb06bee7b0088732118e01d5eb0ae70ad9",
+        "branch": "lux-queue/candidate/1469-d33feefb06be-9a79ba1b8d62"
+      }
     }
   ],
   "release": null,
