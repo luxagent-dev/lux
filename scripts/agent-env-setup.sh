@@ -4,7 +4,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 NODE_VERSION="24.19.0"
-BUN_VERSION="1.4.5"
+BUN_VERSION="1.5.0"
 
 # Ensure ~/.bashrc exports apply in non-interactive shells.
 touch "$HOME/.bashrc"
@@ -37,7 +37,7 @@ if ! command -v node >/dev/null 2>&1 || [[ "$(node -v)" != "v${NODE_VERSION}" ]]
   fi
 fi
 
-# 2. Bun 1.4.5
+# 2. Bun 1.5.0
 export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
 export PATH="$BUN_INSTALL/bin:$PATH"
 append_bashrc 'export BUN_INSTALL="$HOME/.bun"'

@@ -381,7 +381,7 @@ export async function exchangeToken(
       )
     ).rows[0];
     requireOAuth(
-      connection && connection.client_hash === digest(input.client_id!),
+      connection?.client_hash === digest(input.client_id!),
       "invalid_grant",
       "The code or refresh token is invalid.",
     );

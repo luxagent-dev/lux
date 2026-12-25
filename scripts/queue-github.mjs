@@ -87,7 +87,7 @@ export class GithubQueue {
             "content-type": "application/json",
             "x-github-api-version": "2026-03-10",
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           signal: AbortSignal.timeout(20000),
           redirect: "error",
         },

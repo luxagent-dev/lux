@@ -209,7 +209,7 @@ export async function finalizeFinding(
   );
   if (finding.status !== "candidate") return finding;
   const evidence = await Promise.all(
-    args.evidenceIds.map((id) => store.get("evidence", id)),
+    args.evidenceIds.map(async (id) => store.get("evidence", id)),
   );
   ensure(
     evidence.every((e) => e.runId === run.id),
@@ -228,7 +228,7 @@ export async function finalizeFinding(
     );
     verifiedReport = { actual: args.actual, steps: args.steps };
     const original = await Promise.all(
-      finding.evidenceIds.map((id) => store.get("evidence", id)),
+      finding.evidenceIds.map(async (id) => store.get("evidence", id)),
     );
     ensure(
       original.every((e) => e.runId === run.id),

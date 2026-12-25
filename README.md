@@ -33,7 +33,7 @@ Options include `--methods GET,HEAD`, `--allow-local`, `--max-minutes`, `--max-c
 
 Local mode runs the production Next.js app, PostgreSQL, S3-compatible storage, and the run worker, with the services in Podman.
 
-**Requirements:** Node.js 24+, [Bun](https://bun.sh) 1.4.5+, and [Podman](https://podman.io). On macOS, start the Podman machine. On Linux, also install `passt`.
+**Requirements:** Node.js 24+, [Bun](https://bun.sh) 1.5.0+, and [Podman](https://podman.io). On macOS, start the Podman machine. On Linux, also install `passt`.
 
 1. Install dependencies:
 
@@ -126,7 +126,7 @@ See [DEPLOYMENT.md](DEPLOYMENT.md). Installing or building Lux creates no cloud 
 ## Development
 
 ```sh
-bun run check          # typecheck (needs Bun 1.4.5+)
+bun run check          # typecheck (needs Bun 1.5.0+)
 bun run lint
 bun run test           # unit tests
 bun run test:browser   # browser checks

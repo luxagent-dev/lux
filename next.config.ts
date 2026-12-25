@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
-import { contentPages } from "./app/content-pages.ts";
+import {
+  markdownAddress,
+  markdownRoute,
+  publicPaths,
+} from "./app/markdown-paths.ts";
 const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false, inlineCss: true },
@@ -38,10 +42,10 @@ const config: NextConfig = {
     return [
       // Crawlers and feed readers ask for this address without reading the page.
       { source: "/favicon.ico", destination: "/brand/lux-icon.png" },
-      // Agents can read each evidence page and guide as Markdown.
-      ...Object.keys(contentPages).map((path) => ({
-        source: `/${path}.md`,
-        destination: `/markdown/${path}`,
+      // Agents can read each public page as Markdown.
+      ...publicPaths.map((path) => ({
+        source: markdownAddress(path),
+        destination: markdownRoute(path)!,
       })),
     ];
   },
@@ -59,6 +63,19 @@ const config: NextConfig = {
           },
         ],
       },
+      // A public page answers in HTML or Markdown at one address. Next.js
+      // replaces the Vary header of a page it built ahead, so its HTML can't
+      // tell a cache that. Instead, every cache must ask again before it uses a
+      // copy, and the two never confirm each other. Vercel already sends this.
+      ...(process.env.VERCEL ? [] : publicPaths).map((source) => ({
+        source,
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=0, must-revalidate",
+          },
+        ],
+      })),
       {
         source: "/design/preview",
         headers: [

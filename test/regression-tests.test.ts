@@ -80,7 +80,7 @@ test("saved web regression: confirm, save, fail, fix, pass, recur, block and ret
         "content-type": "application/json",
         "x-lux-csrf": initial.csrf,
       },
-      body: data === undefined ? undefined : JSON.stringify(data),
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
     });
     const result = await response.json();
     assert.equal(response.status, expected, JSON.stringify(result));

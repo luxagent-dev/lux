@@ -231,7 +231,7 @@ export function apiFor(page: Page): Api {
             "x-lux-csrf": csrf,
             ...(workspace ? { "x-lux-workspace": workspace } : {}),
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
         return { status: response.status, body: await response.json() };
       },
