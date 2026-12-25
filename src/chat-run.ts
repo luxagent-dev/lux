@@ -3,9 +3,11 @@ import { chatAgentOption, chatAgentRevision } from "./chat-agent.ts";
 import { createHash } from "node:crypto";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
+import { requireActiveAccount } from "./customer-account.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { ensure, UserError } from "./domain.ts";
 import { hostedAPI } from "./hosted-api.ts";
+import { personId } from "./identity.ts";
 import { database, PostgresStore } from "./postgres.ts";
 
 const uuid = z.uuid();
@@ -86,9 +88,11 @@ export async function chatAccount(
       "Discord is connected to a different Lux account.",
       403,
     );
+  const owner = connection[0]?.owner || discordTokenOwner!;
+  if (personId(owner, "local")) await requireActiveAccount(owner);
   return {
     connectionId: connection[0]?.id || "bot",
-    owner: connection[0]?.owner || discordTokenOwner!,
+    owner,
     connected: Boolean(connection.length),
   };
 }
