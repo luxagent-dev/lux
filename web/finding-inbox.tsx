@@ -29,13 +29,12 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
+import { BugIcon, FilterIcon, SearchIcon, WarningIcon } from "./icons.tsx";
 import {
-  BugIcon,
-  CloseIcon as RemoveIcon,
-  FilterIcon,
-  SearchIcon,
-  WarningIcon,
-} from "./icons.tsx";
+  FilterChips,
+  severityLabels,
+  type FilterChip,
+} from "./filter-chips.tsx";
 import { FindingList } from "./finding-list.tsx";
 import { FINDINGS_PAGE } from "./finding-list-page.ts";
 import { findingHref, isFindingAddress } from "./finding-address.ts";
@@ -163,14 +162,6 @@ const statusLabels: Record<Status, string> = {
   snoozed: "Snoozed",
   all: "All findings",
 };
-const severityLabels = {
-  "": "Any severity",
-  critical: "Critical",
-  high: "High",
-  medium: "Medium",
-  low: "Low",
-};
-
 const roleLabel: Record<FindingWorkspace["role"], string> = {
   owner: "Owner",
   admin: "Admin",
@@ -636,83 +627,81 @@ export function FindingInbox({
     filters.createdPeriod === "custom"
       ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
       : datePeriodLabels[filters.createdPeriod];
-  // Everything that makes this list differ from the open findings. Each chip
-  // says one thing and takes it away again.
-  const chips: { key: string; text: string; name: string; off: () => void }[] =
-    [
-      ...(status !== "needs_review"
-        ? [
-            {
-              key: "status",
-              text: statusLabels[status],
-              name: `Stop showing ${statusLabels[status].toLowerCase()}`,
-              off: () => showStatus("needs_review"),
+  // Everything that makes this list differ from the open findings.
+  const chips: FilterChip[] = [
+    ...(status !== "needs_review"
+      ? [
+          {
+            key: "status",
+            text: statusLabels[status],
+            name: `Stop showing ${statusLabels[status].toLowerCase()}`,
+            off: () => showStatus("needs_review"),
+          },
+        ]
+      : []),
+    ...(search
+      ? [
+          {
+            key: "search",
+            text: `“${search}”`,
+            name: `Clear search: ${search}`,
+            off: () => setSearch(""),
+          },
+        ]
+      : []),
+    ...(projectId
+      ? [
+          {
+            key: "project",
+            text: projectName,
+            name: `Remove project filter: ${projectName}`,
+            off: () => {
+              setProjectId("");
+              setPage(1);
             },
-          ]
-        : []),
-      ...(search
-        ? [
-            {
-              key: "search",
-              text: `“${search}”`,
-              name: `Clear search: ${search}`,
-              off: () => setSearch(""),
-            },
-          ]
-        : []),
-      ...(projectId
-        ? [
-            {
-              key: "project",
-              text: projectName,
-              name: `Remove project filter: ${projectName}`,
-              off: () => {
-                setProjectId("");
-                setPage(1);
-              },
-            },
-          ]
-        : []),
-      ...(hasDate
-        ? [
-            {
-              key: "created",
-              text: `Created: ${created}`,
-              name: `Remove Created: ${created} filter`,
-              off: () =>
-                changeFilters({
-                  ...filters,
-                  createdPeriod: "all",
-                  createdFrom: undefined,
-                  createdTo: undefined,
-                }),
-            },
-          ]
-        : []),
-      ...active.map(([key, value]) => ({
-        key,
-        text: filterLabel(key, value),
-        name:
-          typeof value === "boolean"
-            ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
-            : `Remove ${key} filter: ${filterLabel(key, value)}`,
-        off: () =>
-          changeFilters({
-            ...filters,
-            [key]: typeof value === "boolean" ? false : "",
-          }),
-      })),
-      ...(sort !== "default"
-        ? [
-            {
-              key: "sort",
-              text: sortLabels[sort],
-              name: `Remove sort: ${sortLabels[sort]}`,
-              off: () => changeSort("default"),
-            },
-          ]
-        : []),
-    ];
+          },
+        ]
+      : []),
+    ...(hasDate
+      ? [
+          {
+            key: "created",
+            text: `Created: ${created}`,
+            name: `Remove Created: ${created} filter`,
+            off: () =>
+              changeFilters({
+                ...filters,
+                createdPeriod: "all",
+                createdFrom: undefined,
+                createdTo: undefined,
+              }),
+          },
+        ]
+      : []),
+    ...active.map(([key, value]) => ({
+      key,
+      text: filterLabel(key, value),
+      name:
+        typeof value === "boolean"
+          ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
+          : `Remove ${key} filter: ${filterLabel(key, value)}`,
+      off: () =>
+        changeFilters({
+          ...filters,
+          [key]: typeof value === "boolean" ? false : "",
+        }),
+    })),
+    ...(sort !== "default"
+      ? [
+          {
+            key: "sort",
+            text: sortLabels[sort],
+            name: `Remove sort: ${sortLabels[sort]}`,
+            off: () => changeSort("default"),
+          },
+        ]
+      : []),
+  ];
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -1069,28 +1058,7 @@ export function FindingInbox({
           setMutation({ state: "settled", message, failed: Number(!!failed) })
         }
       />
-      {chips.length ? (
-        <div className="finding-chips" role="group" aria-label="Active filters">
-          {chips.map((chip) => (
-            <Button
-              key={chip.key}
-              variant="ghost"
-              size="sm"
-              className="finding-chip"
-              aria-label={chip.name}
-              onClick={chip.off}
-            >
-              <span>{chip.text}</span>
-              <RemoveIcon size={14} />
-            </Button>
-          ))}
-          {chips.length > 1 ? (
-            <Button variant="ghost" size="sm" onClick={clear}>
-              Clear all
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <FilterChips chips={chips} clear={clear} />
       <div
         className="finding-inbox-list"
         aria-busy={loading || undefined}
