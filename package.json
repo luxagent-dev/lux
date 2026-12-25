@@ -27,7 +27,7 @@
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "deploy:build": "node scripts/vercel-build.ts",
     "check": "bun scripts/check.mjs",
-    "build": "bun scripts/build-native-browser.mjs && node scripts/design-thumbnails.ts && next build",
+    "build": "bun scripts/build-native-browser.mjs && node scripts/design-thumbnails.ts && next build && bun scripts/check.mjs -p tsconfig.production.json",
     "build:local": "bun scripts/build-native-browser.mjs && bun scripts/build-web.mjs && node scripts/design-thumbnails.ts",
     "format:check": "bun fmt --no-script --check src web test app scripts infra proxy.ts next.config.ts vercel.json package.json tsconfig*.json README.md DEPLOYMENT.md .github .oxfmtrc.json .oxlintrc.json",
     "test": "bun scripts/build-native-browser.mjs && node scripts/test-suite.mjs unit test/*.test.ts",
