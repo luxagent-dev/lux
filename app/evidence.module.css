@@ -504,8 +504,8 @@
 @media (max-width: 900px) {
   .field,
   .field[data-view] {
-    --pitch: 17px;
-    height: 153px;
+    --pitch: min(17px, (100vw - 40px) / 20);
+    height: calc(var(--pitch) * 9);
   }
   .cells,
   .groupLabel {
@@ -513,7 +513,7 @@
   }
   .field[data-view="app"],
   .field[data-view="result"] {
-    --pitch: 24px;
+    --pitch: min(24px, (100vw - 40px) / 14);
     --width: 14;
     height: calc(var(--pitch) * var(--rows));
   }
