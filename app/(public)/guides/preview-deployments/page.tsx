@@ -9,10 +9,7 @@ export default function PreviewDeploymentsPage() {
   const page = readPage("guides/preview-deployments");
   const [, examples] = split(section(page, "Example comments"), "### ");
   const [bug, fixed, clean] = examples.map(({ title, body }) => (
-    <Prose
-      key={title}
-      className="[&>h3]:mt-0 [&>h3]:mb-3"
-    >{`### ${title}\n\n${body}`}</Prose>
+    <Prose key={title} className="">{`### ${title}\n\n${body}`}</Prose>
   ));
   const { commits, perPull } = page.data as {
     commits: string[];

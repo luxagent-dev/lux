@@ -14,7 +14,8 @@ export function generateStaticParams() {
 }
 
 const GROUP = {
-  label: "Lux",
+  label: "Lux information",
+  quiet: true,
   links: Object.entries(publicPages).map(([path, label]) => ({
     label,
     href: `/${path}`,

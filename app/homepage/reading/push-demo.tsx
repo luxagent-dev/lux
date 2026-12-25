@@ -181,7 +181,7 @@ export function PushDemo({
             : "Lux comments here when a test finishes"}
         </p>
         {comment && (
-          <div key={comment.commit} className="mt-4">
+          <div key={comment.commit} className="mt-4 [&_h3]:mt-0 [&_h3]:mb-3">
             {comments[comment.outcome]}
           </div>
         )}

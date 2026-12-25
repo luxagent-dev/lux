@@ -20,11 +20,14 @@
   --stage-line: #ffffff24;
   --stage-control: #14151a;
   --pointer-shadow: 0 1px 6px #00000099;
-  --code-wrong: #f6566f24;
-  --code-right: #6fd3a024;
   color: var(--text-default);
   font-size: var(--text-md);
   line-height: 1.6;
+}
+.page h2,
+.page h3 {
+  color: var(--text);
+  font-weight: var(--font-weight-medium);
 }
 .page p,
 .page ol,
@@ -494,13 +497,7 @@
   max-width: 688px;
   margin-inline: auto;
 }
-/* The number falls out of the line above into the answer. */
-@keyframes drop {
-  from {
-    opacity: 0;
-    transform: translateY(-28px);
-  }
-}
+
 @keyframes light {
   from {
     background: var(--window-dot);

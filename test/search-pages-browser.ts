@@ -7,7 +7,9 @@
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
 // the guide promises limits the product doesn't have; Copy says it worked when
-// it didn't; or a page breaks the UI policy, logs an error, or scrolls sideways.
+// it didn't; the top bar moves, reloads or loses its links between the homepage
+// and a guide; or a page breaks the UI policy, logs an error, or scrolls
+// sideways.
 //
 //   bun run build && node test/search-pages-browser.ts
 import assert from "node:assert/strict";
@@ -27,7 +29,40 @@ const app = await startProductionApp();
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
+// These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
+// follow the window, so they have no fixed list here.
+const policy = {
+  ...shared,
+  fonts: ["sans", "ui", "display", "ui-monospace"],
+  colorSchemes: ["dark"],
+  typeRules: [],
+  exceptions: [
+    ...shared.exceptions,
+    {
+      selector: ".landing, .landing *",
+      rules: ["font-size"],
+      reason: "Sizes are in rem, and the root size follows the window.",
+    },
+    {
+      selector: ".landing > .nav *, .landing > footer *",
+      rules: ["text-contrast"],
+      reason:
+        "The bar floats over the page and the footer over a photograph, so the checker cannot measure what is behind their text.",
+    },
+    {
+      selector: "[data-glide]",
+      rules: ["control-gap"],
+      reason:
+        "The choices of a segmented control touch, so the pointer never leaves it on the way from one to the next.",
+    },
+    {
+      selector: ".sr-only",
+      rules: ["content-clipping"],
+      reason: "Words for screen readers only.",
+    },
+  ],
+};
 const paths = Object.keys(contentPages);
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
@@ -60,7 +95,8 @@ async function agentsAndSearch() {
     assert.ok(llms.includes(`/${path}.md`), `${path} is not in llms.txt`);
     assert.ok(sitemap.includes(`/${path}<`), `${path} is not in the sitemap`);
     const html = await read(`/${path}`);
-    assert.ok(html.includes(`<h1>${title}</h1>`), `${path} has no title`);
+    const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(html)?.[1];
+    assert.equal(heading, title, `${path} has no title`);
     assert.ok(html.includes(description.slice(0, 40)), path);
     assert.match(html, new RegExp(`rel="canonical" href="[^"]*/${path}"`));
     // Every picture and every link to this site works.
@@ -489,6 +525,78 @@ async function looks(name: string, options: BrowserContextOptions) {
   checks.push(`Every page follows the UI policy: ${name}`);
 }
 
+// Going from the homepage to a guide and back must feel like one site.
+async function oneSite(name: string, options: BrowserContextOptions) {
+  const { context, page, errors } = await open("home", options);
+  let fonts = 0;
+  let loads = 0;
+  page.on("request", (request) => {
+    if (request.resourceType() === "font") fonts++;
+    if (request.isNavigationRequest()) loads++;
+  });
+  // Where every part of the top bar is, on every frame.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen, shift: 0 });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries())
+        (window as any).shift += (entry as any).value;
+    }).observe({ type: "layout-shift" });
+    const look = () => {
+      seen.add(
+        [...document.querySelectorAll(".nav-bar, .nav-bar a")]
+          .map((part) => {
+            const { x, y, width, height } = part.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round).join(" ");
+          })
+          .join("; "),
+      );
+      requestAnimationFrame(look);
+    };
+    Object.assign(window, { look });
+  });
+  const footer = page.getByRole("contentinfo");
+  await footer.scrollIntoViewIfNeeded();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => (window as any).look());
+  await footer.getByRole("link", { name: "Test an MCP server" }).click();
+  await page
+    .getByRole("heading", { level: 1, name: "How to test an MCP server" })
+    .waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.waitForURL("**/home");
+  await page.getByRole("region", { name: "Product" }).waitFor();
+  await page.waitForTimeout(800);
+  const { bars, shift } = await page.evaluate(() => ({
+    bars: [...((window as any).seen as Set<string>)],
+    shift: (window as any).shift as number,
+  }));
+  assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
+  assert.ok(shift < 0.01, `The page jumped by ${shift}.`);
+  assert.equal(loads, 0, "A link between public pages reloaded the site.");
+  assert.equal(fonts, 0, "The fonts loaded again.");
+
+  // The bar's links lead to the homepage's sections from any page.
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Features" })
+    .click();
+  await page.waitForURL("**/home#features");
+  await page.waitForFunction(
+    () =>
+      Math.abs(
+        document.getElementById("features")!.getBoundingClientRect().top,
+      ) < 150,
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: the top bar stays in place from page to page`);
+}
+
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
 const desktop = { viewport: { width: 1440, height: 900 } };
 try {
@@ -503,7 +611,10 @@ try {
     logLine(),
     pushes(),
     copying(),
+    oneSite("phone", phone),
+    oneSite("desktop", desktop),
   ]);
+  // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)
     results.push(
       ...(await Promise.allSettled([

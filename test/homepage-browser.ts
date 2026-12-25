@@ -257,10 +257,10 @@ try {
   }
 
   {
-    // Other pages must look the same whether or not the homepage exists.
+    // The public pages share the homepage's look. Nothing else may.
     const context = await browser.newContext(desktop);
     const page = await context.newPage();
-    for (const path of ["/pricing", "/terms", "/sign-in", "/demo"]) {
+    for (const path of ["/sign-in", "/demo"]) {
       const response = await page.goto(app.origin + path);
       assert.doesNotMatch(
         (await response!.text()).replace(/<body[\s\S]*/, ""),

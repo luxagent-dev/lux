@@ -6,7 +6,12 @@ import { Icon } from "../icons.tsx";
 import { Container } from "../ui.tsx";
 
 /** Pages that belong together. Each one lists the others. */
-export type PageGroup = { label: string; links: LinkTo[] };
+export type PageGroup = {
+  label: string;
+  links: LinkTo[];
+  /** Leaves the label to screen readers, where the links say enough. */
+  quiet?: boolean;
+};
 
 /**
  * The one layout for pages people read. The title, the text and the footer share the
@@ -56,7 +61,13 @@ export function ReadingPage({
               aria-label={group.label}
               className="mt-20 border-t border-[#1b1b1b] pt-8 lg:sticky lg:top-28 lg:mt-14 lg:self-start lg:border-t-0 lg:pt-0"
             >
-              <p className="text-[1rem] font-medium leading-6 text-[#a4a4a2]">
+              <p
+                className={
+                  group.quiet
+                    ? "sr-only"
+                    : "text-[1rem] font-medium leading-6 text-[#a4a4a2]"
+                }
+              >
                 {group.label}
               </p>
               <ul className="mt-1">
