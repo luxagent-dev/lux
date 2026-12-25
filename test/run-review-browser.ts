@@ -480,6 +480,7 @@ try {
     );
     await activate(more);
     const menu = actionsPage.getByRole("menu");
+    await menu.waitFor();
     for (const action of [
       "Priority, assignee and tags",
       "Add note",

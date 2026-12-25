@@ -158,8 +158,8 @@ try {
                     name: "Edit agent settings",
                     exact: true,
                   })
-                : page.getByRole("link", {
-                    name: "Download report",
+                : page.getByRole("button", {
+                    name: "More actions",
                     exact: true,
                   });
             await control.waitFor();
