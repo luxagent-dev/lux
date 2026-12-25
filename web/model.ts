@@ -482,6 +482,11 @@ export const routeFromHash = (hash: string): Route => {
   return { name: pages.find((page) => page === name) ?? "findings" };
 };
 
+/** The hashes that routeFromHash opens as a page other than Findings. */
+export const otherPageHash = new RegExp(
+  `^#(?:(?:${pages.filter((page) => page !== "findings").join("|")}|new-workspace|workspace)(?:[/?]|$)|(?:agent|run|finding|check|logs)/[^/?])`,
+);
+
 /** Runs that go no further until someone acts: a budget pause or a block. */
 export function waitingRuns(state: Pick<State, "runs" | "agents">) {
   const agents = new Set(state.agents.map((agent) => agent.id));

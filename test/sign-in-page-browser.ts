@@ -240,6 +240,12 @@ try {
       page: /a finding$|^Order 0 is lost$/,
       mark: "Findings",
     },
+    {
+      name: "an unknown name",
+      address: "/#console",
+      page: /^Findings(, no finding open)?$/,
+      mark: "Findings",
+    },
   ];
   const wrong: string[] = [];
   const check = async (
@@ -362,6 +368,9 @@ try {
         page.goto(origin + place.address, { waitUntil: "commit" }),
       );
       await check(page, "opened,", place);
+      // It opens the findings, so the server's page is right and stays visible.
+      if (place.name === "an unknown name")
+        assert.equal(await page.locator("html[data-elsewhere]").count(), 0);
       await page.reload();
       await check(page, "reloaded,", place);
       await context.close();
