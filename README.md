@@ -7,9 +7,9 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 ## Features
 
 - **Scoped agents.** Set an assignment, role, method/path scope, stop rule, and limits on cost, time, actions, and findings.
-- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key.
+- **Multiple model providers.** OpenAI (default `gpt-6.2-sol`), Anthropic Claude, and Google Gemini managed agents. Usage is billed to your own provider key. On luxagent.dev, Claude models can also run on Lux credits.
 - **Hosted or local execution.** Runs use a provider-hosted sandbox by default. A local Podman worker is also available.
-- **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. An independent session must then reproduce the failure.
+- **Verified findings.** A finding must quote an expectation and include an assertion that fails on observed evidence. A separate session can then check that it happens again.
 - **Findings inbox.** Triage, grouping of repeat reports, history search, fix checks, and saved regression tests.
 - **Schedules.** Interval or cron schedules with time zones, run caps, budget caps, and stop-on-finding.
 - **Credentials and files.** Saved API tokens are delivered through host-restricted vaults. `{{login:*}}` placeholders supply login details. You can attach input files to an agent.
