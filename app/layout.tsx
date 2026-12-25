@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import "../web/style.css";
-import { keptPageScript } from "../web/kept-page.ts";
+import { elsewhereScript, keptPageScript } from "../web/kept-page.ts";
 import { themeScript } from "../web/theme-script.ts";
 import { siteOrigin } from "./site-origin";
 export const metadata = {
@@ -20,6 +20,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         <script dangerouslySetInnerHTML={{ __html: keptPageScript }} />
+        <script dangerouslySetInnerHTML={{ __html: elsewhereScript }} />
       </head>
       <body>{children}</body>
     </html>

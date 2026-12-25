@@ -178,6 +178,14 @@ export const projectHref = (id: string, owner?: string) =>
     feedStatus: "needs_review",
   })}`;
 
+/** The project whose findings the address asks for, or nothing. */
+export const projectInAddress = () =>
+  window.location.hash.startsWith("#findings?")
+    ? (new URLSearchParams(window.location.hash.split("?")[1]).get(
+        "projectId",
+      ) ?? "")
+    : "";
+
 /**
  * The open findings, those of one project, or every finding with a word in it.
  * Built by hand: src/finding-view-inputs.ts would add its validator to the

@@ -291,6 +291,21 @@ span.frame-action {
   height: calc(var(--u) * 1.0625);
   flex-shrink: 0;
 }
+/* The server renders Findings, whatever the address names. Until the right page
+   is there, the wrong one keeps its space but isn't shown. */
+[data-elsewhere="page"] .lux-workspace.starting .app-main > * {
+  visibility: hidden;
+}
+[data-elsewhere]
+  .lux-workspace.starting
+  [data-sidebar="menu-button"][data-active] {
+  background: none;
+  color: var(--console-nav);
+}
+[data-elsewhere] .lux-workspace.starting .mobile-menu-bar a[aria-current] {
+  background: none;
+  color: var(--text-color-kumo-subtle);
+}
 .nav-count {
   margin-left: auto;
   color: var(--console-sub);

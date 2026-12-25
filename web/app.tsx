@@ -226,6 +226,7 @@ import {
   forgetFindingView,
   openFindingsRoute,
   projectHref,
+  projectInAddress,
   findingListHref,
 } from "./finding-view-memory.ts";
 import { FindingCrumbs } from "./finding-crumbs.tsx";
@@ -521,6 +522,26 @@ type DialogName =
   | "fixes"
   | "connections";
 
+// The page in the address. The server can't see it and starts on Findings, and
+// so does the browser while it takes over the server's page. Until it has read
+// the address the frame is "starting", and web/workspace.css hides the page and
+// its mark in the navigation if the address names another. When the browser
+// builds the dashboard itself, as after signing in, the right page comes first.
+function useRoute() {
+  const client = useClientReady();
+  const [known, setKnown] = useState(client);
+  // Runs with the effects that read the address, so they render once together.
+  useEffect(() => setKnown(true), []);
+  const [route, setRoute] = useState<Route>(() =>
+    client ? routeFromLocation(window.location) : { name: "findings" },
+  );
+  return [route, setRoute, !known] as const;
+}
+
+// Finds the navigation link that had the focus in the loading frame, in the
+// dashboard that takes the frame's place.
+let focusedLink = "";
+
 export function Dashboard({
   accountAction,
   accountEmail,
@@ -544,9 +565,16 @@ export function Dashboard({
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
-  const [route, setRoute] = useState<Route>({ name: "findings" });
+  const [route, setRoute, starting] = useRoute();
   const routeRef = useRef(route);
   routeRef.current = route;
+  useLayoutEffect(() => {
+    if (focusedLink && document.activeElement === document.body)
+      document
+        .querySelector<HTMLElement>(focusedLink)
+        ?.focus({ preventScroll: true });
+    focusedLink = "";
+  }, []);
   // Start the detail chunk with the page's data request, not after it.
   useEffect(() => {
     if (["run", "agent", "finding"].includes(route.name)) void detailParts();
@@ -567,7 +595,9 @@ export function Dashboard({
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
-  const [projectFilter, setProjectFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState(() =>
+    starting ? "" : projectInAddress(),
+  );
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
   // Wide screens show the agents beside the open one.
@@ -1106,6 +1136,8 @@ export function Dashboard({
         syncRoute();
     };
     syncRoute();
+    // The list reads it too, but the sidebar marks the project from the start.
+    if (projectInAddress()) setProjectFilter(projectInAddress());
     window.addEventListener("hashchange", syncRoute);
     window.addEventListener("popstate", syncPathRoute);
     return () => {
@@ -1117,7 +1149,8 @@ export function Dashboard({
   useEffect(() => {
     if (initialRead.current) {
       initialRead.current = false;
-      return;
+      // Any other page reads its own details too.
+      if (routeRef.current.name === "findings") return;
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
@@ -1421,6 +1454,7 @@ export function Dashboard({
     overlays?: ReactNode,
   ) => (
     <WorkspaceFrame
+      starting={starting}
       csrf={state?.csrf}
       session={session}
       section={section}
@@ -2347,6 +2381,7 @@ function useRemembered(key: string) {
 // Navigation and settings. Identical while loading and after, so the frame
 // never moves when data arrives.
 function WorkspaceFrame({
+  starting,
   csrf,
   session,
   section,
@@ -2359,6 +2394,8 @@ function WorkspaceFrame({
   newRun,
   children,
 }: {
+  /** The page in the address is not known yet. */
+  starting: boolean;
   csrf?: string;
   session?: string;
   section: string;
@@ -2406,7 +2443,7 @@ function WorkspaceFrame({
     <HistoryProvider scope={csrf || "loading"}>
       <Sidebar.Provider
         key={session}
-        className="lux-workspace"
+        className={starting ? "lux-workspace starting" : "lux-workspace"}
         open={phone ? drawer : open}
         onOpenChange={phone ? setDrawer : setOpen}
         mobileBreakpoint={900}
@@ -2524,16 +2561,48 @@ function BootPage({
 
 /** The workspace frame while the server is still loading workspace data. */
 export function WorkspaceLoading() {
-  const [route, setRoute] = useState<Route>({ name: "findings" });
+  const [route, setRoute, starting] = useRoute();
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
     read();
     window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
+    // Reviews has a path of its own.
+    window.addEventListener("popstate", read);
+    return () => {
+      window.removeEventListener("hashchange", read);
+      window.removeEventListener("popstate", read);
+    };
   }, []);
+  useLayoutEffect(
+    () => () => {
+      // Still in the page at this point.
+      const link = document.activeElement;
+      const bar = [".mobile-menu-bar", ".lux-sidebar"].find((selector) =>
+        link?.closest(selector),
+      );
+      const href = link?.getAttribute("href");
+      focusedLink = bar && href ? `${bar} a[href="${CSS.escape(href)}"]` : "";
+    },
+    [],
+  );
   const slow = useSlow(true);
   return (
-    <WorkspaceFrame section={sectionFor(route)} actions={[]}>
+    <WorkspaceFrame
+      starting={starting}
+      section={sectionFor(route)}
+      // Not loaded yet, but the Findings row gives way to an open one.
+      projects={
+        starting
+          ? undefined
+          : {
+              items: [],
+              selected: projectInAddress(),
+              href: projectHref,
+              open: () => undefined,
+            }
+      }
+      actions={[]}
+    >
       <BootPage route={route} backLink={backLinkFor(route)} loading>
         <WorkspaceBoot
           route={route}
@@ -2902,7 +2971,10 @@ function MobileNavigation({
                 <span>{item.label}</span>
               </a>
             ))}
-            <Dialog.Trigger type="button" disabled={!ready}>
+            <Dialog.Trigger
+              type="button"
+              disabled={!ready || !(actions.length || accountAction)}
+            >
               <SettingsIcon />
               <span>Settings</span>
             </Dialog.Trigger>

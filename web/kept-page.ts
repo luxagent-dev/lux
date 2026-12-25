@@ -22,3 +22,23 @@ navigation.addEventListener("currententrychange", (event) => {
   else page = hash;
 });
 })();`;
+
+/**
+ * Says on the root element when the address names something other than the open
+ * findings, which is what the server renders. web/workspace.css then hides the
+ * server's page until the browser has put the right one in its place.
+ */
+export const elsewhereScript = `(() => {
+const mark = () => {
+  const [name, query] = location.hash.slice(1).split("?");
+  const elsewhere = location.hash
+    ? !["findings", "feed", "home"].includes(name) ? "page" : /projectId=/.test(query) ? "project" : ""
+    : location.pathname.startsWith("/reviews") ? "page" : "";
+  if (elsewhere) document.documentElement.dataset.elsewhere = elsewhere;
+  else delete document.documentElement.dataset.elsewhere;
+};
+mark();
+// A link can be followed before any other code has started.
+addEventListener("hashchange", mark);
+addEventListener("popstate", mark);
+})();`;
