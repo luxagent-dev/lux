@@ -7032,6 +7032,7 @@ Escape {
   min-width: 0;
 }
 .finding-workspace-trigger {
+  flex-shrink: 1;
   gap: var(--space-2);
   min-width: 0;
   max-width: 280px;
