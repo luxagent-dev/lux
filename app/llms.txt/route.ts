@@ -68,7 +68,7 @@ Review the first findings before you add a schedule, pull request checks, or dra
 
 - A new agent's default limits are ${DEFAULT_TEST.maxMinutes} minutes, ${usd(DEFAULT_TEST.maxCostCents * 10000)}, and ${DEFAULT_TEST.maxFindings} findings per run. You can change them. Lux stops a run at its cost limit. ${COST_LIMIT_OVERAGE}
 - Buy Lux credits, from ${credits(CREDIT_PURCHASE_CENTS.min)} to ${credits(CREDIT_PURCHASE_CENTS.max)}, and start testing. No AI provider account or key is needed. Credits run Claude models. ${CREDIT_FEE} ${NEW_ACCOUNT_LIMIT}
-- With Lux credits, ${MODELS[EXAMPLE.model].name} costs ${usd(creditMicros(price.input))} for 1M input tokens and ${usd(creditMicros(price.output))} for 1M output tokens, and the test browser costs ${BROWSER_HOUR} for each hour it is active. Every price: ${siteOrigin}/#prices
+- With Lux credits, ${MODELS[EXAMPLE.model].name} costs ${usd(creditMicros(price.input))} for 1M input tokens and ${usd(creditMicros(price.output))} for 1M output tokens, and the test browser costs ${BROWSER_HOUR} for each hour it is active.
 - Example: a short test on ${MODELS[EXAMPLE.model].name} with ${EXAMPLE.inputTokens.toLocaleString("en-US")} input tokens, ${EXAMPLE.outputTokens.toLocaleString("en-US")} output tokens, and ${EXAMPLE.sandboxMinutes} browser minutes costs ${exampleCost(now)} with Lux credits. Longer tests cost more.
 - Or use your own OpenAI, Anthropic, or Google key, and that provider bills you directly.
 

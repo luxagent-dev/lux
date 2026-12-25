@@ -38,7 +38,8 @@ const phone = {
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "Buy Lux credits": "/sign-up",
+  "See what Lux finds": "/sign-up?redirect_url=%2F%3Fbilling%3Dcredits",
+  "Use your own key": "/sign-up",
   "Sign in": "/sign-in",
   Website: "/",
   "For agents": "/llms.txt",
@@ -248,7 +249,7 @@ try {
       HEADLINE,
       "Bank check drops the discount",
       "You set your own limits",
-      "Start with Lux credits",
+      "Use Lux credits",
     ])
       assert.ok(
         (await page.locator("main").innerText())
@@ -374,28 +375,13 @@ try {
   }
 
   {
-    // Old links to the prices still work, a link can open them, and nobody
-    // needs scripts to read them.
+    // Old links to the prices still work.
     for (const path of ["/pricing", "/pricing.md"]) {
       const old = await fetch(app.origin + path, { redirect: "manual" });
       assert.equal(old.status, 308, path);
       assert.equal(old.headers.get("location"), "/#pricing", path);
     }
-    for (const javaScriptEnabled of [true, false]) {
-      const context = await browser.newContext({ javaScriptEnabled });
-      const page = await context.newPage();
-      await page.goto(`${app.origin}/#pricing`);
-      const table = page.locator("#pricing").getByRole("table");
-      const more = page.getByText("See all prices", { exact: true });
-      assert.equal(await table.isVisible(), false);
-      await more.click();
-      await table.waitFor();
-      await page.goto("about:blank");
-      await page.goto(`${app.origin}/#prices`);
-      await table.waitFor();
-      await context.close();
-    }
-    checks.push("prices: old links, a direct link, and no scripts all work");
+    checks.push("prices: old links lead to the pricing section");
   }
 
   {

@@ -208,6 +208,14 @@ try {
     const preflight = page.locator("#preflight-dialog");
     const payWith = page.getByLabel("Pay with", { exact: true });
 
+    // The homepage's credits button leads here right after sign-up, so someone
+    // who has never run a test sees every price before paying.
+    await page.goto(`${app.origin}/?billing=credits`);
+    const window = page.locator("#billing-dialog");
+    await window.getByRole("button", { name: "See all prices" }).click();
+    await window.getByRole("row", { name: /^Sonnet 5\.5 \$/ }).waitFor();
+    await window.getByRole("button", { name: "Close" }).first().click();
+
     // An OpenAI agent without a key asks for a key, not credits.
     const before = requests.length;
     await runNow(openai.id);

@@ -30,8 +30,7 @@ export function useMonthlyLimit(request: RequestFn) {
   return limit;
 }
 
-// The homepage's price list, for someone who is about to pay with credits.
-// The homepage opens the dashboard for them, so a link there can't show it.
+// Every credit price, for someone who is about to pay.
 // Give `limit` where the card fee and the monthly limit are not already shown.
 export function CreditPrices({ limit }: { limit?: string }) {
   const prices = creditPrices(Date.now());

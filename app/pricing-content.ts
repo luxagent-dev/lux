@@ -14,10 +14,10 @@ export const CREDIT_FEE =
   "The card processing fee comes out of your payment, and the rest becomes credits.";
 
 // Someone can buy more credits than they can spend in a month, so they must
-// see the limit first. The dashboard shows the workspace's own limit instead.
+// see the limit first. The dashboard shows the workspace's own limit.
 export const NEW_ACCOUNT_LIMIT = `A new account can spend up to $${(DEFAULT_ACCOUNT_LIMITS.monthlyCents / 100).toLocaleString("en-US")} a month.`;
 
-// The prices behind "See all prices" on the homepage: what Lux credits are
+// The prices the dashboard shows before someone pays: what Lux credits are
 // charged for each model they can run.
 export function creditPrices(now: number) {
   return {

@@ -32,7 +32,7 @@ export const homepageMetadata: Metadata = {
 };
 
 // Who makes Lux, what this site is called, and what the product is. Search
-// engines read the site name from the WebSite entry. Prices are in the pricing section.
+// engines read the site name from the WebSite entry. Prices are in /llms.txt and the dashboard.
 const home = `${siteOrigin}/`;
 const maker = { "@id": `${home}#organization` };
 const structuredData = JSON.stringify({
