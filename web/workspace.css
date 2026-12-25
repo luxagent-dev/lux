@@ -109,6 +109,7 @@
 .mobile-topbar .arc-button.frame-action {
   border-radius: var(--radius-full);
 }
+.arc-button.frame-action[aria-current="page"],
 .lux-sidebar .arc-button.frame-action + .frame-action,
 .lux-sidebar .control-tooltip + .control-tooltip .frame-action {
   background: var(--console-active);
@@ -11397,6 +11398,124 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .finding-list-age {
     grid-column: 4;
+  }
+}
+/* Search: one large field, and results in the look of the findings. */
+.search-page-top {
+  position: sticky;
+  z-index: 10;
+  top: calc(var(--inset) + var(--u) * 3);
+  display: grid;
+  gap: calc(var(--u) * 0.75);
+  padding: calc(var(--u) * 1);
+  border-bottom: 1px solid var(--console-line);
+  background: var(--console-bg);
+}
+.search-page-top > .arc-search {
+  height: calc(var(--u) * 3);
+  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 0.875);
+  gap: calc(var(--u) * 0.75);
+}
+.search-page-top > .arc-search > input {
+  font-size: var(--text-console);
+}
+.search-page-top > .arc-search > svg {
+  width: calc(var(--u) * 1.25);
+  height: calc(var(--u) * 1.25);
+}
+/* One row, which scrolls where five types don't fit. */
+.search-page-top > .lux-filter-pills {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.search-page-top > .lux-filter-pills > button {
+  flex: none;
+  min-height: calc(var(--u) * 2);
+  padding: 0 calc(var(--u) * 0.75);
+  border-radius: var(--radius-button);
+  color: var(--color-subtle);
+  font-size: var(--text-console);
+}
+.search-page-top
+  > .lux-filter-pills
+  > button:is([aria-pressed="true"], :hover) {
+  background: var(--console-active);
+  color: var(--color-strong);
+}
+/* The outline stays inside the row that scrolls. */
+.search-page-top > .lux-filter-pills > button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 1023px) {
+  .search-page-top > .lux-filter-pills > button {
+    min-height: calc(var(--u) * 2.5);
+    padding: 0 calc(var(--u) * 0.5);
+  }
+}
+.search-group {
+  display: flex;
+  min-height: calc(var(--u) * 2.75);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 0.5) 0 calc(var(--u) * 1);
+}
+.lux-workspace .search-group > h2 {
+  margin: 0;
+  color: var(--color-subtle);
+  font-size: var(--text-console);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: 0;
+}
+.search-group-link {
+  padding: calc(var(--u) * 0.375) calc(var(--u) * 0.5);
+  color: var(--color-default);
+  font-size: var(--text-console);
+}
+/* The whole row opens the result, through its one link. */
+.search-page .finding-list-title a::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.search-page .finding-list-lead > :is(.lux-icon, svg) {
+  width: calc(var(--u) * 0.9375);
+  height: calc(var(--u) * 0.9375);
+  color: var(--console-icon);
+}
+.search-page .finding-list-lead > .run-mark {
+  justify-self: center;
+}
+.search-page mark {
+  border-radius: var(--radius-xs);
+  background: var(--console-selected);
+  color: var(--color-strong);
+}
+.search-detail {
+  display: block;
+  color: var(--color-subtle);
+  font-weight: var(--font-weight-normal);
+}
+.search-more {
+  padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
+}
+.search-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.search-failed > p {
+  margin: 0;
+}
+@container findings (min-width: 760px) {
+  .search-detail {
+    display: inline;
+    margin-left: calc(var(--em) * 0.75);
+  }
+  .search-page .finding-list-facts > .finding-list-area:only-child {
+    grid-column: 1 / -1;
   }
 }
 .finding-inbox nav[aria-label="Pagination"],

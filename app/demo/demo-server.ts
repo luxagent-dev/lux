@@ -300,7 +300,7 @@ export function createServer(db: Db, onChange: () => void) {
             (!input.agentId || item.agentId === input.agentId) &&
             (!input.activeOnly || ACTIVE.includes(item.state)) &&
             matches([
-              item.id,
+              search.length >= 8 ? item.id : "",
               item.state,
               item.stopReason,
               item.snapshot.agent.name,
@@ -404,7 +404,7 @@ export function createServer(db: Db, onChange: () => void) {
         if (query.projectId && item.projectId !== query.projectId) return false;
         if (
           query.search &&
-          !`${item.title} ${item.surface} ${item.actual}`
+          !`${item.title} ${item.surface} ${item.actual} ${item.code ?? ""} ${(item.tags ?? []).join(" ")}`
             .toLowerCase()
             .includes(query.search.toLowerCase())
         )

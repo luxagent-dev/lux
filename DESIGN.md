@@ -191,7 +191,7 @@ Monospace is only for code and commands.
 
 **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
 
-**D5.** Search will be its own page, with type filters across the top.
+**D5.** Search must be its own page, opened by the round search button and by `/`. It has one large field, type filters under it, and results grouped by type in the rows of the findings list, with the matching words marked. Before anyone types, it shows that person's recent searches.
 
 **D6.** Lengths in the dashboard are multiples of `--u`, the size the homepage gives one `rem` in the same window. Text uses `--text-console`, `--text-menu`, `--text-title`, `--text-page` or `--text-answer`, and `--text-xs` for a label. Corners use the `--radius-*` tokens. Buttons, menus, selects and inputs come from `web/arc`, and icons from [web/icons.tsx](web/icons.tsx).
 
