@@ -75,7 +75,7 @@ export async function runBunTests({
       let failure;
       // A cancelled run reports its error before Bun has stopped. Wait for that,
       // so nothing still uses the databases when they are removed.
-      child.once("error", (error) => {
+      child.once("error", (/** @type {Error} */ error) => {
         failure = error;
         if (!child.pid) fail(error);
       });
