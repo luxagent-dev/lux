@@ -5,6 +5,8 @@
 const KEY = "lux-findings-view";
 export type SavedFindingView = {
   hash: string;
+  /** The list's page in the browser's history, whose address can say less. */
+  entry?: string;
   page: number;
   top: number;
   /** The findings in the order the list shows them. */
@@ -69,6 +71,13 @@ export const findingListHref = () => savedFindingView()?.hash ?? "#findings";
 // The page in the browser's history that a finding was opened from. That page's
 // address can't be changed while the finding is open, so a list that changes
 // beside the finding leaves its new address here for the way back.
+/**
+ * Tells one page in the browser's history from another, also after a reload.
+ * Browsers without the Navigation API tell them apart by address.
+ */
+export const historyPage = () =>
+  (window as { navigation?: { currentEntry?: { key: string } | null } })
+    .navigation?.currentEntry?.key ?? window.location.hash;
 const LIST_KEY = "lux-findings-list";
 type ListPage = { page: string; hash?: string };
 

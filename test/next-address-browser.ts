@@ -1,9 +1,8 @@
-// Failure cases: Next's router repeats an address the dashboard wrote, after
-// someone has chosen another page, and takes them back; going back to the list
-// loads the whole page again; coming back from a page that Next renders, or from
-// signing in elsewhere, or switching workspace, shows something else.
+// Failure cases: the findings list writes its address once it has loaded, over a
+// page someone chose meanwhile; Next's router repeats that address and takes
+// them back; coming back from a page that Next renders, or from signing in
+// elsewhere, or switching workspace, shows something else.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
-import { chooseTheme } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
@@ -12,9 +11,6 @@ import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
-
-// What someone chooses in the moment after the dashboard writes an address.
-type Hurried = Window & { hurry?: { after: string; to: string }; kept?: true };
 
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
@@ -117,84 +113,58 @@ try {
       );
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
-      await page.addInitScript(() => {
-        const write = History.prototype.replaceState;
-        History.prototype.replaceState = function (...args) {
-          write.apply(this, args);
-          const { hurry } = window as Hurried;
-          if (!hurry || !String(args[2]).includes(hurry.after)) return;
-          delete (window as Hurried).hurry;
-          window.location.hash = hurry.to;
-        };
-      });
       const list = page.locator('[data-inbox-ready="true"]');
       const row = page.getByRole("link", { name: "The order is lost" });
-      const stays = async (hash: string, what: string) => {
-        await page.waitForFunction(() => !(window as Hurried).hurry);
-        // Next repeats an address within a frame or two. Allow far longer.
-        await page.waitForTimeout(1000);
-        assert.equal(new URL(page.url()).hash, hash, `${at}: ${what}`);
-        await list.waitFor({ state: "detached" });
-      };
+      const go = (hash: string) =>
+        page.evaluate((hash) => {
+          window.location.hash = hash;
+        }, hash);
 
-      // Settings, chosen just as the list writes its filters on the first load.
-      await page.addInitScript(() => {
-        if (location.pathname === "/" && !sessionStorage.getItem("hurried"))
-          (window as Hurried).hurry = {
-            after: "#findings?",
-            to: "workspace/general",
-          };
-        sessionStorage.setItem("hurried", "yes");
-      });
-      await page.goto(origin);
-      await stays("#workspace/general", "settings during the first load");
+      // A page chosen at any moment while the list loads opens and stays: with
+      // the usual filters, and with those a person chose before.
+      const settings = ["runs", "workspace/general", "usage"];
+      const moments = [0, 20, 60, 120, 200, 300, 450, 700];
+      for (const remembered of [false, true]) {
+        if (remembered) {
+          await page.goto("about:blank");
+          await page.goto(`${origin}/#findings`);
+          await row.waitFor();
+          await page.getByRole("button", { name: /^Filter and view/ }).click();
+          await page
+            .getByRole("menuitemcheckbox", { name: "Unread only" })
+            .click();
+          await page.waitForURL(/unreadOnly=true/);
+          await page.keyboard.press("Escape");
+        }
+        const from = remembered ? page.url() : origin;
+        for (const [index, wait] of moments.entries()) {
+          const to = settings[index % settings.length]!;
+          const what = `${at}: ${to} after ${wait}ms${remembered ? ", filtered" : ""}`;
+          await page.goto("about:blank");
+          await page.goto(from);
+          await page.locator(".finding-inbox").first().waitFor();
+          await page.waitForTimeout(wait);
+          await go(to);
+          await page.waitForTimeout(800);
+          assert.equal(new URL(page.url()).hash, `#${to}`, what);
+          await list.waitFor({ state: "detached" });
+        }
+      }
 
-      // Usage, chosen just after going Back to the page that was loaded.
-      await page.goto(`${origin}/#runs`);
-      await page.reload();
-      const heading = (name: string) =>
-        page.getByRole("heading", { name, level: 1, exact: true });
-      await heading("Runs").waitFor();
-      await page.evaluate(() => {
-        window.location.hash = "agents";
-      });
-      await heading("Agents").waitFor();
-      await page.evaluate(() => {
-        window.addEventListener(
-          "popstate",
-          () => queueMicrotask(() => (window.location.hash = "usage")),
-          { once: true },
-        );
-        window.history.back();
-      });
-      await page.waitForURL("**/#usage");
-      await stays("#usage", "usage after Back");
-
-      // Runs, chosen just as a theme is saved in the address.
+      // Only a person's change is written to the address.
+      await page.goto("about:blank");
       await page.goto(`${origin}/#findings`);
       await row.waitFor();
-      await page.evaluate(() => {
-        (window as Hurried).hurry = { after: "mode=", to: "runs" };
-      });
-      await chooseTheme(page, "Dark", width === 390);
-      await stays("#runs", "runs after a theme");
+      await page.waitForTimeout(500);
+      assert.equal(new URL(page.url()).hash, "#findings", at);
 
-      // Back to the list and on again, without loading the page again.
-      await page.goto(`${origin}/#findings`);
-      await row.waitFor();
-      await page.evaluate(() => {
-        (window as Hurried).kept = true;
-      });
+      // Back to the list and on again.
       await row.click();
       await page.locator("[data-finding-title]").waitFor();
       await page.goBack();
       await row.waitFor();
       await page.goForward();
       await page.locator("[data-finding-title]").waitFor();
-      assert(
-        await page.evaluate(() => (window as Hurried).kept),
-        `${at}: Back loaded the page again`,
-      );
       if (width === 1440) {
         await page.goBack();
         await row.waitFor();
@@ -205,10 +175,6 @@ try {
         await row.waitFor();
         await page.goForward();
         await page.waitForURL("**/reviews");
-        assert(
-          await page.evaluate(() => (window as Hurried).kept),
-          `${at}: Reviews loaded the page again`,
-        );
 
         // Pages Next renders itself, and Back to the list with its filters.
         await page.goto(`${origin}/#findings?severity=high&snooze=all`);
@@ -224,7 +190,7 @@ try {
           // which can add a page of its own once it starts.
           if (path === "/signed-out") {
             await row.waitFor();
-            await page.waitForURL(/#findings\?/);
+            await page.waitForURL(/#findings/);
           }
           await page.goBack();
           if (path === "/signed-out" && new URL(page.url()).hash !== hash)

@@ -101,7 +101,6 @@
     "test/run-logs-api.ts": 28914,
     "test/run-logs-browser.ts": 13843,
     "test/session-origin-http.ts": 5300,
-    "test/sign-in-history-browser.ts": 25000,
     "test/synthetics-report-http.ts": 15000,
     "test/workspace-invitation-email-http.ts": 11475
   },

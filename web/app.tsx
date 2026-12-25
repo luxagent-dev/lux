@@ -1,5 +1,4 @@
 "use client";
-import { replaceAddress } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -612,7 +611,7 @@ export function Dashboard({
       setDialog("billing");
       url.searchParams.delete("billing");
       url.hash = "usage";
-      replaceAddress(url);
+      window.history.replaceState(null, "", url);
     }
   }, []);
   const [alertAgentId, setAlertAgentId] = useState<string>();
@@ -974,15 +973,21 @@ export function Dashboard({
     )
       .then((result) => {
         localStorage.setItem("lux-finding-workspace", result.workspaceOwner);
-        replaceAddress(window.location.pathname + window.location.hash);
+        // The address names the queue, so their own list, which may be on screen
+        // by now, gives way to it. Someone who opened another page stays there.
+        const waiting = routeFromLocation(window.location).name === "findings";
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname +
+            (waiting
+              ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
+              : window.location.hash),
+        );
+        // Told here and not by the browser, so that only one address is written.
+        if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
         window.dispatchEvent(new Event("lux:finding-workspace"));
         notify("You joined the finding queue.");
-        // Unless they opened another page meanwhile. The address names the queue,
-        // so their own list, which may be on screen by now, gives way to it.
-        if (routeFromLocation(window.location).name === "findings")
-          navigate(
-            openFindingsRoute(undefined, undefined, result.workspaceOwner),
-          );
       })
       .catch((cause) => {
         acceptedInvite.current = "";
@@ -1012,7 +1017,11 @@ export function Dashboard({
       else if (notification === "cancelled")
         setNotice("Channel connection was cancelled.");
       else setNotice("Could not connect the channel. Try again.");
-      replaceAddress(window.location.pathname + window.location.hash);
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.hash,
+      );
     }
     const callbackParams = new URLSearchParams(window.location.search);
     if (callbackParams.get("linear") === "connected") {
@@ -1020,29 +1029,38 @@ export function Dashboard({
       if (findingId) setResumeLinearFindingId(findingId);
       else setDialog("integrations");
       notify("Linear connected.");
-      replaceAddress(window.location.pathname + window.location.hash);
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.hash,
+      );
     }
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
       setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
-      replaceAddress(window.location.pathname + window.location.hash);
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.hash,
+      );
     }
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
     const currentPage = () => window.location.hash.split("?")[0];
     let syncedPage = currentPage();
-    // Next marks the entry a page is loaded on. Unmarked, it leaves Back to that
-    // entry alone too. See address.ts.
-    replaceAddress(window.location.href);
     const syncRoute = () => {
       if (
         window.location.hash &&
         window.location.pathname.startsWith("/reviews")
       )
-        replaceAddress("/" + window.location.search + window.location.hash);
+        window.history.replaceState(
+          null,
+          "",
+          "/" + window.location.search + window.location.hash,
+        );
       syncedPath = window.location.pathname;
       // A success message belongs to the page it appeared on. Some actions show
       // one and then open the page it is about, so a new message stays.

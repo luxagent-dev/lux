@@ -1,4 +1,3 @@
-import { replaceAddress } from "./address.ts";
 import { useSyncExternalStore } from "react";
 import {
   THEME_CHANGE_EVENT,
@@ -51,6 +50,6 @@ export function applyColorScheme(mode: ColorScheme | "system") {
   const url = new URL(location.href);
   if (mode === "system") url.searchParams.delete("mode");
   else url.searchParams.set("mode", mode);
-  replaceAddress(url);
+  history.replaceState(null, "", url);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }

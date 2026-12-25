@@ -1,4 +1,3 @@
-import { historyPage, replaceAddress } from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -42,6 +41,7 @@ import { FINDINGS_PAGE } from "./finding-list-page.ts";
 import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
 import {
+  historyPage,
   savedFindingView,
   savedListPage,
   saveFindingView,
@@ -325,47 +325,56 @@ export function FindingInbox({
     setPage(1);
     setSelected([]);
   };
-  // The list's page in the browser's history, so Back can tell it apart from an
-  // older one with other filters.
-  const listPage = useRef("");
-  // The address this list last read or wrote. Any other one belongs to a page
-  // someone just chose, before the browser has announced it.
-  const known = useRef("");
+  // Where the list is in the browser's history, and its address there. The
+  // address stays as it was opened until a person changes the list: writing it
+  // sooner could write over a page they have just chosen.
+  const listPage = useRef(savedListPage()?.page ?? "");
+  const listAddress = useRef("");
+  // Whether the next render shows what an address asked for, or an edit.
+  const applied = useRef(false);
+  const shownQuery = useRef<string>(undefined);
+  const edited = useRef(false);
   useEffect(() => {
     const read = (event?: HashChangeEvent) => {
       if (!onFindings()) return;
-      known.current = window.location.hash;
       try {
         setLocationError("");
         const saved = savedFindingView();
         let { hash } = window.location;
         if (!isFindingAddress(hash)) {
           listPage.current = historyPage();
-          // Back from a finding whose list changed beside it.
           const left = savedListPage();
-          if (left?.hash && left.page === listPage.current) {
+          const back = left?.page === listPage.current;
+          // Back from a finding whose list changed beside it.
+          if (back && left.hash) {
             hash = left.hash;
-            replaceAddress(hash);
+            window.history.replaceState(null, "", hash);
             listPage.current = historyPage();
-            known.current = window.location.hash;
-            saveListPage({ page: left.page });
+            saveListPage({ page: listPage.current });
           }
-        } else if (event && !isFindingAddress(event.oldURL))
-          saveListPage({ page: listPage.current });
-        // Leaving for a finding, or back to the list already on screen.
-        if (
-          event &&
-          (isFindingAddress(hash) || (hash && hash === shownHash.current))
-        )
+          // Already on screen.
+          const same =
+            event &&
+            ((back && isFindingAddress(event.oldURL)) ||
+              (hash && hash === shownHash.current));
+          listAddress.current = hash;
+          if (same) return;
+        } else if (event) {
+          if (!isFindingAddress(event.oldURL))
+            saveListPage({ page: listPage.current });
           return;
-        // Beside a finding opened by its own address, the list as it was left.
+        }
+        // Beside a finding opened by its own address, or after a reload or a
+        // return, the list as it was left.
         if (isFindingAddress(hash)) hash = saved?.hash ?? "";
+        else if (saved && saved.entry === listPage.current) hash = saved.hash;
         const view = findingViewLocation(hash);
         if (view) {
           if (saved?.hash === hash) restore.current = saved;
           linkWorkspace.current = view.workspaceOwner || "";
           if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
           applyView(view.query);
+          applied.current = true;
           if (restore.current) setPage(restore.current.page);
         }
       } catch (cause) {
@@ -405,25 +414,31 @@ export function FindingInbox({
   const viewHash = workspaceOwner
     ? findingViewHash(viewQuery, workspaceOwner)
     : "";
+  const query = JSON.stringify(viewQuery);
   useEffect(() => {
-    if (!locationReady || locationError || !viewHash || !workspaceOwner) return;
-    const before = shownHash.current;
+    if (!locationReady || locationError) return;
+    if (applied.current) edited.current = false;
+    else if (shownQuery.current && shownQuery.current !== query)
+      edited.current = true;
+    applied.current = false;
+    shownQuery.current = query;
+    if (!viewHash) return;
     shownHash.current = viewHash;
-    if (!onFindings() || window.location.hash !== known.current) return;
+    if (!edited.current) return;
+    edited.current = false;
     // An open finding keeps its own address.
     if (isFindingAddress(window.location.hash)) {
-      if (!before || before === viewHash) return;
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
       return;
     }
-    const url = new URL(window.location.href);
-    url.hash = viewHash;
-    replaceAddress(url);
-    known.current = window.location.hash;
+    // Any other address belongs to a page someone just chose.
+    if (!onFindings() || window.location.hash !== listAddress.current) return;
+    window.history.replaceState(null, "", viewHash);
+    listAddress.current = viewHash;
     listPage.current = historyPage();
-  }, [locationReady, locationError, viewHash, workspaceOwner]);
+  });
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.
   const selectedRow = useRef(cursor);
@@ -443,6 +458,7 @@ export function FindingInbox({
     const save = () => {
       saveFindingView({
         hash: viewHash,
+        entry: listPage.current,
         page,
         top,
         ids,
@@ -470,7 +486,7 @@ export function FindingInbox({
       // The open finding has moved on to another page, which is saved instead.
       if (split && openRow.current && !ids.includes(openRow.current)) return;
       // Leaving Findings has already forgotten the list; keep it that way.
-      if (/^#findings?[/?]/.test(window.location.hash)) save();
+      if (/^#findings?([/?]|$)/.test(window.location.hash)) save();
     };
   }, [viewHash, page, queue, split, kept]);
   // The list follows the finding beside it, onto its next page too, and only
@@ -728,6 +744,7 @@ export function FindingInbox({
     setMembers([]);
     clear();
     linkWorkspace.current = "";
+    edited.current = true;
     setWorkspaceOwner(owner);
     setPage(1);
   };
@@ -993,7 +1010,7 @@ export function FindingInbox({
           ids: [item.id],
           workspaceOwner: item.workspaceOwner,
         });
-      if (onFindings()) window.location.hash = findingHref(item.findingId);
+      window.location.hash = findingHref(item.findingId);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Cannot open notification.",

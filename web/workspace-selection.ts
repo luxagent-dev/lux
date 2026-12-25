@@ -1,4 +1,3 @@
-import { replaceAddress } from "./address.ts";
 import { routeFromHash } from "./model.ts";
 
 // Where the same page lives in another workspace. Records belong to one
@@ -21,6 +20,6 @@ export function selectWorkspace(
 ) {
   document.cookie = `lux_workspace=${personal ? "" : owner}; Path=/; SameSite=Lax; ${location.protocol === "https:" ? "Secure; " : ""}${personal ? "Max-Age=0" : "Max-Age=2592000"}`;
 
-  replaceAddress(`/${hash}`);
+  history.replaceState(null, "", `/${hash}`);
   location.reload();
 }

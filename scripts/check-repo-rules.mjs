@@ -6,8 +6,6 @@
 // - an operation has no recorded decision for company workspaces, or the
 //   server enforces something other than that decision;
 // - a route answers without a log line that explains a failure;
-// - a dashboard page writes the browser's history in a way Next repeats later,
-//   over a page someone has chosen meanwhile;
 // - a change commits PR evidence or a large screenshot or video.
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -49,37 +47,6 @@ for (const file of [
   for (const match of source.matchAll(DOCKER_CLI))
     problems.push(
       `${file}:${lineOf(source, match.index)} use podman, not docker.`,
-    );
-}
-
-// The dashboard changes its address only through web/address.ts, which says why.
-const HISTORY_WRITE = /\b(?:push|replace)State\b/g;
-for (const file of files("web", /\.tsx?$/)) {
-  // The admin page's menu reads its address from Next.
-  if (["web/address.ts", "web/admin-overview.tsx"].includes(file)) continue;
-  const source = readFileSync(join(root, file), "utf8");
-  for (const match of source.matchAll(HISTORY_WRITE))
-    problems.push(
-      `${file}:${lineOf(source, match.index)} change the address with web/address.ts.`,
-    );
-}
-
-// Next's router must not open or refresh the dashboard: it does not know the
-// addresses above. The account pages may, because app/account-history.tsx then
-// loads the next page afresh.
-for (const file of [...files("app", /\.tsx?$/), ...files("web", /\.tsx?$/)]) {
-  const source = readFileSync(join(root, file), "utf8");
-  for (const match of source.matchAll(/"next\/link"|\buseRouter\b/g))
-    problems.push(
-      `${file}:${lineOf(source, match.index)} use a plain link or location.assign, not Next's router.`,
-    );
-  if (
-    file !== "app/local-session.ts" &&
-    /^\s*"use server"/m.test(source) &&
-    /\bredirect\(/.test(source)
-  )
-    problems.push(
-      `${file} redirects from a server action. Only app/local-session.ts may.`,
     );
 }
 

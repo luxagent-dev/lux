@@ -251,7 +251,7 @@ try {
     await page.keyboard.press("j");
     await page.keyboard.press("k");
     await page.keyboard.press("j");
-    assert.match(page.url(), /#findings\?/);
+    assert.match(page.url(), /#findings$/);
     assert(
       await row(page, ids[1]!)
         .getByRole("link")
@@ -491,8 +491,8 @@ try {
 
     // A finding that arrives takes the focus, unless someone went on: then the
     // menu they opened in the list stays.
+    await page.goto("about:blank");
     await page.goto(`${origin}/#findings`);
-    await page.reload();
     await ready(page).waitFor();
     for (const wentOn of [false, true]) {
       const id = ids[wentOn ? 8 : 6]!;
@@ -646,7 +646,7 @@ try {
     await page.goto(
       `${origin}/?findingInvite=${new URL(invited.data.inviteUrl).searchParams.get("token")}#findings`,
     );
-    await page.waitForURL(/#findings\?workspaceOwner=/);
+    await page.locator(`[data-inbox-ready="true"]`).waitFor();
     if (wentOn) await page.locator("#runs-nav").click();
     release();
     await page.getByText("You joined the finding queue.").waitFor();

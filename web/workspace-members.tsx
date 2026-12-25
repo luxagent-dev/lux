@@ -1,4 +1,3 @@
-import { replaceAddress } from "./address.ts";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -368,7 +367,8 @@ export function WorkspaceMembers({
         cause instanceof Error ? cause.message : "Could not load members.",
       ),
     );
-    if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
+    if (location.hash.endsWith("?invite"))
+      history.replaceState(null, "", "#workspace/members");
   }, [load]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
