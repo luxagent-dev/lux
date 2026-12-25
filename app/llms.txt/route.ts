@@ -84,7 +84,7 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 - Findings inbox: triage, grouping of repeat reports, fix checks, and saved regression tests.
 - Schedules: interval or cron schedules with run and budget caps.
 - Integrations: signed webhooks, Slack, Discord, Linear, Jira, and GitHub.
-- Draft fixes: for a confirmed bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Private repositories are not supported.
+- Draft fixes: for a confirmed bug in a public GitHub repository, Lux can open a draft pull request with a fix and a regression check. Draft fixes do not support private repositories yet.
 
 ## Pages
 

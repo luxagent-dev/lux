@@ -273,7 +273,7 @@ try {
       "/mcp",
       "/demo): the Lux dashboard",
       "- Pull request checks:",
-      "Private repositories are not supported.",
+      "Draft fixes do not support private repositories yet.",
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);
