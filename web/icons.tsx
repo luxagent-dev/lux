@@ -1,169 +1,244 @@
-import type { Icon, IconProps } from "@phosphor-icons/react";
-import { BugIcon as Bug } from "@phosphor-icons/react/dist/csr/Bug";
-import { HouseIcon as House } from "@phosphor-icons/react/dist/csr/House";
-import { LightningIcon as Lightning } from "@phosphor-icons/react/dist/csr/Lightning";
-import { MagnifyingGlassIcon as MagnifyingGlass } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
-import { GearSixIcon as GearSix } from "@phosphor-icons/react/dist/csr/GearSix";
-import { KeyIcon as Key } from "@phosphor-icons/react/dist/csr/Key";
-import { ClockCounterClockwiseIcon as ClockCounterClockwise } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
-import { ShieldStarIcon as ShieldStar } from "@phosphor-icons/react/dist/csr/ShieldStar";
-import { ShieldCheckIcon as ShieldCheck } from "@phosphor-icons/react/dist/csr/ShieldCheck";
-import { CreditCardIcon as CreditCard } from "@phosphor-icons/react/dist/csr/CreditCard";
-import { CopyIcon as Copy } from "@phosphor-icons/react/dist/csr/Copy";
-import { GitPullRequestIcon as GitPullRequest } from "@phosphor-icons/react/dist/csr/GitPullRequest";
-import { DownloadSimpleIcon as DownloadSimple } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { PlugsConnectedIcon as PlugsConnected } from "@phosphor-icons/react/dist/csr/PlugsConnected";
-import { PlayCircleIcon as PlayCircle } from "@phosphor-icons/react/dist/csr/PlayCircle";
-import { PauseCircleIcon as PauseCircle } from "@phosphor-icons/react/dist/csr/PauseCircle";
-import { LinkIcon as Link } from "@phosphor-icons/react/dist/csr/Link";
-import { LinkBreakIcon as LinkBreak } from "@phosphor-icons/react/dist/csr/LinkBreak";
-import { ArrowsInIcon as ArrowsIn } from "@phosphor-icons/react/dist/csr/ArrowsIn";
-import { ArrowsOutIcon as ArrowsOut } from "@phosphor-icons/react/dist/csr/ArrowsOut";
-import { ArrowsLeftRightIcon as ArrowsLeftRight } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
-import { SelectionAllIcon as SelectionAll } from "@phosphor-icons/react/dist/csr/SelectionAll";
-import { CrosshairIcon as Crosshair } from "@phosphor-icons/react/dist/csr/Crosshair";
-import { CaretLeftIcon as CaretLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
-import { CaretRightIcon as CaretRight } from "@phosphor-icons/react/dist/csr/CaretRight";
-import { CaretDownIcon as CaretDown } from "@phosphor-icons/react/dist/csr/CaretDown";
-import { CaretUpDownIcon as CaretUpDown } from "@phosphor-icons/react/dist/csr/CaretUpDown";
-import { BellIcon as Bell } from "@phosphor-icons/react/dist/csr/Bell";
-import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
-import { PlusIcon as Plus } from "@phosphor-icons/react/dist/csr/Plus";
-import { MinusIcon as Minus } from "@phosphor-icons/react/dist/csr/Minus";
-import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
-import { TrashIcon as Trash } from "@phosphor-icons/react/dist/csr/Trash";
-import { PencilSimpleIcon as PencilSimple } from "@phosphor-icons/react/dist/csr/PencilSimple";
-import { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
-import { FunnelSimpleIcon as FunnelSimple } from "@phosphor-icons/react/dist/csr/FunnelSimple";
-import { ArrowClockwiseIcon as ArrowClockwise } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
-import { SortDescendingIcon as SortDescending } from "@phosphor-icons/react/dist/csr/SortDescending";
-import { ListIcon as List } from "@phosphor-icons/react/dist/csr/List";
-import { DotsThreeVerticalIcon as DotsThreeVertical } from "@phosphor-icons/react/dist/csr/DotsThreeVertical";
-import { ArrowUpIcon as ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
-import { ArrowDownIcon as ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
-import { ArchiveIcon as Archive } from "@phosphor-icons/react/dist/csr/Archive";
-import { ArrowCounterClockwiseIcon as ArrowCounterClockwise } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
-import { ArrowSquareOutIcon as ArrowSquareOut } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
-import { VideoCameraIcon as VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
-import { HandPalmIcon as HandPalm } from "@phosphor-icons/react/dist/csr/HandPalm";
-import { GitPullRequestClosedIcon } from "@primer/octicons-react/GitPullRequestClosedIcon";
+import type { ComponentProps } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import Alert02 from "@hugeicons/core-free-icons/Alert02Icon";
+import Archive02 from "@hugeicons/core-free-icons/Archive02Icon";
+import Analytics01 from "@hugeicons/core-free-icons/Analytics01Icon";
+import CommandLine from "@hugeicons/core-free-icons/CommandLineIcon";
+import SidebarLeft01 from "@hugeicons/core-free-icons/SidebarLeft01Icon";
+import ArrowDown01 from "@hugeicons/core-free-icons/ArrowDown01Icon";
+import ArrowDown02 from "@hugeicons/core-free-icons/ArrowDown02Icon";
+import ArrowExpand01 from "@hugeicons/core-free-icons/ArrowExpand01Icon";
+import ArrowLeft01 from "@hugeicons/core-free-icons/ArrowLeft01Icon";
+import ArrowLeft02 from "@hugeicons/core-free-icons/ArrowLeft02Icon";
+import ArrowLeftRight from "@hugeicons/core-free-icons/ArrowLeftRightIcon";
+import ArrowRight01 from "@hugeicons/core-free-icons/ArrowRight01Icon";
+import ArrowRight02 from "@hugeicons/core-free-icons/ArrowRight02Icon";
+import ArrowShrink02 from "@hugeicons/core-free-icons/ArrowShrink02Icon";
+import ArrowUp01 from "@hugeicons/core-free-icons/ArrowUp01Icon";
+import ArrowUp02 from "@hugeicons/core-free-icons/ArrowUp02Icon";
+import Bookmark02 from "@hugeicons/core-free-icons/Bookmark02Icon";
+import Browser from "@hugeicons/core-free-icons/BrowserIcon";
+import Bug01 from "@hugeicons/core-free-icons/Bug01Icon";
+import Calendar03 from "@hugeicons/core-free-icons/Calendar03Icon";
+import Cancel01 from "@hugeicons/core-free-icons/Cancel01Icon";
+import CheckmarkSquare02 from "@hugeicons/core-free-icons/CheckmarkSquare02Icon";
+import Clock01 from "@hugeicons/core-free-icons/Clock01Icon";
+import Copy01 from "@hugeicons/core-free-icons/Copy01Icon";
+import CreditCard from "@hugeicons/core-free-icons/CreditCardIcon";
+import Cursor01 from "@hugeicons/core-free-icons/Cursor01Icon";
+import Delete02 from "@hugeicons/core-free-icons/Delete02Icon";
+import Download04 from "@hugeicons/core-free-icons/Download04Icon";
+import Files01 from "@hugeicons/core-free-icons/Files01Icon";
+import FilterHorizontal from "@hugeicons/core-free-icons/FilterHorizontalIcon";
+import Flash from "@hugeicons/core-free-icons/FlashIcon";
+import FloppyDisk from "@hugeicons/core-free-icons/FloppyDiskIcon";
+import Focus from "@hugeicons/core-free-icons/FocusIcon";
+import Folder01 from "@hugeicons/core-free-icons/Folder01Icon";
+import GitPullRequest from "@hugeicons/core-free-icons/GitPullRequestIcon";
+import GitPullRequestClosed from "@hugeicons/core-free-icons/GitPullRequestClosedIcon";
+import Globe02 from "@hugeicons/core-free-icons/Globe02Icon";
+import InformationCircle from "@hugeicons/core-free-icons/InformationCircleIcon";
+import Key01 from "@hugeicons/core-free-icons/Key01Icon";
+import Link01 from "@hugeicons/core-free-icons/Link01Icon";
+import LinkSquare02 from "@hugeicons/core-free-icons/LinkSquare02Icon";
+import Loading03 from "@hugeicons/core-free-icons/Loading03Icon";
+import Mail01 from "@hugeicons/core-free-icons/Mail01Icon";
+import Menu01 from "@hugeicons/core-free-icons/Menu01Icon";
+import MinusSign from "@hugeicons/core-free-icons/MinusSignIcon";
+import MoreHorizontal from "@hugeicons/core-free-icons/MoreHorizontalIcon";
+import Notification03 from "@hugeicons/core-free-icons/Notification03Icon";
+import PauseCircle from "@hugeicons/core-free-icons/PauseCircleIcon";
+import PencilEdit01 from "@hugeicons/core-free-icons/PencilEdit01Icon";
+import PencilEdit02 from "@hugeicons/core-free-icons/PencilEdit02Icon";
+import PlayCircle from "@hugeicons/core-free-icons/PlayCircleIcon";
+import Plug01 from "@hugeicons/core-free-icons/Plug01Icon";
+import PlusSign from "@hugeicons/core-free-icons/PlusSignIcon";
+import Refresh from "@hugeicons/core-free-icons/RefreshIcon";
+import Repeat from "@hugeicons/core-free-icons/RepeatIcon";
+import Search01 from "@hugeicons/core-free-icons/Search01Icon";
+import SecurityCheck from "@hugeicons/core-free-icons/SecurityCheckIcon";
+import Settings01 from "@hugeicons/core-free-icons/Settings01Icon";
+import Sorting05 from "@hugeicons/core-free-icons/Sorting05Icon";
+import Sparkles from "@hugeicons/core-free-icons/SparklesIcon";
+import SquareLock02 from "@hugeicons/core-free-icons/SquareLock02Icon";
+import StopCircle from "@hugeicons/core-free-icons/StopCircleIcon";
+import Target02 from "@hugeicons/core-free-icons/Target02Icon";
+import Tick02 from "@hugeicons/core-free-icons/Tick02Icon";
+import Undo02 from "@hugeicons/core-free-icons/Undo02Icon";
+import UnfoldMore from "@hugeicons/core-free-icons/UnfoldMoreIcon";
+import Unlink01 from "@hugeicons/core-free-icons/Unlink01Icon";
+import UserAdd01 from "@hugeicons/core-free-icons/UserAdd01Icon";
+import UserShield01 from "@hugeicons/core-free-icons/UserShield01Icon";
+import Video01 from "@hugeicons/core-free-icons/Video01Icon";
 
-import { BrowserIcon as Browser } from "@phosphor-icons/react/dist/csr/Browser";
-import { FolderIcon as Folder } from "@phosphor-icons/react/dist/csr/Folder";
-import { LockSimpleIcon as LockSimple } from "@phosphor-icons/react/dist/csr/LockSimple";
-import { CheckSquareIcon as CheckSquare } from "@phosphor-icons/react/dist/csr/CheckSquare";
-import { BookmarkSimpleIcon as BookmarkSimple } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
-import { FloppyDiskIcon as FloppyDisk } from "@phosphor-icons/react/dist/csr/FloppyDisk";
-import { WarningCircleIcon as WarningCircle } from "@phosphor-icons/react/dist/csr/WarningCircle";
-import { FilesIcon as Files } from "@phosphor-icons/react/dist/csr/Files";
-import { SparkleIcon as Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
-import { CursorIcon as Cursor } from "@phosphor-icons/react/dist/csr/Cursor";
-import { CircleNotchIcon as CircleNotch } from "@phosphor-icons/react/dist/csr/CircleNotch";
-import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
-import { ArrowRightIcon as ArrowRight } from "@phosphor-icons/react/dist/csr/ArrowRight";
-import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
-import { UserPlusIcon as UserPlus } from "@phosphor-icons/react/dist/csr/UserPlus";
-import { EnvelopeSimpleIcon as EnvelopeSimple } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
+// Hugeicons at one stroke, the set the console on the homepage uses.
+type LuxIconProps = Omit<
+  ComponentProps<typeof HugeiconsIcon>,
+  "icon" | "altIcon" | "size" | "ref"
+> & { size?: number };
 
-type LuxIconProps = Omit<IconProps, "weight" | "size"> & { size?: number };
-
-function icon(Component: Icon) {
+function icon(glyph: ComponentProps<typeof HugeiconsIcon>["icon"]) {
   return function LuxIcon({ size = 16, className, ...props }: LuxIconProps) {
     return (
-      <Component
+      <HugeiconsIcon
         aria-hidden="true"
+        strokeWidth={1.5}
         {...props}
+        icon={glyph}
         size={size}
-        weight="regular"
         className={className ? `lux-icon ${className}` : "lux-icon"}
       />
     );
   };
 }
 
-export const HomeIcon = icon(House);
-export const BugIcon = icon(Bug);
-export const AgentIcon = icon(Lightning);
-export const SearchIcon = icon(MagnifyingGlass);
-export const SettingsIcon = icon(GearSix);
-export const KeyIcon = icon(Key);
-export const HistoryIcon = icon(ClockCounterClockwise);
-export const AdminIcon = icon(ShieldStar);
-export const TokenIcon = icon(ShieldCheck);
+export const BugIcon = icon(Bug01);
+export const AgentIcon = icon(Flash);
+export const SearchIcon = icon(Search01);
+export const SettingsIcon = icon(Settings01);
+export const KeyIcon = icon(Key01);
+export const HistoryIcon = icon(Clock01);
+export const AdminIcon = icon(UserShield01);
+export const TokenIcon = icon(SecurityCheck);
 export const BillingIcon = icon(CreditCard);
-export const CopyIcon = icon(Copy);
+export const CopyIcon = icon(Copy01);
 export const PullRequestIcon = icon(GitPullRequest);
-export const GlobeIcon = icon(Globe);
-export const ArrowRightIcon = icon(ArrowRight);
-export const ArrowLeftIcon = icon(ArrowLeft);
-export const UserPlusIcon = icon(UserPlus);
-export const MailIcon = icon(EnvelopeSimple);
-export const DownloadIcon = icon(DownloadSimple);
-export const ConnectionIcon = icon(PlugsConnected);
-export const VerifyFixIcon = icon(ShieldCheck);
-export const CursorIcon = icon(Cursor);
+export const GlobeIcon = icon(Globe02);
+export const ArrowRightIcon = icon(ArrowRight02);
+export const ArrowLeftIcon = icon(ArrowLeft02);
+export const UserPlusIcon = icon(UserAdd01);
+export const MailIcon = icon(Mail01);
+export const DownloadIcon = icon(Download04);
+export const ConnectionIcon = icon(Plug01);
+export const VerifyFixIcon = icon(SecurityCheck);
+export const CursorIcon = icon(Cursor01);
 export const PlayIcon = icon(PlayCircle);
 export const PauseIcon = icon(PauseCircle);
-export const LinkIcon = icon(Link);
-export const UnlinkIcon = icon(LinkBreak);
-export const ResetViewIcon = icon(ArrowsIn);
-export const ExitFullscreenIcon = icon(ArrowsIn);
-export const FullscreenIcon = icon(ArrowsOut);
-export const WipeIcon = icon(ArrowsLeftRight);
-export const ChangeOutlinesIcon = icon(SelectionAll);
-export const FocusChangeIcon = icon(Crosshair);
-export const PreviousIcon = icon(CaretLeft);
-export const NextIcon = icon(CaretRight);
-export const DownIcon = icon(CaretDown);
-export const UpDownIcon = icon(CaretUpDown);
-export const NotificationsIcon = icon(Bell);
-export const CheckIcon = icon(Check);
-export const PlusIcon = icon(Plus);
-export const MinusIcon = icon(Minus);
-export const CloseIcon = icon(X);
-export const TrashIcon = icon(Trash);
-export const EditIcon = icon(PencilSimple);
-export const InfoIcon = icon(Info);
-export const FilterIcon = icon(FunnelSimple);
-export const RefreshIcon = icon(ArrowClockwise);
-export const MoveBackIcon = icon(SortDescending);
-export const SortIcon = icon(SortDescending);
-export const ListIcon = icon(List);
-export const MoreIcon = icon(DotsThreeVertical);
-export const MoveUpIcon = icon(ArrowUp);
-export const MoveDownIcon = icon(ArrowDown);
-export const ArchiveIcon = icon(Archive);
-export const RestoreIcon = icon(ArrowCounterClockwise);
-export const OpenIcon = icon(ArrowSquareOut);
-export const VideoIcon = icon(VideoCamera);
-export const StopIcon = icon(HandPalm);
+export const LinkIcon = icon(Link01);
+export const UnlinkIcon = icon(Unlink01);
+export const ResetViewIcon = icon(ArrowShrink02);
+export const ExitFullscreenIcon = icon(ArrowShrink02);
+export const FullscreenIcon = icon(ArrowExpand01);
+export const WipeIcon = icon(ArrowLeftRight);
+export const ChangeOutlinesIcon = icon(Focus);
+export const FocusChangeIcon = icon(Target02);
+export const PreviousIcon = icon(ArrowLeft01);
+export const NextIcon = icon(ArrowRight01);
+export const DownIcon = icon(ArrowDown01);
+export const UpDownIcon = icon(UnfoldMore);
+export const NotificationsIcon = icon(Notification03);
+export const CheckIcon = icon(Tick02);
+export const PlusIcon = icon(PlusSign);
+export const MinusIcon = icon(MinusSign);
+export const CloseIcon = icon(Cancel01);
+export const TrashIcon = icon(Delete02);
+export const EditIcon = icon(PencilEdit01);
+export const InfoIcon = icon(InformationCircle);
+export const FilterIcon = icon(FilterHorizontal);
+export const RefreshIcon = icon(Refresh);
+export const MoveBackIcon = icon(Sorting05);
+export const SortIcon = icon(Sorting05);
+export const ListIcon = icon(Menu01);
+export const MoreIcon = icon(MoreHorizontal);
+export const MoveUpIcon = icon(ArrowUp02);
+export const MoveDownIcon = icon(ArrowDown02);
+export const ArchiveIcon = icon(Archive02);
+export const RestoreIcon = icon(Undo02);
+export const OpenIcon = icon(LinkSquare02);
+export const VideoIcon = icon(Video01);
+export const StopIcon = icon(StopCircle);
 
-// GitHub's exact closed-PR symbol is the explicit exception to Phosphor.
-export function ClosePullRequestIcon({
-  size = 16,
-  className,
-  ...props
-}: LuxIconProps) {
+export const ClosePullRequestIcon = icon(GitPullRequestClosed);
+/** Start something new: the console's pencil. */
+export const NewIcon = icon(PencilEdit02);
+export const ActivityIcon = icon(Analytics01);
+export const CommandIcon = icon(CommandLine);
+export const SidebarIcon = icon(SidebarLeft01);
+export const UpIcon = icon(ArrowUp01);
+export const RecheckIcon = icon(Repeat);
+export const ScheduleIcon = icon(Calendar03);
+export const AppIcon = icon(Browser);
+export const FilesIcon = icon(Files01);
+export const SparkleIcon = icon(Sparkles);
+export const LoadingIcon = icon(Loading03);
+export const FolderIcon = icon(Folder01);
+export const LockIcon = icon(SquareLock02);
+export const ViewsIcon = icon(Bookmark02);
+export const SaveViewIcon = icon(FloppyDisk);
+export const WarningIcon = icon(Alert02);
+export const SelectIcon = icon(CheckmarkSquare02);
+
+/** The small filled triangle of a group that folds. */
+export function FoldIcon() {
   return (
-    <GitPullRequestClosedIcon
+    <svg
+      className="fold-icon"
+      viewBox="0 0 8 8"
+      width={8}
+      height={8}
       aria-hidden="true"
-      {...props}
-      size={size}
-      className={className ? `lux-icon ${className}` : "lux-icon"}
-    />
+      focusable="false"
+    >
+      <path
+        d="M1.6 2.5h4.8L4 5.9Z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="0.8"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
-export const AppIcon = icon(Browser);
-export const FilesIcon = icon(Files);
-export const SparkleIcon = icon(Sparkle);
-export const LoadingIcon = icon(CircleNotch);
-export const FolderIcon = icon(Folder);
-export const LockIcon = icon(LockSimple);
-export const ViewsIcon = icon(BookmarkSimple);
-export const SaveViewIcon = icon(FloppyDisk);
-export const WarningIcon = icon(WarningCircle);
-export const SelectIcon = icon(CheckSquare);
+/** Where a finding stands: a ring, half full once work has begun, a filled
+    check when it is done, a crossed ring when it is closed another way. */
+export function StateIcon({
+  state,
+}: {
+  state: "open" | "started" | "checking" | "done" | "closed";
+}) {
+  return (
+    <svg
+      className="finding-state-mark"
+      data-state={state}
+      viewBox="0 0 14 14"
+      width={15}
+      height={15}
+      fill="none"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {state === "done" ? (
+        <>
+          <circle cx="7" cy="7" r="7" fill="currentColor" />
+          <path
+            className="finding-state-check"
+            d="M4 7.2 6.2 9.3 10 5"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        </>
+      ) : (
+        <>
+          <circle
+            cx="7"
+            cy="7"
+            r="6"
+            stroke="currentColor"
+            strokeDasharray={state === "checking" ? "1.8 2.9" : undefined}
+          />
+          {state === "started" ? (
+            <path d="M7 3.5a3.5 3.5 0 0 1 0 7Z" fill="currentColor" />
+          ) : state === "closed" ? (
+            <path d="M4.5 7h5" stroke="currentColor" />
+          ) : null}
+        </>
+      )}
+    </svg>
+  );
+}
 
 // Service marks from Simple Icons (CC0, https://simpleicons.org). Slack's single
 // path is split into the four parts of its official colors. GitHub and Linear publish only

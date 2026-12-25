@@ -1101,6 +1101,12 @@ export async function createLux(
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/workspace.css": ["web/workspace.css", "text/css"],
+        ...Object.fromEntries(
+          ["Inter", "InstrumentSans"].map((name) => [
+            `/app/homepage/fonts/${name}.woff2`,
+            [`app/homepage/fonts/${name}.woff2`, "font/woff2"],
+          ]),
+        ),
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],
         "/brand/lux-logo-black.png": [

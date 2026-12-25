@@ -97,7 +97,6 @@
     "@opentelemetry/resources": "2.12.1",
     "@opentelemetry/sdk-trace-base": "2.12.1",
     "@phosphor-icons/react": "^2.1.10",
-    "@primer/octicons-react": "19.42.0",
     "@radix-ui/react-dropdown-menu": "2.3.1",
     "@radix-ui/react-switch": "1.4.6",
     "@radix-ui/react-toggle-group": "1.2.6",
