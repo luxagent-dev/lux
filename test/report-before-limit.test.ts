@@ -1,3 +1,8 @@
+import {
+  recordReservation,
+  reserveMonthlyAllowance,
+} from "../src/account-allowances.ts";
+import { lockHostedAdmission } from "../src/hosted-capacity.ts";
 // Real PostgreSQL and the real Anthropic adapter; only Anthropic is synthetic.
 // The fake session follows the documented budget rules: it rejects messages at
 // its cap, resumes paused work shortly after the cap rises, ignores an interrupt
@@ -325,6 +330,18 @@ test(
           sessionAttempt: randomUUID(),
           ...changes,
         });
+        await store.transaction(async () => {
+          await lockHostedAdmission(store);
+          await reserveMonthlyAllowance(store, agent.maxCostCents, 10000);
+          await recordReservation(
+            store,
+            run.id,
+            run.sessionAttempt!,
+            25,
+            agent.maxCostCents,
+            "hosted",
+          );
+        });
         await store.query(
           "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase) VALUES($1,$2,$3,$4,'explore')",
           [session.id, run.id, store.owner, run.sessionAttempt],
@@ -542,9 +559,23 @@ test(
           run.session.work(7, "Still looking at one more thing.");
           let current = await run.check();
           assert.equal(current.state, "paused");
+          // A queued budget saved before the accounting check cannot reach
+          // the provider until the caller requests continuation again.
+          await store.update("run", current.id, {
+            budgetCents: 200,
+            budgetResume: {
+              requestId: randomUUID(),
+              requestedAt: new Date().toISOString(),
+            },
+          });
+          const previousBudget = run.session.budget;
+          current = await run.check();
+          assert.equal(current.state, "paused");
+          assert.equal(current.budgetResume, undefined);
+          assert.equal(run.session.budget, previousBudget);
           await changeRunBudget(store, current.id, {
             requestId: randomUUID(),
-            expectedMaxCostCents: 45,
+            expectedMaxCostCents: 200,
             maxCostCents: 200,
             resume: true,
           });

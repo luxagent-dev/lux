@@ -227,6 +227,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     roles: ["admin", "operator"],
     policy: "spending",
   },
+  // Reserves additional spending against the open workspace allowances.
   "POST /runs/{id}/budget": {
     roles: ["admin", "operator"],
     policy: "spending",

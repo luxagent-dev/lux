@@ -455,28 +455,86 @@ test(
       // The customer's own limit still counts it.
       assert.equal(Number(await activeRunCount(first.store)), 1);
       const extra = await begin();
+      const requestId = randomUUID();
       const raise = (resume: boolean, from: number) =>
         changeRunBudget(first.store, first.run.id, {
-          requestId: randomUUID(),
+          requestId: resume ? randomUUID() : requestId,
           expectedMaxCostCents: from,
           maxCostCents: 900,
           resume,
         });
+      const ledger = async () =>
+        (
+          await first.store.query(
+            `SELECT r.reserved_cents AS reserved, a.cents AS account, p.cents AS platform
+           FROM lux_reservations r JOIN lux_usage a ON a.owner=r.owner AND a.month=r.month
+           JOIN lux_usage p ON p.owner='__platform__' AND p.month=r.month
+           WHERE r.attempt_id=$1`,
+            [working.sessionAttempt],
+          )
+        ).rows[0];
+      const before = await ledger();
       await assert.rejects(
         raise(true, first.agent.maxCostCents),
         /capacity is full/,
       );
+      await first.store.query(
+        "INSERT INTO lux_project_limits(owner,project_id,monthly_cents,concurrent_runs) VALUES($1,$2,899,1)",
+        [first.store.owner, first.agent.projectId],
+      );
+      await assert.rejects(
+        raise(false, first.agent.maxCostCents),
+        /project's monthly spending limit/,
+      );
+      await first.store.query(
+        "UPDATE lux_project_limits SET monthly_cents=900 WHERE owner=$1",
+        [first.store.owner],
+      );
+      const globalLimit = process.env.LUX_MONTHLY_CENTS;
+      process.env.LUX_MONTHLY_CENTS = String(
+        before.platform + 900 - before.reserved - 1,
+      );
+      try {
+        await assert.rejects(
+          raise(false, first.agent.maxCostCents),
+          /platform has reached its monthly spending limit/,
+        );
+      } finally {
+        if (globalLimit === undefined) delete process.env.LUX_MONTHLY_CENTS;
+        else process.env.LUX_MONTHLY_CENTS = globalLimit;
+      }
+      await first.store.query(
+        "UPDATE lux_limits SET monthly_cents=899 WHERE owner=$1",
+        [first.store.owner],
+      );
+      await assert.rejects(
+        raise(false, first.agent.maxCostCents),
+        /rest of your monthly spending limit/,
+      );
+      assert.deepEqual(await ledger(), before);
       assert.equal(
         (await first.store.get("run", first.run.id)).budgetCents,
         undefined,
       );
+      await first.store.query(
+        "UPDATE lux_limits SET monthly_cents=900 WHERE owner=$1",
+        [first.store.owner],
+      );
       await raise(false, first.agent.maxCostCents);
+      await raise(false, first.agent.maxCostCents);
+      const after = {
+        reserved: 900,
+        account: before.account + 900 - before.reserved,
+        platform: before.platform + 900 - before.reserved,
+      };
+      assert.deepEqual(await ledger(), after);
       const second = held[1]!;
       await patch(second.store, second.run.id, {
         state: "paused",
         remainingMs: 60 * MINUTE,
       });
       await raise(true, 900);
+      assert.deepEqual(await ledger(), after);
       // The accepted resume takes its slot before the provider confirms it.
       assert.equal(await hostedRunCount(first.store), HOSTED_RUN_LIMIT);
       await assert.rejects(
