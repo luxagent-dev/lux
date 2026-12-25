@@ -1,0 +1,67 @@
+name: Mac mini download speed
+on:
+  push:
+    branches: [ci/bench-net]
+permissions:
+  contents: read
+jobs:
+  save:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: head -c 39000000 /dev/urandom > sample.bin
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: {path: sample.bin, key: "net-${{ github.run_id }}"}
+  mini:
+    needs: save
+    runs-on: lux-mini-arm64
+    timeout-minutes: 10
+    steps:
+      - run: rm -f sample.bin; uptime; free -m | head -2
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with: {path: sample.bin, key: "net-${{ github.run_id }}", fail-on-cache-miss: true}
+      - run: ls -l sample.bin || true; rm -f sample.bin
