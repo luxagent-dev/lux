@@ -120,6 +120,11 @@
       "selector": ".workspace-settings-more > button",
       "rules": ["control-gap"],
       "reason": "These entries continue the settings list above them, whose rows touch. Each row is a full 32px target, and a gap here would break the list's rhythm."
+    },
+    {
+      "selector": "#openai-form > .hint",
+      "rules": ["text-contrast"],
+      "reason": "The key form sits in an opaque dialog over the settings page. The contrast checker counts the page's fields under the dialog as overlapping elements, so it cannot measure this line on wide screens. On phones, where no field is under it, the same colors pass."
     }
   ]
 }

@@ -1654,7 +1654,7 @@ export function Dashboard({
               !(label === "Usage and billing" && state.hosted),
           )}
           workspaceName={
-            currentWorkspace ? workspaceName(currentWorkspace) : ""
+            currentWorkspace ? workspaceName(currentWorkspace) : "Lux"
           }
           sections={[
             ...(can("admin")
