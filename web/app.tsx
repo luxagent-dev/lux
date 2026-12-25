@@ -974,15 +974,15 @@ export function Dashboard({
     )
       .then((result) => {
         localStorage.setItem("lux-finding-workspace", result.workspaceOwner);
-        window.history.replaceState(
-          null,
-          "",
-          window.location.pathname + window.location.hash,
-        );
+        replaceAddress(window.location.pathname + window.location.hash);
         window.dispatchEvent(new Event("lux:finding-workspace"));
         notify("You joined the finding queue.");
-        // Unless they opened another page meanwhile.
-        if (window.location.hash === hash) navigate("findings");
+        // Unless they opened another page meanwhile. The address names the queue,
+        // so their own list, which may be on screen by now, gives way to it.
+        if (routeFromLocation(window.location).name === "findings")
+          navigate(
+            openFindingsRoute(undefined, undefined, result.workspaceOwner),
+          );
       })
       .catch((cause) => {
         acceptedInvite.current = "";
