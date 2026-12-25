@@ -28,6 +28,7 @@ import {
   apiFor,
   hostFromContainer,
   image,
+  joinWorkspace,
   listen,
   ownerEmail,
   pageErrors,
