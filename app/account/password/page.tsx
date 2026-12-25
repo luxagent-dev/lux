@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { identityKind } from "../../../src/identity.ts";
 import AuthPage from "../../auth-page";
-import styles from "../../auth-page.module.css";
+import { look } from "../../homepage/account-look.ts";
 import { requireIdentity } from "../../identity";
 import ChangePassword from "./change-password";
 
@@ -24,10 +24,10 @@ export default async function Page() {
   return (
     <AuthPage>
       {note ? (
-        <div className={styles.localCard}>
-          <h1 className={styles.cardTitle}>Change password</h1>
-          <p className={styles.localFooter}>{note}</p>
-          <p className={styles.localFooter}>
+        <div>
+          <h1 className={look.title}>Change password</h1>
+          <p className={look.note}>{note}</p>
+          <p className={look.note}>
             <a href="/">Back to Lux</a>
           </p>
         </div>
