@@ -100,9 +100,16 @@ const roleGrants: Record<RoleAccess, (role: string) => string> = {
 async function writesData(client: PoolClient, name: string) {
   return !!(
     await client.query(
+      // A sequence can be advanced with USAGE or UPDATE. Check both the
+      // login's effective grants and grants reachable through SET ROLE.
       `SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-       WHERE n.nspname='public' AND c.relkind IN ('r','p')
-         AND has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') LIMIT 1`,
+       WHERE n.nspname='public' AND CASE
+         WHEN c.relkind IN ('r','p') THEN has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+         WHEN c.relkind='S' THEN has_sequence_privilege($1,c.oid,'USAGE,UPDATE')
+           OR EXISTS(SELECT 1 FROM pg_roles r WHERE pg_has_role($1,r.oid,'SET')
+             AND has_sequence_privilege(r.oid,c.oid,'USAGE,UPDATE'))
+         ELSE false
+       END LIMIT 1`,
       [name],
     )
   ).rowCount;
