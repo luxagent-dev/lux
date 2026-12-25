@@ -85,7 +85,11 @@ export function useWorkspaceNavigation(
         !document.querySelector("[data-inbox-ready]")
       )
         return false;
-      if (saved.focusId) {
+      // Beside its list a finding opens from there, and the focus stays there.
+      if (
+        saved.focusId &&
+        !document.activeElement?.closest(".finding-list-pane")
+      ) {
         const link = [
           ...document.querySelectorAll<HTMLAnchorElement>(
             ".finding-review-link, .run-finding-option, .finding-inbox a[href^='#finding/']",

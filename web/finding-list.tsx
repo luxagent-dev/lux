@@ -1,20 +1,13 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
+import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
 import { CheckIcon, DownIcon, UserPlusIcon, MoreIcon } from "./icons.tsx";
+import { SeverityMark } from "./severity-mark.tsx";
 import { ControlTooltip } from "./ui.tsx";
 import { failureSurface } from "../src/finding-reading.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { date, type FindingQueue, type FindingQueueItem } from "./model.ts";
 
-type WorkflowState = FindingQueue["workflow"][number];
-
-// Findings marked fixed whose check has not settled. They leave their workflow
-// group until Lux confirms or rejects the fix.
-const CHECKING_FIX = {
-  key: "checking-fix",
-  name: "Checking fix",
-  category: "open" as const,
-};
 const checkingFix = (item: FindingQueueItem) =>
   !!item.fixRequest && !item.fixRequest.settledAt;
 
@@ -31,42 +24,6 @@ export function findingAge(value: string, now = Date.now()) {
   return `${Math.floor(days / 30)}mo`;
 }
 
-// Open states draw a ring that fills as work moves through the workflow, so
-// the list reads left to right without a legend. Done and closed states differ.
-export function FindingStateMark({
-  state,
-  workflow,
-}: {
-  state?: WorkflowState;
-  workflow: FindingQueue["workflow"];
-}) {
-  if (state?.key === CHECKING_FIX.key)
-    return <span className="finding-state-mark" data-category="checking" />;
-  if (state?.category === "done")
-    return (
-      <span className="finding-state-mark" data-category="done">
-        <CheckIcon size={12} />
-      </span>
-    );
-  const open = workflow.filter((item) => item.category === "open");
-  const index = state ? open.findIndex((item) => item.key === state.key) : 0;
-  const progress =
-    state?.category === "canceled" || open.length < 2
-      ? 0
-      : Math.max(0, index) / (open.length - 1);
-  const ring: CSSProperties & { "--progress": string } = {
-    "--progress": `${Math.round(progress * 100)}%`,
-  };
-  return (
-    <span
-      className="finding-state-mark"
-      data-category={state?.category || "open"}
-      data-first={index <= 0 || undefined}
-      style={ring}
-    />
-  );
-}
-
 function Initial({ name }: { name: string }) {
   return (
     <span
@@ -80,33 +37,11 @@ function Initial({ name }: { name: string }) {
   );
 }
 
-export function FindingList({
-  items,
-  workflow,
-  assignees,
-  expanded,
-  selection,
-  actions,
-}: {
-  items: FindingQueueItem[];
-  workflow: FindingQueue["workflow"];
-  assignees: Record<string, string>;
-  expanded: boolean;
-  selection?: (item: FindingQueueItem) => ReactNode;
-  actions: {
-    assign: (
-      item: FindingQueueItem,
-      event: { currentTarget: HTMLElement },
-    ) => void;
-    manage: (
-      item: FindingQueueItem,
-      event: { currentTarget: HTMLElement },
-    ) => void;
-    // Present only where the reader can start fix checks.
-    markFixed?: (item: FindingQueueItem) => void;
-    disabled: boolean;
-  };
-}) {
+// Workflow order, with findings under a fix check between open and closed.
+function groupFindings(
+  items: FindingQueueItem[],
+  workflow: FindingQueue["workflow"],
+) {
   const groups = new Map<string, FindingQueueItem[]>();
   for (const item of items) {
     const key = checkingFix(item)
@@ -132,6 +67,58 @@ export function FindingList({
       (state) => state.category !== "open" && groups.has(state.key),
     ),
   ];
+  return { ordered, groups };
+}
+
+/** The findings in the order the list shows them. */
+export function orderedFindings(
+  items: FindingQueueItem[],
+  workflow: FindingQueue["workflow"],
+) {
+  const { ordered, groups } = groupFindings(items, workflow);
+  return ordered.flatMap((state) => groups.get(state.key) || []);
+}
+
+export function FindingList({
+  items,
+  workflow,
+  assignees,
+  expanded,
+  selection,
+  actions,
+  openId,
+  seen,
+  onOpen,
+}: {
+  items: FindingQueueItem[];
+  workflow: FindingQueue["workflow"];
+  assignees: Record<string, string>;
+  expanded: boolean;
+  /** The finding shown beside the list. */
+  openId?: string;
+  /** Findings opened since the list was loaded. */
+  seen?: Set<string>;
+  onOpen?: (
+    item: FindingQueueItem,
+    event: MouseEvent<HTMLAnchorElement>,
+  ) => void;
+  selection?: (item: FindingQueueItem) => ReactNode;
+  /** Absent when the person's role cannot change findings. */
+  actions?: {
+    assign: (
+      item: FindingQueueItem,
+      event: { currentTarget: HTMLElement },
+    ) => void;
+    manage: (
+      item: FindingQueueItem,
+      event: { currentTarget: HTMLElement },
+    ) => void;
+    // Present only where the reader can start fix checks.
+    markFixed?: (item: FindingQueueItem) => void;
+    disabled: boolean;
+  };
+}) {
+  const { ordered, groups } = groupFindings(items, workflow);
   return (
     <div className="finding-list">
       {ordered.map((state) => {
@@ -165,13 +152,32 @@ export function FindingList({
                   ? assignees[item.assigneeId] || item.assigneeId
                   : "";
                 const priority = item.priority || "normal";
+                const read = !!item.readAt || !!seen?.has(item.id);
                 return (
                   <li
                     key={item.id}
                     className="finding-list-row"
                     data-finding-id={item.id}
-                    data-read={!!item.readAt}
+                    data-read={read}
                     data-closed={state.category !== "open" || undefined}
+                    // The whole row opens the finding, through its own link.
+                    onClick={(event) => {
+                      if (
+                        !(event.target as Element).closest(
+                          "a, button, input, label, [role=checkbox]",
+                        ) &&
+                        event.currentTarget.contains(event.target as Element)
+                      )
+                        event.currentTarget
+                          .querySelector<HTMLElement>(".finding-list-title a")
+                          ?.dispatchEvent(
+                            new window.MouseEvent("click", {
+                              bubbles: true,
+                              cancelable: true,
+                              detail: 1,
+                            }),
+                          );
+                    }}
                   >
                     {selection ? (
                       <span className="finding-list-select">
@@ -181,117 +187,114 @@ export function FindingList({
                       <FindingStateMark state={state} workflow={workflow} />
                     )}
                     <div className="finding-list-title">
-                      {!item.readAt ? (
+                      {!read ? (
                         <span
                           className="unread-dot"
                           role="img"
                           aria-label="Unread"
                         />
                       ) : null}
-                      <a href={`#finding/${item.id}`}>{item.title}</a>
+                      <a
+                        href={`#finding/${item.id}`}
+                        aria-current={openId === item.id ? "true" : undefined}
+                        onClick={
+                          onOpen ? (event) => onOpen(item, event) : undefined
+                        }
+                      >
+                        {item.title}
+                      </a>
+                    </div>
+                    <time
+                      className="finding-list-age"
+                      dateTime={item.createdAt}
+                      title={date(item.createdAt)}
+                    >
+                      {findingAge(item.createdAt)}
+                    </time>
+                    <div className="finding-list-meta">
+                      <SeverityMark level={item.severity} />
                       <span className="finding-list-path">{path}</span>
                       {isFindingSnoozed(item) ? (
                         <span className="finding-list-path">
                           Snoozed until {date(item.snoozedUntil!)}
                         </span>
                       ) : null}
-                    </div>
-                    <div className="finding-list-meta">
-                      <span className="finding-list-tags">
-                        {tags.length ? (
-                          <>
-                            <span className="finding-tag">{tags[0]}</span>
-                            {tags.length > 1 ? (
-                              <span
-                                className="finding-list-more"
-                                title={tags.slice(1).join(", ")}
-                              >
-                                +{tags.length - 1}
-                              </span>
-                            ) : null}
-                          </>
-                        ) : null}
-                      </span>
-                      <span
-                        className="finding-list-priority"
-                        data-priority={priority}
-                      >
-                        {priority === "urgent"
-                          ? "Urgent"
-                          : priority === "high"
-                            ? "High"
-                            : ""}
-                      </span>
-                      {assignee ? (
-                        <Initial name={assignee} />
-                      ) : (
+                      {priority === "urgent" || priority === "high" ? (
                         <span
-                          className="finding-assignee"
-                          data-empty
-                          role="img"
-                          aria-label="Unassigned"
-                          title="Unassigned"
-                        />
-                      )}
-                      <time
-                        className="finding-list-age"
-                        dateTime={item.createdAt}
-                        title={date(item.createdAt)}
-                      >
-                        {findingAge(item.createdAt)}
-                      </time>
+                          className="finding-list-priority"
+                          data-priority={priority}
+                        >
+                          {priority === "urgent" ? "Urgent" : "High priority"}
+                        </span>
+                      ) : null}
+                      {tags.length ? (
+                        <span className="finding-list-tags">
+                          <span className="finding-tag">{tags[0]}</span>
+                          {tags.length > 1 ? (
+                            <span
+                              className="finding-list-more"
+                              title={tags.slice(1).join(", ")}
+                            >
+                              +{tags.length - 1}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
+                      {assignee ? <Initial name={assignee} /> : null}
                     </div>
-                    <div className="finding-list-actions">
-                      {actions.markFixed &&
-                      state.category === "open" &&
-                      state.key !== CHECKING_FIX.key &&
-                      !item.duplicateOf &&
-                      !item.pullRequest &&
-                      ["confirmed", "suspected"].includes(item.status) ? (
-                        <ControlTooltip label="Mark fixed">
+                    {actions ? (
+                      <div className="finding-list-actions">
+                        {actions.markFixed &&
+                        state.category === "open" &&
+                        state.key !== CHECKING_FIX.key &&
+                        !item.duplicateOf &&
+                        !item.pullRequest &&
+                        ["confirmed", "suspected"].includes(item.status) ? (
+                          <ControlTooltip label="Mark fixed">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<CheckIcon size={14} />}
+                              aria-label={`Mark fixed: ${item.title}`}
+                              disabled={actions.disabled}
+                              onClick={() => actions.markFixed!(item)}
+                            >
+                              <span className="finding-list-action-label">
+                                Mark fixed
+                              </span>
+                            </Button>
+                          </ControlTooltip>
+                        ) : null}
+                        <ControlTooltip label="Assign">
                           <Button
                             variant="secondary"
                             size="sm"
-                            icon={<CheckIcon size={14} />}
-                            aria-label={`Mark fixed: ${item.title}`}
+                            icon={<UserPlusIcon size={14} />}
+                            aria-label={`Assign ${item.title}`}
                             disabled={actions.disabled}
-                            onClick={() => actions.markFixed!(item)}
+                            onClick={(event) => actions.assign(item, event)}
                           >
                             <span className="finding-list-action-label">
-                              Mark fixed
+                              Assign
                             </span>
                           </Button>
                         </ControlTooltip>
-                      ) : null}
-                      <ControlTooltip label="Assign">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<UserPlusIcon size={14} />}
-                          aria-label={`Assign ${item.title}`}
-                          disabled={actions.disabled}
-                          onClick={(event) => actions.assign(item, event)}
-                        >
-                          <span className="finding-list-action-label">
-                            Assign
-                          </span>
-                        </Button>
-                      </ControlTooltip>
-                      <ControlTooltip label="Manage">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<MoreIcon size={14} />}
-                          aria-label={`Manage ${item.title}`}
-                          disabled={actions.disabled}
-                          onClick={(event) => actions.manage(item, event)}
-                        >
-                          <span className="finding-list-action-label">
-                            Manage
-                          </span>
-                        </Button>
-                      </ControlTooltip>
-                    </div>
+                        <ControlTooltip label="Manage">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<MoreIcon size={14} />}
+                            aria-label={`Manage ${item.title}`}
+                            disabled={actions.disabled}
+                            onClick={(event) => actions.manage(item, event)}
+                          >
+                            <span className="finding-list-action-label">
+                              Manage
+                            </span>
+                          </Button>
+                        </ControlTooltip>
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}

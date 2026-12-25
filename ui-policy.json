@@ -18,6 +18,10 @@
       "sizes": [16]
     },
     {
+      "selector": ".finding-inbox h1",
+      "sizes": [14]
+    },
+    {
       "selector": ".app-brand-label",
       "sizes": [16]
     },

@@ -152,7 +152,10 @@ export function LinearFindingAction({
   request,
   resume,
   onResumeHandled,
+  readOnly = false,
 }: {
+  /** Shows a linked issue without offering to create one. */
+  readOnly?: boolean;
   finding: LinearFinding;
   request: RequestFn;
   resume?: boolean;
@@ -261,7 +264,7 @@ export function LinearFindingAction({
             {context.link.state.name}
           </span>
         ) : null}
-        {context?.link ? null : (
+        {context?.link || readOnly ? null : (
           <div className="linear-create" role="group" aria-label="Linear">
             <Button
               variant="secondary"

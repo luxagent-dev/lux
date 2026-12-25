@@ -44,9 +44,15 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
-import { FindingCheck, FindingContent } from "./finding-content.tsx";
+import {
+  FindingCheck,
+  FindingContent,
+  FindingResolutionBadge,
+  FindingSolution,
+  FindingOutcome,
+} from "./finding-content.tsx";
 import { FindingFixStatus } from "./finding-fix-status.tsx";
-import { FindingTagsField } from "./finding-tags.tsx";
+import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import {
   FindingReportActions,
   ExternalLink,
@@ -135,6 +141,7 @@ import type {
 } from "../src/domain.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
+import type { FindingListPane, FindingListState } from "./finding-inbox.tsx";
 import {
   newBugCounts,
   repeatBugCounts,
@@ -521,8 +528,14 @@ export function Dashboard({
   const [projectFilter, setProjectFilter] = useState("");
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
-  // Wide screens show the agents list beside an open agent.
-  const agentSplit = useMediaQuery("(min-width: 1100px)");
+  // Wide screens show a list beside what is open in it.
+  const wide = useMediaQuery("(min-width: 1100px)");
+  // Beside the list a finding is always shown: the open one, or the first.
+  const [firstFinding, setFirstFinding] = useState<FindingListState>({});
+  // Counts saved changes to the finding on screen, so the list reads again.
+  const [findingChanges, setFindingChanges] = useState(0);
+  // Set when Enter opens a finding, so its title takes the focus.
+  const focusFinding = useRef(false);
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const { rememberRoute, origin, returnFindingId, returnDisclosures } =
@@ -1424,7 +1437,14 @@ export function Dashboard({
     },
     { label: "Use system theme", select: () => setColorScheme("system") },
   );
-  const split = agentSplit && route.name === "agent";
+  const split = wide && route.name === "agent";
+  const findingSplit = wide && ["findings", "finding"].includes(route.name);
+  // A workspace without findings shows its setup across the whole page.
+  const findingsAlone =
+    findingSplit && route.name === "findings" && Boolean(firstFinding.alone);
+  const currentWorkspace = workspaces?.workspaces.find(
+    (workspace) => workspace.owner === workspaces.current,
+  );
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
     returnFindingId,
@@ -1454,6 +1474,27 @@ export function Dashboard({
     request,
     act,
     refresh,
+    companyName:
+      currentWorkspace && !currentWorkspace.personal
+        ? currentWorkspace.name
+        : undefined,
+    findingChanges,
+    findingChanged: () => setFindingChanges((value) => value + 1),
+    findingList: findingSplit
+      ? {
+          openId: route.name === "finding" ? route.id : firstFinding.id,
+          opened: route.name === "finding",
+          onList: setFirstFinding,
+          openWithFocus: () => {
+            focusFinding.current = true;
+          },
+        }
+      : undefined,
+    focusFinding,
+    findingBack:
+      findingSplit && origin && ["run", "agent", "runs"].includes(origin.name)
+        ? backLink
+        : undefined,
     refreshSlot,
     openEditor,
     editorOpen: Boolean(editor),
@@ -1491,9 +1532,6 @@ export function Dashboard({
     resumeLinearFindingId,
     clearResumeLinearFinding: () => setResumeLinearFindingId(undefined),
   };
-  const currentWorkspace = workspaces?.workspaces.find(
-    (workspace) => workspace.owner === workspaces.current,
-  );
   const can = (permission: string) =>
     !state.permissions || state.permissions.includes(permission);
   const companyAdmin = !!state.permissions?.includes("admin");
@@ -1647,8 +1685,33 @@ export function Dashboard({
     settingsPage ?? (
       <main
         data-session-expired={session === "expired" || undefined}
-        className={`${mainClassFor(route)}${split ? " agent-split-page" : ""}`}
+        className={`${mainClassFor(route)}${split ? " agent-split-page" : ""}${findingSplit ? ` finding-split-page${findingsAlone ? " finding-list-alone" : ""}` : ""}`}
+        onKeyDown={(event) => {
+          // Escape steps from the open finding back to its row in the list.
+          if (
+            event.key !== "Escape" ||
+            event.defaultPrevented ||
+            !findingSplit ||
+            !(event.target as Element).closest(".finding-page")
+          )
+            return;
+          document
+            .querySelector<HTMLElement>(
+              '.finding-list-row a[aria-current="true"]',
+            )
+            ?.focus();
+        }}
       >
+        {findingSplit ? (
+          <div className="finding-list-pane">
+            <DeferredContent
+              key="finding-list"
+              placeholder={<FindingListPlaceholder />}
+            >
+              <FindingsView {...viewProps} />
+            </DeferredContent>
+          </div>
+        ) : null}
         {split ? (
           <AgentNavigator
             {...viewProps}
@@ -1660,14 +1723,18 @@ export function Dashboard({
             }}
           />
         ) : null}
-        {backLink && !split ? (
+        {backLink && !split && !findingSplit ? (
           <header className="app-header">{backLink}</header>
         ) : null}
         <div className="page-shell">
           {noticeBanner}
           {!["reviews", "checks", "check", "findings", "home"].includes(
             route.name,
-          ) && (
+          ) &&
+          // A loaded finding shows its own title, with its report.
+          !(
+            route.name === "finding" && queueFinding?.finding.id === route.id
+          ) ? (
             <section className="page-top">
               <div>
                 {title ? (
@@ -1701,7 +1768,10 @@ export function Dashboard({
                 </Button>
               ) : null}
             </section>
-          )}
+          ) : null}
+          {route.name === "agents" ? (
+            <LockedFeature name="Agent swarm" className="mobile-locked" />
+          ) : null}
           {route.name === "agents" && session === "ready" ? (
             <QuickStart
               request={request}
@@ -1810,6 +1880,15 @@ export function Dashboard({
                   manageCredits={() => setDialog("billing")}
                   manageLimits={() => navigate("workspace/general")}
                 />
+              ) : findingSplit && route.name === "findings" ? (
+                firstFinding.id && !findingsAlone ? (
+                  <FirstFinding
+                    key={firstFinding.id}
+                    {...viewProps}
+                    id={firstFinding.id}
+                    version={firstFinding.version}
+                  />
+                ) : null
               ) : (
                 <WorkspaceView {...viewProps} />
               )}
@@ -2114,7 +2193,7 @@ function WorkspaceFrame({
 }
 
 function mainClassFor(route: Route) {
-  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+  return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}${route.name === "finding" ? " finding-page-main" : ""}`;
 }
 
 function BootPage({
@@ -2656,6 +2735,14 @@ function WorkspaceView(props: {
   request: RequestFn;
   act: (action: () => Promise<void>) => Promise<void>;
   refresh: (forceQueueFinding?: boolean) => Promise<void>;
+  /** The open company workspace, or nothing in a personal one. */
+  companyName?: string;
+  findingChanges?: number;
+  findingChanged?: () => void;
+  findingList?: FindingListPane;
+  focusFinding?: { current: boolean };
+  /** Where an open finding was reached from, when that is not the list. */
+  findingBack?: ReactNode;
   refreshSlot?: HTMLElement | null;
   openEditor: (editor: EditorState) => void;
   editorOpen: boolean;
@@ -2971,6 +3058,17 @@ function RunPlaceholder() {
         </div>
       </div>
     </Pending>
+  );
+}
+
+function FindingListPlaceholder() {
+  return (
+    <div className="finding-inbox">
+      <header className="page-top">
+        <h1>Findings</h1>
+      </header>
+      <PlaceholderRows label="Loading findings" />
+    </div>
   );
 }
 
@@ -4714,7 +4812,72 @@ function FindingQueueView(props: Parameters<typeof WorkspaceView>[0]) {
         )
       }
       hasFindings={props.state.findings.length > 0}
+      changes={props.findingChanges}
+      pane={props.findingList}
+      companyName={props.companyName}
+      readOnly={
+        !!props.state.permissions && !props.state.permissions.includes("write")
+      }
     />
+  );
+}
+
+// The list's first finding, shown beside it until one is opened. Nobody asked
+// for it, so it stays unread and out of the address and the history.
+function FirstFinding(
+  props: Parameters<typeof WorkspaceView>[0] & {
+    id: string;
+    version?: string;
+  },
+) {
+  const { id, version, request } = props;
+  const [value, setValue] = useState<FindingQueueDetail>();
+  const [error, setError] = useState<DetailLoadError>();
+  const live = useRef(true);
+  const load = useCallback(async () => {
+    try {
+      const next = await request<FindingQueueDetail>(
+        `/api/findings/${id}/queue`,
+      );
+      if (!live.current) return;
+      setValue(next);
+      setError(undefined);
+    } catch (cause) {
+      if (live.current) setError(detailLoadError(id, cause));
+    }
+  }, [id, request]);
+  // Read it again whenever the list brings a newer copy.
+  useEffect(() => {
+    live.current = true;
+    void load();
+    return () => {
+      live.current = false;
+    };
+  }, [load, version]);
+  return value ? (
+    <DetailPage placeholder={<FindingPlaceholder />}>
+      <FindingView
+        {...props}
+        refresh={async () => {
+          await Promise.all([load(), props.refresh()]);
+        }}
+        queueFinding={value}
+        preview
+      />
+    </DetailPage>
+  ) : error ? (
+    <DetailUnavailable
+      kind="finding"
+      error={error}
+      retry={load}
+      hosted={Boolean(props.state.hosted)}
+      accountEmail={props.accountEmail}
+      signOut={props.signOut}
+    />
+  ) : (
+    <Waiting retry={load}>
+      <FindingPlaceholder />
+    </Waiting>
   );
 }
 
@@ -4856,9 +5019,15 @@ function FindingView({
   clearResumeLinearFinding,
   openProjectFixSettings,
   fixesRevision,
+  findingChanged,
+  focusFinding,
+  findingBack,
+  preview = false,
 }: Parameters<typeof WorkspaceView>[0] & {
   id: string;
   queueFinding: FindingQueueDetail;
+  /** Shown because it is first in the list, not because someone opened it. */
+  preview?: boolean;
 }) {
   const {
     finding,
@@ -4869,13 +5038,27 @@ function FindingView({
     fixStatus,
     fixDeploys,
   } = queueFinding;
+  const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    if (!focusFinding?.current) return;
+    focusFinding.current = false;
+    title.current?.focus();
+  }, [focusFinding]);
+  // What changes here can move, rename or remove its row in the list.
+  const changed = async () => {
+    await refresh(true);
+    findingChanged?.();
+  };
+  // The server refuses changes from roles that may only read, so none is offered.
+  const readOnly = !!state.permissions && !state.permissions.includes("write");
+  useEffect(() => {
+    if (preview || readOnly) return;
     void request(`/api/findings/${id}/read`, "PUT", {}).catch((cause) =>
       notify(
         cause instanceof Error ? cause.message : "Could not save read status.",
       ),
     );
-  }, [id, request, notify]);
+  }, [id, request, notify, preview, readOnly]);
   const [members, setMembers] = useState<
     { userId: string; email: string; role: string }[]
   >([]);
@@ -4956,7 +5139,7 @@ function FindingView({
     setError("");
     try {
       await request(`/api/findings/${id}/queue`, "PUT", body);
-      await refresh(true);
+      await changed();
       return true;
     } catch (cause) {
       setError(
@@ -4998,12 +5181,17 @@ function FindingView({
     !finding.duplicateOf &&
     (finding.status === "confirmed" ||
       (finding.status === "suspected" && canSnooze));
+  const canEdit = !readOnly;
+  const current = workflow.find(
+    (item) => item.key === (finding.queueState || "triage"),
+  );
   const hasMoreActions =
-    !finding.note || canSnooze || finding.status === "confirmed";
+    canEdit && (!finding.note || canSnooze || finding.status === "confirmed");
   const focusActions = () =>
     requestAnimationFrame(() => actionsTrigger.current?.focus());
   // A settled check can be followed by another fix attempt.
   const canMarkFixed =
+    canEdit &&
     canVerify &&
     canSnooze &&
     !finding.duplicateOf &&
@@ -5019,7 +5207,7 @@ function FindingView({
     setError("");
     try {
       await request(`/api/findings/${id}/fix-request`, "POST", {});
-      await refresh(true);
+      await changed();
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not mark it fixed.",
@@ -5028,17 +5216,326 @@ function FindingView({
       setMarkingFixed(false);
     }
   };
+  const saved = runDetail?.evidence ?? [];
+  const screenshot = findingEvidenceItem(finding, saved);
+  const hasScreenshot = !!(
+    screenshot?.observation.hasScreenshot || screenshot?.observation.screenshot
+  );
   return (
-    <div className="finding-queue-detail">
-      <LayerCard className="queue-detail-card">
-        <header className="queue-detail-heading">
+    <article className="finding-page finding-queue-detail">
+      <div className="queue-detail-card">
+        <header className="finding-bar">
+          {findingBack}
           <FindingLocation finding={finding} url={surfaceUrl} />
-          <div className="finding-actions">
-            <FindingReportActions
-              finding={finding}
-              url={surfaceUrl}
+          <FindingReportActions
+            finding={finding}
+            url={surfaceUrl}
+            notify={notify}
+          />
+        </header>
+        <div className="finding-heading">
+          <h1 ref={title} tabIndex={-1} data-finding-title>
+            {finding.title}
+          </h1>
+          <div className="finding-facts">
+            {/* A bug fixed on its pull request has no open severity to show. */}
+            {finding.pullRequest && finding.closeReason ? null : (
+              <>
+                <SeverityMark level={finding.severity} />
+                <span className="finding-status">
+                  <FindingStateMark state={current} workflow={workflow} />
+                  {current?.name || finding.queueState || "Triage"}
+                </span>
+                <FindingCheck finding={finding} />
+                <FindingResolutionBadge finding={finding} />
+              </>
+            )}
+            <span>Found {date(finding.createdAt)}</span>
+            <span>
+              {(finding.occurrenceCount || 1) === 1
+                ? "Seen once"
+                : `Seen ${finding.occurrenceCount} times`}
+            </span>
+          </div>
+        </div>
+        <FindingOutcome finding={finding} />
+        {fixStatus ? (
+          <FindingFixStatus
+            findingId={finding.id}
+            status={fixStatus}
+            deploys={fixDeploys}
+            deployed={!!finding.fixRequest?.deploymentId}
+            request={request}
+            refresh={changed}
+          />
+        ) : null}
+        {finding.pullRequest ? (
+          <DeferredContent placeholder={null}>
+            <FindingReplay finding={finding} request={request} />
+          </DeferredContent>
+        ) : null}
+        {isFindingSnoozed(finding) ? (
+          <p className="finding-snooze-until">
+            Snoozed until {date(finding.snoozedUntil!)}.
+          </p>
+        ) : null}
+        {finding.notABugReason ? (
+          <p className="finding-decision">Not a bug: {finding.notABugReason}</p>
+        ) : null}
+        {finding.note ? (
+          <section className="finding-note" aria-label="Team note">
+            <div>
+              <h3>Note</h3>
+              {canEdit ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setNoteOpen(true)}
+                >
+                  Edit note
+                </Button>
+              ) : null}
+            </div>
+            <p>{finding.note}</p>
+          </section>
+        ) : null}
+        {finding.closeReason ? (
+          <p className="queue-close-reason">{finding.closeReason}</p>
+        ) : null}
+        <section className="finding-triage" aria-label="Triage">
+          {canEdit ? (
+            <>
+              <div className="queue-controls">
+                <Select
+                  label="Priority"
+                  value={finding.priority || "normal"}
+                  items={{
+                    urgent: "Urgent",
+                    high: "High",
+                    normal: "Normal",
+                    low: "Low",
+                  }}
+                  onValueChange={(value) =>
+                    void update({ priority: String(value) })
+                  }
+                />
+                <Select
+                  label="Assignee"
+                  value={finding.assigneeId || ""}
+                  items={{ "": "Unassigned", ...memberItems }}
+                  onValueChange={(value) =>
+                    void update({ assigneeId: String(value || "") || null })
+                  }
+                />
+              </div>
+              <FindingTagsField
+                tags={finding.tags || []}
+                save={(tags) => update({ tags })}
+              />
+            </>
+          ) : (
+            <>
+              <span className="finding-value">
+                <span>Priority</span>
+                {(finding.priority || "normal").replace(/^./, (letter) =>
+                  letter.toUpperCase(),
+                )}
+              </span>
+              <span className="finding-value">
+                <span>Assignee</span>
+                {finding.assigneeId
+                  ? memberItems[finding.assigneeId] || finding.assigneeId
+                  : "Unassigned"}
+              </span>
+              <FindingTagList tags={finding.tags} />
+            </>
+          )}
+        </section>
+        <section className="finding-screenshot" aria-label="Screenshot">
+          <h3>Screenshot</h3>
+          {evidenceState.state === "loading" ? (
+            <Pending inline label="Loading screenshot">
+              <Placeholder width="42%" />
+            </Pending>
+          ) : evidenceState.state === "failed" ? (
+            <p className="hint">Screenshot could not be loaded.</p>
+          ) : runDetail?.evidenceExpired ? (
+            <p className="hint">Evidence expired.</p>
+          ) : hasScreenshot ? (
+            <FindingEvidence finding={finding} evidence={saved} />
+          ) : (
+            <p className="hint">No screenshot was saved.</p>
+          )}
+        </section>
+        <section className="finding-evidence-section" aria-label="Evidence">
+          <header>
+            <h3>Evidence</h3>
+            <LinkButton
+              variant="ghost"
+              size="sm"
+              icon={<FullscreenIcon size={14} />}
+              href={runLogHref(finding.runId, finding.id)}
+            >
+              Open full logs
+            </LinkButton>
+          </header>
+          {evidenceState.state === "failed" ? (
+            <div role="alert">
+              <p>{evidenceState.message}</p>
+              <Button
+                variant="secondary"
+                onClick={() => setEvidenceAttempt((value) => value + 1)}
+              >
+                Retry evidence
+              </Button>
+            </div>
+          ) : runDetail?.evidenceExpired ? (
+            <p className="hint">Evidence expired.</p>
+          ) : null}
+          {runDetail?.evidenceExpired ? null : (
+            <RunLogs
+              key={finding.id}
+              runId={finding.runId}
+              findingId={finding.id}
+              request={request}
               notify={notify}
             />
+          )}
+        </section>
+        <FindingSolution
+          finding={finding}
+          fix={
+            canVerify &&
+            !finding.pullRequest &&
+            ["confirmed", "suspected"].includes(finding.status) ? (
+              <DeferredContent placeholder={<FixPanelPlaceholder />}>
+                <Repairs
+                  key={`${finding.id}-${fixesRevision}`}
+                  configure={() => openProjectFixSettings(finding.projectId)}
+                  projectId={finding.projectId}
+                  findingId={finding.id}
+                  request={request}
+                  onChange={() => void changed()}
+                />
+              </DeferredContent>
+            ) : null
+          }
+        />
+        {runDetail && canEdit ? (
+          <FindingAttachments
+            key={finding.id}
+            finding={finding}
+            evidence={runDetail.evidence}
+            request={request}
+            refresh={changed}
+          />
+        ) : null}
+        {githubIssueOpen ? (
+          <DeferredContent
+            title="GitHub issue"
+            close={() => setGithubIssueOpen(false)}
+          >
+            <FindingGithubIssueDialog
+              key={finding.id}
+              id={finding.id}
+              request={request}
+              close={() => {
+                setGithubIssueOpen(false);
+                requestAnimationFrame(() => actionsTrigger.current?.focus());
+              }}
+            />
+          </DeferredContent>
+        ) : null}
+        {noteOpen ? (
+          <DeferredContent
+            title={finding.note ? "Edit note" : "Add note"}
+            close={() => setNoteOpen(false)}
+          >
+            <FindingNoteDialog
+              id={finding.id}
+              note={finding.note}
+              request={request}
+              saved={changed}
+              close={() => {
+                setNoteOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
+        ) : null}
+        {jiraOpen ? (
+          <DeferredContent title="Jira issue" close={() => setJiraOpen(false)}>
+            <JiraFindingDialog
+              id={finding.id}
+              request={request}
+              close={() => {
+                setJiraOpen(false);
+                focusActions();
+              }}
+            />
+          </DeferredContent>
+        ) : null}
+        {snoozeOpen ? (
+          <DeferredContent
+            title="Snooze finding"
+            close={() => setSnoozeOpen(false)}
+          >
+            <FindingSnoozeDialog
+              finding={finding}
+              request={request}
+              saved={changed}
+              close={() => {
+                setSnoozeOpen(false);
+                requestAnimationFrame(() => actionsTrigger.current?.focus());
+              }}
+            />
+          </DeferredContent>
+        ) : null}
+
+        <Collapsible.Root>
+          <Collapsible.DefaultTrigger>Activity</Collapsible.DefaultTrigger>
+          <Collapsible.DefaultPanel className="options-panel" keepMounted>
+            {activity.length ? (
+              activity
+                // Older releases saved the closing reason as its own row.
+                .filter((event) => event.kind !== "closeReason")
+                .map((event) => (
+                  <div className="queue-activity-row" key={event.id}>
+                    <span className="queue-activity-change">
+                      {queueActivityLabel(event, workflow, memberItems)}
+                    </span>
+                    <span className="sub">
+                      {event.actor || event.actorUserId} ·{" "}
+                      {date(event.createdAt)}
+                    </span>
+                    {event.reason ? (
+                      <p className="queue-activity-reason">{event.reason}</p>
+                    ) : null}
+                  </div>
+                ))
+            ) : (
+              <p className="sub">No queue changes yet.</p>
+            )}
+          </Collapsible.DefaultPanel>
+        </Collapsible.Root>
+        <FindingHistoryPanel
+          key={`${finding.id}:${finding.duplicateOf || ""}`}
+          finding={finding}
+          state={{ ...state, findings: queueFinding.groupingFindings }}
+          request={request}
+          act={act}
+          refresh={changed}
+          queueMode
+          readOnly={readOnly}
+          workspaceOwner={queueFinding.workspaceOwner}
+        />
+        <footer className="finding-actions-bar">
+          {error ? (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div className="finding-actions">
             {["confirmed", "suspected", "duplicate"].includes(
               finding.status,
             ) ? (
@@ -5053,6 +5550,7 @@ function FindingView({
                   key={finding.id}
                   finding={finding}
                   request={request}
+                  readOnly={readOnly}
                   resume={resumeLinearFindingId === id}
                   onResumeHandled={clearResumeLinearFinding}
                 />
@@ -5067,6 +5565,34 @@ function FindingView({
               >
                 Mark fixed
               </Button>
+            ) : null}
+            {canEdit ? (
+              <Select
+                aria-label="State"
+                value={finding.queueState || "triage"}
+                items={Object.fromEntries(
+                  workflow.map((item) => [item.key, item.name]),
+                )}
+                onValueChange={(value) => {
+                  const next = workflow.find((item) => item.key === value);
+                  const current = workflow.find(
+                    (item) => item.key === (finding.queueState || "triage"),
+                  );
+                  if (!next || next.key === (finding.queueState || "triage"))
+                    return;
+                  if (
+                    next.category === "canceled" ||
+                    (current?.category !== "open" && next.category === "open")
+                  ) {
+                    setError("");
+                    setTransition({
+                      state: next.key,
+                      reason: "",
+                      phase: "editing",
+                    });
+                  } else void update({ state: next.key });
+                }}
+              />
             ) : null}
             {hasMoreActions ? (
               <Collapsible.Root
@@ -5175,290 +5701,8 @@ function FindingView({
               </Collapsible.Root>
             ) : null}
           </div>
-        </header>
-        {fixStatus ? (
-          <FindingFixStatus
-            findingId={finding.id}
-            status={fixStatus}
-            deploys={fixDeploys}
-            deployed={!!finding.fixRequest?.deploymentId}
-            request={request}
-            refresh={() => refresh(true)}
-          />
-        ) : null}
-        {finding.pullRequest ? (
-          <DeferredContent placeholder={null}>
-            <FindingReplay finding={finding} request={request} />
-          </DeferredContent>
-        ) : null}
-        {isFindingSnoozed(finding) ? (
-          <p className="finding-snooze-until">
-            Snoozed until {date(finding.snoozedUntil!)}.
-          </p>
-        ) : null}
-        {finding.notABugReason ? (
-          <p className="finding-decision">Not a bug: {finding.notABugReason}</p>
-        ) : null}
-        {finding.note ? (
-          <section className="finding-note" aria-label="Team note">
-            <div>
-              <h3>Note</h3>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setNoteOpen(true)}
-              >
-                Edit note
-              </Button>
-            </div>
-            <p>{finding.note}</p>
-          </section>
-        ) : null}
-        <div className="finding-layout">
-          <FindingContent finding={finding} rows />
-          <aside className="finding-rail" aria-label="Triage">
-            <div className="queue-controls">
-              <Select
-                label="State"
-                value={finding.queueState || "triage"}
-                items={Object.fromEntries(
-                  workflow.map((item) => [item.key, item.name]),
-                )}
-                onValueChange={(value) => {
-                  const next = workflow.find((item) => item.key === value);
-                  const current = workflow.find(
-                    (item) => item.key === (finding.queueState || "triage"),
-                  );
-                  if (!next || next.key === (finding.queueState || "triage"))
-                    return;
-                  if (
-                    next.category === "canceled" ||
-                    (current?.category !== "open" && next.category === "open")
-                  ) {
-                    setError("");
-                    setTransition({
-                      state: next.key,
-                      reason: "",
-                      phase: "editing",
-                    });
-                  } else void update({ state: next.key });
-                }}
-              />
-              <Select
-                label="Priority"
-                value={finding.priority || "normal"}
-                items={{
-                  urgent: "Urgent",
-                  high: "High",
-                  normal: "Normal",
-                  low: "Low",
-                }}
-                onValueChange={(value) =>
-                  void update({ priority: String(value) })
-                }
-              />
-              <Select
-                label="Assignee"
-                value={finding.assigneeId || ""}
-                items={{ "": "Unassigned", ...memberItems }}
-                onValueChange={(value) =>
-                  void update({ assigneeId: String(value || "") || null })
-                }
-              />
-            </div>
-            <FindingTagsField
-              tags={finding.tags || []}
-              save={(tags) => update({ tags })}
-            />
-            {error ? (
-              <p className="error-text" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {finding.closeReason ? (
-              <p className="queue-close-reason">{finding.closeReason}</p>
-            ) : null}
-            <dl className="finding-rail-facts">
-              <div>
-                <dt>Found</dt>
-                <dd>{date(finding.createdAt)}</dd>
-              </div>
-              <div>
-                <dt>Seen</dt>
-                <dd>
-                  {(finding.occurrenceCount || 1) === 1
-                    ? "Once"
-                    : `${finding.occurrenceCount} times`}
-                </dd>
-              </div>
-            </dl>
-            {canVerify &&
-            !finding.pullRequest &&
-            ["confirmed", "suspected"].includes(finding.status) ? (
-              <DeferredContent placeholder={<FixPanelPlaceholder />}>
-                <Repairs
-                  key={`${finding.id}-${fixesRevision}`}
-                  configure={() => openProjectFixSettings(finding.projectId)}
-                  projectId={finding.projectId}
-                  findingId={finding.id}
-                  request={request}
-                  onChange={() => void refresh(true)}
-                />
-              </DeferredContent>
-            ) : null}
-          </aside>
-        </div>
-        <section className="finding-evidence-section" aria-label="Evidence">
-          <header>
-            <div>
-              <h3>Evidence</h3>
-              <p className="sub">
-                Everything saved from the run that found this.
-              </p>
-            </div>
-            <LinkButton
-              variant="secondary"
-              icon={<FullscreenIcon size={14} />}
-              href={runLogHref(finding.runId, finding.id)}
-            >
-              Open full logs
-            </LinkButton>
-          </header>
-          {evidenceState.state === "failed" ? (
-            <div role="alert">
-              <p>{evidenceState.message}</p>
-              <Button
-                variant="secondary"
-                onClick={() => setEvidenceAttempt((value) => value + 1)}
-              >
-                Retry evidence
-              </Button>
-            </div>
-          ) : runDetail?.evidenceExpired ? (
-            <p className="hint">Evidence expired.</p>
-          ) : runDetail &&
-            findingEvidenceItem(finding, runDetail.evidence)?.observation
-              .hasScreenshot ? (
-            <FindingEvidence finding={finding} evidence={runDetail.evidence} />
-          ) : null}
-          {runDetail?.evidenceExpired ? null : (
-            <RunLogs
-              key={finding.id}
-              runId={finding.runId}
-              findingId={finding.id}
-              request={request}
-              notify={notify}
-            />
-          )}
-        </section>
-        {runDetail ? (
-          <FindingAttachments
-            key={finding.id}
-            finding={finding}
-            evidence={runDetail.evidence}
-            request={request}
-            refresh={() => refresh(true)}
-          />
-        ) : null}
-        {githubIssueOpen ? (
-          <DeferredContent
-            title="GitHub issue"
-            close={() => setGithubIssueOpen(false)}
-          >
-            <FindingGithubIssueDialog
-              key={finding.id}
-              id={finding.id}
-              request={request}
-              close={() => {
-                setGithubIssueOpen(false);
-                requestAnimationFrame(() => actionsTrigger.current?.focus());
-              }}
-            />
-          </DeferredContent>
-        ) : null}
-        {noteOpen ? (
-          <DeferredContent
-            title={finding.note ? "Edit note" : "Add note"}
-            close={() => setNoteOpen(false)}
-          >
-            <FindingNoteDialog
-              id={finding.id}
-              note={finding.note}
-              request={request}
-              saved={() => refresh(true)}
-              close={() => {
-                setNoteOpen(false);
-                focusActions();
-              }}
-            />
-          </DeferredContent>
-        ) : null}
-        {jiraOpen ? (
-          <DeferredContent title="Jira issue" close={() => setJiraOpen(false)}>
-            <JiraFindingDialog
-              id={finding.id}
-              request={request}
-              close={() => {
-                setJiraOpen(false);
-                focusActions();
-              }}
-            />
-          </DeferredContent>
-        ) : null}
-        {snoozeOpen ? (
-          <DeferredContent
-            title="Snooze finding"
-            close={() => setSnoozeOpen(false)}
-          >
-            <FindingSnoozeDialog
-              finding={finding}
-              request={request}
-              saved={() => refresh(true)}
-              close={() => {
-                setSnoozeOpen(false);
-                requestAnimationFrame(() => actionsTrigger.current?.focus());
-              }}
-            />
-          </DeferredContent>
-        ) : null}
-
-        <Collapsible.Root>
-          <Collapsible.DefaultTrigger>Activity</Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel className="options-panel" keepMounted>
-            {activity.length ? (
-              activity
-                // Older releases saved the closing reason as its own row.
-                .filter((event) => event.kind !== "closeReason")
-                .map((event) => (
-                  <div className="queue-activity-row" key={event.id}>
-                    <span className="queue-activity-change">
-                      {queueActivityLabel(event, workflow, memberItems)}
-                    </span>
-                    <span className="sub">
-                      {event.actor || event.actorUserId} ·{" "}
-                      {date(event.createdAt)}
-                    </span>
-                    {event.reason ? (
-                      <p className="queue-activity-reason">{event.reason}</p>
-                    ) : null}
-                  </div>
-                ))
-            ) : (
-              <p className="sub">No queue changes yet.</p>
-            )}
-          </Collapsible.DefaultPanel>
-        </Collapsible.Root>
-        <FindingHistoryPanel
-          key={`${finding.id}:${finding.duplicateOf || ""}`}
-          finding={finding}
-          state={{ ...state, findings: queueFinding.groupingFindings }}
-          request={request}
-          act={act}
-          refresh={() => refresh(true)}
-          queueMode
-          workspaceOwner={queueFinding.workspaceOwner}
-        />
-      </LayerCard>
+        </footer>
+      </div>
       {transition ? (
         <Dialog.Root
           open
@@ -5546,7 +5790,7 @@ function FindingView({
           </DialogFrame>
         </Dialog.Root>
       ) : null}
-    </div>
+    </article>
   );
 }
 
@@ -5557,8 +5801,10 @@ function FindingHistoryPanel({
   act,
   refresh,
   queueMode = false,
+  readOnly = false,
   workspaceOwner,
 }: {
+  readOnly?: boolean;
   workspaceOwner?: string;
   finding: Finding;
   state: { findings: (Finding | FindingQueueHistoryItem)[]; bounded?: boolean };
@@ -5638,7 +5884,8 @@ function FindingHistoryPanel({
             ))}
           </ul>
         )}
-        {state.bounded || choices.length || finding.duplicateOf ? (
+        {!readOnly &&
+        (state.bounded || choices.length || finding.duplicateOf) ? (
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -7776,10 +8023,13 @@ function findingReturn(origin?: Route) {
     return { href: `#run/${origin.id}`, label: "Back to run" };
   if (origin?.name === "agent")
     return { href: `#agent/${origin.id}`, label: "Back to agent" };
-  if (origin?.name === "findings")
-    return { href: "#findings", label: "Back to findings" };
   if (origin?.name === "runs") return { href: "#runs", label: "All runs" };
-  return { href: "#findings", label: "All findings" };
+  // The list as it was left, after a reload too.
+  const href = savedFindingView()?.hash ?? "#findings";
+  return {
+    href,
+    label: origin?.name === "findings" ? "Back to findings" : "All findings",
+  };
 }
 
 function BackLink({

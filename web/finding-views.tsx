@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
-import { DialogFrame } from "./ui.tsx";
+import { ViewsIcon } from "./icons.tsx";
+import { ControlTooltip, DialogFrame } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import {
   findingViewHash,
@@ -40,7 +41,10 @@ export function FindingViews({
   query,
   filtered,
   apply,
+  readOnly = false,
 }: {
+  /** Opens saved views without offering to change them. */
+  readOnly?: boolean;
   request: RequestFn;
   workspaceOwner: string;
   query: FindingViewQuery;
@@ -142,34 +146,39 @@ export function FindingViews({
   };
   return (
     <div className="finding-view-controls">
-      <Button
-        variant="secondary"
-        disabled={!workspaceOwner}
-        onClick={(event) => {
-          trigger.current = event.currentTarget;
-          void list();
-        }}
-      >
-        Views
-      </Button>
+      <ControlTooltip label="Saved views" portal placement="below">
+        <Button
+          variant="ghost"
+          shape="square"
+          icon={<ViewsIcon />}
+          aria-label="Views"
+          disabled={!workspaceOwner}
+          onClick={(event) => {
+            trigger.current = event.currentTarget;
+            void list();
+          }}
+        />
+      </ControlTooltip>
       {filtered ? (
         <>
-          <Button
-            variant="ghost"
-            onClick={(event) => {
-              trigger.current = event.currentTarget;
-              setPanel({
-                kind: "edit",
-                phase: "editing",
-                id: crypto.randomUUID(),
-                name: "",
-                query,
-                rename: false,
-              });
-            }}
-          >
-            Save view
-          </Button>
+          {readOnly ? null : (
+            <Button
+              variant="ghost"
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                setPanel({
+                  kind: "edit",
+                  phase: "editing",
+                  id: crypto.randomUUID(),
+                  name: "",
+                  query,
+                  rename: false,
+                });
+              }}
+            >
+              Save view
+            </Button>
+          )}
           <Button
             variant="ghost"
             onClick={() => {

@@ -775,7 +775,6 @@
   display: grid;
 }
 .run-row,
-.finding-list-row,
 .record-row {
   display: flex;
   min-width: 0;
@@ -788,7 +787,6 @@
   text-decoration: none;
 }
 .run-row:last-child,
-.finding-list-row:last-child,
 .record-row:last-child {
   border-bottom: 0;
 }
@@ -910,14 +908,8 @@
     display: none;
   }
 }
-.run-row:hover,
-.finding-list-row:hover {
+.run-row:hover {
   background: var(--color-kumo-tint);
-}
-.finding-list-row > a {
-  min-width: 0;
-  flex: 1;
-  text-decoration: none;
 }
 .finding-queue-toolbar {
   display: grid;
@@ -954,21 +946,156 @@
 }
 .finding-queue-detail {
   display: grid;
-  gap: var(--space-3);
 }
+/* The open finding: the report on one column, its actions always in reach. */
 .queue-detail-card {
   display: grid;
   /* One column that can shrink: long URLs must wrap, not widen the card. */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
-  padding: var(--space-6);
+}
+.finding-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.finding-bar > .finding-location {
+  flex: 1 1 200px;
+}
+.finding-bar .sub {
+  margin: 0;
+}
+.finding-split-page .finding-bar {
+  position: sticky;
+  z-index: 10;
+  top: 0;
+  min-height: 48px;
+  margin-inline: calc(var(--space-7) * -1);
+  padding-inline: var(--space-7) var(--space-4);
+  border-bottom: 1px solid var(--color-kumo-line);
+  background: var(--color-kumo-canvas);
+}
+.finding-split-page .queue-detail-card {
+  min-height: 100dvh;
+  grid-template-rows: auto;
+  align-content: start;
+}
+.finding-heading {
+  display: grid;
+  gap: var(--space-2);
+}
+.finding-heading h1 {
+  margin: 0;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.finding-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  color: var(--color-subtle);
+}
+.finding-page .finding-impact {
+  max-width: 72ch;
+  color: var(--color-default);
+}
+.finding-page .finding-comparison h3 {
+  color: var(--color-subtle);
+  font-weight: var(--font-weight-normal);
+}
+.finding-page .finding-comparison p {
+  color: var(--color-strong);
+  font-size: var(--text-md);
+}
+.finding-page .finding-observed h3 {
+  color: var(--color-kumo-danger);
+}
+.finding-triage {
+  padding: var(--space-3) 0;
+  border-block: 1px solid var(--color-kumo-line);
+}
+.queue-detail-card .finding-triage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+.finding-triage .queue-controls {
+  display: contents;
+}
+/* Each label sits beside its picker. */
+.finding-triage .queue-controls > div,
+.finding-triage > .finding-tags-field {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+.finding-triage .queue-controls > div > button {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+}
+.finding-triage .queue-controls > div > button > :first-child {
+  overflow: visible;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.finding-triage .queue-controls > div > :first-child,
+.finding-triage .finding-tags-label {
+  color: var(--color-subtle);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-normal);
+}
+.queue-detail-card .finding-tag-input {
+  flex: 0 1 108px;
+  width: 108px;
+  min-width: 0;
+  height: 32px;
+}
+.finding-screenshot .finding-evidence-preview {
+  margin: 0;
+}
+.finding-suggestion .repair-panel {
+  margin: var(--space-2) 0 0;
+}
+.finding-page .hint {
+  margin: 0;
+}
+.finding-status,
+.finding-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.finding-value > span {
+  color: var(--color-subtle);
+}
+/* A reader's role leaves nothing to do here, unless an issue is linked. */
+.finding-actions-bar:not(:has(button, a, .error-text)) {
+  display: none;
+}
+/* What can be done stays in reach, however long the report is. */
+.finding-actions-bar {
+  position: sticky;
+  z-index: 10;
+  bottom: 0;
+  display: grid;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-kumo-line);
+  background: var(--color-kumo-canvas);
+}
+.finding-split-page .finding-actions-bar {
+  margin-inline: calc(var(--space-7) * -1);
+  padding-inline: var(--space-7);
 }
 .queue-detail-card :is(p, li) {
   overflow-wrap: anywhere;
-}
-.queue-detail-heading > div {
-  min-width: 0;
-  max-width: 100%;
 }
 .finding-location {
   grid-area: location;
@@ -994,9 +1121,7 @@
   display: grid;
   gap: var(--space-2);
 }
-.queue-detail-card section h3,
-.queue-detail-heading h2,
-.queue-detail-heading p {
+.queue-detail-card section h3 {
   margin: 0;
 }
 .queue-detail-heading {
@@ -1006,16 +1131,10 @@
   justify-content: space-between;
   gap: var(--space-3) var(--space-4);
 }
-.queue-detail-heading > .finding-location {
-  flex: 1 1 240px;
-}
-/* One row of actions. It wraps as a unit below the location when the card
-   is narrow, so no single action is left on a line of its own. */
 .finding-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--space-2);
 }
 .queue-controls {
@@ -2809,6 +2928,11 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   .app-header:has(> .back.phone-only) {
     display: flex;
   }
+  .mobile-locked {
+    display: flex;
+    min-height: 44px;
+    margin-bottom: var(--space-2);
+  }
   .mobile-page-link {
     display: inline-flex;
     align-items: center;
@@ -2938,7 +3062,6 @@ input[aria-hidden="true"][id$="-hidden-input"] {
     grid-column: 1 / -1;
     grid-row: 3;
   }
-  .finding-list-row,
   .record-row {
     align-items: stretch;
     flex-direction: column;
@@ -5422,153 +5545,6 @@ ol.reproduction-steps li {
 .finding-fix-first .repair-panel {
   margin-bottom: 0;
 }
-/* The finding page: the report reads down the left, and the controls a
-   person uses to triage it stay beside it. */
-.finding-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: var(--space-8);
-  align-items: start;
-}
-.finding-rail {
-  display: grid;
-  gap: var(--space-5);
-  min-width: 0;
-  padding-left: var(--space-6);
-  border-left: 1px solid var(--color-kumo-line);
-}
-.finding-rail .queue-controls {
-  grid-template-columns: minmax(0, 1fr);
-}
-/* Label beside value, on one grid shared with the facts below. */
-.finding-rail .queue-controls > div,
-.finding-rail .finding-tags-field {
-  display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-3);
-}
-/* Pickers size to their value but never past their column. A value too
-   long for the column, like a long email, wraps inside the picker. */
-.finding-rail .queue-controls > div > button {
-  max-width: 100%;
-  height: auto;
-  min-height: calc(var(--spacing) * 9);
-}
-.finding-rail .queue-controls > div > button > :first-child {
-  overflow: visible;
-  text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.finding-rail .queue-controls > div > :first-child,
-.finding-rail .finding-tags-label {
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-sm);
-  font-weight: var(--font-weight-normal);
-}
-.finding-rail .finding-tags-field {
-  align-items: start;
-  /* Sits with the controls above it, at their spacing. */
-  margin-top: calc(var(--space-2) - var(--space-5));
-}
-.finding-rail .finding-tags-label {
-  padding-top: var(--space-2);
-}
-.finding-rail .repair-panel {
-  margin-bottom: 0;
-}
-.finding-rail-facts {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-kumo-line);
-}
-.finding-rail-facts > div {
-  display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: var(--space-3);
-}
-.finding-rail-facts dt {
-  color: var(--color-kumo-subtle);
-}
-.finding-rail-facts dd {
-  margin: 0;
-}
-.finding-rows {
-  gap: 0;
-}
-.finding-rows > .queue-facts {
-  padding-bottom: var(--space-5);
-}
-.finding-rows .finding-comparison {
-  display: block;
-}
-.finding-rows > section,
-.finding-rows .finding-comparison > section {
-  grid-template-columns: 132px minmax(0, 1fr);
-  gap: var(--space-2) var(--space-6);
-  align-items: start;
-  padding: var(--space-5) 0;
-  border-top: 1px solid var(--color-kumo-line);
-}
-.finding-rows section > h3 {
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-normal);
-}
-/* Colour carries one meaning here: what should happen, and what did. */
-.finding-rows :is(.finding-expected, .finding-observed) > h3::before {
-  content: "";
-  display: inline-block;
-  width: var(--space-2);
-  height: var(--space-2);
-  margin-right: var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-success);
-}
-.finding-rows .finding-observed > h3::before {
-  background: var(--color-kumo-danger);
-}
-.finding-rows > :not(section, .queue-facts, .finding-comparison) {
-  margin-top: var(--space-5);
-}
-@media (max-width: 1100px) {
-  /* One column: status first, then the controls, then the report. */
-  .finding-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-  .finding-layout > .finding-rows {
-    display: contents;
-  }
-  .finding-layout > .finding-rows > .queue-facts {
-    order: -2;
-  }
-  .finding-rail {
-    order: -1;
-    margin-bottom: var(--space-5);
-    padding: var(--space-4);
-    border: 1px solid var(--color-kumo-line);
-    border-radius: var(--radius-lg);
-  }
-}
-@media (max-width: 640px) {
-  .finding-rows > section,
-  .finding-rows .finding-comparison > section {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  /* Labels sit above their pickers so values get the full width. */
-  .finding-rail .queue-controls > div,
-  .finding-rail .finding-tags-field {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-  }
-  .finding-rail .finding-tags-label {
-    padding-top: 0;
-  }
-}
 .run-findings-list,
 .run-finding-detail {
   display: none;
@@ -5636,6 +5612,28 @@ ol.reproduction-steps li {
   .finding-evidence-preview a {
     min-height: 44px;
   }
+  .finding-page-main .page-shell {
+    padding-block: var(--space-3) 0;
+  }
+  .finding-actions-bar {
+    bottom: calc(var(--mobile-menu-height) + env(safe-area-inset-bottom));
+    margin-inline: calc(var(--space-4) * -1);
+    padding: var(--space-2) var(--space-4);
+    /* Room for the tab bar once the report ends. */
+    margin-bottom: calc(
+      var(--mobile-menu-height) + env(safe-area-inset-bottom)
+    );
+  }
+  .finding-actions button {
+    min-height: 44px;
+    padding-inline: var(--space-2);
+  }
+  .finding-actions {
+    gap: var(--space-1);
+  }
+  .finding-actions > button > svg {
+    display: none;
+  }
 }
 
 .repair-create-action {
@@ -5652,6 +5650,11 @@ ol.reproduction-steps li {
   align-items: center;
   flex-wrap: wrap;
 }
+.finding-bar .finding-report-actions {
+  gap: var(--space-half);
+  padding: 0;
+  border: 0;
+}
 /* The icon sits in the middle of its 32px hover area. */
 .finding-report-actions .finding-report-action {
   display: inline-flex;
@@ -5666,16 +5669,15 @@ ol.reproduction-steps li {
 .finding-report-action-label {
   display: none;
 }
-/* The list takes its own row below the actions, so it never covers the
-   report or the controls beside it. */
+/* The list takes its own row above the actions, so it never covers them. */
 .finding-action-menu {
   display: contents;
 }
 .finding-action-list {
+  order: -1;
   flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-2);
   border: 1px solid var(--color-kumo-line);
@@ -6957,30 +6959,70 @@ Escape {
   }
 }
 
-/* Findings share evidence and read state with the fix feed. */
-.findings-inbox-page .page-shell {
-  position: relative;
-  padding-bottom: calc(var(--space-1) * 26);
+/* Findings: the list and the open finding side by side on wide screens. */
+.finding-split-page {
+  display: grid;
+  grid-template-columns: clamp(320px, 27vw, 400px) minmax(0, 1fr);
+  align-items: start;
 }
-.findings-inbox-page .page-top {
-  margin-bottom: var(--space-7);
-  padding-right: 0;
-  min-height: 36px;
+.finding-list-pane {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  border-right: 1px solid var(--color-kumo-line);
+}
+.finding-list-alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+.finding-list-alone .finding-list-pane {
+  position: static;
+  height: auto;
+  border: 0;
+}
+.finding-list-alone .page-shell:not(:has(#notice)) {
+  display: none;
+}
+.finding-split-page .page-shell {
+  padding: 0 var(--space-7);
+}
+.finding-split-page .page-shell > :is(#notice, .page-top, .load-failure) {
+  margin-top: var(--space-4);
+}
+.finding-split-page .finding-inbox {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+.finding-split-page .finding-inbox-list {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.finding-inbox .page-top {
   align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  margin: 0;
+  padding: 0 var(--space-2) 0 var(--space-3);
+}
+.finding-split-page .finding-inbox .page-top {
+  height: 48px;
+  border-bottom: 1px solid var(--color-kumo-line);
+}
+.finding-inbox .page-top h1 {
+  margin: 0;
+  font-size: var(--text-md);
+  letter-spacing: 0;
 }
 .finding-inbox-title {
   display: flex;
+  flex: 1;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
-}
-.finding-inbox-title h1 {
-  margin: 0;
-}
-.finding-inbox-title-divider {
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-xl);
-  opacity: 0.6;
 }
 .finding-workspace-trigger {
   gap: var(--space-2);
@@ -6991,6 +7033,10 @@ Escape {
 }
 .finding-workspace-trigger > svg {
   color: var(--color-kumo-subtle);
+}
+.finding-inbox .finding-workspace-trigger {
+  color: var(--color-subtle);
+  font-weight: var(--font-weight-normal);
 }
 .finding-workspace-name {
   min-width: 0;
@@ -7039,56 +7085,56 @@ Escape {
   width: 16px;
   margin-left: 0;
 }
-.finding-inbox-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-full);
-  background: var(--color-kumo-fill);
-  color: var(--text-color-kumo-strong);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
 .finding-inbox-heading-actions {
-  position: static;
   display: flex;
-  gap: var(--space-2);
+  flex: none;
 }
-.finding-inbox-heading-actions svg {
-  width: 14px;
-  height: 14px;
+.finding-inbox
+  :is(.finding-inbox-heading-actions, .finding-inbox-toolbar)
+  > :is(span, .finding-view-controls)
+  button,
+.finding-inbox-toolbar > button {
+  color: var(--color-subtle);
+}
+.finding-notifications,
+.finding-inbox-toolbar button {
+  position: relative;
+}
+/* A quiet dot says a filter is on or something is unread. */
+.finding-notifications[data-unread]::after,
+.finding-inbox-toolbar button[data-active]::after {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-strong);
+  content: "";
 }
 .finding-inbox-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-.finding-inbox-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-half);
+  padding: var(--space-2) var(--space-2) 0 var(--space-3);
 }
 .finding-inbox-toolbar .search-field {
-  min-width: 0;
-  width: 100%;
+  flex: 1 1 0;
+  min-width: 100px;
+  margin-right: var(--space-1);
 }
-.finding-inbox-controls > div:has([role="combobox"]) {
-  min-width: 148px;
+.finding-inbox-toolbar .search-field input {
+  height: 32px;
 }
-.finding-inbox-controls [role="combobox"] {
-  width: 100%;
-}
-.finding-inbox-toolbar button {
-  min-height: 40px;
+/* Its extra buttons take their own line once a filter is on. */
+.finding-inbox-toolbar .finding-view-controls {
+  display: contents;
 }
 .finding-inbox-tabs {
+  gap: var(--space-4);
+  padding: 0 var(--space-3);
   border-bottom: 1px solid var(--color-border);
-  margin-bottom: var(--space-5);
 }
 /* Overlap the row's border so the active underline replaces it. */
 .finding-inbox-tabs > button {
@@ -7101,7 +7147,7 @@ Escape {
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
-  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-3) 0;
 }
 .finding-inbox-active svg {
   width: 14px;
@@ -7145,7 +7191,7 @@ Escape {
   margin-left: auto;
 }
 .inbox-feedback {
-  margin: var(--space-4) 0;
+  margin: var(--space-3) var(--space-2);
   line-height: 1.6;
 }
 .inbox-feedback[role="alert"] {
@@ -7157,10 +7203,10 @@ Escape {
 .inbox-loading {
   font-size: var(--text-xs);
   color: var(--color-default);
-  margin: var(--space-3) 0;
+  margin: var(--space-2);
 }
 .finding-inbox-empty {
-  padding: var(--space-8) 0;
+  padding: var(--space-4) var(--space-2);
   display: grid;
   gap: var(--space-4);
   justify-items: start;
@@ -7169,8 +7215,7 @@ Escape {
   position: fixed;
   z-index: 25;
   bottom: 24px;
-  left: calc(50% + 102px);
-  transform: translateX(-50%);
+  left: calc(var(--sidebar-width) + var(--space-3));
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -7186,67 +7231,26 @@ Escape {
 }
 @media (max-width: 900px) {
   .findings-inbox-page .page-shell {
+    padding-top: var(--space-1);
     padding-bottom: calc(var(--space-4) * 7 + env(safe-area-inset-bottom));
   }
-  .findings-inbox-page .page-top {
+  .finding-inbox .page-top,
+  .finding-inbox-toolbar,
+  .finding-inbox-tabs,
+  .finding-inbox-active {
+    padding-inline: 0;
+  }
+  .finding-workspace-trigger,
+  .finding-inbox-active button {
     min-height: 44px;
-    margin-bottom: var(--space-5);
   }
-  .finding-inbox-title {
-    flex-basis: 100%;
-  }
-  .finding-workspace-trigger {
-    min-height: 44px;
-  }
-  .finding-inbox-heading-actions {
-    gap: var(--space-2);
-  }
-  .finding-inbox-heading-actions button {
-    min-height: 44px;
-    padding: 0 var(--space-2);
-    font-size: var(--text-xs);
-  }
-  .finding-inbox-toolbar {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    margin-bottom: var(--space-4);
-  }
-  .finding-inbox-toolbar .search-field {
-    max-width: none;
-  }
+  .finding-inbox-heading-actions button,
   .finding-inbox-toolbar button {
-    min-height: 44px;
+    min-width: 44px;
+    height: 44px;
   }
-  /* Two columns keep every filter on screen without sideways scrolling. */
-  .finding-inbox-controls {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .finding-inbox-controls > * {
-    min-width: 0;
-  }
-  .finding-inbox-controls > div:has([role="combobox"]) {
-    min-width: 0;
-  }
-  .finding-inbox-controls > button,
-  .finding-inbox-controls .finding-view-controls > button:first-child {
-    width: 100%;
-  }
-  /* Save view and Clear join Views once a filter is set; give them a row. */
-  .finding-inbox-controls .finding-view-controls:has(> :nth-child(2)) {
-    grid-column: 1 / -1;
-  }
-  .finding-inbox-tabs {
-    gap: var(--space-6);
-  }
-  .finding-inbox .finding-report-tools {
-    gap: var(--space-2);
-  }
-  .finding-inbox .finding-report-tools button {
-    min-height: 44px;
-    padding: 0 var(--space-1);
-    margin: calc(var(--space-2) * -1) calc(var(--space-1) * -1)
-      calc(var(--space-2) * -1) 0;
+  .finding-inbox-toolbar .search-field input {
+    height: 44px;
   }
   .finding-inbox-bulk {
     left: 16px;
@@ -8865,11 +8869,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   height: auto;
   text-align: left;
 }
-@media (max-width: 1100px) {
-  .finding-inbox-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-}
 @media (max-width: 640px) {
   .finding-inbox-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -9162,28 +9161,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   min-width: 0;
 }
 
-.finding-inbox-toolbar {
-  grid-template-columns: minmax(180px, 1fr) auto auto auto auto;
-  gap: var(--space-2);
-}
-
-@media (max-width: 1100px) {
-  .finding-inbox-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
-  .finding-inbox-toolbar .search-field {
-    grid-column: 1 / -1;
-    max-width: none;
-  }
-}
-
-@media (max-width: 640px) {
-  .finding-inbox-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-}
-
 .finding-inbox-fields [role="combobox"] [data-placeholder] {
   color: var(--color-default);
 }
@@ -9192,15 +9169,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   font-size: var(--text-xs);
   color: var(--color-default);
   white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-  .finding-inbox-toolbar > [aria-label="Sort findings"],
-  .finding-inbox-toolbar > :has([aria-label="Sort findings"]) {
-    grid-column: 1 / -1;
-    max-width: none;
-    width: 100%;
-  }
 }
 
 .linear-finding-action {
@@ -9320,13 +9288,12 @@ body:has(.agent-list-resizer[data-dragging]) {
   }
 }
 
-.queue-detail-heading .linear-finding-action {
+.finding-actions .linear-finding-action {
   display: contents;
 }
-.queue-detail-heading .linear-finding-action > .form-error {
+.finding-actions .linear-finding-action > .form-error {
   flex-basis: 100%;
   margin: 0;
-  text-align: right;
 }
 
 .linear-mark {
@@ -9643,7 +9610,8 @@ body:has(.agent-list-resizer[data-dragging]) {
 /* A new account sees the first-test setup, not empty list controls. */
 .finding-inbox:has([data-first-test])
   > :is(.finding-inbox-toolbar, .finding-inbox-tabs, .finding-inbox-active),
-.finding-inbox:has([data-first-test]) .finding-inbox-heading-actions {
+.finding-inbox:has([data-first-test])
+  :is(.finding-inbox-heading-actions, .finding-locked) {
   display: none;
 }
 .first-test {
@@ -10027,7 +9995,7 @@ body:has(.agent-list-resizer[data-dragging]) {
    icon column, and the row clips the name rather than collapsing around it,
    so nothing moves while the sidebar opens or closes. */
 .lux-sidebar .workspace-switcher {
-  height: 28px;
+  height: 32px;
   min-height: 0;
   padding: 0 var(--space-2) 0 calc(var(--space-2) - var(--space-1) / 2);
   overflow: hidden;
@@ -10039,10 +10007,10 @@ body:has(.agent-list-resizer[data-dragging]) {
   text-overflow: ellipsis;
 }
 /* Sized to the open sidebar, so the name keeps its layout as the width
-   changes. 80px is the tile, chevron, gaps and padding around the name. */
+   changes. 88px is the tile, chevron, gaps and padding around the name. */
 .lux-sidebar:not([data-mobile="true"]) .workspace-switcher-name {
   flex: none;
-  width: calc(var(--sidebar-width) - 80px);
+  width: calc(var(--sidebar-width) - 88px);
 }
 .workspace-switcher-menu {
   min-width: 280px;
@@ -10586,33 +10554,42 @@ body:has(.agent-list-resizer[data-dragging]) {
   min-height: 28px;
   max-width: 220px;
 }
-/* Findings list: one line per finding, grouped by workflow state. */
+/* Findings list: a title and one line of facts, grouped by workflow state. */
 .finding-list {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 .finding-list-group > summary {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 36px;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
   cursor: pointer;
   list-style: none;
 }
 .finding-list-group > summary::-webkit-details-marker {
   display: none;
 }
+.finding-list-group > summary:focus-visible {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+}
 .finding-list-group h3 {
   margin: 0;
+  color: var(--color-subtle);
   font-size: var(--text-md);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-strong);
+  font-weight: var(--font-weight-normal);
 }
 .finding-list-count {
-  font-size: var(--text-xs);
   color: var(--color-subtle);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .finding-list-chevron {
+  order: 1;
+  margin-left: auto;
   color: var(--color-subtle);
   transition: rotate var(--duration-enter) var(--ease-out);
 }
@@ -10623,54 +10600,67 @@ body:has(.agent-list-resizer[data-dragging]) {
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--color-border);
 }
 .finding-list-row {
   position: relative;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 40px;
-  padding: 0 var(--space-2);
-  border-bottom: 1px solid var(--color-border);
+  gap: var(--space-half) var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
 }
-.finding-list-row:hover,
-.finding-list-row:focus-within {
+.finding-list-row > .finding-state-mark {
+  margin-top: var(--space-half);
+}
+.finding-list-row:hover {
+  background: color-mix(in srgb, var(--color-bg-selected) 60%, transparent);
+}
+.finding-list-row:has(a[aria-current="true"]) {
   background: var(--color-bg-selected);
 }
 .finding-list-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
   min-width: 0;
 }
 .finding-list-title a {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-strong);
+  color: var(--color-default);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
   text-decoration: none;
 }
-.finding-list-title a:hover {
-  text-decoration: underline;
+.finding-list-title a:focus-visible {
+  outline: none;
 }
-.finding-list-path {
-  flex-shrink: 0;
-  font-size: var(--text-xs);
-  color: var(--color-subtle);
-  white-space: nowrap;
+.finding-list-row:has(.finding-list-title a:focus-visible) {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+}
+.finding-list-row:is([data-read="false"], :has(a[aria-current="true"]))
+  .finding-list-title
+  a {
+  color: var(--color-strong);
+}
+.finding-list-title .unread-dot {
+  display: inline-block;
+  margin-right: var(--space-2);
+  vertical-align: middle;
 }
 .finding-list-meta {
-  display: grid;
-  grid-template-columns: 136px 52px 20px 32px;
+  display: flex;
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-half) var(--space-3);
+  min-height: 20px;
+  color: var(--color-subtle);
+  font-size: var(--text-xs);
+}
+.finding-list-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .finding-list-tags {
-  display: flex;
-  justify-content: flex-end;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
@@ -10680,20 +10670,18 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .finding-list-more,
 .finding-list-age {
-  font-size: var(--text-xs);
   color: var(--color-subtle);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .finding-list-age {
-  text-align: right;
+  line-height: 20px;
 }
 .finding-list-priority {
-  font-size: var(--text-xs);
+  color: var(--color-strong);
 }
 .finding-list-priority[data-priority="urgent"] {
   color: var(--color-severity-critical);
-}
-.finding-list-priority[data-priority="high"] {
-  color: var(--color-severity-high);
 }
 .finding-assignee {
   display: grid;
@@ -10702,22 +10690,26 @@ body:has(.agent-list-resizer[data-dragging]) {
   height: 20px;
   border-radius: var(--radius-full);
   background: var(--color-kumo-fill);
-  font-size: var(--text-xs);
   color: var(--color-strong);
+  font-size: var(--text-xs);
 }
-.finding-assignee[data-empty] {
-  background: none;
-  border: 1px dashed var(--color-border-strong);
+.finding-list-select {
+  display: flex;
+  align-items: flex-start;
 }
 .finding-list-actions {
   position: absolute;
-  top: 50%;
-  right: 236px;
+  right: var(--space-2);
+  bottom: var(--space-2);
   display: flex;
   gap: var(--space-1);
-  translate: 0 -50%;
   opacity: 0;
   pointer-events: none;
+}
+/* As tall as the line of facts it covers, so the age stays readable. */
+.finding-list-actions button {
+  height: 20px;
+  min-height: 0;
 }
 .finding-list-row:hover .finding-list-actions,
 .finding-list-row:focus-within .finding-list-actions {
@@ -10728,8 +10720,42 @@ body:has(.agent-list-resizer[data-dragging]) {
   color: var(--color-subtle);
   text-decoration: line-through;
 }
-.finding-list-row[data-closed] .finding-list-meta {
-  opacity: 0.7;
+.finding-list-action-label {
+  display: none;
+}
+.finding-locked {
+  min-height: 32px;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-2);
+}
+.severity-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+.severity-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: var(--space-px);
+}
+.severity-bars > span {
+  width: 2px;
+  height: 4px;
+  border-radius: var(--radius-xs);
+  background: var(--color-border-strong);
+}
+.severity-bars > :nth-child(2) {
+  height: 6px;
+}
+.severity-bars > :nth-child(3) {
+  height: 8px;
+}
+.severity-bars > :nth-child(4) {
+  height: 10px;
+}
+.severity-bars > [data-on] {
+  background: currentColor;
 }
 .finding-state-mark {
   display: grid;
@@ -10747,16 +10773,9 @@ body:has(.agent-list-resizer[data-dragging]) {
   inset: 1.5px;
   border-radius: inherit;
   background: conic-gradient(
-    var(--color-unread) var(--progress, 0%),
+    var(--color-subtle) var(--progress, 0%),
     transparent 0
   );
-}
-.finding-state-mark[data-category="open"] {
-  border-color: var(--color-unread);
-}
-.finding-state-mark[data-first] {
-  border-style: dashed;
-  border-color: var(--color-subtle);
 }
 .finding-state-mark[data-category="done"] {
   border: none;
@@ -10766,50 +10785,36 @@ body:has(.agent-list-resizer[data-dragging]) {
 .finding-state-mark[data-category="canceled"] {
   border-color: var(--color-border-strong);
 }
-.finding-list-select {
-  display: flex;
-}
-.finding-list-action-label {
-  display: none;
-}
-@media (max-width: 719px) {
+@media (max-width: 900px) {
+  /* A tap has no hover. Assign and Mark fixed are in the opened finding and
+     in Manage, so a row on a phone keeps one button. */
   .finding-list-row {
-    grid-template-columns: 16px minmax(0, 1fr);
-    padding: var(--space-2);
-    row-gap: var(--space-1);
-  }
-  .finding-list-title {
-    display: block;
-  }
-  .finding-list-title .unread-dot {
-    display: inline-block;
-    margin-right: var(--space-2);
-    vertical-align: middle;
-  }
-  .finding-list-title a {
-    white-space: normal;
-  }
-  .finding-list-title .finding-list-path {
-    display: block;
-  }
-  .finding-list-action-label {
-    display: inline;
-  }
-  .finding-list-meta {
-    grid-column: 2;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-  .finding-list-priority:empty {
-    display: none;
+    padding: var(--space-3) var(--space-12) var(--space-3) var(--space-1);
+    border-bottom: 1px solid var(--color-border);
+    border-radius: 0;
   }
   .finding-list-actions {
-    position: static;
-    grid-column: 2;
-    translate: none;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    align-items: center;
     opacity: 1;
     pointer-events: auto;
+  }
+  .finding-list-actions > :not(:last-child) {
+    display: none;
+  }
+  .finding-list-actions button {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .finding-list-group > summary,
+  .finding-locked {
+    min-height: 44px;
+    padding: 0 var(--space-1);
   }
 }
 .finding-state-mark[data-category="checking"] {
@@ -10910,9 +10915,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 
 /* Records saved from a run: search, filters, a timeline and the list. */
 .finding-evidence-section {
-  gap: var(--space-4);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--color-kumo-line);
+  gap: var(--space-2);
 }
 .finding-evidence-section > header {
   display: flex;
@@ -10920,9 +10923,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-}
-.finding-evidence-section > header p {
-  margin: var(--space-1) 0 0;
 }
 .run-logs {
   display: grid;
