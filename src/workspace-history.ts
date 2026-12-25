@@ -271,11 +271,12 @@ export async function workspaceHistory(
         CROSS JOIN LATERAL (SELECT ${agentListGroupSql("h", "o.outcome")} AS grp) g
         WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `
       : `WITH ordered_agents AS (SELECT h.owner,h.kind,h.id,h.data,row_number() OVER (ORDER BY ${agentOrders[sorted]}) AS sequence FROM lux_records h WHERE h.owner=$1 AND h.kind='agent' AND h.sequence<=${ceilingSql}) `;
+  // An ID matches from eight characters on, or "add" would find random records.
   const where = `h.owner=$1 AND h.kind=$2 AND h.sequence<=${ceilingSql}
     AND ($4::bigint IS NULL OR CASE WHEN $15::boolean THEN h.sequence>$4::bigint ELSE h.sequence<$4::bigint END)
     AND ($5::text IS NULL OR CASE WHEN h.kind='run' THEN h.data#>>'{snapshot,project,id}' WHEN h.kind='project' THEN h.id::text ELSE h.data->>'projectId' END=$5)
     AND ($6::text IS NULL OR h.data->>'agentId'=$6)
-    AND ($8='' OR strpos(lower(concat_ws(' ',h.id::text,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin')),lower($8))>0)
+    AND ($8='' OR strpos(lower(concat_ws(' ',CASE WHEN length($8)>=8 THEN h.id::text END,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin')),lower($8))>0)
     AND ($9::text IS NULL OR h.id::text=$9 OR h.data->>'duplicateOf'=$9)
     AND (NOT $10::boolean OR h.data->>'duplicateOf' IS NULL)
     AND ($11::text IS NULL OR h.data->>'status'=$11)
