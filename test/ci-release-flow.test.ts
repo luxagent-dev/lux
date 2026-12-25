@@ -236,4 +236,16 @@ test("the app is shared through GitHub's cache only without its private keys", a
   );
   assert.equal(saves.length, 1);
   assert.equal(saves[0].if, "hashFiles('scripts/ci-shared-app.mjs') != ''");
+  // Next's compiler cache holds the same keys.
+  const { steps } = jobs.prepare;
+  const compiler = steps.findIndex(
+    (step: any) =>
+      step.uses?.startsWith("actions/cache/save@") &&
+      step.with.path === ".next/cache",
+  );
+  assert.equal(
+    steps[compiler - 1].run,
+    "rm -f .next/cache/.previewinfo .next/cache/.rscinfo",
+  );
+  assert.equal(steps[compiler - 1].if, "runner.environment != 'self-hosted'");
 });

@@ -178,6 +178,11 @@ jobs:
             cp -a .next/cache "$cache/data"
             printf '%s\n' "$CACHE_KEY" > "$cache/key"
           fi
+      # Pull requests can read this cache. Next keeps the build's private keys in
+      # these two files and makes new ones when they are missing.
+      - name: Remove private keys from the compiler cache
+        if: runner.environment != 'self-hosted'
+        run: rm -f .next/cache/.previewinfo .next/cache/.rscinfo
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .next/cache
