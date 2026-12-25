@@ -167,9 +167,15 @@ try {
 
     const meta = (selector: string, name: string) =>
       page.locator(selector).first().getAttribute(name);
-    assert.equal(await page.title(), `Lux: ${HEADLINE}`);
+    // A search result says what Lux is; a link preview repeats the headline.
+    assert.match(await page.title(), /^Lux: AI testing agent/);
+    for (const preview of ['property="og:title"', 'name="twitter:title"'])
+      assert.equal(
+        await meta(`meta[${preview}]`, "content"),
+        `Lux: ${HEADLINE}`,
+      );
     const description = await meta('meta[name="description"]', "content");
-    assert.ok(description);
+    assert.ok(description && description.length <= 160);
     assert.equal(
       new URL((await meta('link[rel="canonical"]', "href"))!).pathname,
       "/",
