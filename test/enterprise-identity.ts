@@ -1,3 +1,11 @@
+// A reply as Clerk sends it. Its library reads a body as JSON only when the type
+// is exactly this, and Bun's Response.json adds a charset to it.
+export const clerkReply = (body: unknown, status = 200) =>
+  Response.json(body, {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
 // Set while nativeIdentityFixture answers Clerk requests.
 export let nativeIdentityActive = false;
 export function nativeIdentityFixture(user: string) {
@@ -24,7 +32,7 @@ export function nativeIdentityFixture(user: string) {
     }
     state.clerkRequests++;
     if (path === "/v1/enterprise_connections/ent_fixture")
-      return Response.json({
+      return clerkReply({
         object: "enterprise_connection",
         id: "ent_fixture",
         organization_id: "org_fixture",
@@ -37,7 +45,7 @@ export function nativeIdentityFixture(user: string) {
         name: "Company SSO",
       });
     if (path === "/v1/organizations/org_fixture")
-      return Response.json({
+      return clerkReply({
         object: "organization",
         id: "org_fixture",
         name: "Company",
@@ -45,7 +53,7 @@ export function nativeIdentityFixture(user: string) {
         public_metadata: {},
       });
     if (path === "/v1/organizations/org_fixture/memberships")
-      return Response.json({
+      return clerkReply({
         data: state.membershipRole
           ? [
               {
@@ -72,7 +80,7 @@ export function nativeIdentityFixture(user: string) {
         total_count: state.membershipRole ? 1 : 0,
       });
     if (path === `/v1/users/${user}`)
-      return Response.json({
+      return clerkReply({
         object: "user",
         id: user,
         banned: false,
@@ -111,7 +119,7 @@ export function nativeIdentityFixture(user: string) {
         unsafe_metadata: {},
       });
     if (path === "/v1/sessions/sess_fixture")
-      return Response.json({
+      return clerkReply({
         object: "session",
         id: "sess_fixture",
         user_id: user,
