@@ -235,22 +235,22 @@ try {
     await rows(page, 30);
     assert.deepEqual((await app.audit(page, `${label}-list`)).findings, []);
     const listAddress = page.url();
-    const target = data.ids[40]!;
+    const target = data.ids[56]!;
     await row(page, target).scrollIntoViewIfNeeded();
     const top = await scrolled(page);
     assert(top > 0, "The list was scrolled");
     const order = await page.locator(".finding-list-title a").allInnerTexts();
-    const at = order.indexOf(data.titles[40]!);
+    const at = order.indexOf(data.titles[56]!);
     await Promise.all([
       page.waitForResponse(
         (response) => response.url().endsWith("/read") && response.ok(),
       ),
       row(page, target).getByRole("link").click(),
     ]);
-    await heading(page, data.titles[40]!).waitFor();
+    await heading(page, data.titles[56]!).waitFor();
     assert.equal(await page.locator(".finding-list-row").count(), 0);
     assert.equal(await scrolled(page), 0, "A finding opens at its top");
-    assert.equal(await page.title(), `${data.titles[40]} · Lux`);
+    assert.equal(await page.title(), `${data.titles[56]} · Lux`);
     assert.equal(await place(page), `${at + 1} of 30`);
     assert.deepEqual((await app.audit(page, `${label}-finding`)).findings, []);
     await page.goBack();
@@ -266,14 +266,14 @@ try {
 
     // The address opens the same finding, also after a reload.
     await row(page, target).getByRole("link").click();
-    await heading(page, data.titles[40]!).waitFor();
+    await heading(page, data.titles[56]!).waitFor();
     const address = page.url();
     await page.reload();
-    await heading(page, data.titles[40]!).waitFor();
+    await heading(page, data.titles[56]!).waitFor();
     assert.equal(await place(page), `${at + 1} of 30`);
     const shared = await context.newPage();
     await shared.goto(address);
-    await heading(shared, data.titles[40]!).waitFor();
+    await heading(shared, data.titles[56]!).waitFor();
     // Without a list there is nothing to step through.
     assert.equal(await shared.locator(".finding-steps").count(), 0);
     // A finding that is not there says so in one place, at the top.
