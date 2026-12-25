@@ -146,7 +146,7 @@ export function OAuthConsent({
             <p>
               Runs use{" "}
               {prepaid
-                ? "your selected provider key or Lux credits"
+                ? "Lux credits or your selected provider key"
                 : "your selected provider key"}
               .
             </p>
