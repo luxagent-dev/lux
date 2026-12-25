@@ -1068,6 +1068,7 @@ export function FindingInbox({
         ref={views}
         request={request}
         workspaceOwner={workspaceOwner}
+        readOnly={readOnly}
         query={viewQuery}
         apply={applyView}
         say={(message, failed) =>
@@ -1639,6 +1640,7 @@ export function FindingInbox({
             workspace={selectedWorkspace}
             request={request}
             close={() => setSettings(false)}
+            readOnly={readOnly}
             saved={() => {
               refresh();
               changed?.();
