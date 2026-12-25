@@ -5,7 +5,7 @@ import { isCatalogPlan } from "./software-plan.ts";
 import { isDefaultScope } from "./scope.ts";
 import { repairCheckNames, repairWorkspaceConfig } from "./repair-plan.ts";
 import * as z from "zod";
-import { ensure, redact, UserError } from "./domain.ts";
+import { ensure, redact, selectedMcpConnections, UserError } from "./domain.ts";
 import type { PullRequestCheck, Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -212,6 +212,27 @@ export function hostedPolicyError(
   return agent.execution === "local_worker" || agent.regression
     ? undefined
     : nativePolicyError(agent);
+}
+// The hosted sandbox tells connections apart by name, so the ones an agent uses
+// must differ. Connections it does not use may still share a name.
+export function connectionNameError(
+  connections: readonly { name: string; tools: readonly string[] }[],
+  mcpTools: readonly string[],
+) {
+  const names = selectedMcpConnections(connections, mcpTools).map(
+    ({ name }) => name,
+  );
+  const repeated = names.find((name, index) => names.indexOf(name) !== index);
+  return repeated
+    ? `This agent uses two tool connections named "${repeated}". Rename one in the project's settings.`
+    : undefined;
+}
+export function requireDistinctConnections(
+  connections: Parameters<typeof connectionNameError>[0],
+  mcpTools: readonly string[],
+) {
+  const error = connectionNameError(connections, mcpTools);
+  if (error) throw new UnsupportedExecutionPolicy(error, 409);
 }
 export function requireHostedPolicy(
   agent: Parameters<typeof hostedPolicyError>[0],

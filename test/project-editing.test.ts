@@ -161,6 +161,42 @@ test(
         /MCP tools configured/,
       );
 
+      // A project saved before connection names had to differ can still be
+      // edited. The rule applies once an edit changes its connections.
+      const twins = [
+        mcps[0],
+        { ...mcps[0], url: "https://archive.example.test/mcp" },
+      ];
+      await store.update("project", project.id, { mcps: twins } as never);
+      for (const body of [
+        { notes: "Two connections share a name." },
+        { name: "Docs archive", mcps: twins },
+      ])
+        assert.equal(
+          (await api(`/projects/${project.id}`, "PATCH", body)).status,
+          200,
+        );
+      for (const changed of [
+        [twins[0], { ...twins[1], url: "https://moved.example.test/mcp" }],
+        [...twins, { ...mcps[0], name: "metrics" }],
+      ])
+        assert.match(
+          await refused(
+            api(`/projects/${project.id}`, "PATCH", { mcps: changed }),
+            400,
+          ),
+          /Use each MCP connection name once/,
+        );
+      const separate = [twins[0], { ...twins[1], name: "archive" }];
+      const renamedConnection = await (
+        await api(`/projects/${project.id}`, "PATCH", { mcps: separate })
+      ).json();
+      assert.deepEqual(renamedConnection.mcps, separate);
+      await api(`/projects/${project.id}`, "PATCH", {
+        name: "Docs site",
+        mcps,
+      });
+
       // While a run is active, notes change but reachable targets do not.
       await store.insert("run", {
         agentId: agent.id,

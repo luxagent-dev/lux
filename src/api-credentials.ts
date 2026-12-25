@@ -2,7 +2,7 @@ import { requireProjectAccessIdle } from "./project-access.ts";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import * as z from "zod";
-import { ensure } from "./domain.ts";
+import { ensure, selectedMcpConnections } from "./domain.ts";
 import {
   sealRecord as sealApiCredential,
   openRecord as openApiCredential,
@@ -86,13 +86,10 @@ export async function runApiTokens(
   agent: Pick<Agent, "apiCredentials" | "mcpTools" | "execution">,
 ) {
   const selected = agent.apiCredentials ?? [];
-  const connections = project.mcps.filter(
-    (connection) =>
-      connection.apiToken &&
-      connection.tools.some((tool) =>
-        agent.mcpTools.includes(`${connection.name}/${tool}`),
-      ),
-  );
+  const connections = selectedMcpConnections(
+    project.mcps,
+    agent.mcpTools,
+  ).filter((connection) => connection.apiToken);
   const names = [
     ...new Set([
       ...selected,

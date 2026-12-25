@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  duplicateMcpConnectionMessage,
   ensure,
   projectAccessFields,
-  projectSchema,
+  savedProjectSchema,
+  uniqueMcpConnectionNames,
   validateAgentProject,
 } from "./domain.ts";
 import type { Agent, ProjectInput } from "./domain.ts";
@@ -17,7 +19,7 @@ export function editProject(
   others: readonly ProjectInput[],
   agents: readonly Pick<Agent, "mcpTools">[],
 ) {
-  const next = projectSchema.parse({
+  const next = savedProjectSchema.parse({
     name: current.name,
     origin: current.origin,
     notes: current.notes,
@@ -28,6 +30,11 @@ export function editProject(
     mcps: current.mcps,
     ...patch,
   });
+  ensure(
+    isDeepStrictEqual(current.mcps, next.mcps) ||
+      uniqueMcpConnectionNames(next.mcps),
+    duplicateMcpConnectionMessage,
+  );
   next.name ||= next.origin.slice(0, 200);
   ensure(
     !others.some((p) => p.origin === next.origin),

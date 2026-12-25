@@ -24,7 +24,7 @@ import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { Executor } from "../src/executor.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { schemas } from "../src/tools.ts";
-import { projectPatchSchema, projectSchema, type Run } from "../src/domain.ts";
+import { projectSchema, type Run } from "../src/domain.ts";
 
 type Seen = { host: string; path: string; authorization: string | null };
 
@@ -491,6 +491,48 @@ test(
       );
       receipt.connectionToken = true;
 
+      // A project from before connection names had to differ. Only an agent
+      // that uses both connections is refused, before its run is saved.
+      const shared = { name: "docs", readOnlyTools: [] };
+      await store.update("project", publicProject.id, {
+        mcps: [
+          { ...shared, url: "https://one.example.com/mcp", tools: ["find"] },
+          { ...shared, url: "https://two.example.com/mcp", tools: ["find"] },
+        ],
+      });
+      for (const [name, mcpTools] of [
+        ["Uses both", ["docs/find"]],
+        ["Uses neither", []],
+      ] as const) {
+        const hosted = await ok("/agents", "POST", {
+          projectId: publicProject.id,
+          name,
+          task: "Check the page.",
+          execution: "openai_hosted",
+          mcpTools,
+          maxCostCents: 100,
+        });
+        const { checks } = await ok(
+          `/agents/${hosted.id}/preflight`,
+          "POST",
+          {},
+        );
+        const connection = checks.find(
+          (check: { label: string }) => check.label === "Tool connections",
+        );
+        assert.equal(connection?.status, mcpTools.length ? "fail" : undefined);
+        const started = await call(`/agents/${hosted.id}/runs`, "POST", {});
+        if (mcpTools.length) {
+          assert.equal(started.status, 409, JSON.stringify(started));
+          assert.match(started.body.error, /two tool connections named "docs"/);
+        } else assert.equal(started.status, 201, JSON.stringify(started));
+        assert.equal(
+          (await store.listRuns({ agentId: hosted.id })).length,
+          mcpTools.length ? 0 : 1,
+        );
+      }
+      receipt.sharedConnectionNames = true;
+
       // Data saved for the removed project token is deleted on migration.
       await store.query(
         "INSERT INTO lux_secrets(owner,project_id,name,value) VALUES($1,$2,'LUX_TARGET_OLD','sealed')",
@@ -631,6 +673,14 @@ test("hosted sessions route API tokens through the browser and tool connections"
     () => projectSchema.parse({ origin: logsConnection.url, mcps }),
     duplicateMessage,
   );
-  assert.throws(() => projectPatchSchema.parse({ mcps }), duplicateMessage);
-  assert.throws(() => request({ ...access, mcps }), duplicateMessage);
+  // Only connections the agent uses must have different names.
+  assert.throws(
+    () => request({ ...access, mcps }),
+    /two tool connections named "logs"/,
+  );
+  const unused = { ...otherConnection, tools: ["purge"], readOnlyTools: [] };
+  const labels = request({ ...access, mcps: [logsConnection, unused] })
+    .agent.tools.filter((tool) => tool.type === "mcp")
+    .map((tool) => tool.server_label);
+  assert.equal(labels.filter((label) => label === "logs").length, 1);
 });
