@@ -369,23 +369,41 @@ try {
     await context.close();
   }
 
-  // The same page on a computer that draws at once, and on one that needs
-  // longer for each picture than there is time for.
-  for (const cost of [0, 70]) {
+  // The same page on a computer that draws at once, on one with a 40 Hz
+  // screen, and on one that needs longer for each picture than there is time
+  // for.
+  for (const [cost, hertz] of [
+    [0, 0],
+    [0, 40],
+    [70, 0],
+  ] as const) {
     const context = await browser.newContext(desktop);
-    await context.addInitScript((cost) => {
-      const count = window as unknown as { draws: number };
-      count.draws = 0;
-      const gl = WebGL2RenderingContext.prototype;
-      const draw = gl.drawArrays;
-      gl.drawArrays = function (...args) {
-        if (!(this.canvas as HTMLCanvasElement).closest("footer"))
-          return draw.apply(this, args);
-        count.draws++;
-        const end = performance.now() + cost;
-        while (performance.now() < end);
-      };
-    }, cost);
+    await context.addInitScript(
+      ([cost, hertz]) => {
+        const count = window as unknown as { draws: number };
+        count.draws = 0;
+        const gl = WebGL2RenderingContext.prototype;
+        const draw = gl.drawArrays;
+        gl.drawArrays = function (...args) {
+          if (!(this.canvas as HTMLCanvasElement).closest("footer"))
+            return draw.apply(this, args);
+          count.draws++;
+          const end = performance.now() + cost;
+          while (performance.now() < end);
+        };
+        if (!hertz) return;
+        const beat = 1000 / hertz;
+        window.requestAnimationFrame = (callback) => {
+          const next = (Math.floor(performance.now() / beat) + 1) * beat;
+          return window.setTimeout(
+            () => callback(next),
+            next - performance.now(),
+          );
+        };
+        window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+      },
+      [cost, hertz] as const,
+    );
     const page = await context.newPage();
     await page.goto(app.origin);
     await page.locator("footer").scrollIntoViewIfNeeded();

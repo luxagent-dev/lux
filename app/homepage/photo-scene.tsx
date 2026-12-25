@@ -50,7 +50,7 @@ export type Grain = { size: number; depth: number };
 const PHONE = "(max-width: 639px)";
 const WIDTHS = [1400, 2000];
 const FPS = 30;
-/** A frame that takes longer than this, in milliseconds, is late. */
+/** The browser is late when it leaves this many milliseconds between two frames of its own. */
 const LATE = 42;
 /** This many milliseconds late in all, and the picture stops where it is. */
 const TOO_LATE = 500;
@@ -402,6 +402,8 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
     let view: ReturnType<typeof setup> = null;
     let raf = 0;
     let last = 0;
+    let seen = 0;
+    let longest = 0;
     let clock = 0;
     let late = 0;
     let visible = false;
@@ -421,9 +423,13 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
       raf = 0;
       if (!visible || reduced) return;
       const took = now - last;
+      // measured between the screen's own frames, as a 40 Hz screen shows every second one after 50 ms
+      longest = Math.max(longest, now - seen);
+      seen = now;
       if (took >= 1000 / FPS - 2) {
         // now and then a frame is late; when most are, the last one stays as a still picture
-        late = Math.max(0, late + Math.min(took, 150) - LATE);
+        late = Math.max(0, late + Math.min(longest, 150) - LATE);
+        longest = 0;
         if (late > TOO_LATE) {
           stopped = true;
           return;
@@ -448,12 +454,12 @@ export function PhotoScene({ photo, grain }: { photo: Photo; grain: Grain }) {
     const io = new IntersectionObserver(([e]) => {
       visible = e!.isIntersecting;
       if (!visible || reduced || stopped || raf) return;
-      last = performance.now();
+      last = seen = performance.now();
       raf = requestAnimationFrame(tick);
     });
     // time in another tab does not count as a late frame
     const back = () => {
-      last = performance.now();
+      last = seen = performance.now();
     };
     io.observe(canvas);
     document.addEventListener("visibilitychange", back);
