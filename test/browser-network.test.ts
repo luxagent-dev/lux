@@ -318,11 +318,14 @@ test("a stream or long poll that Lux stops names the address to approve", async 
   const app = createServer((req, res) => {
     if (req.url !== "/") return;
     res.setHeader("content-type", "text/html");
-    res.end(`<!doctype html><p id="stream"></p><p id="poll"></p>
+    res.end(`<!doctype html><p id="stream"></p><p id="reader"></p><p id="poll"></p>
       <script>
         const live = new EventSource("http://203.0.113.5:8080/events");
         live.onerror = () => { stream.textContent = "Stream stopped"; };
         new EventSource("/private-events");
+        fetch("http://203.0.113.5:8080/reader", { headers: { accept: "text/event-stream" } })
+          .then((answer) => "Answer " + answer.status, () => "Connection failed")
+          .then((text) => { reader.textContent = text; });
         fetch("http://203.0.113.5:8080/poll").catch(() => { poll.textContent = "Poll stopped"; });
       </script>`);
   });
@@ -378,15 +381,16 @@ test("a stream or long poll that Lux stops names the address to approve", async 
         action,
         ...args,
       });
-      return observation.blocked ?? [];
+      return observation;
     };
-    const blocked = [
-      ...(await browser("navigate", { url: "http://203.0.113.5/" })),
-      ...(await browser("wait", {
-        selector: "#stream:text('Stream stopped')",
-      })),
-      ...(await browser("wait", { selector: "#poll:text('Poll stopped')" })),
-    ].join("\n");
+    const seen = [
+      await browser("navigate", { url: "http://203.0.113.5/" }),
+      await browser("wait", { selector: "#stream:text('Stream stopped')" }),
+      // The page sees a lost connection, not an answer it could act on.
+      await browser("wait", { selector: "#reader:text('Connection failed')" }),
+      await browser("wait", { selector: "#poll:text('Poll stopped')" }),
+    ];
+    const blocked = seen.flatMap(({ blocked }) => blocked ?? []).join("\n");
     const approve =
       "To test it, add http://203.0.113.5:8080 to the agent's other approved sites.";
     assert(
@@ -396,9 +400,15 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       blocked,
     );
     assert.match(blocked, /add \/private-events to the agent's allowed paths/);
-    // The page does not keep reconnecting, which would mark every later action.
+    // The page keeps reconnecting. Each reason is given once, so later actions
+    // are not marked as blocked, and `stopped` still explains what they show.
     const { page } = await runner.executor.page(run, "browser");
     await page.waitForTimeout(4000);
+    const later = await browser("inspect", {});
+    assert.deepEqual(later.blocked, []);
+    const reasons = later.stopped!.join("\n");
+    assert.match(reasons, /stopped this live stream.*203\.0\.113\.5:8080/);
+    assert.match(reasons, /stopped this request after 60 seconds/);
     const log = JSON.stringify(store.forRun("event", run.id));
     assert.equal(log.split("stopped this live stream").length - 1, 2);
     assert(
