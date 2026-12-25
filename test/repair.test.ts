@@ -541,11 +541,27 @@ test("a late publish can't follow a cleared fix", async () => {
     // The publish reads GitHub, then waits while the run ends and is cleared.
     await assert.rejects(
       publishRepair(store, run, payload, async (path, method, body) => {
-        if (path.includes("/git/commits/"))
+        if (path.includes("/git/commits/")) {
           store.update("run", run.id, {
             state: "completed",
-            repairPublishing: false,
+            completedAt: new Date(Date.now() - 3600000).toISOString(),
+            repairPublishing: true,
           });
+          const settled = await settleRepair(
+            store,
+            store.get("run", run.id),
+            async () => async (read) =>
+              read === "/repos/acme/shop"
+                ? {
+                    full_name: "acme/shop",
+                    default_branch: "trunk",
+                    permissions: { push: true },
+                  }
+                : [],
+            "retry",
+          );
+          assert.equal(settled?.outcome, "cleared");
+        }
         return github(path, method, body);
       }),
       /no longer active/,

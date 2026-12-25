@@ -1804,11 +1804,10 @@ async function handleHostedAPI(
       const settled = await settleRepairForRetry(store, createRepair);
       if (settled?.outcome === "published")
         return send(await store.get("run", settled.runId));
-      ensure(
-        !settled || settled.outcome === "cleared",
-        settled?.message || "",
-        409,
-      );
+      // Answer instead of throwing: an API request runs in one transaction, and
+      // a rollback would lose this result and a renewed GitHub sign-in.
+      if (settled && settled.outcome !== "cleared")
+        return send({ error: settled.message }, 409);
     }
     const finding = await store.get("finding", createRepair);
     const source = await store.get("run", finding.runId);

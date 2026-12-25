@@ -9,11 +9,12 @@ import { Pool } from "pg";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { hostedAPI, failure } from "../src/hosted-api.ts";
-import { nextDispatchDue } from "../src/dispatch.ts";
+import { customerRequest } from "../src/customer-requests.ts";
+import { dispatch, nextDispatchDue } from "../src/dispatch.ts";
 import { settleStuckRepair, SETTLE_AFTER_MS } from "../src/repair-settle.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import type { Run } from "../src/domain.ts";
-import { seal } from "../src/secrets.ts";
+import { seal, unseal } from "../src/secrets.ts";
 
 const base = "a".repeat(40);
 const checked = "c".repeat(40);
@@ -391,7 +392,7 @@ test(
         await t.test(name, async () => {
           const item = await stuck();
           Object.assign(github, change);
-          await staysBlocked(item, /can't read this repository/);
+          await staysBlocked(item, /couldn't read this repository/);
         });
     });
 
@@ -555,13 +556,100 @@ test(
         undefined,
       );
       assert.deepEqual(reads, []);
+      const next = (await store.get("run", blocked.attempt.id))
+        .repairSettleAfter!;
+      assert(next > Date.now() + 23 * 60 * 60000);
       assert((await nextDispatchDue(null))! > Date.now() + 60000);
       await store.update("run", blocked.attempt.id, {
-        repairSettleCheckedAt: Date.now() - 25 * 60 * 60000,
+        repairSettleAfter: Date.now() - 1,
       });
       github.refs = [];
       const second = await settleStuckRepair(store, Date.now() + 5000);
       assert.equal(second?.outcome, "cleared");
+
+      // A failed read is tried again within the hour.
+      const unread = await stuck();
+      github.fail = ["/pulls", 502];
+      const failed = await settleStuckRepair(store, Date.now() + 5000);
+      assert.equal(failed?.outcome, "unavailable");
+      const soon = (await store.get("run", unread.attempt.id))
+        .repairSettleAfter!;
+      assert(soon <= Date.now() + 60 * 60000);
+
+      // The real dispatcher reaches it.
+      const waiting = await stuck();
+      await store.update("finding", waiting.finding.id, {
+        repairAutoAttemptedAt: new Date().toISOString(),
+      });
+      await dispatch({
+        list: async () => [],
+        get: async () => null,
+        create: async () => assert.fail("No worker is needed"),
+        destroy: async () => {},
+      });
+      assert.equal(
+        (await store.get("run", waiting.attempt.id)).repairPublishing,
+        false,
+      );
+    });
+
+    await t.test("a refused API retry keeps what it learned", async () => {
+      const item = await stuck({ repairCommit: checked });
+      item.on(checked);
+      // The sign-in has expired. GitHub accepts its refresh token only once.
+      await store.query(
+        "UPDATE lux_github_installations SET expires_at=now()-interval '1 hour',refresh_box=$2 WHERE owner=$1",
+        [store.owner, seal("refresh-1", `${store.owner}:42:github:refresh`)],
+      );
+      Object.assign(process.env, {
+        GITHUB_APP_CLIENT_ID: "fixture",
+        GITHUB_APP_CLIENT_SECRET: "fixture",
+      });
+      const read = globalThis.fetch;
+      const renew = t.mock.method(
+        globalThis,
+        "fetch",
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+          String(input).includes("/login/oauth/access_token")
+            ? Response.json({
+                access_token: "access-2",
+                refresh_token: "refresh-2",
+                expires_in: 28800,
+              })
+            : read(input, init),
+      );
+      try {
+        const response = await customerRequest(
+          new Request(
+            `https://lux.example.test/api/v1/findings/${item.finding.id}/repair`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "idempotency-key": randomUUID(),
+              },
+              body: JSON.stringify({ retry: true }),
+            },
+          ),
+          access,
+          (request, shared) => hostedAPI(request, store.owner, access, shared),
+        );
+        assert.equal(response.status, 409);
+        assert.match((await response.json()).error, /without a pull request/);
+      } finally {
+        renew.mock.restore();
+      }
+      const saved = await store.get("run", item.attempt.id);
+      assert.match(saved.error!, /without a pull request/);
+      assert.equal(saved.repairPublishing, true);
+      const { rows } = await store.query(
+        "SELECT refresh_box FROM lux_github_installations WHERE owner=$1",
+        [store.owner],
+      );
+      assert.equal(
+        unseal(rows[0].refresh_box, `${store.owner}:42:github:refresh`),
+        "refresh-2",
+      );
     });
 
     await t.test("the log counts outcomes without naming anyone", () => {

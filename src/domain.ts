@@ -702,7 +702,8 @@ export interface Run extends RecordBase {
   repairPublishing?: boolean;
   // The commit Lux made for this fix, saved before any branch points at it.
   repairCommit?: string;
-  repairSettleCheckedAt?: number;
+  // When Lux may next check a stuck fix in the background, in epoch ms.
+  repairSettleAfter?: number;
   repairFeedbackAttemptedId?: number;
   repairFeedbackCheckedAt?: number;
   agentId: string;

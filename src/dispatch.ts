@@ -423,7 +423,9 @@ async function dispatchCurrent(
       if (Date.now() - started > 10000) break;
       try {
         const repairStore = new PostgresStore(owner);
-        await settleStuckRepair(repairStore, started + 10000);
+        await settleStuckRepair(repairStore, started + 10000).catch((error) =>
+          log.error("A stuck fix needs another check.", error),
+        );
         await enqueueAutomaticRepairs(repairStore);
         await enqueueRepairFeedback(repairStore, started + 10000);
       } catch (error) {

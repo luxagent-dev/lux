@@ -21,13 +21,17 @@ import { log, withLogContext } from "./operational-logs.ts";
 // within 75 seconds on hosted Lux. Without that limit, the 26 writes of the
 // largest fix end within 6 minutes, at 12 seconds each.
 export const SETTLE_AFTER_MS = 15 * 60000;
-const RECHECK_MS = 24 * 60 * 60000;
+// Background checks repeat: hourly while GitHub can't be read, and daily while a
+// fix needs a person, so it settles after they tidy up on GitHub.
+const HOUR_MS = 60 * 60000;
+const REVIEW_RECHECK_MS = 24 * HOUR_MS;
+// A check makes about five short reads. With less time than this, wait for the
+// next tick instead of reporting that GitHub can't be read.
+const MIN_CHECK_MS = 3000;
 
-// The time a stuck fix is next due for a background check. A fix that needs a
-// person is read again once a day, so it settles after they tidy up on GitHub.
 export const stuckRepairDueAt = `GREATEST(
   COALESCE(data->>'completedAt',data->>'updatedAt')::timestamptz+interval '${SETTLE_AFTER_MS} milliseconds',
-  to_timestamp((data->>'repairSettleCheckedAt')::bigint/1000.0)+interval '${RECHECK_MS} milliseconds')`;
+  to_timestamp((data->>'repairSettleAfter')::bigint/1000.0))`;
 export const stuckRepair = `kind='run' AND data->>'repairPublishing'='true'
   AND jsonb_typeof(data->'repairResult') IS DISTINCT FROM 'object'
   AND (data->>'state' IN ('completed','stopped','failed')
@@ -70,7 +74,7 @@ async function readPublication(api: GithubRequest, run: Run): Promise<Found> {
     if (!head && !plan.pullNumber) return { outcome: "cleared" };
     return review(
       head
-        ? `The branch ${plan.branch} is on GitHub without a pull request. If you don't need it, delete the branch and retry this fix.`
+        ? `The branch ${plan.branch} is on GitHub without a pull request. If you don't need it, delete it. Lux checks again within a day and then lets you retry.`
         : `Pull request #${plan.pullNumber} and its branch are missing on GitHub. Check what happened to them.`,
     );
   }
@@ -129,12 +133,12 @@ export async function settleRepair(
     found = {
       outcome: "unavailable",
       message:
-        "Lux can't read this repository on GitHub. Check the GitHub connection and its access to the repository, then retry this fix.",
+        "Lux couldn't read this repository on GitHub and will check again within the hour. If this continues, check the GitHub connection and its access to the repository.",
     };
   }
   const message =
     found.outcome === "cleared"
-      ? "Nothing from this fix reached GitHub. You can retry it."
+      ? `Nothing from this fix reached GitHub. ${run.repair.revision < 3 ? "You can retry it." : "It was the last of three attempts at this bug."}`
       : found.outcome === "published"
         ? `Pull request #${found.result.number} holds this fix.`
         : `Lux could not confirm whether this fix was published. ${found.message}`;
@@ -150,7 +154,9 @@ export async function settleRepair(
         current.error,
       );
     await store.update("run", run.id, {
-      repairSettleCheckedAt: Date.now(),
+      repairSettleAfter:
+        Date.now() +
+        (found.outcome === "unavailable" ? HOUR_MS : REVIEW_RECHECK_MS),
       ...(replace
         ? { error: found.outcome === "published" ? undefined : message }
         : {}),
@@ -166,7 +172,7 @@ export async function settleRepair(
     log.info("repair.settled", {
       outcome: found.outcome,
       source,
-      firstCheck: !run.repairSettleCheckedAt,
+      firstCheck: !run.repairSettleAfter,
     }),
   );
   return { outcome: found.outcome, message };
@@ -199,7 +205,7 @@ export async function settleStuckRepair(
   store: PostgresStore,
   deadline: number,
 ) {
-  if (Date.now() >= deadline) return;
+  if (deadline - Date.now() < MIN_CHECK_MS) return;
   const run = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND ${stuckRepair}
@@ -210,7 +216,9 @@ export async function settleStuckRepair(
   if (!run) return;
   // Claim the check before external reads, so one failing fix can't hold back
   // the others.
-  await store.update("run", run.id, { repairSettleCheckedAt: Date.now() });
+  await store.update("run", run.id, {
+    repairSettleAfter: Date.now() + HOUR_MS,
+  });
   const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
   return settleRepair(
     store,
