@@ -750,7 +750,9 @@ export async function storeForFindingMember(
     [z.string().uuid().parse(findingId), userOwner, userId],
   );
   ensure(result.rows[0], "Finding not found.", 404);
-  return new PostgresStore(result.rows[0].owner, store.pool);
+  // A chat request may already hold this workspace's transaction lock.
+  const owner = result.rows[0].owner;
+  return owner === store.owner ? store : new PostgresStore(owner, store.pool);
 }
 
 export async function requireFindingTeamAdmin(

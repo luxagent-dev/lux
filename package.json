@@ -23,6 +23,7 @@
     "start": "next start",
     "dev": "node scripts/local.ts up",
     "start:local": "node scripts/local.ts up",
+    "start:shared": "infisical secrets-manager run --env=dev -- node scripts/local.ts up --shared",
     "worker": "node src/worker.ts",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "deploy:build": "node scripts/vercel-build.ts",
@@ -141,6 +142,7 @@
   },
   "packageManager": "bun@1.5.0",
   "patchedDependencies": {
-    "lintapple@0.1.17": "patches/lintapple@0.1.17.patch"
+    "lintapple@0.1.17": "patches/lintapple@0.1.17.patch",
+    "playwright-core@1.63.0": "patches/playwright-core@1.63.0.patch"
   }
 }
