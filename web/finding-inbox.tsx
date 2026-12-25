@@ -350,8 +350,9 @@ export function FindingInbox({
             hash = left.hash;
             window.history.replaceState(null, "", hash);
             listPage.current = historyPage();
-            saveListPage({ page: listPage.current });
           }
+          // What another page left is of no use from here on.
+          saveListPage({ page: listPage.current });
           // Already on screen.
           const same =
             event &&
@@ -367,7 +368,7 @@ export function FindingInbox({
         // Beside a finding opened by its own address, or after a reload or a
         // return, the list as it was left.
         if (isFindingAddress(hash)) hash = saved?.hash ?? "";
-        else if (saved && saved.entry === listPage.current) hash = saved.hash;
+        else if (saved?.entry === listPage.current + hash) hash = saved.hash;
         const view = findingViewLocation(hash);
         if (view) {
           if (saved?.hash === hash) restore.current = saved;
@@ -458,7 +459,7 @@ export function FindingInbox({
     const save = () => {
       saveFindingView({
         hash: viewHash,
-        entry: listPage.current,
+        entry: listPage.current + listAddress.current,
         page,
         top,
         ids,

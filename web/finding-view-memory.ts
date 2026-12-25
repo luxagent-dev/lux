@@ -5,7 +5,7 @@
 const KEY = "lux-findings-view";
 export type SavedFindingView = {
   hash: string;
-  /** The list's page in the browser's history, whose address can say less. */
+  /** The list's page in the browser's history and its address, as opened. */
   entry?: string;
   page: number;
   top: number;
@@ -68,16 +68,32 @@ export function forgetFindingView() {
 /** Where a finding leads back to: the list as it is now. */
 export const findingListHref = () => savedFindingView()?.hash ?? "#findings";
 
+/** Tells one page in the browser's history from another, also after a reload. */
+export const historyPage = () =>
+  (window as { navigation?: { currentEntry?: { key: string } | null } })
+    .navigation?.currentEntry?.key ?? `${visit()}${window.location.hash}`;
+
+// Browsers without the Navigation API tell pages apart by address. The same
+// address opened anew is another page; a reload or a return is not.
+let currentVisit: string | undefined;
+function visit() {
+  if (currentVisit !== undefined) return currentVisit;
+  currentVisit = "";
+  try {
+    const [load] = performance.getEntriesByType("navigation");
+    const again = (load as PerformanceNavigationTiming)?.type !== "navigate";
+    currentVisit =
+      (again && sessionStorage.getItem("lux-visit")) || String(Math.random());
+    sessionStorage.setItem("lux-visit", currentVisit);
+  } catch {
+    // Blocked storage remembers no list either.
+  }
+  return currentVisit;
+}
+
 // The page in the browser's history that a finding was opened from. That page's
 // address can't be changed while the finding is open, so a list that changes
 // beside the finding leaves its new address here for the way back.
-/**
- * Tells one page in the browser's history from another, also after a reload.
- * Browsers without the Navigation API tell them apart by address.
- */
-export const historyPage = () =>
-  (window as { navigation?: { currentEntry?: { key: string } | null } })
-    .navigation?.currentEntry?.key ?? window.location.hash;
 const LIST_KEY = "lux-findings-list";
 type ListPage = { page: string; hash?: string };
 

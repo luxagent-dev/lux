@@ -611,7 +611,6 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Too narrow for both: the list, then the finding.
-    // Too narrow for both: the list, then the finding.
     await page.goto(`${origin}/#findings`);
     await page.setViewportSize({ width: 1023, height: 800 });
     await ready(page).waitFor();

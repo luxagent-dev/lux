@@ -1,7 +1,8 @@
 // Failure cases: the findings list writes its address once it has loaded, over a
 // page someone chose meanwhile; Next's router repeats that address and takes
-// them back; coming back from a page that Next renders, or from signing in
-// elsewhere, or switching workspace, shows something else.
+// them back; Back loads the whole page again; coming back from a page that Next
+// renders, or from signing in elsewhere, or switching workspace, shows something
+// else.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -157,6 +158,21 @@ try {
       await row.waitFor();
       await page.waitForTimeout(500);
       assert.equal(new URL(page.url()).hash, "#findings", at);
+
+      // Back from Runs to a list opened without an address keeps this page.
+      await page.goto("about:blank");
+      await page.goto(origin);
+      await row.waitFor();
+      await page.evaluate(() => Object.assign(window, { kept: true }));
+      await go("runs");
+      await list.waitFor({ state: "detached" });
+      await page.goBack();
+      await row.waitFor();
+      await page.waitForTimeout(500);
+      assert(
+        await page.evaluate(() => "kept" in window),
+        `${at}: Back loaded the page again`,
+      );
 
       // Back to the list and on again.
       await row.click();
