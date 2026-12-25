@@ -329,7 +329,7 @@ try {
       await audit("reproduced-outcome");
       await page.goto(`${app.origin}/#finding/${finding.id}`);
       await page
-        .locator(".queue-facts")
+        .locator(".finding-facts")
         .getByText("Verified", { exact: true })
         .waitFor();
       await audit("verified-outcome");
@@ -339,7 +339,7 @@ try {
       });
       await page.reload();
       await page
-        .locator(".queue-facts")
+        .locator(".finding-facts")
         .getByText("Reproduced by a second agent", { exact: true })
         .waitFor();
       await audit("second-agent-reproduced");
@@ -372,7 +372,7 @@ try {
       });
       await page.goto(`${app.origin}/#finding/${finding.id}`);
       await page
-        .locator(".queue-facts")
+        .locator(".finding-facts")
         .getByText("A second agent couldn't reproduce this", { exact: true })
         .waitFor();
       await audit("second-agent-not-reproduced");

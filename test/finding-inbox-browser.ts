@@ -224,7 +224,9 @@ try {
   await page.keyboard.press("Escape");
   await inbox.waitFor({ state: "detached" });
   assert.match(
-    (await page.evaluate(() => document.activeElement?.textContent)) || "",
+    (await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    )) || "",
     /^Notifications/,
   );
   assert.equal(
@@ -234,10 +236,6 @@ try {
     0,
   );
   assert.equal(
-    await page.getByLabel("Filter by project", { exact: true }).count(),
-    1,
-  );
-  assert.equal(
     await page.evaluate(
       () => document.documentElement.scrollWidth > innerWidth,
     ),
@@ -245,11 +243,15 @@ try {
   );
   await page.locator(".finding-list-group summary").first().press("Enter");
   assert.equal(
-    await page.getByText(titles[0]!, { exact: true }).isVisible(),
+    await page.getByRole("link", { name: titles[0], exact: true }).isVisible(),
     false,
   );
   await page.locator(".finding-list-group summary").first().press("Enter");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
+  assert.equal(
+    await page.getByLabel("Filter by project", { exact: true }).count(),
+    1,
+  );
   const severity = page.getByLabel("Filter by severity", { exact: true });
   await severity.click();
   await page.getByRole("option", { name: "High", exact: true }).click();
@@ -378,7 +380,10 @@ try {
   failAssignment = findings[1]!.id;
   const before = updates.length;
   await page.getByRole("button", { name: "Assign", exact: true }).click();
-  await page.getByLabel("Assignee", { exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("Assignee", { exact: true })
+    .click();
   await page
     .getByRole("option", { name: "Workspace owner", exact: true })
     .click();

@@ -402,6 +402,10 @@ try {
       await page
         .locator(".linear-issue-state", { hasText: "In Progress" })
         .waitFor();
+      // At its end, where the bar with the actions covers nothing.
+      await page.evaluate(() =>
+        window.scrollTo({ top: document.body.scrollHeight }),
+      );
       await audit("finding");
       await page.getByRole("button", { name: "More finding actions" }).click();
       await page.getByRole("button", { name: "Jira issue" }).click();

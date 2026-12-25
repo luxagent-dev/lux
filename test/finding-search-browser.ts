@@ -160,9 +160,9 @@ try {
     });
     await page.goto(app.origin + "/#findings");
     await page.locator("[data-inbox-ready]").waitFor();
-    await page.getByRole("combobox", { name: "Sort findings" }).click();
+    await page.getByRole("button", { name: "Sort findings" }).click();
     await page
-      .getByRole("option", { name: "Highest severity", exact: true })
+      .getByRole("menuitemradio", { name: "Highest severity", exact: true })
       .click();
     await page.waitForURL(/sort=severity/);
     await page.reload();

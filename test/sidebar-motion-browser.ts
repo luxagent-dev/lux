@@ -32,8 +32,8 @@ const receipt: Record<string, unknown>[] = [];
 
 type Frame = {
   width: number;
-  brandOpacity: number;
-  brandDisplay: string;
+  brandOpacity?: number;
+  brandDisplay?: string;
   labelOpacity: number;
   ellipsis: boolean;
   navTop: number;
@@ -50,7 +50,7 @@ const frame = (page: Page, time: number): Promise<Frame> =>
     for (const animation of document.getAnimations())
       animation.currentTime = time;
     const sidebar = document.querySelector(".lux-sidebar")!;
-    const brand = document.querySelector(".app-brand-label")!;
+    const brand = document.querySelector(".lux-sidebar .app-brand-label");
     const labels = [
       ...document.querySelectorAll(
         '.lux-sidebar [data-sidebar="menu-button"] > div > span',
@@ -83,8 +83,8 @@ const frame = (page: Page, time: number): Promise<Frame> =>
             }
           : undefined,
       width: sidebar.getBoundingClientRect().width,
-      brandOpacity: Number(getComputedStyle(brand).opacity),
-      brandDisplay: getComputedStyle(brand).display,
+      brandOpacity: brand ? Number(getComputedStyle(brand).opacity) : undefined,
+      brandDisplay: brand ? getComputedStyle(brand).display : undefined,
       labelOpacity: Number(getComputedStyle(labels[0]!).opacity),
       ellipsis: labels.some(truncated),
     };
@@ -117,7 +117,7 @@ try {
       projectId: project.id,
     }),
   );
-  // The workspace switcher appears only on hosted Lux. These variants serve
+  // The workspace switcher appears only on hosted Lux, in place of the logo. These variants serve
   // a company workspace to the real app by answering its two requests.
   const company = "Northwind Logistics International";
   for (const workspace of [undefined, company])
@@ -178,7 +178,9 @@ try {
         const triggerIcon = trigger
           .querySelector("svg")!
           .getBoundingClientRect();
-        const logo = box(".app-brand img");
+        const logo = box(
+          ".lux-sidebar .app-brand img, .lux-sidebar .workspace-tile",
+        );
         return {
           iconCenter: icon.x + icon.width / 2,
           logoCenter: logo.x + logo.width / 2,
@@ -259,8 +261,13 @@ try {
       const collapse: (Frame & { time: number })[] = [];
       for (const time of [0, 50, 100, 150, 200])
         collapse.push({ time, ...(await frame(page, time)) });
-      assert.notEqual(collapse[0]!.brandDisplay, "none");
-      assert.ok(collapse[0]!.brandOpacity > 0.9, JSON.stringify(collapse[0]));
+      if (!workspace) {
+        assert.notEqual(collapse[0]!.brandDisplay, "none");
+        assert.ok(
+          (collapse[0]!.brandOpacity ?? 0) > 0.9,
+          JSON.stringify(collapse[0]),
+        );
+      }
       for (const step of collapse) {
         steady(step);
         assert.equal(step.ellipsis, false, `Ellipsis at ${step.time}ms`);
@@ -295,7 +302,7 @@ try {
           assert.equal(
             Math.max(
               step.labelOpacity,
-              step.brandOpacity,
+              step.brandOpacity ?? 0,
               step.switcher?.nameOpacity ?? 0,
             ),
             0,
@@ -307,7 +314,7 @@ try {
       steady(end);
       if (workspace) assert.equal(end.switcher?.nameOpacity, 1);
       assert.equal(end.labelOpacity, 1);
-      assert.equal(end.brandOpacity, 1);
+      if (!workspace) assert.equal(end.brandOpacity, 1);
       receipt.push({
         colorScheme,
         workspace: workspace ?? null,
