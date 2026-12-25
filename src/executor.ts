@@ -1480,6 +1480,12 @@ export class Executor {
     const visible = matches.filter({ visible: true });
     return (await visible.count()) === 1 ? visible : matches;
   }
+  // Reads something from a control. Only a missing control ends the wait after
+  // two seconds. One that is there can answer late, because its page is busy.
+  private async ask<T>(control: Locator, read: (element: Element) => T) {
+    const timeout = (await control.count()) ? PAGE_READ_MS : CONTROL_WAIT_MS;
+    return control.evaluate(read, undefined, { timeout });
+  }
   // Where a pointer action starts or ends, in window pixels as a screenshot
   // shows them. A point follows the same frame rules as a selector.
   private async pointer(
@@ -1774,10 +1780,9 @@ export class Executor {
     // Input values and private content must never become activity labels.
     const targetLabel =
       args.selector && TARGET_ACTIONS.includes(args.action)
-        ? await (
-            await this.locate(run, page, args.selector)
-          )
-            .evaluate((element) => {
+        ? await this.ask(
+            await this.locate(run, page, args.selector),
+            (element) => {
               if (element.closest("[data-private]")) return "";
               const labelText = (node: Element) => {
                 const copy = node.cloneNode(true) as Element;
@@ -1815,8 +1820,8 @@ export class Executor {
                 .replace(/\s+/g, " ")
                 .trim()
                 .slice(0, 100);
-            })
-            .catch(noLabel)
+            },
+          ).catch(noLabel)
         : undefined;
     if (args.action === "navigate") {
       ensure(args.url, "Navigation URL is required.");
@@ -1881,7 +1886,8 @@ export class Executor {
           "Use a selector or a point, not both.",
         );
         const target = await this.locate(run, page, args.selector);
-        const linkOpensTab = await target.evaluate(
+        const linkOpensTab = await this.ask(
+          target,
           (el) => el.closest("a")?.target === "_blank",
         );
         const click = async () => {
