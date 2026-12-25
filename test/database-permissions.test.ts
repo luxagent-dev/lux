@@ -37,16 +37,30 @@ test(
     try {
       await client.query(`CREATE ROLE ${name} NOLOGIN NOINHERIT;
         CREATE ROLE ${group} NOLOGIN;
-        CREATE SEQUENCE ${sequence}`);
+        CREATE SEQUENCE ${sequence};
+        -- PostgreSQL 14 and older let every role create tables here.
+        REVOKE CREATE ON SCHEMA public FROM PUBLIC`);
+      // PostgreSQL 16 added the membership options. Before it, this NOINHERIT
+      // login reaches the group's grants only through SET ROLE.
+      const version = Number(
+        (await client.query("SHOW server_version_num")).rows[0]
+          .server_version_num,
+      );
+      const memberships =
+        version >= 160000
+          ? [" WITH INHERIT TRUE, SET FALSE", " WITH INHERIT FALSE, SET TRUE"]
+          : [""];
       for (const [privilege, grantee, membership] of [
         ["UPDATE", name],
         ["USAGE", name],
         ["UPDATE", "PUBLIC"],
-        ["UPDATE", group, "INHERIT TRUE, SET FALSE"],
-        ["USAGE", group, "INHERIT FALSE, SET TRUE"],
+        ...memberships.flatMap((options) => [
+          ["UPDATE", group, options],
+          ["USAGE", group, options],
+        ]),
       ]) {
-        if (membership)
-          await client.query(`GRANT ${group} TO ${name} WITH ${membership}`);
+        if (membership !== undefined)
+          await client.query(`GRANT ${group} TO ${name}${membership}`);
         await client.query(
           `GRANT ${privilege} ON SEQUENCE ${sequence} TO ${grantee}`,
         );
@@ -57,7 +71,8 @@ test(
         await client.query(
           `REVOKE ${privilege} ON SEQUENCE ${sequence} FROM ${grantee}`,
         );
-        if (membership) await client.query(`REVOKE ${group} FROM ${name}`);
+        if (membership !== undefined)
+          await client.query(`REVOKE ${group} FROM ${name}`);
       }
       const login = () =>
         client.query("SELECT rolcanlogin FROM pg_roles WHERE rolname=$1", [
