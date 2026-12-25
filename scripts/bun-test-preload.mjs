@@ -1,6 +1,7 @@
 // Prepares each unit test file for `bun test`, which loads this file before
 // every test file. test-suite.mjs starts it; see there for the Node equivalents.
 import { afterAll } from "bun:test";
+import { getEventLoopStats } from "bun:internal-for-testing";
 import { plugin } from "bun";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -56,37 +57,17 @@ plugin({
 // Those run on Node in production, so they run on Node here.
 process.execPath = process.env.LUX_TEST_NODE;
 
-// Node ends a test file only when its timers have run, so an error thrown there
-// fails the file. Bun moves straight on to the next file. Wait here as well.
-const timers = new Set();
-for (const kind of ["Timeout", "Interval"]) {
-  const start = globalThis[`set${kind}`];
-  const clear = globalThis[`clear${kind}`];
-  globalThis[`set${kind}`] = Object.defineProperties((callback, ...rest) => {
-    const timer = start(
-      (...values) => {
-        if (kind === "Timeout") timers.delete(timer);
-        return callback(...values);
-      },
-      ...rest,
-    );
-    timers.add(timer);
-    return timer;
-  }, Object.getOwnPropertyDescriptors(start));
-  globalThis[`clear${kind}`] = (timer) => {
-    timers.delete(timer);
-    clear(timer);
-  };
-}
-
 await import("../test/offline-openai.ts");
 const shared = process.env.LUX_TEST_DATABASE_URL;
 await import("./test-database.mjs");
 const owned = process.env.LUX_TEST_DATABASE_URL;
 
 afterAll(async () => {
-  while ([...timers].some((timer) => timer.hasRef())) await Bun.sleep(5);
-  await Bun.sleep(0);
+  // Node ends a test file only when nothing is left running, so an error thrown
+  // by a forgotten timer, request or child process fails the file. Bun moves
+  // straight on to the next file. Wait here as well. Sleeping does not count.
+  do await Bun.sleep(5);
+  while (getEventLoopStats().eventLoopAlive);
   if (owned !== shared) {
     const cleanup = new Pool({ connectionString: shared, max: 1 });
     try {

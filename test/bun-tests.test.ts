@@ -3,7 +3,9 @@
 // runs on Node in production runs on Bun in tests.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -26,6 +28,10 @@ const planted = {
     'test("planted",async()=>{void Promise.reject(Error("lost"));await wait(30)});',
   "late-error":
     'test("planted",()=>{setTimeout(()=>{throw Error("late")},50)});',
+  "late-child":
+    'test("planted",()=>{execFile("sleep",["0.3"],()=>{throw Error("late")})});',
+  "late-reply":
+    'test("planted",async()=>{const server=createServer((_,reply)=>setTimeout(()=>{reply.end();server.close()},200)).listen(0);await once(server,"listening");void fetch(`http://127.0.0.1:${server.address().port}`).then(()=>{throw Error("late")})});',
   "late-rejection":
     'test("planted",()=>{setTimeout(()=>{void Promise.reject(Error("late"))},50)});',
   timeout: 'test("planted",{timeout:50},()=>wait(5000));',
@@ -51,7 +57,7 @@ test("every planted failure turns the unit suite red under Bun", async () => {
     for (const [name, body] of Object.entries({ ...planted, ...passing }))
       await writeFile(
         join(root, `test/${name}.test.ts`),
-        `import test from "node:test";import assert from "node:assert/strict";import {execFileSync} from "node:child_process";
+        `import test from "node:test";import assert from "node:assert/strict";import {execFile,execFileSync} from "node:child_process";import {once} from "node:events";import {createServer} from "node:http";
 const wait=(ms)=>new Promise((done)=>setTimeout(done,ms));
 ${body}\n`,
       );
@@ -99,6 +105,38 @@ ${body}\n`,
         ]),
       /never-ran/,
     );
+    // Cancelling while both runners work still cleans up and leaves a report.
+    for (const name of ["slow", "verify-parallel"])
+      await writeFile(
+        join(root, `test/${name}.test.ts`),
+        `import test from "node:test";import {writeFileSync} from "node:fs";
+test("slow",async()=>{writeFileSync("${name}.started","");await new Promise((done)=>setTimeout(done,30000))});\n`,
+      );
+    await rm(join(root, "test-results/suite-unit.json"), { force: true });
+    const cancelled = spawn(
+      process.execPath,
+      [
+        resolve("scripts/test-suite.mjs"),
+        "unit",
+        "--concurrency=3",
+        "test/slow.test.ts",
+        "test/verify-parallel.test.ts",
+      ],
+      { cwd: root, env, stdio: "ignore" },
+    );
+    const exit = once(cancelled, "exit");
+    const started = () =>
+      ["slow", "verify-parallel"].every((name) =>
+        existsSync(join(root, `${name}.started`)),
+      );
+    while (!started() && cancelled.exitCode === null)
+      await new Promise((done) => setTimeout(done, 20));
+    cancelled.kill("SIGTERM");
+    assert.equal((await exit)[0], 130);
+    const report = JSON.parse(
+      await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
+    );
+    assert.deepEqual(report.failedTests, []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -304,6 +304,9 @@ try {
     delete process.env.NODE_TEST_CONTEXT;
     rmSync(bunReport, { force: true });
     bunFinished = bunRun();
+    // It is awaited below, after the Node files. Until then a rejection must not
+    // stop this process, or the clean-up and the report would be lost.
+    bunFinished.catch(() => {});
     // Files that share one database take turns, so the runners do as well.
     if (concurrency === 1) await bunFinished;
   }
