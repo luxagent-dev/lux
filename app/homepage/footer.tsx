@@ -40,9 +40,14 @@ export function Footer() {
                 {footer.text}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-4 lg:gap-x-14">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-3 lg:gap-x-14 xl:grid-cols-[repeat(5,auto)]">
               {footer.columns.map(({ title, links }) => (
-                <nav key={title} aria-label={title}>
+                <nav
+                  key={title}
+                  aria-label={title}
+                  // The guides have the longest names, so on a phone they get a row.
+                  className={title === "Guides" ? "max-sm:col-span-2" : ""}
+                >
                   <h3 className="text-[1rem] font-medium leading-6 text-[#a0a09e]">
                     {title}
                   </h3>
