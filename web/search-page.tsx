@@ -449,13 +449,6 @@ export function SearchPage({
                   >
                     Show all
                   </Button>
-                ) : type === "finding" ? (
-                  <a
-                    className="search-group-link"
-                    href={`#${openFindingsRoute(undefined, results.query, owner, findingFilters(results.filters))}`}
-                  >
-                    Filter in Findings
-                  </a>
                 ) : null}
               </header>
               {found.rows.length ? (

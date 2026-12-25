@@ -11507,11 +11507,6 @@ input[type="search"]::-webkit-search-cancel-button {
   font-weight: var(--font-weight-medium);
   letter-spacing: 0;
 }
-.search-group-link {
-  padding: calc(var(--u) * 0.375) calc(var(--u) * 0.5);
-  color: var(--color-default);
-  font-size: var(--text-console);
-}
 /* The whole row opens the result, through its one link. */
 .search-page .finding-list-title a::after {
   position: absolute;
