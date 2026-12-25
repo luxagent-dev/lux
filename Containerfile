@@ -30,6 +30,8 @@ COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build /app/public ./public
 COPY --from=build /app/dist ./dist
 COPY next.config.ts tsconfig.json tsconfig.production.json ./
+# next.config.ts imports some of these when the server starts.
+COPY app/*.ts ./app/
 COPY migrations ./migrations
 COPY src ./src
 COPY scripts/serve.ts scripts/migrate.ts ./scripts/

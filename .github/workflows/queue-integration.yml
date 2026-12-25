@@ -578,6 +578,24 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
+  # Builds the image that self-hosters run and starts it with compose.yaml and
+  # empty volumes, then signs in, runs a test and restarts it. A build alone
+  # does not show that the server can start.
+  server:
+    needs: admit
+    # To run this on the Mac mini, set LUX_SERVER_RUNNER to lux-mini-arm64.
+    runs-on: ${{ vars.LUX_SERVER_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - *a1
+      - *a2
+      - *a3
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
   # L9 CI shares this machine. Take its build slot before the heavy jobs start;
   # see scripts/ci-shared-machine.sh. The timing budget starts once it is taken.
   admit:
@@ -591,7 +609,7 @@ jobs:
       - id: admit
         run: bash scripts/ci-shared-machine.sh
   gate:
-    needs: [admit, prepare, unit, checks, images, services]
+    needs: [admit, prepare, unit, checks, images, services, server]
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -624,6 +642,20 @@ jobs:
             }
           JS
       - run: node scripts/ci-partitions.mjs verify
+      # Recorded like a failed test, so the release asks for a fix, not a retry.
+      - name: Require the self-hosted server check
+        if: always() && needs.server.result != 'success'
+        env:
+          RESULT: ${{ needs.server.result }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const file='test-results/integration-failure.json';
+          const failure=JSON.parse(readFileSync(file,'utf8'));
+          failure.partitions.push({suite:'server',shard:1,kind:process.env.RESULT==='failure'?'test-failure':'missing'});
+          writeFileSync(file,JSON.stringify(failure,null,2)+'\n');
+          throw Error('The self-hosted server image did not pass. See the server job.');
+          JS
       - run: node scripts/ci-budget.mjs
         if: always()
         env:
