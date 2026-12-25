@@ -352,7 +352,8 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3
+      - run:
+          node scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3
           worker 4 local 1
         if: always()
         env:
