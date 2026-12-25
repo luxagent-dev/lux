@@ -4,7 +4,9 @@
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
 // credits, the key dialog asks for a separate alias or drops accented
-// letters from it, and the dialogs break at phone width or in either color scheme.
+// letters from it, someone who is signed in can't see the prices or their
+// monthly limit before they buy, and the dialogs break at phone width or in
+// either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
@@ -15,6 +17,7 @@ import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { creditPrices } from "../app/pricing-content.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
@@ -205,6 +208,14 @@ try {
     const preflight = page.locator("#preflight-dialog");
     const payWith = page.getByLabel("Pay with", { exact: true });
 
+    // The homepage's credits button leads here right after sign-up, so someone
+    // who has never run a test sees every price before paying.
+    await page.goto(`${app.origin}/?billing=credits`);
+    const window = page.locator("#billing-dialog");
+    await window.getByRole("button", { name: "See all prices" }).click();
+    await window.getByRole("row", { name: /^Sonnet 5\.5 \$/ }).waitFor();
+    await window.getByRole("button", { name: "Close" }).first().click();
+
     // An OpenAI agent without a key asks for a key, not credits.
     const before = requests.length;
     await runNow(openai.id);
@@ -239,6 +250,39 @@ try {
     await billing.getByText("Balance: $1.00").waitFor();
     await billing.getByLabel("Amount in dollars").fill("25");
     await audit(page, "buy", width, theme);
+    // The limit this workspace has, not the one a new account gets.
+    await billing
+      .getByText(/^From \$1 to \$500\. .* Your monthly spending limit is \$3/)
+      .waitFor();
+    // Every price is there before paying.
+    await billing.getByRole("button", { name: "See all prices" }).click();
+    const sonnet = creditPrices(Date.now()).models.find(
+      ({ name }) => name === "Sonnet 5.5",
+    )!;
+    await billing
+      .getByRole("row", {
+        name: `${sonnet.name} ${sonnet.input} ${sonnet.cached} ${sonnet.output}`,
+      })
+      .waitFor();
+    // No name or price breaks over two lines, and the table fits the dialog.
+    assert.deepEqual(
+      await billing.locator("table").evaluate((table) => ({
+        broken: [...table.querySelectorAll("td")].filter((cell) => {
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          return text.getClientRects().length > 1;
+        }).length,
+        wide: table.scrollWidth > table.parentElement!.clientWidth,
+      })),
+      { broken: 0, wide: false },
+    );
+    assert.equal(
+      (await billing.innerText()).match(/card processing fee|spending limit/g)
+        ?.length,
+      2,
+      "The card fee and the monthly limit each appear once.",
+    );
+    await audit(page, "prices", width, theme);
     await billing.getByRole("button", { name: "Buy credits" }).click();
     await page.waitForURL((url) => !url.search.includes("billing"));
     await billing.getByText("Payment received.").waitFor();
@@ -254,6 +298,10 @@ try {
     await runNow(claude.id);
     await preflight.getByText("This run holds $2.00").waitFor();
     await audit(page, "ready", width, theme);
+    await preflight.getByRole("button", { name: "See all prices" }).click();
+    await preflight
+      .getByText(/card processing fee .* Your monthly spending limit is \$3/)
+      .waitFor();
     // Your own key is still a choice, and it stops sending credits.
     await payWith.selectOption("customer_key");
     await preflight.getByText(/billing key "default" is unavailable/).waitFor();

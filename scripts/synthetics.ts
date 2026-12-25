@@ -75,7 +75,7 @@ const clerkUser = process.env.LUX_SYNTHETIC_CLERK_USER_ID || "";
 // Fixed so one leftover can exist at most, and the next pass removes it.
 const syntheticOrigin = "https://lux-synthetic-check.example.com";
 const syntheticName = "Lux synthetic check";
-const publicPaths = ["/", "/pricing", "/privacy", "/terms", "/support"];
+const publicPaths = ["/", "/privacy", "/terms", "/support"];
 const appSections = ["findings", "agents", "runs"];
 const pacing = {
   retryMs: 30 * 60_000,

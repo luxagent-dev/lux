@@ -1,22 +1,28 @@
-import { MODELS } from "../../src/models.ts";
-import {
-  CREDIT_PURCHASE_CENTS,
-  HOSTED_MARKUP_PERCENT,
-} from "../../src/pricing.ts";
+import { modelRates, MODELS } from "../../src/models.ts";
+import { CREDIT_PURCHASE_CENTS } from "../../src/pricing.ts";
 import { COST_LIMIT_OVERAGE } from "../../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../../src/test-defaults.ts";
 import { contentPages, type ContentPath } from "../content-pages.ts";
 import { readPage } from "../content.ts";
-import { EXAMPLE, exampleCost, usd, withMarkup } from "../pricing-example.ts";
+import {
+  BROWSER_HOUR,
+  creditMicros,
+  EXAMPLE,
+  exampleCost,
+  usd,
+} from "../pricing-example.ts";
+import { CREDIT_FEE, NEW_ACCOUNT_LIMIT } from "../pricing-content.ts";
 import { siteOrigin } from "../site-origin.ts";
 
 // What an agent reads to decide whether Lux fits its user's project. Prices and
 // limits come from the constants Lux charges and runs with.
 export const dynamic = "force-static";
+// Model prices can change on a set date; rebuild the file daily.
+export const revalidate = 86400;
 
 export function GET() {
-  const cost = exampleCost(Date.now());
-  const total = cost.tokens + cost.browser;
+  const now = Date.now();
+  const price = modelRates(EXAMPLE.model, now);
   const credits = (cents: number) =>
     `$${(cents / 100).toLocaleString("en-US")}`;
   const evidence = (Object.keys(contentPages) as ContentPath[])
@@ -60,10 +66,11 @@ Review the first findings before you add a schedule, pull request checks, or dra
 
 ## Cost
 
-- A new agent's default limits are ${DEFAULT_TEST.maxMinutes} minutes, ${usd(DEFAULT_TEST.maxCostCents / 100)}, and ${DEFAULT_TEST.maxFindings} findings per run. You can change them. Lux stops a run at its cost limit. ${COST_LIMIT_OVERAGE}
-- Use your own OpenAI, Anthropic, or Google key, and that provider bills you directly with no Lux markup.
-- Without a key, buy Lux credits from ${credits(CREDIT_PURCHASE_CENTS.min)} to ${credits(CREDIT_PURCHASE_CENTS.max)} to run Claude models at usage plus ${HOSTED_MARKUP_PERCENT}%.
-- Example: a short test on ${MODELS[EXAMPLE.model].name} with ${EXAMPLE.inputTokens.toLocaleString("en-US")} input tokens, ${EXAMPLE.outputTokens.toLocaleString("en-US")} output tokens, and ${EXAMPLE.sandboxMinutes} browser minutes costs ${usd(total)} with your own key or ${usd(withMarkup(total))} with Lux credits. Longer tests cost more.
+- A new agent's default limits are ${DEFAULT_TEST.maxMinutes} minutes, ${usd(DEFAULT_TEST.maxCostCents * 10000)}, and ${DEFAULT_TEST.maxFindings} findings per run. You can change them. Lux stops a run at its cost limit. ${COST_LIMIT_OVERAGE}
+- Buy Lux credits, from ${credits(CREDIT_PURCHASE_CENTS.min)} to ${credits(CREDIT_PURCHASE_CENTS.max)}, and start testing. No AI provider account or key is needed. Credits run Claude models. ${CREDIT_FEE} ${NEW_ACCOUNT_LIMIT}
+- With Lux credits, ${MODELS[EXAMPLE.model].name} costs ${usd(creditMicros(price.input))} for 1M input tokens and ${usd(creditMicros(price.output))} for 1M output tokens, and the test browser costs ${BROWSER_HOUR} for each hour it is active.
+- Example: a short test on ${MODELS[EXAMPLE.model].name} with ${EXAMPLE.inputTokens.toLocaleString("en-US")} input tokens, ${EXAMPLE.outputTokens.toLocaleString("en-US")} output tokens, and ${EXAMPLE.sandboxMinutes} browser minutes costs ${exampleCost(now)} with Lux credits. Longer tests cost more.
+- Or use your own OpenAI, Anthropic, or Google key, and that provider bills you directly.
 
 ## Connect
 
@@ -91,7 +98,7 @@ Ask the user before you create an account, connect Lux, or start a run that spen
 - [Home](${siteOrigin}/): what Lux does, with its screens on sample data
 - [Demo](${siteOrigin}/demo): the Lux dashboard on sample data, no account needed
 ${evidence}
-- [Pricing](${siteOrigin}/pricing): how model and sandbox usage is billed
+- [Pricing](${siteOrigin}/#pricing): how model and sandbox usage is billed
 - [Privacy](${siteOrigin}/privacy): what Lux stores and which providers process it
 - [Terms](${siteOrigin}/terms)
 - [Support](${siteOrigin}/support)

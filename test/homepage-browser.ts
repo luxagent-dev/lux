@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
-import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
+import { exampleCost } from "../app/pricing-example.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { startProductionApp } from "./production-app.ts";
 
@@ -38,7 +38,7 @@ const phone = {
 // Where each link must lead. Links to a part of the page start with "#".
 const LINKS: Record<string, string> = {
   "Get started": "/sign-up",
-  "See what a test costs": "/pricing",
+  "See what Lux finds": "/sign-up?redirect_url=%2F%3Fbilling%3Dcredits",
   "Use your own key": "/sign-up",
   "Sign in": "/sign-in",
   Website: "/",
@@ -249,7 +249,7 @@ try {
       HEADLINE,
       "Bank check drops the discount",
       "You set your own limits",
-      "Use your own AI key",
+      "Use Lux credits",
     ])
       assert.ok(
         (await page.locator("main").innerText())
@@ -375,6 +375,16 @@ try {
   }
 
   {
+    // Old links to the prices still work.
+    for (const path of ["/pricing", "/pricing.md"]) {
+      const old = await fetch(app.origin + path, { redirect: "manual" });
+      assert.equal(old.status, 308, path);
+      assert.equal(old.headers.get("location"), "/#pricing", path);
+    }
+    checks.push("prices: old links lead to the pricing section");
+  }
+
+  {
     // The path an agent takes: read the homepage, then follow its link.
     const response = await fetch(`${app.origin}/llms.txt`);
     assert.equal(response.status, 200);
@@ -387,7 +397,8 @@ try {
       "## What to set up first",
       `${DEFAULT_TEST.maxMinutes} minutes`,
       `$${(DEFAULT_TEST.maxCostCents / 100).toFixed(2)}`,
-      `usage plus ${HOSTED_MARKUP_PERCENT}%`,
+      `costs ${exampleCost(Date.now())} with Lux credits`,
+      "A new account can spend up to $100 a month.",
       "/mcp",
       "/demo): the Lux dashboard",
       "- Pull request checks:",
@@ -395,6 +406,9 @@ try {
     ])
       assert.ok(text.includes(fact), `llms.txt must include: ${fact}`);
     assert.doesNotMatch(text, /undefined|NaN|\[object/);
+    const home = await (await fetch(app.origin)).text();
+    for (const words of [text, home])
+      assert.doesNotMatch(words, /markup|plus 30|adds nothing/i);
     checks.push("agents: llms.txt has the facts");
   }
 } finally {

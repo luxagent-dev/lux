@@ -4,13 +4,17 @@ import {
   HOSTED_MARKUP_PERCENT,
 } from "../src/pricing.ts";
 
-export const withMarkup = (dollars: number) =>
-  (dollars * (100 + HOSTED_MARKUP_PERCENT)) / 100;
-export const usd = (dollars: number) =>
-  `$${(Math.round(dollars * 100 + 1e-6) / 100).toFixed(2)}`;
+/** What Lux credits are charged for a provider cost, both in USD micros. */
+export const creditMicros = (micros: number) =>
+  Math.ceil((micros * (100 + HOSTED_MARKUP_PERCENT)) / 100);
+/** Exact dollars: at least two decimals, and more where a price has them. */
+export const usd = (micros: number) =>
+  `$${(micros / 1e6).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 
-// A typical short test, used to show what the markup means in dollars.
-// Lux credits run Claude models, so the example uses one.
+/** What an hour of active test browser costs with Lux credits. */
+export const BROWSER_HOUR = usd(creditMicros(ANTHROPIC_SESSION_HOUR_MICROS));
+
+// A typical short test. Lux credits run Claude models, so it uses one.
 export const EXAMPLE = {
   model: "claude-sonnet-5-5",
   inputTokens: 50000,
@@ -18,15 +22,13 @@ export const EXAMPLE = {
   sandboxMinutes: 15,
 } as const;
 
-// What the example costs in dollars, before any markup.
+// What the example is charged with Lux credits, to the nearest cent.
 export function exampleCost(now: number) {
   const model = modelRates(EXAMPLE.model, now);
-  return {
-    tokens:
-      (EXAMPLE.inputTokens * model.input +
-        EXAMPLE.outputTokens * model.output) /
-      1e12,
-    browser:
-      (ANTHROPIC_SESSION_HOUR_MICROS * EXAMPLE.sandboxMinutes) / 60 / 1e6,
-  };
+  const micros = creditMicros(
+    (EXAMPLE.inputTokens * model.input + EXAMPLE.outputTokens * model.output) /
+      1e6 +
+      (ANTHROPIC_SESSION_HOUR_MICROS * EXAMPLE.sandboxMinutes) / 60,
+  );
+  return `about $${(micros / 1e6).toFixed(2)}`;
 }

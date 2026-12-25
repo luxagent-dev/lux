@@ -90,7 +90,7 @@ const server = createServer((req, res) => {
           },
         ]),
       );
-    if (["/", "/pricing", "/privacy", "/terms", "/support"].includes(path))
+    if (["/", "/privacy", "/terms", "/support"].includes(path))
       return res
         .writeHead(200, { "content-type": "text/html" })
         .end(

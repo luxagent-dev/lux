@@ -20,8 +20,6 @@ import { migrate } from "../scripts/migrate.ts";
 import { freePort } from "../scripts/local.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { defaultScope } from "../src/scope.ts";
-import { DEFAULT_MODEL, MODELS, modelRates } from "../src/models.ts";
-import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 
 // The monthly limit equals a new agent's projected cost, so one run holds all of it.
@@ -394,44 +392,6 @@ async function verify() {
     initialStateReads++;
     await route.continue();
   });
-  await page.goto(`${origin}/pricing`, { waitUntil: "domcontentloaded" });
-  // Your own key has no markup. Lux credits run Claude models and add the
-  // markup that billing charges, so only Anthropic rates offer that plan.
-  await page.getByText("No markup with your key").waitFor();
-  const defaultRate = modelRates(DEFAULT_MODEL);
-  const defaultRow = page
-    .getByRole("row")
-    .filter({ hasText: MODELS[DEFAULT_MODEL].name });
-  const ratesTable = page.getByRole("region", { name: "Model rates" });
-  await defaultRow
-    .getByText(`$${(defaultRate.input / 1e6).toFixed(2)}`, { exact: true })
-    .waitFor();
-  const creditsPlan = ratesTable.getByRole("button", {
-    name: `Lux credits +${HOSTED_MARKUP_PERCENT}%`,
-    exact: true,
-  });
-  assert.equal(await creditsPlan.count(), 0);
-  await ratesTable
-    .getByRole("button", { name: "Anthropic", exact: true })
-    .click();
-  await creditsPlan.click();
-  const claudeRate = modelRates("claude-sonnet-5-5");
-  await ratesTable
-    .getByRole("row")
-    .filter({ hasText: MODELS["claude-sonnet-5-5"].name })
-    .getByText(
-      `$${((claudeRate.input * (100 + HOSTED_MARKUP_PERCENT)) / 100 / 1e6).toFixed(2)}`,
-      { exact: true },
-    )
-    .waitFor();
-  await page.getByRole("link", { name: "Lux home", exact: true }).click();
-  await page.waitForURL(`${origin}/home`, { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("heading", {
-      name: "Fix everything wrong with your app before you ship",
-      exact: true,
-    })
-    .waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
   assert.equal(initialStateReads, 0, "The first view uses server state.");
