@@ -149,7 +149,9 @@ try {
       connectorId: connector.data.id,
       software: {
         packages: [{ name: "example-cli", version: "1.0.0" }],
-        commands: [{ program: "example", prefix: ["list"], purpose: "List items" }],
+        commands: [
+          { program: "example", prefix: ["list"], purpose: "List items" },
+        ],
         credentials: [{ label: "Fixture key", variable: "FIXTURE_KEY" }],
       },
     },
@@ -164,18 +166,27 @@ try {
   });
   assert.equal(invitation.status, 201);
   assert.equal(
-    (await f.call(operator, "/workspace/invitations/accept", "POST", {
-      token: invitation.data.token,
-    })).status,
+    (
+      await f.call(operator, "/workspace/invitations/accept", "POST", {
+        token: invitation.data.token,
+      })
+    ).status,
     200,
   );
   const approve = (actor: string, body: unknown, scopes?: string[]) =>
-    f.call(actor, "/quickstart/approve", "POST", body, owner, scopes && {
-      id: "quickstart-permissions",
+    f.call(
+      actor,
+      "/quickstart/approve",
+      "POST",
+      body,
       owner,
-      actor: `clerk:${actor}`,
-      scopes,
-    });
+      scopes && {
+        id: "quickstart-permissions",
+        owner,
+        actor: `clerk:${actor}`,
+        scopes,
+      },
+    );
   const noCredentials = await approve(operator, {
     project: quickstart.project,
     agent: { name: "Browser check" },
@@ -204,11 +215,12 @@ try {
     const pendingApproval = approve(user, quickstart, ["write", "credentials"]);
     let waiting = false;
     for (let attempt = 0; attempt < 200; attempt++) {
-      waiting = (
-        await f.pool.query(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory'",
-        )
-      ).rows[0].n === 2;
+      waiting =
+        (
+          await f.pool.query(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory'",
+          )
+        ).rows[0].n === 2;
       if (waiting) break;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -246,10 +258,12 @@ try {
     assert.equal(approved.data.project.id, project.id);
   }
   assert.equal(
-    (await f.pool.query(
-      "SELECT count(*)::int AS n FROM lux_secrets WHERE owner=$1 AND project_id=$2",
-      [owner, project.id],
-    )).rows[0].n,
+    (
+      await f.pool.query(
+        "SELECT count(*)::int AS n FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+        [owner, project.id],
+      )
+    ).rows[0].n,
     1,
   );
 
