@@ -31,6 +31,8 @@ export async function runBunTests({
   const child = spawn(
     "bun",
     [
+      // Bun reads .env by itself. Tests must never reach the services it names.
+      "--no-env-file",
       "test",
       // Lets the preload see whether a finished file left work running.
       "--expose-internals",
