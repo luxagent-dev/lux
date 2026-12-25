@@ -923,7 +923,9 @@ try {
       });
       // A filter with no match says so, and keeps the filter in reach.
       if (label === "desktop" && scheme === "light") {
-        await page.getByLabel("Search", { exact: true }).fill("no such run");
+        await page
+          .getByRole("searchbox", { name: "Search", exact: true })
+          .fill("no such run");
         await page.getByText("No matching runs", { exact: true }).waitFor();
         await page
           .getByRole("group", { name: "Filter runs by result" })

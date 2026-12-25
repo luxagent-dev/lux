@@ -70,7 +70,9 @@ try {
   const run = await app.runner.startRun(agent.id);
   app.store.update("run", run.id, { state: "completed" });
   await openRuns(page);
-  await page.getByLabel("Search", { exact: true }).fill("no such run");
+  await page
+    .getByRole("searchbox", { name: "Search", exact: true })
+    .fill("no such run");
   await page.getByText("No matching runs", { exact: true }).waitFor();
   assert.equal(await page.getByText("No runs yet").count(), 0);
   checks.push("search-without-match");
