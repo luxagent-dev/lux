@@ -31,6 +31,8 @@ export async function runBunTests({
     "bun",
     [
       "test",
+      // Lets the preload see whether a finished file left work running.
+      "--expose-internals",
       "--no-orphans",
       `--parallel=${concurrency}`,
       "--randomize",
@@ -67,8 +69,17 @@ export async function runBunTests({
   };
   const [code] = await Promise.all([
     new Promise((done, fail) => {
-      child.once("error", fail);
-      child.once("close", (status) => done(status ?? 1));
+      /** @type {Error | undefined} */
+      let failure;
+      // A cancelled run reports its error before Bun has stopped. Wait for that,
+      // so nothing still uses the databases when they are removed.
+      child.once("error", (error) => {
+        failure = error;
+        if (!child.pid) fail(error);
+      });
+      child.once("close", (status) =>
+        failure ? fail(failure) : done(status ?? 1),
+      );
     }),
     read(child.stdout, process.stdout),
     read(child.stderr, process.stderr),
