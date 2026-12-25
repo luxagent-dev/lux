@@ -161,18 +161,19 @@ export async function startBrowserProxy(
     socket.on("error", () => socket.destroy());
     return socket;
   };
-  const split = (authority: string, fallback: number) => {
-    const url = new URL("http://" + authority);
+  // A URL leaves out its scheme's own port, so the scheme decides the default.
+  const split = (scheme: "http" | "https", authority: string) => {
+    const url = new URL(`${scheme}://${authority}`);
     return {
       hostname: url.hostname.replace(/^\[|\]$/g, ""),
-      port: Number(url.port) || fallback,
+      port: Number(url.port) || (scheme === "http" ? 80 : 443),
     };
   };
   const forward = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url || "");
       ensure(url.protocol === "http:", "Unsupported proxy request.");
-      const { hostname, port } = split(url.host, 80);
+      const { hostname, port } = split("http", url.host);
       const socket = track(
         await openConnection(
           hostname,
@@ -207,7 +208,7 @@ export async function startBrowserProxy(
   server.on("connect", async (req, client: Socket, head: Buffer) => {
     track(client);
     try {
-      const { hostname, port } = split(req.url || "", 443);
+      const { hostname, port } = split("https", req.url || "");
       const upstream = track(
         await openConnection(
           hostname,

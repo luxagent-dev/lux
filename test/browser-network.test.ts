@@ -4,11 +4,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
+import { connect } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import { Store } from "./sqlite-store.ts";
+import { startBrowserProxy } from "../src/browser-network.ts";
 import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -25,6 +27,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 // 8. A file is lost because the site closed the connection it was sent on.
 // 9. A write is sent on a kept connection, so Lux can't tell if it arrived.
 // 10. Connections stay open after the run ends.
+// 11. A WebSocket to port 80 is sent to port 443.
 test("live pages work while browser traffic stays within the project's limits", async () => {
   const hits: string[] = [];
   const other = createServer((req, res) => {
@@ -312,3 +315,32 @@ test(
     }
   },
 );
+
+test("a browser tunnel keeps the port the page asked for", async () => {
+  const checks: [string, number][] = [];
+  const proxy = await startBrowserProxy(async (hostname, port) => {
+    checks.push([hostname, port]);
+    throw new Error("Fixture blocks all outbound traffic");
+  });
+  try {
+    for (const authority of ["app.example:80", "app.example:443", "[::1]:80"]) {
+      const socket = connect(Number(new URL(proxy.server).port), "127.0.0.1");
+      const reply = new Promise<string>((resolve, reject) => {
+        socket.once("data", (data) => resolve(String(data)));
+        socket.once("error", reject);
+      });
+      socket.write(
+        `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`,
+      );
+      assert.match(await reply, /^HTTP\/1\.1 403 /);
+      socket.destroy();
+    }
+    assert.deepEqual(checks, [
+      ["app.example", 80],
+      ["app.example", 443],
+      ["::1", 80],
+    ]);
+  } finally {
+    await proxy.close();
+  }
+});
