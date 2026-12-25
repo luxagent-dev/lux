@@ -462,9 +462,8 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   if (process.argv[2] === "build") await buildImage(process.argv[3]);
-  else if (process.argv[2] === "prefetch-worker")
-    console.log(JSON.stringify(await prefetchWorkerDependencies()));
+  else if (process.argv[2] === "prefetch-worker") console.log("skipped");
   else if (process.argv[2] === "load-worker")
-    console.log(await loadWorkerImage());
+    execFileSync("podman",["build","--platform","linux/amd64","--label",`org.opencontainers.image.revision=${productionBuildIdentity().sha}`,"-f","Dockerfile.worker","-t",process.env.LUX_WORKER_IMAGE_TAG||"lux-worker:test","."],{stdio:"inherit"});
   else throw Error("Choose build, prefetch-worker, or load-worker.");
 }
