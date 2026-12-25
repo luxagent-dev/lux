@@ -53,6 +53,8 @@ import { FolderIcon as Folder } from "@phosphor-icons/react/dist/csr/Folder";
 import { LockSimpleIcon as LockSimple } from "@phosphor-icons/react/dist/csr/LockSimple";
 import { CheckSquareIcon as CheckSquare } from "@phosphor-icons/react/dist/csr/CheckSquare";
 import { BookmarkSimpleIcon as BookmarkSimple } from "@phosphor-icons/react/dist/csr/BookmarkSimple";
+import { FloppyDiskIcon as FloppyDisk } from "@phosphor-icons/react/dist/csr/FloppyDisk";
+import { WarningCircleIcon as WarningCircle } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { FilesIcon as Files } from "@phosphor-icons/react/dist/csr/Files";
 import { SparkleIcon as Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { CursorIcon as Cursor } from "@phosphor-icons/react/dist/csr/Cursor";
@@ -159,6 +161,8 @@ export const LoadingIcon = icon(CircleNotch);
 export const FolderIcon = icon(Folder);
 export const LockIcon = icon(LockSimple);
 export const ViewsIcon = icon(BookmarkSimple);
+export const SaveViewIcon = icon(FloppyDisk);
+export const WarningIcon = icon(WarningCircle);
 export const SelectIcon = icon(CheckSquare);
 
 // Service marks from Simple Icons (CC0, https://simpleicons.org). Slack's single
