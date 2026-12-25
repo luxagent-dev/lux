@@ -2,7 +2,10 @@
 // wakeup, or attempt the retired deployment path.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "yaml";
 import {
   configuredPartitionCounts,
@@ -206,17 +209,46 @@ test("a release needs a self-hosted server that starts", async () => {
   const { jobs } = parse(
     await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
-  assert.equal(jobs.server.steps.at(-1).run, "bun run test:self-hosted");
+  const last = jobs.server.steps.at(-1);
+  assert.equal(last.run, "bun run test:self-hosted");
+  for (const { "continue-on-error": ignored } of [jobs.server, last])
+    assert.equal(ignored, undefined);
   assert(jobs.gate.needs.includes("server"));
   const at = (match: (step: any) => boolean) =>
     jobs.gate.steps.findIndex(match);
-  const required = at((step) => step.if === "needs.server.result != 'success'");
-  assert.match(jobs.gate.steps[required].run, /exit 1/);
+  const required = at(
+    (step) => step.name === "Require the self-hosted server check",
+  );
+  const step = jobs.gate.steps[required];
+  assert.equal(step.if, "always() && needs.server.result != 'success'");
   assert(
     required <
       at((step) => step.with?.name === "queue-receipt-${{ inputs.candidate }}"),
     "The receipt that allows the release comes after this check",
   );
+  // A server that cannot start needs a fix. Trying the same code again wastes
+  // the release's only retry.
+  const cwd = await mkdtemp(join(tmpdir(), "lux-server-check-"));
+  try {
+    await mkdir(join(cwd, "test-results"));
+    const file = join(cwd, "test-results/integration-failure.json");
+    for (const [RESULT, kind] of [
+      ["failure", "test-failure"],
+      ["cancelled", "missing"],
+    ]) {
+      await writeFile(file, '{"partitions":[]}');
+      const { status } = spawnSync("bash", ["-e", "-c", step.run], {
+        cwd,
+        env: { ...process.env, RESULT },
+      });
+      assert.notEqual(status, 0);
+      assert.deepEqual(JSON.parse(await readFile(file, "utf8")).partitions, [
+        { suite: "server", shard: 1, kind },
+      ]);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
 
 // On the Mac mini the shards of a job share one store, which refuses to save a

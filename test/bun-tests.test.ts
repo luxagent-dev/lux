@@ -1,6 +1,6 @@
 // Failures: `bun test` passes a file that Node's runner fails, a test file is
-// skipped without a word, a failure loses its name, or a child process that
-// runs on Node in production runs on Bun in tests.
+// skipped without a word, a failure loses its name, a child process that runs
+// on Node in production runs on Bun in tests, or tests see a local .env.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -46,6 +46,8 @@ const passing = {
     'test("fresh",async()=>{assert.equal(globalThis.leaked,undefined);globalThis.leaked=true;process.env.LEAKED="yes";});',
   "own-state-too":
     'test("fresh",async()=>{assert.equal(globalThis.leaked,undefined);assert.equal(process.env.LEAKED,undefined);globalThis.leaked=true;process.env.LEAKED="yes";});',
+  "local-settings":
+    'test("env",()=>{assert.equal(process.env.PLANTED_SETTING,undefined);assert.equal(execFileSync(process.execPath,["-p","process.env.PLANTED_SETTING"],{encoding:"utf8"}).trim(),"undefined")});',
   "node-children":
     'test("child",()=>{assert.equal(execFileSync(process.execPath,["-p","typeof Bun"],{encoding:"utf8"}).trim(),"undefined")});',
 };
@@ -56,6 +58,7 @@ test("every planted failure turns the unit suite red under Bun", async () => {
     await mkdir(join(root, "test"));
     await symlink(resolve("node_modules"), join(root, "node_modules"));
     await writeFile(join(root, "package.json"), '{"type":"module"}');
+    await writeFile(join(root, ".env"), "PLANTED_SETTING=live");
     for (const [name, body] of Object.entries({ ...planted, ...passing }))
       await writeFile(
         join(root, `test/${name}.test.ts`),
@@ -152,6 +155,28 @@ test("slow",async()=>{writeFileSync("${name}.started","");${name === "slow" ? 'p
       await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
     );
     assert.deepEqual(report.failedTests, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("scripts that run on Bun don't read a local .env", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-bun-env-"));
+  try {
+    await writeFile(
+      join(root, "bunfig.toml"),
+      await readFile(resolve("bunfig.toml")),
+    );
+    await writeFile(join(root, ".env"), "PLANTED_SETTING=live");
+    await writeFile(
+      join(root, "script.mjs"),
+      "console.log(process.env.PLANTED_SETTING);",
+    );
+    const { stdout } = spawnSync("bun", ["script.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.equal(stdout.trim(), "undefined");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
