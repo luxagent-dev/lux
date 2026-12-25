@@ -4,7 +4,7 @@ import { enqueue } from "../src/hosted-runs.ts";
 // a queued/background start sends work to an unapproved provider, model,
 // environment, or origin; a restrictive spending policy prevents stopping work.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 const f = await enterpriseFixture("security-policies");
 const user = `user_policy_${randomUUID().replaceAll("-", "")}`;
@@ -135,6 +135,62 @@ try {
     403,
   );
   await call("/workspace/policy", "PUT", defaults);
+  const connector = await call("/workspace/connectors", "POST", {
+    name: "Test connector",
+    image: `sha256:${randomBytes(32).toString("hex")}`,
+    origins: [project.origin],
+    capacity: 1,
+  });
+  assert.equal(connector.status, 200);
+  const quickstart = {
+    project: { name: project.name, origin: project.origin },
+    agent: {
+      execution: "local_worker",
+      connectorId: connector.data.id,
+      software: {
+        packages: [{ name: "example-cli", version: "1.0.0" }],
+        commands: [{ program: "example", prefix: ["list"], purpose: "List items" }],
+        credentials: [{ label: "Fixture key", variable: "FIXTURE_KEY" }],
+      },
+    },
+    credentials: [
+      { name: "LUX_TARGET_SOFTWARE_FIXTURE_KEY", value: "fixture-value" },
+    ],
+  };
+  const operator = `user_quickstart_${randomUUID().replaceAll("-", "")}`;
+  const invitation = await call("/workspace/invitations", "POST", {
+    email: `${operator}@example.test`,
+    role: "operator",
+  });
+  assert.equal(invitation.status, 201);
+  assert.equal(
+    (await f.call(operator, "/workspace/invitations/accept", "POST", {
+      token: invitation.data.token,
+    })).status,
+    200,
+  );
+  const approve = (actor: string, body: unknown, scopes?: string[]) =>
+    f.call(actor, "/quickstart/approve", "POST", body, owner, scopes && {
+      id: "quickstart-permissions",
+      owner,
+      actor: `clerk:${actor}`,
+      scopes,
+    });
+  const noCredentials = await approve(operator, {
+    project: quickstart.project,
+    agent: { name: "Browser check" },
+    credentials: [],
+  });
+  assert.equal(noCredentials.status, 201, JSON.stringify(noCredentials.data));
+  for (const scopes of [undefined, ["write", "credentials"]]) {
+    const denied = await approve(operator, quickstart, scopes);
+    assert.equal(denied.status, 403);
+    assert.match(denied.data.error, /requires the credentials permission/);
+  }
+  const writeOnly = await approve(user, quickstart, ["write"]);
+  assert.equal(writeOnly.status, 403);
+  assert.match(writeOnly.data.error, /requires the credentials permission/);
+
   const lock = await f.pool.connect();
   try {
     await lock.query("BEGIN");
@@ -145,13 +201,14 @@ try {
       username: "private",
       password: "never-saved",
     });
+    const pendingApproval = approve(user, quickstart, ["write", "credentials"]);
     let waiting = false;
     for (let attempt = 0; attempt < 200; attempt++) {
-      waiting = !!(
+      waiting = (
         await f.pool.query(
-          "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' LIMIT 1",
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory'",
         )
-      ).rowCount;
+      ).rows[0].n === 2;
       if (waiting) break;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -162,6 +219,12 @@ try {
     );
     await lock.query("COMMIT");
     assert.equal((await pending).status, 403);
+    const denied = await pendingApproval;
+    assert.equal(denied.status, 403);
+    assert.match(denied.data.error, /workspace policy/i);
+    const browserDenied = await approve(user, quickstart);
+    assert.equal(browserDenied.status, 403);
+    assert.match(browserDenied.data.error, /workspace policy/i);
   } finally {
     await lock.query("ROLLBACK");
     lock.release();
@@ -176,6 +239,19 @@ try {
     0,
   );
   await call("/workspace/policy", "PUT", defaults);
+
+  for (const scopes of [undefined, ["write", "credentials"]]) {
+    const approved = await approve(user, quickstart, scopes);
+    assert.equal(approved.status, 201, JSON.stringify(approved.data));
+    assert.equal(approved.data.project.id, project.id);
+  }
+  assert.equal(
+    (await f.pool.query(
+      "SELECT count(*)::int AS n FROM lux_secrets WHERE owner=$1 AND project_id=$2",
+      [owner, project.id],
+    )).rows[0].n,
+    1,
+  );
 
   result = await call(`/agents/${agent.id}/runs`, "POST", {});
   assert.equal(result.status, 409, JSON.stringify(result.data));
