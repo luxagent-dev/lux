@@ -234,6 +234,15 @@ export function LinearFindingAction({
   const needsConnection = !!context && !context.connected;
   const checking =
     context?.state === "uncertain" || context?.state === "creating";
+  const createLabel = needsConnection
+    ? "Connect Linear"
+    : operation.state === "creating"
+      ? checking
+        ? "Checking Linear…"
+        : "Creating issue…"
+      : checking
+        ? "Check Linear issue"
+        : "Create Linear issue";
   if (!loaded)
     return (
       <div className="linear-finding-action">
@@ -251,6 +260,7 @@ export function LinearFindingAction({
       <div className="linear-finding-buttons">
         {context?.link ? (
           <LinkButton
+            className="linear-finding-link"
             href={context.link.url}
             target="_blank"
             rel="noreferrer"
@@ -269,40 +279,43 @@ export function LinearFindingAction({
         ) : null}
         {context?.link || readOnly ? null : (
           <div className="linear-create" role="group" aria-label="Linear">
-            <Button
-              variant={primary ? "primary" : "secondary"}
-              icon={<LinearMark />}
-              disabled={operation.state === "creating"}
-              onClick={() => {
-                if (
-                  context?.connected &&
-                  (context.destination || context.state !== "ready")
-                )
-                  void create();
-                else {
-                  setOpen("create");
-                  if (!context)
-                    void reload().catch(() =>
-                      setOperation({
-                        state: "error",
-                        message: "Could not reach Linear. Try again.",
-                      }),
-                    );
-                }
-              }}
+            <ControlTooltip
+              label={
+                needsConnection
+                  ? "Connect Linear to turn findings into issues"
+                  : checking
+                    ? "See whether Linear saved the issue"
+                    : "Create an issue from this finding"
+              }
+              portal
+              placement="below"
             >
-              <span className="linear-create-label">
-                {needsConnection
-                  ? "Connect Linear"
-                  : operation.state === "creating"
-                    ? checking
-                      ? "Checking Linear…"
-                      : "Creating issue…"
-                    : checking
-                      ? "Check Linear issue"
-                      : "Create Linear issue"}
-              </span>
-            </Button>
+              <Button
+                variant={primary ? "primary" : "secondary"}
+                icon={<LinearMark />}
+                aria-label={createLabel}
+                disabled={operation.state === "creating"}
+                onClick={() => {
+                  if (
+                    context?.connected &&
+                    (context.destination || context.state !== "ready")
+                  )
+                    void create();
+                  else {
+                    setOpen("create");
+                    if (!context)
+                      void reload().catch(() =>
+                        setOperation({
+                          state: "error",
+                          message: "Could not reach Linear. Try again.",
+                        }),
+                      );
+                  }
+                }}
+              >
+                <span className="linear-create-label">{createLabel}</span>
+              </Button>
+            </ControlTooltip>
             {context?.connected ? (
               <Menu
                 onOpenChange={(value, details) => {

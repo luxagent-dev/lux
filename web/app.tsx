@@ -90,7 +90,7 @@ import {
   type ReactPromise,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
-import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible } from "./ui.tsx";
 import { describeCron, zoneLabel } from "./schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -5651,19 +5651,25 @@ function FindingView({
                   }
                 }}
               >
-                <Collapsible.Trigger
-                  render={
-                    <ArcButton
-                      variant="secondary"
-                      className="finding-more-trigger"
-                      icon={<MoreIcon />}
-                      aria-label="More finding actions"
-                      ref={actionsTrigger}
-                    />
-                  }
+                <ControlTooltip
+                  label="Note, snooze, issues and checks"
+                  portal
+                  placement="below"
                 >
-                  <span>More</span>
-                </Collapsible.Trigger>
+                  <Collapsible.Trigger
+                    render={
+                      <ArcButton
+                        variant="secondary"
+                        className="finding-more-trigger"
+                        icon={<MoreIcon />}
+                        aria-label="More finding actions"
+                        ref={actionsTrigger}
+                      />
+                    }
+                  >
+                    <span>More</span>
+                  </Collapsible.Trigger>
+                </ControlTooltip>
                 <Collapsible.Panel
                   className="finding-action-list"
                   role="group"

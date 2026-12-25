@@ -876,20 +876,27 @@ export function FindingInbox({
           {selectedWorkspace ? (
             <>
               <Menu>
-                <Menu.Trigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      className="finding-workspace-trigger"
-                      disabled={busy}
-                    >
-                      <span className="finding-workspace-name">
-                        {workspaceLabel(selectedWorkspace)}
-                      </span>
-                      <UpDownIcon size={14} />
-                    </Button>
-                  }
-                />
+                <ControlTooltip
+                  label={`Workspace: ${workspaceLabel(selectedWorkspace)}`}
+                  portal
+                  placement="below"
+                >
+                  <Menu.Trigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        className="finding-workspace-trigger"
+                        aria-label={workspaceLabel(selectedWorkspace)}
+                        disabled={busy}
+                      >
+                        <span className="finding-workspace-name">
+                          {workspaceLabel(selectedWorkspace)}
+                        </span>
+                        <UpDownIcon size={14} />
+                      </Button>
+                    }
+                  />
+                </ControlTooltip>
                 <Menu.Content align="start" className="finding-workspace-menu">
                   <Menu.RadioGroup
                     value={workspaceOwner}

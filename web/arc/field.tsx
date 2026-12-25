@@ -6,6 +6,8 @@ import {
 } from "react";
 import { Field } from "@cloudflare/kumo/primitives/field";
 import { CloseIcon, SearchIcon } from "../icons.tsx";
+import { ControlTooltip } from "../ui.tsx";
+import { Button } from "./button.tsx";
 
 // Adapted from Arc (web/arc/LICENSE): one border, which darkens on focus, and
 // a box that never changes size.
@@ -86,17 +88,19 @@ export function SearchField({
         onChange={(event) => onValueChange(event.currentTarget.value)}
       />
       {value ? (
-        // design-system: native button: sits inside the field's frame.
-        <button
-          type="button"
-          aria-label="Clear search"
-          onClick={() => {
-            onValueChange("");
-            input.current?.focus();
-          }}
-        >
-          <CloseIcon size={14} />
-        </button>
+        <ControlTooltip label="Clear search" portal placement="below">
+          <Button
+            variant="ghost"
+            shape="square"
+            size="sm"
+            icon={<CloseIcon size={14} />}
+            aria-label="Clear search"
+            onClick={() => {
+              onValueChange("");
+              input.current?.focus();
+            }}
+          />
+        </ControlTooltip>
       ) : null}
     </div>
   );

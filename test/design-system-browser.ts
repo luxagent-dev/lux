@@ -60,7 +60,11 @@ try {
     ["runs", "#runs"],
     ["run", `#run/${run.id}`, ".run-outcome-heading"],
     // The tab count appears once the queue loads and enables Export CSV.
-    ["findings", "#findings", ".finding-inbox-tabs span"],
+    [
+      "findings",
+      "#findings",
+      ".finding-inbox-tabs button[aria-pressed=true] > span",
+    ],
     ["finding", `#finding/${finding.id}`],
     ["reviews", "#reviews"],
     ["usage", "#usage"],

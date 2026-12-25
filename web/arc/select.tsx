@@ -36,9 +36,16 @@ export function Select({
       value={value}
       items={options}
       disabled={disabled}
-      onValueChange={(next) => onValueChange(next as string | null)}
+      onValueChange={(next) => onValueChange(next)}
     >
-      {label ? <Base.Label className="arc-label">{label}</Base.Label> : null}
+      {!label ? null : ariaLabel ? (
+        // The fuller name is the control's; this is its short form on screen.
+        <span className="arc-label" aria-hidden="true">
+          {label}
+        </span>
+      ) : (
+        <Base.Label className="arc-label">{label}</Base.Label>
+      )}
       <Base.Trigger
         className={className ? `arc-select ${className}` : "arc-select"}
         aria-label={ariaLabel}

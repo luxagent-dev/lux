@@ -22,7 +22,7 @@ export function FindingPlaceholder({ title }: { title?: string }) {
             <Placeholder width={280} />
           </Pending>
         </div>
-        <div className="finding-content pending" aria-hidden="true">
+        <div className="finding-content pending">
           <div className="finding-impact">
             <Placeholder width="72%" />
           </div>

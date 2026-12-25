@@ -8,7 +8,6 @@
   --auth-footer: #16203a;
   --auth-shadow: #00000026;
   --auth-placeholder: #1a2740;
-  --auth-placeholder-sheen: #243453;
   --auth-danger: #f2a7a7;
   /* Clerk's card heights at this appearance, measured in production. */
   --auth-card-sign-in: 472px;
@@ -85,7 +84,6 @@
 /* Placeholder card. Its height matches Clerk's card, so nothing moves. */
 .page {
   --placeholder: var(--auth-placeholder);
-  --placeholder-sheen: var(--auth-placeholder-sheen);
 }
 .card {
   display: flex;

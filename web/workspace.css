@@ -1844,12 +1844,7 @@
 }
 /* Loading placeholders. web/loading.tsx states the contract. */
 :root {
-  --placeholder: color-mix(in srgb, var(--color-kumo-contrast) 7%, transparent);
-  --placeholder-sheen: color-mix(
-    in srgb,
-    var(--color-kumo-contrast) 13%,
-    transparent
-  );
+  --placeholder: color-mix(in srgb, var(--color-kumo-contrast) 9%, transparent);
 }
 .pending {
   animation: pending-in 280ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
@@ -1872,40 +1867,28 @@
 .placeholder-line.title {
   height: 28px;
 }
-/* Every block shares one fixed gradient, so one sheen crosses the page. */
 .placeholder-line > span,
 .placeholder-button > span,
 .placeholder-chip > span,
 .placeholder-dot {
   display: block;
   max-width: 100%;
-  height: 8px;
+  height: 10px;
   border-radius: var(--radius-sm);
-  background-color: var(--placeholder);
-  background-image: linear-gradient(
-    100deg,
-    transparent calc(50% - 220px),
-    var(--placeholder-sheen) 50%,
-    transparent calc(50% + 220px)
-  );
-  background-size: 300vw 100%;
-  background-repeat: no-repeat;
-  background-attachment: fixed;
-  animation: placeholder-sweep 2.4s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+  background: var(--placeholder);
+  /* Arc's calm pulse: it rests after about 20 seconds. */
+  animation: placeholder-pulse 1.8s ease-in-out 11 both;
 }
 .placeholder-line.heading > span {
-  height: 11px;
+  height: 14px;
 }
 .placeholder-line.title > span {
-  height: 16px;
+  height: 20px;
   border-radius: var(--radius-sm);
 }
-@keyframes placeholder-sweep {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: 0 0;
+@keyframes placeholder-pulse {
+  50% {
+    opacity: 0.52;
   }
 }
 .placeholder-button {
@@ -8902,6 +8885,7 @@ body:has(.agent-list-resizer[data-dragging]) {
   align-items: stretch;
 }
 .arc-button.workspace-switcher {
+  border: 0;
   justify-content: flex-start;
   color: var(--color-strong);
 }
@@ -10907,26 +10891,6 @@ textarea.arc-input:disabled {
 .arc-search > input::-webkit-search-cancel-button {
   display: none;
 }
-.arc-search > button {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: none;
-  color: var(--color-subtle);
-  cursor: pointer;
-}
-.arc-search > button:hover {
-  color: var(--color-strong);
-}
-.arc-search > button:focus-visible {
-  outline: 2px solid var(--color-kumo-focus);
-  outline-offset: -2px;
-}
 .arc-select {
   display: inline-flex;
   min-width: 0;
@@ -11075,8 +11039,7 @@ textarea.arc-input:disabled {
   .arc-item {
     min-height: 44px;
   }
-  .arc-square,
-  .arc-search > button {
+  .arc-square {
     width: 44px;
   }
 }
@@ -11247,6 +11210,9 @@ textarea.arc-input:disabled {
   align-items: center;
   min-width: 0;
 }
+.finding-inbox-title > .control-tooltip {
+  min-width: 0;
+}
 .finding-workspace-trigger {
   flex: 0 1 auto;
   min-width: 0;
@@ -11367,7 +11333,7 @@ textarea.arc-input:disabled {
 .finding-inbox-active {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-1) var(--space-2);
   padding: var(--space-2) var(--space-2) 0;
 }
 .finding-inbox-active .arc-button {
@@ -11525,6 +11491,7 @@ textarea.arc-input:disabled {
 }
 .finding-list-row[data-closed] .finding-list-title a {
   color: var(--color-subtle);
+  text-decoration: line-through;
 }
 .finding-list-age {
   color: var(--color-subtle);
@@ -11563,7 +11530,7 @@ textarea.arc-input:disabled {
   gap: var(--space-1);
 }
 .finding-list-priority {
-  color: var(--color-severity-medium);
+  color: var(--color-kumo-warning);
 }
 .finding-list-priority[data-priority="urgent"] {
   color: var(--color-severity-critical);
@@ -11613,7 +11580,7 @@ textarea.arc-input:disabled {
   left: calc(var(--sidebar-width) + var(--space-2));
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-xl);
@@ -11763,6 +11730,9 @@ textarea.arc-input:disabled {
   display: grid;
   gap: var(--space-2);
 }
+.finding-heading .placeholder-line.title {
+  height: 30px;
+}
 .finding-heading h1 {
   margin: 0;
   outline: none;
@@ -11890,6 +11860,7 @@ textarea.arc-input:disabled {
 }
 .finding-triage .arc-select {
   width: auto;
+  max-width: 100%;
   height: 28px;
   gap: var(--space-1);
   padding: 0 var(--space-2);
@@ -12094,7 +12065,7 @@ textarea.arc-input:disabled {
 }
 .finding-fix-status-actions {
   display: flex;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 .finding-fix-status .finding-fix-status-error {
   grid-column: 1 / -1;
@@ -12192,7 +12163,7 @@ textarea.arc-input:disabled {
 .linear-finding-buttons {
   gap: var(--space-2);
 }
-.linear-create > .arc-button:first-child:not(:last-child) {
+.linear-create > :first-child:not(:last-child) .arc-button {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
@@ -12387,7 +12358,7 @@ textarea.arc-input:disabled {
 .finding-saved-view {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 .finding-saved-view-name {
   flex: 1;
@@ -12415,10 +12386,7 @@ textarea.arc-input:disabled {
   .finding-inbox
     .page-top:has(.finding-view-share > *)
     .finding-workspace-name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
+    display: none;
   }
   .finding-inbox-tabs {
     overflow-x: auto;
@@ -12607,7 +12575,7 @@ textarea.arc-input:disabled {
     height: 44px;
   }
   .linear-create .linear-more-trigger {
-    width: 44px;
+    width: 32px;
   }
   .finding-action-menu {
     position: static;
@@ -12632,6 +12600,12 @@ textarea.arc-input:disabled {
   .linear-finding-action[data-primary] .linear-create > :first-child {
     flex: 1 1 0;
   }
+  .linear-finding-action[data-primary]
+    .linear-create
+    > :first-child
+    .arc-button {
+    width: 100%;
+  }
   .finding-actions > .linear-finding-action:not([data-primary]) {
     margin-left: 0;
   }
@@ -12639,13 +12613,12 @@ textarea.arc-input:disabled {
      for assistive technology. */
   .linear-finding-action:not([data-primary]) .linear-create-label,
   .finding-more-trigger > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    display: none;
   }
-  .linear-finding-action:not([data-primary]) .linear-create > :first-child,
+  .linear-finding-action:not([data-primary])
+    .linear-create
+    > :first-child
+    .arc-button,
   .finding-more-trigger {
     width: 44px;
     padding: 0;
@@ -12653,11 +12626,31 @@ textarea.arc-input:disabled {
   .finding-more-trigger > svg {
     display: block;
   }
+  /* A linked issue has a name and a state to show, so it takes a line. */
+  .finding-actions:has(.linear-finding-link) {
+    flex-wrap: wrap;
+  }
+  .linear-finding-action:has(.linear-finding-link) {
+    flex: 1 0 100%;
+    order: -1;
+  }
+  .finding-actions .placeholder-button {
+    width: 44px;
+    height: 44px;
+    overflow: hidden;
+  }
 }
 @media (max-width: 360px) {
   .finding-mark-fixed > svg:not(.arc-spinner),
   .finding-state-select > .finding-state-mark {
     display: none;
+  }
+  .finding-actions .finding-more-trigger,
+  .linear-create > :first-child .arc-button {
+    width: 40px;
+  }
+  .finding-actions > .finding-mark-fixed {
+    flex: 0 0 auto;
   }
   .finding-actions .arc-button,
   .finding-actions .arc-select {
