@@ -242,7 +242,8 @@ try {
         })
         .waitFor();
       await page
-        .getByRole("link", { name: "Back to run", exact: true })
+        .getByRole("navigation", { name: "Breadcrumb" })
+        .getByRole("link", { name: "Run", exact: true })
         .click();
       await page
         .getByRole("region", { name: "Selected finding" })
