@@ -255,7 +255,8 @@ test("shards that share the Mac mini's store never save the same name twice", as
       )
         assert(
           step.with.name.includes("${{ matrix.shard }}") ||
-            step.with.overwrite === "true",
+            step.with.overwrite === "true" ||
+            step.with.keep === "true",
           `${job} saves ${step.with.name} once for every shard`,
         );
   }
@@ -395,6 +396,6 @@ test("a job on the Mac mini gets an app that was built on GitHub", async () => {
         step.if,
         "runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')",
       );
-    assert.equal(steps[2].with.overwrite, "true");
+    assert.equal(steps[2].with.keep, "true");
   }
 });

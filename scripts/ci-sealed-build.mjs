@@ -11,6 +11,10 @@
 //   build job    receive   decrypts the settings
 //   build job    seal      encrypts the finished build for the second key
 //   Mac mini     open      reads the token and decrypts the build
+//
+// Only jobs on main can save files where these jobs look. Such a job runs the
+// same packages as the build, so at worst it could read what the build can read:
+// the settings, never the token.
 import assert from "node:assert/strict";
 import {
   createCipheriv,
