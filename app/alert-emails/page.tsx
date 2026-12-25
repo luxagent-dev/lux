@@ -84,7 +84,12 @@ export default async function Page({
           </>
         ) : null}
         {link?.state === "confirmed" ? (
-          <Choice token={token} action="unsubscribe" label="Unsubscribe" />
+          <Choice
+            token={token}
+            action="unsubscribe"
+            label="Unsubscribe"
+            secondary
+          />
         ) : null}
         {link?.state === "unsubscribed" ? (
           <Choice
