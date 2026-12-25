@@ -6,6 +6,8 @@ import { clerkReply, nativeIdentityActive } from "./enterprise-identity.ts";
 // active until its ID is in blockedAccounts or deletedAccounts.
 export const blockedAccounts = new Set<string>();
 export const deletedAccounts = new Set<string>();
+// Addresses other than <id>@example.test, or a lookup that fails.
+export const savedAddresses = new Map<string, string[] | "unavailable">();
 process.env.CLERK_SECRET_KEY ||= "sk_test_offline";
 const upstream = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
@@ -18,21 +20,21 @@ globalThis.fetch = async (input, init) => {
       { errors: [{ code: "resource_not_found", message: "not found" }] },
       404,
     );
+  const addresses = savedAddresses.get(id) ?? [`${id}@example.test`];
+  if (addresses === "unavailable") return clerkReply({ errors: [] }, 500);
   return clerkReply({
     object: "user",
     id,
     banned: blockedAccounts.has(id),
     locked: false,
     primary_email_address_id: "idn_fixture",
-    email_addresses: [
-      {
-        object: "email_address",
-        id: "idn_fixture",
-        linked_to: [],
-        email_address: `${id}@example.test`,
-        verification: { status: "verified" },
-      },
-    ],
+    email_addresses: addresses.map((address, index) => ({
+      object: "email_address",
+      id: index ? `idn_${index}` : "idn_fixture",
+      linked_to: [],
+      email_address: address,
+      verification: { status: "verified" },
+    })),
     external_accounts: [],
     enterprise_accounts: [],
     phone_numbers: [],

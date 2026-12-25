@@ -63,6 +63,15 @@ export const clerkDirectory: IdentityDirectory = {
   async requireActiveAccount(owner) {
     return clerkAccount(await activeUser(owner));
   },
+  async addresses(owner) {
+    try {
+      const user = await clerkClient().users.getUser(requirePersonId(owner));
+      return user.emailAddresses.map((email) => email.emailAddress);
+    } catch (error) {
+      if ((error as { status?: number }).status === 404) return [];
+      throw error;
+    }
+  },
   async requireActiveSession(owner, sessionId) {
     const [session] = await Promise.all([
       clerkClient().sessions.getSession(sessionId),

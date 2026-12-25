@@ -1,4 +1,8 @@
 import { requireActiveAccount } from "./customer-account.ts";
+import {
+  activeAdministrator,
+  removedPerson,
+} from "./administrator-conditions.ts";
 import { UserError } from "./domain.ts";
 import { memberId, personId, personOwner } from "./identity.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -9,17 +13,11 @@ import type { PostgresStore } from "./postgres.ts";
 export const INVITATION_ENDED =
   "This invitation has expired or was cancelled. Ask for a new link.";
 
-// A person removed from a self-hosted server. Their memberships end in later
-// steps, so check the account itself too.
-const removedPerson = (id: string) =>
-  `EXISTS(SELECT 1 FROM lux_local_people p WHERE p.id::text=${id} AND p.removed_at IS NOT NULL)`;
-
 // Whether an administrator or service account of company i.owner made
 // invitation i. For a service account, its maker counts too.
 const companyInviter = (member: string) => `(
   EXISTS(SELECT 1 FROM lux_workspace_members m
-    WHERE m.owner=i.owner AND ${member} AND m.role='admin' AND m.revoked_at IS NULL
-      AND NOT ${removedPerson("split_part(m.actor,':',2)")})
+    WHERE m.owner=i.owner AND ${member} AND ${activeAdministrator})
   OR EXISTS(SELECT 1 FROM lux_workspace_service_accounts s
     WHERE s.owner=i.owner AND i.created_by='service:'||s.id AND s.role='admin' AND s.revoked_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM lux_workspace_members m
