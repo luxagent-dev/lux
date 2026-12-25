@@ -368,7 +368,11 @@ async function people(owner: Page, ownerApi: Api) {
   step("invited person made an account and joined the workspace");
 
   await memberPage.goto(`${origin}/admin`);
-  await memberPage.getByText("Admin access required").waitFor();
+  // Next.js repeats a new page heading in its screen reader announcer, so text
+  // alone can match twice.
+  await memberPage
+    .getByRole("heading", { name: "Admin access required" })
+    .waitFor();
   const signedOutAdmin = await browser.newPage();
   await signedOutAdmin.goto(`${origin}/admin/people`);
   await signedOutAdmin.waitForURL(/\/sign-in\?/);
@@ -385,7 +389,7 @@ async function people(owner: Page, ownerApi: Api) {
   await memberPage.getByLabel("Current password").fill(firstMemberPassword);
   await memberPage.getByLabel("New password").fill(secondMemberPassword);
   await memberPage.getByRole("button", { name: "Change password" }).click();
-  await memberPage.getByText("Password changed").waitFor();
+  await memberPage.getByRole("heading", { name: "Password changed" }).waitFor();
   await memberPage.goto(origin);
   await memberPage.waitForURL(`${origin}/`);
   await otherPage.goto(origin);
