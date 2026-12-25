@@ -112,6 +112,42 @@ try {
       checks.push(`${colorScheme}-${width}`);
       await page.close();
     }
+  // A phone zoomed in has no room for one row: three buttons, then the rest.
+  const zoomed = await browser.newPage({
+    viewport: { width: 280, height: 600 },
+    hasTouch: true,
+  });
+  await zoomed.goto(`${app.origin}/#findings`);
+  const small = zoomed.locator(".mobile-menu-bar button");
+  await small.last().waitFor();
+  const boxes = await small.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+      return {
+        left,
+        right,
+        top,
+        bottom,
+        cut: button.scrollWidth > button.clientWidth,
+      };
+    }),
+  );
+  assert.deepEqual(
+    [...new Set(boxes.map((box) => Math.round(box.top)))].map(
+      (top) => boxes.filter((box) => Math.round(box.top) === top).length,
+    ),
+    [3, 2],
+  );
+  assert(
+    boxes.every(
+      (box) =>
+        box.left >= 0 && box.right <= 280 && box.bottom <= 600 && !box.cut,
+    ),
+    JSON.stringify(boxes),
+  );
+  await zoomed.screenshot({ path: `${output}/280.png` });
+  await zoomed.close();
+  checks.push("280");
   const wide = await browser.newPage({
     viewport: { width: 1280, height: 800 },
   });
