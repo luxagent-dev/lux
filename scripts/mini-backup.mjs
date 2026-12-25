@@ -193,6 +193,16 @@ function run(directory, command, args, env = process.env) {
   };
 }
 
+// GitHub refuses a status description longer than 140 characters.
+export function statusDescription(receipt) {
+  const failed = receipt.steps.find((step) => step.exitCode !== 0);
+  return (
+    receipt.passed
+      ? `Passed on ${receipt.host}: ${receipt.steps.map((step) => step.command).join(", ")}`
+      : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`
+  ).slice(0, 140);
+}
+
 export function check(args) {
   const pr = /^\d+$/.test(args[0] ?? "") ? Number(args[0]) : undefined;
   const remote = option(args, "--remote", "origin");
@@ -278,7 +288,6 @@ export function check(args) {
   const file = join(output, `${head}.json`);
   writeFileSync(file, `${JSON.stringify(receipt, null, 2)}\n`);
   if (slug) {
-    const failed = receipt.steps.find((step) => step.exitCode !== 0);
     execFileSync(
       "gh",
       [
@@ -289,10 +298,7 @@ export function check(args) {
         "-f",
         "context=mini-ci",
         "-f",
-        `description=${receipt.passed ? `Passed on ${receipt.host}: ${ciScripts(root).join(", ")}` : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`}`.slice(
-          0,
-          140,
-        ),
+        `description=${statusDescription(receipt)}`,
       ],
       { cwd: root, stdio: "ignore" },
     );

@@ -6,7 +6,8 @@
 // - a sync rewinds a GitHub branch the Mac mini is behind on;
 // - a branch deleted on GitHub (a merged PR) is pushed back to GitHub forever;
 // - an unreachable GitHub makes the sync change or delete anything;
-// - a check runs with whatever Bun the Mac mini has instead of the one GitHub uses.
+// - a check runs with whatever Bun the Mac mini has instead of the one GitHub uses;
+// - a passing check crashes before it reports, so nothing can be merged on it.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -227,4 +228,33 @@ test("only a billing block allows the CI bypass", async () => {
   );
   assert.equal(billingBlock([run("SUCCESS")]).allowed, false);
   assert.equal(billingBlock([]).allowed, false);
+});
+
+test("a backup check reports whether it passed and what it ran", async () => {
+  const { statusDescription } = await import("../scripts/mini-backup.mjs");
+  const step = (command: string, exitCode: number) => ({ command, exitCode });
+  assert.equal(
+    statusDescription({
+      host: "mini",
+      passed: true,
+      steps: [step("git merge", 0), step("bun run lint", 0)],
+    }),
+    "Passed on mini: git merge, bun run lint",
+  );
+  assert.equal(
+    statusDescription({
+      host: "mini",
+      passed: false,
+      steps: [step("git merge", 0), step("bun run lint", 1)],
+    }),
+    "Failed on mini: bun run lint",
+  );
+  assert.equal(
+    statusDescription({
+      host: "mini",
+      passed: true,
+      steps: [step("x".repeat(200), 0)],
+    }).length,
+    140,
+  );
 });
