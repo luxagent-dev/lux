@@ -5,6 +5,7 @@
 // a passing check leaving the finding open; a failing or unfinished check
 // closing it; Undo erasing a settled result; the list keeping a settled
 // finding under Checking fix; a failed Check now hiding its error.
+import { pickInFindingMenu, pickInRowMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -301,13 +302,17 @@ try {
       // Waiting: Mark fixed from the list, then Undo and Check now on the page.
       await page.goto(app.origin + "/#findings");
       const row = page.locator(`[data-finding-id="${second.id}"]`);
-      await row.hover();
+      await row.waitFor();
+      if (width === 1440) await pickInRowMenu(page, row, "Mark fixed");
+      else {
+        // Nothing hovers on touch, so the finding's own menu holds it.
+        await row.getByRole("link", { name: second.title }).click();
+        await pickInFindingMenu(page, "Mark fixed");
+        await page.getByRole("region", { name: "Fix check" }).waitFor();
+        await page.goto(app.origin + "/#findings");
+      }
       await row
-        .getByRole("button", { name: `Mark fixed: ${second.title}` })
-        .click();
-      await page
-        .locator('.finding-list-group[data-state="checking-fix"]')
-        .locator(`[data-finding-id="${second.id}"]`)
+        .getByRole("img", { name: "Checking fix", exact: true })
         .waitFor();
       await audit("list");
       await page.goto(app.origin + `/#finding/${second.id}`);
@@ -318,17 +323,13 @@ try {
       await block.getByRole("alert").waitFor();
       await audit("waiting");
       await block.getByRole("button", { name: "Undo" }).click();
-      await page
-        .getByRole("button", { name: "Mark fixed", exact: true })
-        .waitFor();
+      await block.waitFor({ state: "detached" });
       assert.equal(
         (await app.store.get("finding", second.id)).fixRequest,
         undefined,
       );
       // Checking, then a confirmed fix moves the finding to done.
-      await page
-        .getByRole("button", { name: "Mark fixed", exact: true })
-        .click();
+      await pickInFindingMenu(page, "Mark fixed");
       await block.getByText("Waiting for deploy").waitFor();
       const run = await checkRun(second.id, "running");
       await page.reload();
@@ -349,14 +350,14 @@ try {
       assert.equal(settled.fixRequest?.outcome, "passed");
       await audit("fixed");
       await page.goto(app.origin + "/#findings");
-      // Its row leaves the group; the findings still being checked stay in it.
+      // Its row leaves the list of open findings.
       await page.locator("[data-inbox-ready]").waitFor();
       await page.locator(`[data-finding-id="${second.id}"]`).waitFor({
         state: "detached",
       });
       assert.deepEqual(errors, []);
       checks.push(
-        `${width}px ${theme}: Mark fixed from the list, Checking fix group, waiting block with a visible Check now error, Undo, checking with Watch live, settled pass moves to Fixed.`,
+        `${width}px ${theme}: Mark fixed from the list, waiting block with a visible Check now error, Undo, checking with Watch live, settled pass moves to Fixed.`,
       );
       // Reset for the next viewport.
       await request("PUT", `/findings/${second.id}/queue`, {

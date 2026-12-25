@@ -1,3 +1,4 @@
+import { pickInFindingMenu } from "./findings-page.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -403,10 +404,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.goto(f.origin + "/#findings");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("link", { name: /Login failure/ }).click();
-    await page
-      .getByRole("button", { name: "More finding actions", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await pickInFindingMenu(page, "Verify");
     await page
       .getByRole("button", { name: "Start verification", exact: true })
       .click();
@@ -418,15 +416,12 @@ test("Verify fix button starts the saved check and shows its result", async () =
     await page.goto(f.origin + "/#findings");
     await page.getByRole("link", { name: /Login failure/ }).click();
     await page
-      .getByRole("button", { name: "More finding actions", exact: true })
+      .getByRole("button", { name: "More actions", exact: true })
       .click();
-    await page.getByRole("button", { name: "Verify", exact: true }).waitFor();
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Verify", exact: true })
-        .isDisabled(),
-      true,
-    );
+    const verify = page.getByRole("menuitem", { name: "Verify", exact: true });
+    await verify.waitFor();
+    assert.equal(await verify.getAttribute("aria-disabled"), "true");
+    await page.keyboard.press("Escape");
     await complete(f.runner, run);
     await page.reload();
     await page.getByText("Not reproduced", { exact: true }).first().waitFor();
@@ -436,12 +431,7 @@ test("Verify fix button starts the saved check and shows its result", async () =
       ),
       true,
     );
-    await page
-      .getByRole("button", { name: "More finding actions", exact: true })
-      .click();
-    await page
-      .getByRole("link", { name: "Latest verification", exact: true })
-      .click();
+    await pickInFindingMenu(page, "Latest verification");
     await page.getByRole("heading", { name: "Assertion result" }).waitFor();
     assert.equal(f.requests.length, 2);
   } finally {

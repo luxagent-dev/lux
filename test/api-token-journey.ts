@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
@@ -85,8 +86,7 @@ export async function verifyApiTokenJourney({
     await page.getByRole("option", { name, exact: true }).click();
   };
   const settings = async (name: string) => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByText(name, { exact: true }).click();
+    await openSetting(page, name);
   };
   const vaults = new Set<string>(),
     sessions = new Map<string, any>();

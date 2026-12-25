@@ -32,15 +32,8 @@ import { Pagination } from "@cloudflare/kumo/components/pagination";
 import {
   BugIcon,
   CloseIcon as RemoveIcon,
-  DownloadIcon,
   FilterIcon,
-  LinkIcon,
-  NotificationsIcon,
-  SaveViewIcon,
   SearchIcon,
-  SelectIcon,
-  SettingsIcon,
-  ViewsIcon,
   WarningIcon,
 } from "./icons.tsx";
 import { FindingList } from "./finding-list.tsx";
@@ -980,7 +973,6 @@ export function FindingInbox({
               </Menu.RadioGroup>
             </Menu.Sub>
             <Menu.Item
-              icon={<FilterIcon />}
               onClick={() =>
                 openFromMenu({
                   kind: "filters",
@@ -993,7 +985,6 @@ export function FindingInbox({
             </Menu.Item>
             <Menu.Separator />
             <Menu.Item
-              icon={<ViewsIcon />}
               disabled={!workspaceOwner}
               onClick={() => views.current?.list(filterTrigger.current)}
             >
@@ -1001,24 +992,19 @@ export function FindingInbox({
             </Menu.Item>
             {chips.length && !readOnly ? (
               <Menu.Item
-                icon={<SaveViewIcon />}
                 onClick={() => views.current?.save(filterTrigger.current)}
               >
                 Save this view…
               </Menu.Item>
             ) : null}
             {chips.length ? (
-              <Menu.Item
-                icon={<LinkIcon />}
-                onClick={() => views.current?.copyLink()}
-              >
+              <Menu.Item onClick={() => views.current?.copyLink()}>
                 Copy view link
               </Menu.Item>
             ) : null}
             <Menu.Separator />
             {readOnly ? null : (
               <Menu.Item
-                icon={<SelectIcon />}
                 onClick={() => {
                   setSelecting(true);
                   setSelected([]);
@@ -1028,16 +1014,12 @@ export function FindingInbox({
               </Menu.Item>
             )}
             <Menu.Item
-              icon={<DownloadIcon />}
               disabled={exporting || !queue?.total}
               onClick={() => void exportCsv()}
             >
               {exporting ? "Exporting…" : "Export CSV"}
             </Menu.Item>
-            <Menu.Item
-              icon={<NotificationsIcon />}
-              onClick={() => openFromMenu({ kind: "notifications" })}
-            >
+            <Menu.Item onClick={() => openFromMenu({ kind: "notifications" })}>
               Notifications
               {unread ? <span className="arc-item-value">{unread}</span> : null}
             </Menu.Item>
@@ -1068,10 +1050,7 @@ export function FindingInbox({
                     </Menu.RadioGroup>
                   </Menu.Sub>
                 ) : null}
-                <Menu.Item
-                  icon={<SettingsIcon />}
-                  onClick={() => setSettings(true)}
-                >
+                <Menu.Item onClick={() => setSettings(true)}>
                   Queue settings
                 </Menu.Item>
               </>

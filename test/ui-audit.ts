@@ -7,6 +7,95 @@ import { join } from "node:path";
 // Resolve the locked local package; browser checks never install their tools.
 const require = createRequire(import.meta.url);
 const checker = await import(require.resolve("lintapple"));
+
+// The signed-in app sizes its text to the window, as the homepage does. Each
+// policy size names a token's base value; on such a page the token's own value
+// there counts as well.
+const sizeTokens: Record<number, string[]> = {
+  13: ["--text-sm", "--text-menu", "--text-console"],
+  14: ["--text-md", "--text-console"],
+  24: ["--text-2xl", "--text-page"],
+};
+type Policy = {
+  fontSizes: number[];
+  typeRules?: { selector: string; sizes: number[] }[];
+};
+async function onPage<T>(page: Page, policy: T): Promise<T> {
+  const values = await page.evaluate(() => {
+    if (!document.querySelector(".lux-workspace")) return null;
+    const probe = document.createElement("i");
+    // Without this a page that animates everything answers with the old size.
+    probe.style.transition = "none";
+    probe.style.position = "fixed";
+    document.body.append(probe);
+    const read = (token: string) => {
+      probe.style.fontSize = `var(${token})`;
+      return parseFloat(getComputedStyle(probe).fontSize);
+    };
+    const sizes = Object.fromEntries(
+      [
+        "--text-sm",
+        "--text-md",
+        "--text-2xl",
+        "--text-menu",
+        "--text-console",
+        "--text-page",
+        "--text-title",
+        "--text-answer",
+      ].map((token) => [token, read(token)]),
+    );
+    probe.remove();
+    return sizes;
+  });
+  const given = policy as Policy | undefined;
+  if (!values || !given?.fontSizes) return policy;
+  const grown = (sizes: number[]) => [
+    ...new Set([
+      ...sizes,
+      ...sizes.flatMap((size) =>
+        (sizeTokens[size] ?? []).map((token) => values[token]!),
+      ),
+    ]),
+  ];
+  return {
+    ...given,
+    fontSizes: grown(given.fontSizes),
+    typeRules: [
+      { selector: ".finding-page h1", sizes: [values["--text-title"]!] },
+      {
+        selector: ".finding-comparison p",
+        sizes: [values["--text-answer"]!],
+      },
+      ...(given.typeRules ?? []).map((rule) => ({
+        ...rule,
+        sizes: grown(rule.sizes),
+      })),
+    ],
+  } as T;
+}
+// The line around the page is painted over it and has no part in any text's
+// background, but the checker cannot measure text below a painted layer.
+async function withoutFrame<T>(page: Page, check: () => Promise<T>) {
+  const show = (shown: boolean) =>
+    page.evaluate((shown) => {
+      const kept = document.adoptedStyleSheets.filter(
+        (sheet) => !Reflect.get(sheet, "luxFrame"),
+      );
+      if (!shown) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(".app-main::before { content: none !important }");
+        Reflect.set(sheet, "luxFrame", true);
+        kept.push(sheet);
+      }
+      document.adoptedStyleSheets = kept;
+    }, shown);
+  await show(false);
+  try {
+    return await check();
+  } finally {
+    await show(true).catch(() => {});
+  }
+}
 export async function checkPage(
   page: Page,
   policy: unknown,
@@ -90,11 +179,19 @@ export async function checkPage(
     [],
     "Popups must fit inside the viewport after production CSS processing.",
   );
-  return checker.checkPage(page, policy);
+  return withoutFrame(page, async () =>
+    checker.checkPage(page, await onPage(page, policy)),
+  );
 }
-export const { expectUI } = await import(
-  require.resolve("lintapple/playwright")
-);
+const playwright = await import(require.resolve("lintapple/playwright"));
+export const expectUI = async (
+  page: Page,
+  testInfo: unknown,
+  policy: unknown,
+) =>
+  withoutFrame(page, async () =>
+    playwright.expectUI(page, testInfo, await onPage(page, policy)),
+  );
 
 export function profileUi(output: string) {
   const samples: { operation: string; elapsedMs: number; passed: boolean }[] =

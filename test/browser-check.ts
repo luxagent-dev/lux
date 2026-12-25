@@ -359,8 +359,8 @@ try {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
-    await page.goto(`${app.origin}/#findings`);
-    const tabs = page.locator(".finding-inbox-tabs > button");
+    await page.goto(`${app.origin}/#runs`);
+    const tabs = page.locator(".lux-filter-tabs > button");
     await tabs.first().waitFor();
     const spacing = await tabs.evaluateAll((buttons) =>
       buttons.map((button) => {

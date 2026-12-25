@@ -6,6 +6,7 @@
 // it back, either without a comment; Linear's echo of Lux's own change marking
 // the finding fixed again; a failed Jira status read breaking the dialog; the
 // finding page hiding the issue state.
+import { pickInFindingMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -407,8 +408,7 @@ try {
         window.scrollTo({ top: document.body.scrollHeight }),
       );
       await audit("finding");
-      await page.getByRole("button", { name: "More finding actions" }).click();
-      await page.getByRole("button", { name: "Jira issue" }).click();
+      await pickInFindingMenu(page, "Jira issue");
       const dialog = page.getByRole("dialog");
       await dialog.getByText("Jira shows it as In Progress.").waitFor();
       await dialog.getByText(/Status sync is not available in Jira/).waitFor();

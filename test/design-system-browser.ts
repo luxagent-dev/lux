@@ -20,7 +20,7 @@ const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await chromium.launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: Record<string, unknown>[] = [];
-const canvas = { light: "rgb(250, 250, 250)", dark: "rgb(10, 10, 10)" };
+const canvas = { light: "rgb(255, 255, 255)", dark: "rgb(12, 12, 12)" };
 
 async function theme(page: Page) {
   return page.evaluate(() => ({
@@ -59,12 +59,7 @@ try {
     ["agent", `#agent/${agent.id}`],
     ["runs", "#runs"],
     ["run", `#run/${run.id}`, ".run-outcome-heading"],
-    // The tab count appears once the queue loads and enables Export CSV.
-    [
-      "findings",
-      "#findings",
-      ".finding-inbox-tabs button[aria-pressed=true] > span",
-    ],
+    ["findings", "#findings", ".finding-list-row"],
     ["finding", `#finding/${finding.id}`],
     ["reviews", "#reviews"],
     ["usage", "#usage"],

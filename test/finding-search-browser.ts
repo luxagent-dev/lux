@@ -1,5 +1,6 @@
 // Failures: calendar boundaries/DST, inconsistent counts, sorting after
 // pagination, lost URL filters and drift between REST, MCP and browser results.
+import { openFindingsMenu, pickInFindingsMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -160,7 +161,8 @@ try {
     });
     await page.goto(app.origin + "/#findings");
     await page.locator("[data-inbox-ready]").waitFor();
-    await page.getByRole("button", { name: "Sort findings" }).click();
+    await openFindingsMenu(page);
+    await page.getByRole("menuitem", { name: /^Sort/ }).click();
     await page
       .getByRole("menuitemradio", { name: "Highest severity", exact: true })
       .click();
@@ -172,7 +174,7 @@ try {
       .locator(".finding-list-row")
       .first()
       .waitFor({ state: "visible" });
-    await page.getByRole("button", { name: /^Filters/ }).click();
+    await pickInFindingsMenu(page, "More filters");
     await page.getByRole("combobox", { name: "Created date" }).click();
     await page
       .getByRole("option", { name: "Custom range", exact: true })
@@ -198,12 +200,15 @@ try {
     await page.screenshot({ path: `${output}/custom-range.png` });
     // Pasting >200 characters into the shared #agents search must not crash #findings.
     await page.goto(`${app.origin}/#agents`);
-    const sharedSearch = page.getByLabel("Search", { exact: true });
+    const sharedSearch = page.getByRole("searchbox", {
+      name: "Search",
+      exact: true,
+    });
     await sharedSearch.waitFor({ state: "visible" });
     await sharedSearch.fill("x".repeat(250));
     assert.equal((await sharedSearch.inputValue()).length, 200);
     await page.locator("#findings-nav").click();
-    await page.getByLabel("Search findings").waitFor({ state: "visible" });
+    await page.locator("[data-inbox-ready]").waitFor({ state: "visible" });
     assert.equal(
       await page.getByText("Could not load this view.").isVisible(),
       false,

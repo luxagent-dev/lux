@@ -97,6 +97,8 @@ export function WorkspaceMenu({
             variant="ghost"
             className="workspace-switcher"
             aria-label={label}
+            // Nothing can open it until the page handles clicks.
+            disabled={!client}
           >
             <WorkspaceTile name={label} />
             <span className="workspace-switcher-name">{label}</span>

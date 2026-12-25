@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
@@ -77,20 +78,12 @@ export async function enterpriseBrowser(
       return { context, page };
     },
     async openSettings(page: Page, width: number, label: string) {
-      const settings =
-        width === 390
-          ? page
-              .getByRole("navigation", { name: "Mobile navigation" })
-              .getByRole("button", { name: "Settings", exact: true })
-          : page.getByRole("button", { name: "Settings", exact: true });
       const section = workspaceSections.includes(label);
-      await settings.click();
-      await page
-        .getByRole(width === 390 ? "button" : "menuitem", {
-          name: section ? "Workspace settings" : label,
-          exact: true,
-        })
-        .click();
+      if (width !== 390) {
+        await openSetting(page, label);
+        return;
+      }
+      await openSetting(page, section ? "Workspace settings" : label);
       if (!section) return;
       // The phone Settings sheet acts after it closes.
       if (width === 390)

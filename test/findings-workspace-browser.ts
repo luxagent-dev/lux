@@ -9,6 +9,7 @@
 // three headers stop lining up; an empty list leaves the finding side blank.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/findings-workspace-browser.
+import { checkRowEdges, openFindingsMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
@@ -124,8 +125,20 @@ const row = (page: Page, id: string) =>
   page.locator(`.finding-list-row[data-finding-id="${id}"]`);
 const heading = (page: Page, name: string) =>
   page.locator(".finding-page").getByRole("heading", { name, level: 1 });
-const listTop = (page: Page) =>
-  page.locator(".finding-inbox-list").evaluate((list) => list.scrollTop);
+const scrolled = (page: Page) => page.evaluate(() => window.scrollY);
+const rows = (page: Page, count: number) =>
+  page.waitForFunction(
+    (expected) =>
+      document.querySelectorAll(".finding-list-row").length === expected,
+    count,
+  );
+const place = (page: Page) => page.locator(".finding-place").innerText();
+const focusedRow = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.activeElement?.closest<HTMLElement>(".finding-list-row")?.dataset
+        .findingId,
+  );
 const reads = async (workspace: string, id: string, user: string) =>
   (
     await f.pool.query(
@@ -169,81 +182,52 @@ try {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(new URL("#findings", page.url()).toString());
-    // The first finding stands beside the list and stays unread.
-    await heading(page, data.titles[0]!).waitFor();
+    // The list fills the page. Nothing opens, or becomes read, by itself.
+    await rows(page, 50);
     await page.waitForLoadState("networkidle");
+    assert.equal(await page.locator(".finding-page").count(), 0);
     assert.equal(
       await row(page, data.ids[0]!).getAttribute("data-read"),
       "false",
     );
     assert.equal(await reads(records, data.ids[0]!, user), undefined);
-    await page.getByText("No screenshot was saved.", { exact: true }).waitFor();
-    await page
-      .getByText("No suggested fix was saved.", { exact: true })
-      .waitFor();
     for (const name of ["Agent swarm", "UI and UX findings"])
       await lockedFeatures(page, name);
-    const words = await page.locator(".finding-inbox-title").innerText();
-    assert.match(
-      words,
-      workspace ? /Northwind/ : /Personal workspace/,
-      "The list names its own workspace",
-    );
-
-    // The three headers share one lower edge.
-    const edges = await page.evaluate(() =>
-      [
-        ".lux-sidebar .workspace-switcher",
-        ".finding-inbox .page-top",
-        ".finding-bar",
-      ].map((selector) => {
-        const box = document.querySelector(selector)!.getBoundingClientRect();
-        return { middle: box.top + box.height / 2, bottom: box.bottom };
-      }),
-    );
-    for (const edge of edges)
-      assert(Math.abs(edge.middle - edges[0]!.middle) <= 1, "Header centers");
-    assert(
-      Math.abs(edges[1]!.bottom - edges[2]!.bottom) <= 1,
-      "Header lower edges",
-    );
-    // Many tags are counted; the names stay one hover away.
-    const tagged = row(page, data.ids[4]!).getByText("3 tags", { exact: true });
     assert.equal(
-      await tagged.getAttribute("title"),
-      "checkout, delivery, mobile",
+      await page.locator(".lux-sidebar .workspace-switcher").innerText(),
+      workspace ? "Northwind" : "Personal",
     );
-    // With nothing in the list, the other side says why it is empty.
-    const search = page.getByRole("searchbox", { name: "Search findings" });
-    await search.fill("nothing matches this");
-    await page.getByText("No finding open", { exact: true }).waitFor();
-    await page
-      .getByRole("button", { name: "Clear search and filters", exact: true })
-      .click();
-    await heading(page, data.titles[0]!).waitFor();
+    assert.equal(await page.locator("#home-nav").count(), 0, "No Home page");
+    const { edge } = await checkRowEdges(page, undefined, false);
 
-    // Filters, page and scroll position survive opening, reloading and Back.
-    await page.getByRole("button", { name: "Filters", exact: true }).click();
-    await page.getByLabel("Filter by severity", { exact: true }).click();
-    await page.getByRole("option", { name: "High", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Apply filters", exact: true })
-      .click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 30,
+    // The sidebar's top row and the page header share one center.
+    const middles = await page.evaluate(() =>
+      [".lux-sidebar .workspace-switcher", ".finding-inbox .page-top"].map(
+        (selector) => {
+          const box = document.querySelector(selector)!.getBoundingClientRect();
+          return box.top + box.height / 2;
+        },
+      ),
     );
+    assert(Math.abs(middles[0]! - middles[1]!) <= 1, "Header centers");
+
+    // Filters, order, scroll position and the row survive opening and Back.
+    await openFindingsMenu(page);
+    await page.getByRole("menuitem", { name: /^Severity/ }).click();
+    await page
+      .getByRole("menuitemradio", { name: "High", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await rows(page, 30);
     assert.deepEqual((await app.audit(page, `${label}-list`)).findings, []);
-    // At the narrowest split the workspace name shortens beside the buttons.
-    await page.setViewportSize({ width: 1100, height: 960 });
-    const [workspaceName, select] = await Promise.all([
-      page.locator(".finding-workspace-trigger").boundingBox(),
-      page.getByRole("button", { name: "Select", exact: true }).boundingBox(),
-    ]);
-    assert(workspaceName!.x + workspaceName!.width <= select!.x);
-    await page.setViewportSize({ width: 1440, height: 960 });
     const listAddress = page.url();
     const target = data.ids[40]!;
     await row(page, target).scrollIntoViewIfNeeded();
+    const top = await scrolled(page);
+    assert(top > 0, "The list was scrolled");
+    const order = await page.locator(".finding-list-title a").allInnerTexts();
+    const at = order.indexOf(data.titles[40]!);
     await Promise.all([
       page.waitForResponse(
         (response) => response.url().endsWith("/read") && response.ok(),
@@ -251,192 +235,132 @@ try {
       row(page, target).getByRole("link").click(),
     ]);
     await heading(page, data.titles[40]!).waitFor();
-    assert.equal(await row(page, target).getAttribute("data-read"), "true");
-    const top = await listTop(page);
-    assert(top > 0, "The list was scrolled");
-    await page.reload();
-    await heading(page, data.titles[40]!).waitFor();
-    await page.waitForFunction(
-      (expected) =>
-        document.querySelectorAll(".finding-list-row").length === 30 &&
-        Math.abs(
-          document.querySelector(".finding-inbox-list")!.scrollTop - expected,
-        ) <= 1,
-      top,
-    );
-    await page
-      .getByRole("button", {
-        name: "Remove severity filter: High",
-        exact: true,
-      })
-      .waitFor();
-    // A second finding takes the place of the first in the history.
-    await row(page, data.ids[42]!).getByRole("link").click();
-    await heading(page, data.titles[42]!).waitFor();
-    const opened = await listTop(page);
+    assert.equal(await page.locator(".finding-list-row").count(), 0);
+    assert.equal(await scrolled(page), 0, "A finding opens at its top");
+    assert.equal(await place(page), `${at + 1} of 30`);
+    assert.deepEqual((await app.audit(page, `${label}-finding`)).findings, []);
     await page.goBack();
     await page.waitForURL(listAddress);
-    assert.equal(await page.locator(".finding-list-row").count(), 30);
-    assert.equal(await listTop(page), opened, "Back leaves the list alone");
-
-    // Arrow keys move and open, Enter reads, Escape returns to the row.
-    // The usual order puts read findings last, so ask the list for the next one.
-    const links = page.locator(".finding-list-title a");
-    const titles = await links.allInnerTexts();
-    const [current, next] = titles.slice(4, 6) as [string, string];
-    await links.nth(4).focus();
-    await page.keyboard.press("ArrowUp");
-    await page.keyboard.press("ArrowDown");
-    await heading(page, current).waitFor();
-    await page.keyboard.press("ArrowDown");
-    await heading(page, next).waitFor();
-    assert.equal(
-      await page.evaluate(() => document.activeElement?.textContent),
-      next,
-      "Focus stays in the list",
+    await rows(page, 30);
+    await page.waitForFunction(
+      (expected) => Math.abs(window.scrollY - expected) <= 1,
+      top,
     );
-    await page.keyboard.press("ArrowUp");
-    await heading(page, current).waitFor();
+    assert.equal(await focusedRow(page), target);
+    assert.equal(await row(page, target).getAttribute("data-read"), "true");
+    await checkRowEdges(page, edge, false);
+
+    // The address opens the same finding, also after a reload.
+    await row(page, target).getByRole("link").click();
+    await heading(page, data.titles[40]!).waitFor();
+    const address = page.url();
+    await page.reload();
+    await heading(page, data.titles[40]!).waitFor();
+    assert.equal(await place(page), `${at + 1} of 30`);
+    const shared = await context.newPage();
+    await shared.goto(address);
+    await heading(shared, data.titles[40]!).waitFor();
+    // Without a list there is nothing to step through.
+    assert.equal(await shared.locator(".finding-steps").count(), 0);
+    await shared.close();
+
+    // Next, previous, J and K follow the list. Back is still the list.
+    await page
+      .getByRole("button", { name: "Next finding", exact: true })
+      .click();
+    await heading(page, order[at + 1]!).waitFor();
+    assert.equal(await place(page), `${at + 2} of 30`);
+    await page.keyboard.press("k");
+    await heading(page, order[at]!).waitFor();
+    await page
+      .getByRole("button", { name: "Previous finding", exact: true })
+      .click();
+    await heading(page, order[at - 1]!).waitFor();
+    await page.goBack();
+    await page.waitForURL(listAddress);
+    await rows(page, 30);
+    await page.waitForFunction(
+      (title) => document.activeElement?.textContent === title,
+      order[at - 1],
+    );
+
+    // J, K and the arrows move over the rows, Enter opens, Escape returns.
+    const before = await page.locator(".finding-list-title a").allInnerTexts();
+    const start = before.indexOf(order[at - 1]!);
+    await page.keyboard.press("j");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("k");
     assert.equal(
       await page.evaluate(() => document.activeElement?.textContent),
-      current,
+      before[start + 1],
     );
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() =>
-      document.activeElement?.matches("[data-finding-title]"),
-    );
+    await heading(page, before[start + 1]!).waitFor();
     await page.keyboard.press("Escape");
-    assert.equal(
-      await page.evaluate(
-        () =>
-          document.activeElement?.closest(".finding-list-title")?.textContent,
-      ),
-      current,
+    await page.waitForURL(listAddress);
+    await page.waitForFunction(
+      (title) => document.activeElement?.textContent === title,
+      before[start + 1],
     );
 
-    // Opening findings leaves every row where it was, also after a refresh.
-    await Promise.all([
-      page.waitForResponse((response) =>
-        response.url().endsWith("/api/findings/search"),
-      ),
-      page.evaluate(() =>
-        document.dispatchEvent(new Event("visibilitychange")),
-      ),
+    // A new tab leaves the list as it is.
+    const [tab] = await Promise.all([
+      context.waitForEvent("page"),
+      page
+        .locator(".finding-list-title a")
+        .first()
+        .click({ modifiers: ["ControlOrMeta"] }),
     ]);
-    assert.deepEqual(await links.allInnerTexts(), titles);
-    await row(page, data.ids[40]!).getByRole("link").click();
-    await heading(page, data.titles[40]!).waitFor();
-
-    // A change to the open finding shows in the list at once.
-    await page.getByRole("combobox", { name: "State", exact: true }).click();
-    await page.getByRole("option", { name: "Planned", exact: true }).click();
-    await page
-      .locator('.finding-list-group[data-state="planned"]')
-      .filter({ has: row(page, data.ids[40]!) })
-      .waitFor();
-    await heading(page, data.titles[40]!).waitFor();
+    await tab.locator(".finding-page h1").waitFor();
+    await tab.close();
+    assert.equal(page.url(), listAddress);
+    assert.equal(await page.locator(".finding-page").count(), 0);
 
     // A project in the sidebar opens its findings; Findings opens them all.
     await page.locator(".sidebar-projects").getByText("Help center").click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 6,
-    );
+    await rows(page, 6);
     assert.equal(
       await page.locator('.sidebar-projects [aria-current="page"]').innerText(),
       "Help center",
     );
     assert.match(page.url(), new RegExp(data.projects[1]!));
     await page.reload();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 6,
-    );
-    await page.locator("#findings-nav").click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 50,
-    );
-    // The second page of the list is kept as well.
-    await page.getByRole("button", { name: /next page/i }).click();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 10,
-    );
-    const last = page.locator(".finding-list-row").last();
-    const lastTitle = (await last.getByRole("link").innerText()).trim();
-    await last.getByRole("link").click();
-    await heading(page, lastTitle).waitFor();
+    await rows(page, 6);
+    // A folded Projects group stays folded.
+    const fold = page.getByRole("button", { name: "Projects", exact: true });
+    await fold.click();
     await page.reload();
-    await heading(page, lastTitle).waitFor();
-    await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 10,
-    );
-    // Filters set beside an open finding stay on the way back, also after a
-    // reload.
-    for (const reload of [false, true]) {
-      await page.locator("#findings-nav").click();
-      await page.waitForFunction(
-        () => document.querySelectorAll(".finding-list-row").length === 50,
-      );
-      await page.locator(".finding-list-title a").first().click();
-      await page.waitForURL(/#finding\//);
-      await page
-        .getByRole("searchbox", { name: "Search findings" })
-        .fill("Finding 1");
-      await page.waitForFunction(
-        () => document.querySelectorAll(".finding-list-row").length === 10,
-      );
-      if (reload) {
-        await page.reload();
-        await page.waitForFunction(
-          () => document.querySelectorAll(".finding-list-row").length === 10,
-        );
-      }
-      await page.goBack();
-      await page.waitForURL(/#findings\?.*search=Finding/);
-      await page.waitForLoadState("networkidle");
-      assert.equal(await page.locator(".finding-list-row").count(), 10);
-      assert.equal(
-        await page
-          .getByRole("searchbox", { name: "Search findings" })
-          .inputValue(),
-        "Finding 1",
-      );
-      await page.getByRole("searchbox", { name: "Search findings" }).fill("");
-      await page.waitForFunction(
-        () => document.querySelectorAll(".finding-list-row").length === 50,
-      );
-    }
-
-    // Arrow keys pass over a folded group.
-    for (const [id, queueState] of [
-      [data.ids[50]!, "planned"],
-      [data.ids[52]!, "in_progress"],
-    ])
-      await f.pool.query(
-        "UPDATE lux_records SET data=data||jsonb_build_object('queueState',$3::text) WHERE owner=$1 AND kind='finding' AND id=$2",
-        [records, id, queueState],
-      );
-    await page.goto(
-      new URL("#findings?severity=high&snooze=active", page.url()).toString(),
-    );
-    const group = (state: string) =>
-      page.locator(`.finding-list-group[data-state="${state}"]`);
-    await group("in_progress").waitFor();
-    await group("planned").locator("summary").click();
-    await group("triage").locator(".finding-list-title a").last().focus();
-    await page.keyboard.press("ArrowDown");
+    await rows(page, 6);
+    assert.equal(await fold.getAttribute("aria-expanded"), "false");
     assert.equal(
-      await page.evaluate(
-        () =>
-          document.activeElement?.closest<HTMLElement>(".finding-list-group")
-            ?.dataset.state,
-      ),
-      "in_progress",
+      await page.locator(".sidebar-projects").getByText("Help center").count(),
+      0,
     );
-    // Leaving Findings forgets its filters.
-    await page.locator("#home-nav").click();
+    await fold.click();
     await page.locator("#findings-nav").click();
+    await rows(page, 50);
+
+    // Stepping past the end of a page opens the first finding of the next.
+    await page.locator(".finding-list-title a").last().click();
     await page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 50,
+      () =>
+        document.querySelector(".finding-place")?.textContent === "50 of 60",
     );
+    await page.keyboard.press("j");
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".finding-place")?.textContent === "51 of 60",
+    );
+    // Back shows the page that finding is on.
+    await page.keyboard.press("Escape");
+    await rows(page, 10);
+
+    // Leaving Findings forgets its filters.
+    await page.goto(listAddress);
+    await rows(page, 30);
+    await page.locator("#agents-nav").click();
+    await page.locator("#findings-nav").click();
+    await rows(page, 50);
     assert.deepEqual(errors, []);
     await context.close();
 
@@ -446,12 +370,11 @@ try {
     await phone.page.goto(new URL("#findings", phone.page.url()).toString());
     await row(phone.page, data.ids[0]!).waitFor();
     await lockedFeatures(phone.page, "UI and UX findings");
-    await phone.page
-      .getByRole("searchbox", { name: "Search findings" })
-      .fill("Finding 1");
-    await phone.page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 10,
+    await phone.page.goto(
+      new URL("#findings?search=Finding+1", phone.page.url()).toString(),
     );
+    await rows(phone.page, 10);
+    await checkRowEdges(phone.page, undefined, true);
     assert.deepEqual(
       (await app.audit(phone.page, `${label}-phone-list`)).findings,
       [],
@@ -472,16 +395,14 @@ try {
       [],
     );
     await phone.page.reload();
-    await phone.page.getByRole("link", { name: /findings$/ }).tap();
-    await phone.page.waitForFunction(
-      () => document.querySelectorAll(".finding-list-row").length === 10,
-    );
-    assert.equal(
-      await phone.page
-        .getByRole("searchbox", { name: "Search findings" })
-        .inputValue(),
-      "Finding 1",
-    );
+    await phone.page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "Findings", exact: true })
+      .tap();
+    await rows(phone.page, 10);
+    await phone.page
+      .getByRole("button", { name: "Clear search: Finding 1", exact: true })
+      .waitFor();
     await phone.page.goto(new URL("#agents", phone.page.url()).toString());
     await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
     await lockedFeatures(phone.page, "Agent swarm");
@@ -515,7 +436,6 @@ try {
     await page.getByText("Waiting for deploy", { exact: true }).waitFor();
     for (const name of [
       "Mark fixed",
-      "More finding actions",
       "Undo",
       "Check now",
       "Set up draft fixes",
@@ -529,7 +449,18 @@ try {
       await page.getByRole("button", { name: "Add project" }).count(),
       0,
     );
-    assert.equal(await page.locator(".finding-list-actions").count(), 0);
+    // Reading, copying and downloading are all the menu holds.
+    await page
+      .getByRole("button", { name: "More actions", exact: true })
+      .click();
+    assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), [
+      "Priority, assignee and tags",
+      "Copy link",
+      "Copy page address",
+      "Copy report",
+      "Download report",
+    ]);
+    await page.keyboard.press("Escape");
     // The end of the report can be reached, clear of the phone's navigation.
     await page.evaluate(() =>
       window.scrollTo({ top: document.body.scrollHeight }),

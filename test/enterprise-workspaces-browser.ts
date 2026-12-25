@@ -139,6 +139,12 @@ const switcher = (page: Page) =>
       ? ".mobile-topbar .workspace-switcher"
       : ".lux-sidebar .workspace-switcher",
   );
+const openWorkspaces = async (page: Page) => {
+  await switcher(page).click();
+  await page
+    .getByRole("menuitem", { name: "Switch workspace", exact: true })
+    .click();
+};
 
 try {
   for (const width of [1440, 390])
@@ -158,7 +164,7 @@ try {
       await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
       await switcher(page).waitFor();
       await audit(page, `${state}-personal`);
-      await switcher(page).click();
+      await openWorkspaces(page);
       await page
         .getByRole("menuitem", { name: "Create company workspace" })
         .waitFor();
@@ -213,7 +219,9 @@ try {
         .waitFor();
       await audit(page, `${state}-links`);
       await page.getByRole("button", { name: `Open ${name}` }).click();
-      await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: "Findings", exact: true })
+        .waitFor();
       assert.equal(await switcher(page).innerText(), name);
 
       // Pending invitations show the role and who sent them.
@@ -298,7 +306,7 @@ try {
       await joined.page.getByRole("button", { name: `Join ${name}` }).click();
       await entered;
       await joined.page
-        .getByRole("heading", { name: "Home", exact: true })
+        .getByRole("heading", { name: "Findings", exact: true })
         .waitFor();
       await joined.page.waitForFunction(
         (label) =>
@@ -313,7 +321,7 @@ try {
       await joined.page
         .getByRole("heading", { name: "Runs", exact: true })
         .waitFor();
-      await switcher(joined.page).click();
+      await openWorkspaces(joined.page);
       const switched = joined.page.waitForNavigation({
         waitUntil: "domcontentloaded",
       });

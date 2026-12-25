@@ -84,8 +84,7 @@ try {
     try {
       await page.goto(app.origin + "/#findings");
       await heading(page).waitFor();
-      assert.equal(await page.getByRole("tab", { name: "Open" }).count(), 0);
-      assert.equal(await page.getByLabel("Search findings").isVisible(), false);
+      assert.equal(await page.locator(".finding-list-row").count(), 0);
       assert.equal(await page.locator("#first-test-task").count(), 0);
       await audit(page, "empty", width, colorScheme);
 

@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 // Real browser -> Next/Clerk -> customer API -> PostgreSQL; only vendor HTTP is
 // synthetic. Exercises named-key management, agent choice and a temporary run choice.
@@ -68,12 +69,7 @@ export async function verifyNamedKeys({
     document.documentElement.dataset.mode = value;
   }, "dark");
   const openKeys = async () => {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page
-      .getByRole("menuitem", {
-        name: /^AI provider keys(?:\s|$)/,
-      })
-      .click();
+    await openSetting(page, "AI provider keys");
     await page.getByLabel("Provider", { exact: true }).selectOption(provider);
     await page.getByLabel("Saved key", { exact: true }).waitFor();
   };

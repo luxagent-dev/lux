@@ -85,7 +85,7 @@
     "test/finding-tags-browser.ts": 8178,
     "test/finding-views-browser.ts": 35988,
     "test/fix-feed-api.ts": 1889,
-    "test/home-browser.ts": 15741,
+    "test/activity-browser.ts": 15741,
     "test/hosted-browser.ts": 38809,
     "test/hosted-browser.ts#journey=customer": 19728,
     "test/hosted-browser.ts#journey=named": 9221,

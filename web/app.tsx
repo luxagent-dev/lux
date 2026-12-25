@@ -5581,17 +5581,33 @@ function FindingView({
                   </Menu.Item>
                 ) : null}
                 <Menu.Separator />
-                {surfaceUrl ? (
-                  <Menu.Item
-                    icon={<LinkIcon />}
-                    onClick={() =>
-                      void navigator.clipboard.writeText(surfaceUrl.href).then(
+                <Menu.Item
+                  icon={<LinkIcon />}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(
+                        new URL(findingHref(finding.id), window.location.href)
+                          .href,
+                      )
+                      .then(
                         () => notify("Link copied."),
                         () => notify("Could not copy the link."),
                       )
+                  }
+                >
+                  Copy link
+                </Menu.Item>
+                {surfaceUrl ? (
+                  <Menu.Item
+                    icon={<OpenIcon />}
+                    onClick={() =>
+                      void navigator.clipboard.writeText(surfaceUrl.href).then(
+                        () => notify("Page address copied."),
+                        () => notify("Could not copy the page address."),
+                      )
                     }
                   >
-                    Copy link
+                    Copy page address
                   </Menu.Item>
                 ) : null}
                 <Menu.Item

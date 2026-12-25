@@ -6,6 +6,7 @@
 // rejected save puts its reason below the visible part of the form, on the first
 // try or a repeat, so the button seems to do nothing.
 // Evidence: test-results/settings-projects/receipt.json and screenshots.
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,21 +24,6 @@ const browser = await chromium.launch(
 );
 const steps: { step: string; listed: string[] }[] = [];
 
-async function openSetting(page: Page, name: string) {
-  await page
-    .getByRole("button", { name: "Settings", exact: true })
-    .filter({ visible: true })
-    .click();
-  // A phone opens Settings as a panel of buttons, not a menu.
-  await page
-    .getByRole("menuitem", { name, exact: true })
-    .or(
-      page
-        .getByRole("dialog", { name: "Settings", exact: true })
-        .getByRole("button", { name, exact: true }),
-    )
-    .click();
-}
 const projects = (page: Page) => page.locator(".workspace-projects");
 async function listed(page: Page, step: string, expected: string) {
   await openSetting(page, "Workspace settings");

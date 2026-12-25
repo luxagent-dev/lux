@@ -23,6 +23,7 @@
 // - The screens break at phone or desktop width, or in light or dark.
 // Uses the production Next server and PostgreSQL. Clerk and the email provider
 // are local fixtures; nothing leaves the machine.
+import { openSetting, openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -254,24 +255,9 @@ try {
       name,
     );
   };
-  const openSettings = async (page: Page, width: number) => {
-    const settings =
-      width === 390
-        ? page
-            .getByRole("navigation", { name: "Mobile navigation" })
-            .getByRole("button", { name: "Settings", exact: true })
-        : page.getByRole("button", { name: "Settings", exact: true });
-    await settings.click();
-  };
   const openConnections = async (page: Page, width: number) => {
     await page.goto(origin);
-    await openSettings(page, width);
-    await page
-      .getByRole(width === 390 ? "button" : "menuitem", {
-        name: "Connections",
-        exact: true,
-      })
-      .click();
+    await openSetting(page, "Connections");
     return page.getByRole("dialog", { name: "Connections", exact: true });
   };
   const openEmail = async (page: Page, width: number) => {
@@ -758,9 +744,10 @@ try {
     await adminView.context.close();
     const memberView = await open(member, width, "light", workspace);
     await memberView.page.goto(origin);
-    await openSettings(memberView.page, width);
+    await openSettingsMenu(memberView.page);
     await memberView.page
-      .getByText("Sign out", { exact: true })
+      .getByText("Log out", { exact: true })
+      .filter({ visible: true })
       .first()
       .waitFor();
     assert.equal(

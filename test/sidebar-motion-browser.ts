@@ -32,8 +32,6 @@ const receipt: Record<string, unknown>[] = [];
 
 type Frame = {
   width: number;
-  brandOpacity?: number;
-  brandDisplay?: string;
   labelOpacity: number;
   ellipsis: boolean;
   navTop: number;
@@ -50,7 +48,6 @@ const frame = (page: Page, time: number): Promise<Frame> =>
     for (const animation of document.getAnimations())
       animation.currentTime = time;
     const sidebar = document.querySelector(".lux-sidebar")!;
-    const brand = document.querySelector(".lux-sidebar .app-brand-label");
     const labels = [
       ...document.querySelectorAll(
         '.lux-sidebar [data-sidebar="menu-button"] > div > span',
@@ -83,22 +80,23 @@ const frame = (page: Page, time: number): Promise<Frame> =>
             }
           : undefined,
       width: sidebar.getBoundingClientRect().width,
-      brandOpacity: brand ? Number(getComputedStyle(brand).opacity) : undefined,
-      brandDisplay: brand ? getComputedStyle(brand).display : undefined,
       labelOpacity: Number(getComputedStyle(labels[0]!).opacity),
       ellipsis: labels.some(truncated),
     };
   }, time);
-const toggle = async (page: Page) => {
-  await page.evaluate(() => {
-    (
-      document.querySelector(
-        '.lux-sidebar [data-sidebar="trigger"]',
-      ) as HTMLElement
-    ).click();
-    for (const animation of document.getAnimations()) animation.pause();
+// The [ key folds and opens the sidebar.
+const toggle = (page: Page) =>
+  page.evaluate(() => {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "[", bubbles: true }),
+    );
+    return new Promise<void>((done) =>
+      requestAnimationFrame(() => {
+        for (const animation of document.getAnimations()) animation.pause();
+        done();
+      }),
+    );
   });
-};
 const settle = (page: Page) =>
   page.evaluate(() => {
     for (const animation of document.getAnimations()) animation.finish();
@@ -162,48 +160,38 @@ try {
       await page
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
-      if (workspace)
-        await page.locator(".lux-sidebar .workspace-switcher").waitFor();
+      await page.locator(".lux-sidebar .workspace-switcher").waitFor();
 
-      // One column: the logo, nav icons and collapse icon share a center line,
-      // and the collapse control is labeled and sized like a nav item.
+      // One column: the workspace mark, page icons and project icons share a
+      // center line, and every row is as tall as the next.
       const geometry = await page.evaluate(() => {
         const box = (selector: string) =>
           document.querySelector(selector)!.getBoundingClientRect();
         const icon = box('.lux-sidebar [data-sidebar="menu-button"] svg');
-        const item = box('.lux-sidebar [data-sidebar="menu-button"]');
-        const trigger = document.querySelector(
-          '.lux-sidebar [data-sidebar="trigger"]',
-        )!;
-        const triggerIcon = trigger
-          .querySelector("svg")!
-          .getBoundingClientRect();
-        const logo = box(
-          ".lux-sidebar .app-brand img, .lux-sidebar .workspace-tile",
-        );
+        const mark = box(".lux-sidebar .workspace-tile");
+        const folder = box(".sidebar-projects [data-sidebar=menu-button] svg");
         return {
           iconCenter: icon.x + icon.width / 2,
-          logoCenter: logo.x + logo.width / 2,
-          triggerIconCenter: triggerIcon.x + triggerIcon.width / 2,
-          itemHeight: item.height,
-          triggerHeight: trigger.getBoundingClientRect().height,
-          triggerLabel: getComputedStyle(trigger, "::after").content,
-          triggerColor: getComputedStyle(trigger).color,
-          itemColor: getComputedStyle(
-            document.querySelector(
-              '.lux-sidebar [data-sidebar="menu-button"]',
-            )!,
-          ).color,
+          markCenter: mark.x + mark.width / 2,
+          markWidth: mark.width,
+          projectCenter: folder.x + folder.width / 2,
+          itemHeight: box('.lux-sidebar [data-sidebar="menu-button"]').height,
+          projectHeight: box(".sidebar-projects [data-sidebar=menu-button]")
+            .height,
+          panelTop: box(".app-main").top,
         };
       });
       assert.ok(
-        Math.abs(geometry.logoCenter - geometry.iconCenter) <= 0.5,
-        `Logo is off the icon column: ${JSON.stringify(geometry)}`,
+        Math.abs(geometry.markCenter - geometry.iconCenter) <= 0.5,
+        `The mark is off the icon column: ${JSON.stringify(geometry)}`,
       );
-      assert.equal(geometry.triggerIconCenter, geometry.iconCenter);
-      assert.equal(geometry.triggerHeight, geometry.itemHeight);
-      assert.equal(geometry.triggerLabel, '"Collapse"');
-      assert.equal(geometry.triggerColor, geometry.itemColor);
+      assert.equal(geometry.projectCenter, geometry.iconCenter);
+      assert.equal(geometry.projectHeight, geometry.itemHeight);
+      assert.ok(geometry.panelTop > 0, "The page sits in a panel");
+      assert.equal(
+        await page.getByRole("button", { name: "Expand sidebar" }).count(),
+        0,
+      );
       receipt.push({
         colorScheme,
         workspace: workspace ?? null,
@@ -222,13 +210,14 @@ try {
           new RegExp(workspace),
         );
         await button.click();
+        await page.getByRole("menuitem", { name: "Switch workspace" }).click();
         const item = page.getByRole("menuitemradio", {
           name: new RegExp(workspace),
         });
         await item.waitFor();
         assert.ok(
           await item
-            .locator(".workspace-switcher-item")
+            .locator(".arc-item-text")
             .evaluate(
               (element) =>
                 element.scrollWidth <= element.clientWidth &&
@@ -238,7 +227,8 @@ try {
         );
         await page.screenshot({ path: `${output}/menu-${label}.png` });
         await page.keyboard.press("Escape");
-        await page.getByRole("menu").waitFor({ state: "hidden" });
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").first().waitFor({ state: "hidden" });
       }
 
       // The switcher is one nav-height row whose tile sits on the icon column
@@ -247,12 +237,15 @@ try {
       const steady = (step: Frame & { time: number }) => {
         const where = `${label} at ${step.time}ms, ${step.width}px: ${JSON.stringify(step)}`;
         assert.equal(step.navTop, navTop, `Nav moved, ${where}`);
-        if (!workspace) return;
         assert.ok(step.switcher, `Switcher missing, ${where}`);
         assert.equal(step.switcher.height, geometry.itemHeight, where);
         assert.equal(step.switcher.nameLines, 1, `Name wraps, ${where}`);
-        assert.equal(step.switcher.tileWidth, 20, `Tile hidden, ${where}`);
-        assert.equal(step.switcher.tileCenter, geometry.iconCenter, where);
+        assert.equal(
+          step.switcher.tileWidth,
+          geometry.markWidth,
+          `Tile hidden, ${where}`,
+        );
+        assert.equal(step.switcher.tileCenter, geometry.markCenter, where);
       };
 
       // Collapse: the wordmark fades with the labels, the labels are gone
@@ -261,17 +254,9 @@ try {
       const collapse: (Frame & { time: number })[] = [];
       for (const time of [0, 50, 100, 150, 200])
         collapse.push({ time, ...(await frame(page, time)) });
-      if (!workspace) {
-        assert.notEqual(collapse[0]!.brandDisplay, "none");
-        assert.ok(
-          (collapse[0]!.brandOpacity ?? 0) > 0.9,
-          JSON.stringify(collapse[0]),
-        );
-      }
       for (const step of collapse) {
         steady(step);
         assert.equal(step.ellipsis, false, `Ellipsis at ${step.time}ms`);
-        assert.equal(step.brandDisplay === "none", false);
         if (step.width < 130)
           assert.equal(
             Math.max(step.labelOpacity, step.switcher?.nameOpacity ?? 0),
@@ -300,11 +285,7 @@ try {
         assert.equal(step.ellipsis, false, `Ellipsis at ${step.time}ms`);
         if (step.width < 150)
           assert.equal(
-            Math.max(
-              step.labelOpacity,
-              step.brandOpacity ?? 0,
-              step.switcher?.nameOpacity ?? 0,
-            ),
+            Math.max(step.labelOpacity, step.switcher?.nameOpacity ?? 0),
             0,
             `Labels showing before there is room: ${JSON.stringify(step)}`,
           );
@@ -312,9 +293,8 @@ try {
       await settle(page);
       const end = { time: 1000, ...(await frame(page, 1000)) };
       steady(end);
-      if (workspace) assert.equal(end.switcher?.nameOpacity, 1);
+      assert.equal(end.switcher?.nameOpacity, 1);
       assert.equal(end.labelOpacity, 1);
-      if (!workspace) assert.equal(end.brandOpacity, 1);
       receipt.push({
         colorScheme,
         workspace: workspace ?? null,
@@ -331,13 +311,7 @@ try {
   });
   await reduced.goto(`${app.origin}/#agents`);
   await reduced.getByRole("heading", { name: "Agents", exact: true }).waitFor();
-  await reduced.evaluate(() =>
-    (
-      document.querySelector(
-        '.lux-sidebar [data-sidebar="trigger"]',
-      ) as HTMLElement
-    ).click(),
-  );
+  await reduced.keyboard.press("[");
   const motion = await reduced.evaluate(() =>
     document
       .getAnimations()
@@ -353,6 +327,12 @@ try {
     motion.every((time) => time <= 1),
     `Sidebar still animates with reduced motion: ${motion.join(", ")}ms`,
   );
+  // It stays folded on this device until the button at its foot opens it.
+  await reduced.reload();
+  const expand = reduced.getByRole("button", { name: "Expand sidebar" });
+  await expand.waitFor();
+  await expand.click();
+  await expand.waitFor({ state: "detached" });
   await reduced.close();
 
   // Known before this change: when collapsed, Kumo's icon-only nav buttons
@@ -372,7 +352,7 @@ try {
       {
         command: "node test/sidebar-motion-browser.ts",
         expected:
-          "Logo, nav and collapse icons share one center line; collapse control labeled and nav-sized; wordmark fades; no ellipsis; labels hidden below 130px on collapse and 150px on expand; no visible motion with reduced motion",
+          "Workspace mark, page and project icons share one center line; rows are equally tall; the name fades; the folded state is remembered; no ellipsis; labels hidden below 130px on collapse and 150px on expand; no visible motion with reduced motion",
         result: "passed",
         frames: receipt.map((entry) =>
           Object.fromEntries(

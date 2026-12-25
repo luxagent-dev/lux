@@ -24,6 +24,7 @@
 //
 // Needs the image (LUX_SERVER_IMAGE, built by `bun run test:self-hosted`) and
 // Podman. Containers reach this machine at LUX_TEST_HOST_FROM_CONTAINER.
+import { openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -297,8 +298,8 @@ try {
   assert.match(evidence.observation.body, /Total: \$12/);
   step("report and stored evidence survived the restart");
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await openSettingsMenu(page);
+  await page.getByRole("menuitem", { name: "Log out" }).click();
   await page.waitForURL(/\/sign-in$/);
   step("owner signed out");
   errors.assertNone();

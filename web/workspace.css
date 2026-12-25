@@ -216,6 +216,13 @@ span.frame-action {
   opacity: 0;
   transition: opacity 80ms ease-out;
 }
+/* The mark alone still takes a whole row's click. */
+.lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
+  .workspace-switcher.arc-button {
+  width: calc(var(--u) * 2);
+  max-width: none;
+  flex: none;
+}
 /* Out of the tab order too, once they have faded. */
 .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
   [data-sidebar="header"]
@@ -2135,10 +2142,6 @@ span.frame-action {
   gap: var(--space-2);
   margin: var(--space-3) 0;
 }
-.placeholder-actions {
-  display: flex;
-  gap: var(--space-2);
-}
 .placeholder-tabs {
   display: flex;
   gap: var(--space-6);
@@ -2185,18 +2188,6 @@ span.frame-action {
 }
 .placeholder-fields h3 {
   margin-bottom: var(--space-1);
-}
-.placeholder-panel {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-kumo-line);
-  border-radius: var(--radius-md);
-}
-.placeholder-panel h3 {
-  margin: 0;
 }
 .placeholder-setting {
   display: grid;
@@ -3507,29 +3498,6 @@ textarea,
   padding: var(--space-2);
   resize: vertical;
   font: inherit;
-}
-
-.settings-menu [role="menuitem"] {
-  min-height: 36px;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--text-base);
-  font-weight: var(--font-weight-normal);
-}
-.settings-menu [role="menuitem"]:not(:has(svg)) {
-  padding-left: var(--space-9);
-}
-.settings-menu [role="menuitem"] svg {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  flex-shrink: 0;
-}
-.settings-key-status {
-  display: block;
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-normal);
 }
 
 .agent-task {
@@ -5556,10 +5524,6 @@ ol.reproduction-steps li {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.workspace-actions {
-  display: grid;
-  gap: calc(var(--space-1) / 2);
 }
 .command-error {
   margin-top: var(--space-2);
@@ -9054,22 +9018,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   min-width: 280px;
   max-width: min(340px, calc(100vw - var(--space-8)));
 }
-.workspace-switcher-account {
-  padding: var(--space-2) var(--space-2) var(--space-1);
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-.workspace-switcher-item {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.workspace-switcher-role {
-  flex-shrink: 0;
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-xs);
-}
 .lux-workspace {
   --mobile-topbar-height: var(--space-14);
 }
@@ -11244,7 +11192,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: calc(var(--u) * 0.375);
+  gap: var(--space-2);
   padding: calc(var(--u) * 0.5) calc(var(--u) * 0.75);
   border-bottom: 1px solid var(--console-line);
 }
@@ -11394,10 +11342,20 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-list-more:is(:focus-visible, [data-popup-open]) {
   opacity: 1;
 }
+.finding-list-row:has(
+    > .finding-list-more:is(:focus-visible, [data-popup-open])
+  )
+  > .finding-list-age,
+.finding-list-row:hover:has(> .finding-list-more) > .finding-list-age {
+  visibility: hidden;
+}
 /* Nothing hovers on touch: a finding's page and Select hold the same actions. */
 @media (hover: none) {
   .arc-button.finding-list-more {
     display: none;
+  }
+  .finding-list-row:hover:has(> .finding-list-more) > .finding-list-age {
+    visibility: visible;
   }
 }
 /* One line where it fits: the console's wide row, in quiet columns. */

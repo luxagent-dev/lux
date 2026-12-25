@@ -1,9 +1,10 @@
 // Failures: theme controls are missing on phones; saved choices are ignored on
 // reload or first paint; OS changes overwrite a chosen mode; URL pins go stale;
 // switching in a preview loses the current screen or its entered text.
+import { chooseTheme, openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { chromium, type Page, type FrameLocator } from "playwright";
+import { chromium, type Page } from "playwright";
 import { checkPage } from "./ui-audit.ts";
 import { startDesignServer } from "./design-server.ts";
 
@@ -14,40 +15,31 @@ const app = await startDesignServer(output);
 const origin = app.origin;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const receipts: unknown[] = [];
-async function choose(page: Page | FrameLocator, label: string) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  if ("viewportSize" in page) {
-    const width = page.viewportSize()?.width;
-    const current = await page.locator("html").getAttribute("data-mode");
-    const report = await checkPage(page, policy);
-    await writeFile(
-      `${output}/settings-${width}-${current}.json`,
-      JSON.stringify(report, null, 2),
-    );
-    assert.deepEqual(report.findings, []);
-    await page.screenshot({
-      path: `${output}/settings-${width}-${current}.png`,
-    });
-  }
-  const action = page
-    .getByRole("menuitem", { name: label, exact: true })
-    .or(page.getByRole("button", { name: label, exact: true }));
-  const mobileLabel = action.locator(".mobile-menu-row > span");
-  if (await mobileLabel.count()) {
-    const box = await mobileLabel.boundingBox();
-    assert.ok(
-      box && box.width > 100 && box.height < 32,
-      "The theme action must fit on one readable line.",
-    );
-  }
-  await action.click();
+async function choose(page: Page, theme: "System" | "Light" | "Dark") {
+  const width = page.viewportSize()!.width;
+  await openSettingsMenu(page);
+  const current = await page.locator("html").getAttribute("data-mode");
+  const report = await checkPage(page, policy);
+  await writeFile(
+    `${output}/settings-${width}-${current}.json`,
+    JSON.stringify(report, null, 2),
+  );
+  assert.deepEqual(report.findings, []);
+  await page.screenshot({
+    path: `${output}/settings-${width}-${current}.png`,
+  });
+  await page.keyboard.press("Escape");
+  await chooseTheme(page, theme, width <= 900);
 }
 async function mode(page: Page, expected: string) {
   await page.waitForFunction(
-    ([value, background]) =>
+    ([value, workspace, other]) =>
       document.documentElement.dataset.mode === value &&
-      getComputedStyle(document.body).backgroundColor === background,
-    [expected, expected === "dark" ? "rgb(10, 10, 10)" : "rgb(250, 250, 250)"],
+      getComputedStyle(document.body).backgroundColor ===
+        (document.querySelector(".lux-workspace") ? workspace : other),
+    expected === "dark"
+      ? [expected, "rgb(12, 12, 12)", "rgb(10, 10, 10)"]
+      : [expected, "rgb(255, 255, 255)", "rgb(250, 250, 250)"],
   );
 }
 try {
@@ -90,7 +82,7 @@ try {
     });
     await page.goto(`${origin}/demo#agents`);
     await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
-    await choose(page, "Use dark mode");
+    await choose(page, "Dark");
     await mode(page, "dark");
     const report = await checkPage(page, policy);
     await writeFile(
@@ -103,13 +95,13 @@ try {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.emulateMedia({ colorScheme: "light" });
     await mode(page, "dark");
-    await choose(page, "Use light mode");
+    await choose(page, "Light");
     await mode(page, "light");
     await page.goto(`${origin}/demo#agents`);
     await mode(page, "light");
     await page.emulateMedia({ colorScheme: "dark" });
     await mode(page, "light");
-    await choose(page, "Use system theme");
+    await choose(page, "System");
     await mode(page, "dark");
     await page.emulateMedia({ colorScheme: "light" });
     await mode(page, "light");
@@ -145,7 +137,7 @@ try {
         .inputValue(),
       "Checkout",
     );
-    await choose(page.frameLocator("iframe"), "Use dark mode");
+    await chooseTheme(page.frameLocator("iframe"), "Dark", width <= 900);
     await mode(page, "dark");
     assert.equal(
       await page
@@ -159,7 +151,7 @@ try {
     await page
       .getByRole("searchbox", { name: "Search", exact: true })
       .fill("Checkout");
-    await choose(page, "Use dark mode");
+    await choose(page, "Dark");
     await mode(page, "dark");
     assert.equal(
       await page
@@ -186,7 +178,7 @@ try {
   );
   await blocked.goto(`${origin}/demo#agents`);
   await blocked.getByRole("heading", { name: "Agents", exact: true }).waitFor();
-  await choose(blocked, "Use dark mode");
+  await choose(blocked, "Dark");
   await mode(blocked, "dark");
   await blocked.reload();
   await mode(blocked, "dark");

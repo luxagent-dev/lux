@@ -123,9 +123,8 @@ export function FindingList({
                 />
               ) : null}
               {selection?.(item) ?? (
-                <span title={state?.name}>
+                <span role="img" aria-label={state?.name} title={state?.name}>
                   <FindingStateMark state={state} workflow={workflow} />
-                  <span className="sr-only">{state?.name}</span>
                 </span>
               )}
             </span>

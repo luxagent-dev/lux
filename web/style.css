@@ -148,9 +148,9 @@
   --console-fact: light-dark(#50504e, #a8a8a6);
   --console-nav: light-dark(#545452, #a4a4a2);
   --console-icon: light-dark(#5e5e5c, #9a9a9a);
-  --console-sub: light-dark(#6a6a68, #858585);
+  --console-sub: light-dark(#626260, #858585);
   --console-faint: light-dark(#6a6a68, #858585);
-  --console-closed: light-dark(#6f6f6d, #858585);
+  --console-closed: light-dark(#6a6a68, #858585);
   --console-active: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.07));
   --console-hover: light-dark(rgb(0 0 0 / 0.03), rgb(255 255 255 / 0.035));
   --console-edge: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.1));

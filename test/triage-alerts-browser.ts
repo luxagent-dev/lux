@@ -16,6 +16,8 @@
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
 //   unconfirmed findings are sent; disconnecting keeps the token.
+import { pickInFindingMenu, pickInFindingsMenu } from "./findings-page.ts";
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -345,11 +347,7 @@ try {
   // Mark the second finding as not a bug from its page.
   await queue(second.id, { state: "triage", reason: "Demo" });
   await page.goto(app.origin + `/#finding/${second.id}`);
-  await page
-    .getByRole("button", { name: "More finding actions", exact: true })
-    .click();
-  await pause(500);
-  await page.getByRole("button", { name: "Not a bug", exact: true }).click();
+  await pickInFindingMenu(page, "Not a bug");
   await page
     .getByLabel("Why is this expected?", { exact: true })
     .fill("Saved addresses are cleared on purpose after 90 days.");
@@ -371,7 +369,7 @@ try {
   await pause();
   await shot("5-inbox-note");
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export CSV", exact: true }).click();
+  await pickInFindingsMenu(page, "Export CSV");
   const download = await downloadPromise;
   assert.match(download.suggestedFilename(), /^lux-findings-.*\.csv$/);
   const downloaded = await readFile(await download.path(), "utf8");
@@ -379,10 +377,7 @@ try {
   await writeFile(`${output}/exported-findings.csv`, downloaded);
   await pause();
   // Connections: email and Jira.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page
-    .getByRole("menuitem", { name: "Connections", exact: true })
-    .click();
+  await openSetting(page, "Connections");
   const connections = page.getByRole("dialog", {
     name: "Connections",
     exact: true,
@@ -433,11 +428,7 @@ try {
   await page.keyboard.press("Escape");
   // Create a Jira issue from the finding.
   await page.goto(app.origin + `/#finding/${finding.id}`);
-  await page
-    .getByRole("button", { name: "More finding actions", exact: true })
-    .click();
-  await pause(500);
-  await page.getByRole("button", { name: "Jira issue", exact: true }).click();
+  await pickInFindingMenu(page, "Jira issue");
   await page.getByRole("dialog").getByText("Fieldwork (FW)").waitFor();
   await pause(500);
   await shot("8-jira-dialog");
@@ -631,7 +622,7 @@ try {
         .getByRole("button", { name: "Export CSV", exact: true })
         .waitFor();
       await audit("inbox");
-      await openConnections(view, width);
+      await openConnections(view);
       await view.getByText("Fieldwork (FW)").waitFor();
       await audit("connections");
       await view.close();
@@ -668,16 +659,8 @@ try {
   provider.close();
 }
 
-async function openConnections(view: Page, width: number) {
-  await view.getByRole("button", { name: "Settings", exact: true }).click();
-  if (width < 760)
-    await view
-      .getByRole("button", { name: "Connections", exact: true })
-      .click();
-  else
-    await view
-      .getByRole("menuitem", { name: "Connections", exact: true })
-      .click();
+async function openConnections(view: Page) {
+  await openSetting(view, "Connections");
   await view
     .getByRole("dialog", { name: "Connections", exact: true })
     .waitFor();

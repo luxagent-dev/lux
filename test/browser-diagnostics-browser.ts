@@ -1,6 +1,7 @@
 // Real Chromium -> production Next -> real Clerk JWT -> PostgreSQL quotas ->
 // structured logs. Only the external Clerk browser SDK and deliberate failures
 // are intercepted. No paid services or production accounts are used.
+import { openSettingsMenu } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -50,11 +51,8 @@ async function open(width = 1440, theme: "light" | "dark" = "dark") {
       reports.push(request.postDataJSON());
   });
   await page.goto(app.origin, { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", { name: "Settings", exact: true })
-    .filter({ visible: true })
-    .click();
-  await page.getByText("Add project", { exact: true }).waitFor();
+  await openSettingsMenu(page);
+  await page.getByText("Workspace settings", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   return { context, page, userId };
 }
@@ -149,11 +147,8 @@ try {
       assert.deepEqual(noticeReport.findings, []);
       await page.unroute("**/api/state*");
       await page.reload({ waitUntil: "domcontentloaded" });
-      await page
-        .getByRole("button", { name: "Settings", exact: true })
-        .filter({ visible: true })
-        .click();
-      await page.getByText("Add project", { exact: true }).waitFor();
+      await openSettingsMenu(page);
+      await page.getByText("Workspace settings", { exact: true }).waitFor();
       await page.keyboard.press("Escape");
       const caught = page.waitForResponse(
         (response) =>
@@ -195,10 +190,7 @@ try {
         page.waitForEvent("domcontentloaded"),
         page.keyboard.press("Enter"),
       ]);
-      await page
-        .getByRole("button", { name: "Settings", exact: true })
-        .filter({ visible: true })
-        .waitFor();
+      await page.locator("#findings-nav, .mobile-topbar").first().waitFor();
       await context.close();
     }
 

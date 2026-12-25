@@ -4,11 +4,21 @@
     "-apple-system",
     "BlinkMacSystemFont",
     "SF Pro Text",
-    "SF Pro Display"
+    "SF Pro Display",
+    "Inter",
+    "Instrument Sans"
   ],
   "fontSizes": [12, 13, 14, 16, 18, 24],
   "colorSchemes": ["light", "dark"],
   "typeRules": [
+    {
+      "selector": ".finding-comparison h3",
+      "sizes": [13]
+    },
+    {
+      "selector": ".arc-empty h2",
+      "sizes": [14]
+    },
     {
       "selector": ".review-source h1, .check-layout[data-pictures] h1",
       "sizes": [18]
@@ -19,14 +29,6 @@
     },
     {
       "selector": ".finding-inbox h1",
-      "sizes": [14]
-    },
-    {
-      "selector": ".finding-list-group h3, .finding-page .finding-comparison h3",
-      "sizes": [12]
-    },
-    {
-      "selector": ".finding-split-page .page-shell > .page-top h1, .arc-empty h2",
       "sizes": [14]
     },
     {
@@ -105,29 +107,14 @@
       "reason": "The fix settings form sits in a modal sheet over the agent page. The contrast checker counts page controls under the opaque sheet as overlapping elements, so it cannot measure these labels. They use the standard text tokens on the sheet background, which the other form labels in this sheet pass with."
     },
     {
-      "selector": ".finding-workspace-name",
-      "rules": ["content-clipping"],
-      "reason": "A long workspace name uses an ellipsis so the list's header stays one 48px row beside its actions. The button's accessible name, the workspace menu and the sidebar show the full name."
-    },
-    {
       "selector": ".finding-list-title a",
       "rules": ["content-clipping"],
-      "reason": "A title stops after two lines so one long finding cannot push the rest of the list away. The link's accessible name and tooltip hold the full title, and the open finding shows it whole."
+      "reason": "A title is cut at one line on wide screens and two on narrow ones, so one long finding cannot push the rest of the list away. The link's accessible name and tooltip hold the full title, and the open finding shows it whole."
     },
     {
-      "selector": ".finding-list-path, .finding-list-tags .finding-tag",
+      "selector": ".finding-list-area, .finding-crumb-area, .finding-crumb-area a",
       "rules": ["content-clipping"],
-      "reason": "The second line of a row stays one line. The path's tooltip and the open finding hold the full address and every tag."
-    },
-    {
-      "selector": ".finding-location .sub, .finding-split-page .page-shell > .page-top h1",
-      "rules": ["content-clipping"],
-      "reason": "The report's header stays one 48px row, level with the other two columns. Its tooltip holds the full address, which is also the link, and the report shows the full title."
-    },
-    {
-      "selector": ".finding-action-list .arc-button",
-      "rules": ["control-gap"],
-      "reason": "These are the rows of one menu, which opens over the action bar. They touch, as menu rows do, so moving the pointer down the list never leaves it. Each row is 32px high, and 44px on touch."
+      "reason": "The page a finding was seen on stays one line. The tooltip holds the full address, which is also the link."
     }
   ]
 }
