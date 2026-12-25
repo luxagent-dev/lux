@@ -198,6 +198,13 @@ async function clerkEnvironment(shared: boolean) {
     throw new Error(
       `Local sign-in requires Clerk development keys and a webhook signing secret in ${shared ? "the Infisical dev environment" : ".env.local"}. Production keys are not accepted.`,
     );
+  if (
+    values.STRIPE_SECRET_KEY &&
+    !/^(sk|rk)_test_/.test(values.STRIPE_SECRET_KEY)
+  )
+    throw new Error(
+      `Local Lux accepts only Stripe test keys. Replace STRIPE_SECRET_KEY in ${shared ? "the Infisical dev environment" : ".env.local"} with a key that starts with sk_test_ or rk_test_.`,
+    );
   return Object.fromEntries(
     [
       "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
