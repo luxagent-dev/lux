@@ -42,9 +42,14 @@ function fixture() {
       if (path === "/pulls" && method === "POST") {
         const pr = {
           number: 10 + pulls.length,
-          head: { ref: body.head, sha: refs.get(body.head) },
+          head: {
+            ref: body.head,
+            sha: refs.get(body.head),
+            repo: { full_name: "luxagent-dev/lux" },
+          },
           base: { ref: body.base },
           state: "open",
+          draft: false,
           html_url: "https://github.com/luxagent-dev/lux/pull/10",
         };
         pulls.push(pr);
@@ -96,6 +101,38 @@ test("scheduled admission pins dev once and a repeated schedule creates no extra
       null,
       2,
     ),
+  );
+});
+
+test("ineligible open pull requests do not get labeled or delay scheduling", async () => {
+  const f = fixture();
+  const batch = {
+    state: "open",
+    draft: false,
+    base: { ref: "main" },
+    head: {
+      ref: `lux-queue/batch/${sha("b")}`,
+      sha: sha("b"),
+      repo: { full_name: "luxagent-dev/lux" },
+    },
+  };
+  f.pulls.push(
+    {
+      ...batch,
+      number: 1,
+      head: { ...batch.head, repo: { full_name: "other/lux" } },
+    },
+    { ...batch, number: 2, draft: true },
+    { ...batch, number: 3, head: { ...batch.head, sha: sha("c") } },
+    { ...batch, number: 4, head: { ...batch.head, repo: null } },
+  );
+  const selected = await scheduleBatch(f.cloud, f.state);
+  assert.equal(selected.state, "submitted");
+  assert.deepEqual(
+    f.calls
+      .filter((call) => call.path.endsWith("/labels"))
+      .map((call) => call.path),
+    [`/issues/${selected.number}/labels`],
   );
 });
 
