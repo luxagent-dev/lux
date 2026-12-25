@@ -8,8 +8,15 @@
 // - an unreachable GitHub makes the sync change or delete anything.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,22 +27,14 @@ const git = (cwd: string, ...args: string[]) =>
 // Backup checks must execute the same affected feedback command and base as CI.
 test("backup CI retains the affected test command from the workflow", async () => {
   const { ciCommands } = await import("../scripts/mini-backup.mjs");
-  const root = mkdtempSync(join(tmpdir(), "lux-mini-commands-"));
-  try {
-    mkdirSync(join(root, ".github/workflows"), { recursive: true });
-    writeFileSync(
-      join(root, ".github/workflows/check.yml"),
-      'run: bun run --parallel --no-exit-on-error lint check\nrun: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"\n',
-    );
-    assert.deepEqual(ciCommands(root, "a".repeat(40)), [
-      ["bun", ["run", "lint"]],
-      ["bun", ["run", "check"]],
-      [process.execPath, ["scripts/ci-feedback.mjs", "--base", "a".repeat(40)]],
-    ]);
-    assert.throws(() => ciCommands(root, "not-a-commit"));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const workflow =
+    'run: bun run --parallel --no-exit-on-error lint check\nrun: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"\n';
+  assert.deepEqual(ciCommands(workflow, "a".repeat(40)), [
+    ["bun", ["run", "lint"]],
+    ["bun", ["run", "check"]],
+    ["node", ["scripts/ci-feedback.mjs", "--base", "a".repeat(40)]],
+  ]);
+  assert.throws(() => ciCommands(workflow, "not-a-commit"));
 });
 
 function setup() {
@@ -80,6 +79,66 @@ function setup() {
   };
   return { root, github, mini, work, commit, sync, head };
 }
+
+test("backup checks stop when the isolated worker is unavailable", (t) => {
+  const s = setup();
+  t.after(() => rmSync(s.root, { recursive: true, force: true }));
+  const bin = join(s.root, "bin");
+  mkdirSync(bin);
+  for (const directory of ["scripts", "src", ".github/workflows"])
+    mkdirSync(join(s.work, directory), { recursive: true });
+  copyFileSync(script, join(s.work, "scripts/mini-backup.mjs"));
+  copyFileSync(
+    new URL("../src/repository.ts", import.meta.url),
+    join(s.work, "src/repository.ts"),
+  );
+  writeFileSync(
+    join(s.work, ".github/workflows/check.yml"),
+    "run: bun run --parallel lint\n",
+  );
+  writeFileSync(join(s.work, "package.json"), '{"scripts":{"lint":"exit 0"}}');
+  git(s.work, "add", ".");
+  s.commit("base");
+  git(s.work, "push", "-q", "github", "main");
+  git(s.work, "checkout", "-q", "-b", "candidate");
+  s.commit("candidate");
+  git(s.work, "push", "-q", "github", "candidate");
+  writeFileSync(
+    join(bin, "podman"),
+    "#!/bin/sh\necho worker-unavailable >&2\nexit 125\n",
+    { mode: 0o755 },
+  );
+  const hostBun = join(s.root, "host-bun");
+  writeFileSync(join(bin, "bun"), '#!/bin/sh\ntouch "$HOST_BUN"\nexit 1\n', {
+    mode: 0o755,
+  });
+
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(s.work, "scripts/mini-backup.mjs"),
+      "check",
+      "--head",
+      "candidate",
+      "--base",
+      "main",
+      "--remote",
+      "github",
+    ],
+    {
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        HOST_BUN: hostBun,
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /worker-unavailable/);
+  assert.equal(existsSync(hostBun), false);
+  assert.equal(existsSync(join(s.work, "test-results/mini-ci")), false);
+});
 
 test("sync creates the backup and fast-forwards branches GitHub moved", (t) => {
   const s = setup();
