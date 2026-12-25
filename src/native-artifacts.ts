@@ -20,6 +20,19 @@ import { publishRepair, repairGithub } from "./repair-github.ts";
 // Files downloaded at the same time. Each is at most a few megabytes.
 const DOWNLOADS = 5;
 
+const outputs = "/workspace/outputs/";
+// Lux chose these names and finds the files by them.
+const FAILURE_FILE =
+  /^\/workspace\/outputs\/(?:browser\/)?failure-(?:context\.json|screenshot\.png)$/;
+
+// The path saved with a file. A saved login can be a common word, so a match
+// hides only that part of the name; the file itself is always kept.
+function storedPath(path: string, secrets: string[]) {
+  return FAILURE_FILE.test(path)
+    ? path
+    : outputs + redact(path.slice(outputs.length), secrets);
+}
+
 // Copy bounded, immutable output before deleting the sandbox. Evidence remains
 // private in Lux storage; provider artifact links are never the only copy.
 export async function retainNativeArtifacts(
@@ -49,7 +62,7 @@ async function retainArtifactPass(
     (a) =>
       a.session_id === run.sessionId &&
       a.turn_id === turnId &&
-      a.path.startsWith("/workspace/outputs/"),
+      a.path.startsWith(outputs),
   );
   await retainGeneratedFiles(store, run, api, turnId, artifacts, secrets);
   const saved = await store.forRun("evidence", run.id, false);
@@ -59,6 +72,14 @@ async function retainArtifactPass(
   const evidenceBodies = new Map<string, string>();
   const recordingPaths = new Set<string>();
   let bodiesLoaded = false;
+  // Saved text hides credentials, so a file named after one appears there as
+  // its hidden name.
+  const mentions = (body: string | undefined, path: string) =>
+    !!body && (body.includes(path) || body.includes(redact(path, secrets)));
+  const recordingMentioned = (path: string) =>
+    recordingPaths.has(path) ||
+    (redact(path, secrets) !== path &&
+      [...evidenceBodies.values()].some((body) => mentions(body, path)));
   // Unread -> loaded when a possible recording or a retained output needs
   // finding links. Repeated output links reuse this pass's immutable bodies.
   const loadBodies = async () => {
@@ -107,7 +128,7 @@ async function retainArtifactPass(
     .filter(
       (a) =>
         (/\.(txt|json|png|jpe?g)$/i.test(a.path) ||
-          (recordingPaths.has(a.path) && /\.(mp4|webm)$/i.test(a.path))) &&
+          (/\.(mp4|webm)$/i.test(a.path) && recordingMentioned(a.path))) &&
         !a.path.endsWith("/repair.json") &&
         !a.path.startsWith("/workspace/outputs/files/"),
     )
@@ -168,7 +189,10 @@ async function retainArtifactPass(
       phase: run.phase,
       kind: "agent_artifact",
       contextId: run.sessionId!,
-      action: { action: "Saved agent output", path: artifact.path },
+      action: {
+        action: "Saved agent output",
+        path: storedPath(artifact.path, secrets),
+      },
       observation: {
         artifactId: artifact.id,
         url: run.snapshot.project.origin,
@@ -194,7 +218,7 @@ async function retainArtifactPass(
     for (const finding of findings) {
       if (
         finding.evidenceIds.some((id) =>
-          evidenceBodies.get(id)?.includes(artifact.path),
+          mentions(evidenceBodies.get(id), artifact.path),
         )
       ) {
         const current = await store.get("finding", finding.id);
