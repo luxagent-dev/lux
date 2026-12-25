@@ -41,6 +41,7 @@ import { FINDINGS_PAGE } from "./finding-list-page.ts";
 import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
 import { savedFindingView, saveFindingView } from "./finding-view-memory.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { LockedFeature } from "./locked-feature.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
@@ -177,6 +178,18 @@ const roleLabel: Record<FindingWorkspace["role"], string> = {
   member: "Member",
 };
 
+const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue =>
+  queue.items.some((item) => ids.has(item.id) && !item.readAt)
+    ? {
+        ...queue,
+        items: queue.items.map((item) =>
+          ids.has(item.id) && !item.readAt
+            ? { ...item, readAt: new Date().toISOString() }
+            : item,
+        ),
+      }
+    : queue;
+
 export function FindingInbox({
   request,
   search,
@@ -188,6 +201,8 @@ export function FindingInbox({
   companyName,
   readOnly = false,
   changed,
+  changes: outsideChanges = 0,
+  beside,
 }: {
   /** The open company workspace, or nothing in a personal one. */
   companyName?: string;
@@ -202,7 +217,19 @@ export function FindingInbox({
   readOnly?: boolean;
   /** Called after a change that can move findings between lists. */
   changed?: () => void;
+  /** Grows when a finding changes outside this list, so it is read again. */
+  changes?: number;
+  /** On wide screens the list stays beside the finding it opened. */
+  beside?: {
+    openId?: string;
+    /** The open finding as last loaded. */
+    finding?: FindingQueueItem;
+    /** The finding last saved as read. */
+    read?: { id: string };
+  };
 }) {
+  const split = !!beside;
+  const openId = beside?.openId;
   const [workspaces, setWorkspaces] = useState<FindingWorkspace[]>([]);
   const [workspaceOwner, setWorkspaceOwner] = useState("");
   const [members, setMembers] = useState<
@@ -232,6 +259,13 @@ export function FindingInbox({
   const shownHash = useRef("");
   // The row last opened, or the one the keyboard is on.
   const [cursor, setCursor] = useState(() => savedFindingView()?.selected);
+  // Rows read here, which a list of unread findings would drop from under the
+  // reader. They belong to one page of one view.
+  const [kept, setKept] = useState<{
+    view: string;
+    rows: { item: FindingQueueItem; index: number }[];
+  }>({ view: "", rows: [] });
+  const readTimes = useRef(new Map<string, number>());
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const sequence = useRef(0),
     alive = useRef(true),
@@ -280,14 +314,19 @@ export function FindingInbox({
     setSelected([]);
   };
   useEffect(() => {
-    const read = () => {
+    const read = (event?: Event) => {
       try {
         setLocationError("");
-        const { hash } = window.location;
-        // Leaving for a finding, or back to the list already on screen.
-        if (isFindingAddress(hash) || (hash && hash === shownHash.current))
-          return;
         const saved = savedFindingView();
+        let { hash } = window.location;
+        // Leaving for a finding, or back to the list already on screen.
+        if (
+          event &&
+          (isFindingAddress(hash) || (hash && hash === shownHash.current))
+        )
+          return;
+        // Beside a finding opened by its own address, the list as it was left.
+        if (isFindingAddress(hash)) hash = saved?.hash ?? "";
         const view = findingViewLocation(hash);
         if (view) {
           if (saved?.hash === hash) restore.current = saved;
@@ -346,39 +385,97 @@ export function FindingInbox({
   // from one finding to the next.
   const selectedRow = useRef(cursor);
   selectedRow.current = cursor;
+  const rows = useRef<HTMLDivElement>(null);
+  const shown = useRef<{ ids: string[]; total: number }>({ ids: [], total: 0 });
+  const saveView = useRef<() => void>(undefined);
+  const openRow = useRef(openId);
+  openRow.current = openId;
   useEffect(() => {
-    if (!viewHash || !queue) return;
-    let top = window.scrollY;
+    if (!viewHash || !queue || queue.page !== page) return;
+    // Beside a finding the rows scroll on their own.
+    const scroller = split ? rows.current! : window;
+    const position = () => (split ? rows.current?.scrollTop : window.scrollY);
+    const { ids, total } = shown.current;
+    let top = position() ?? 0;
     const save = () => {
       saveFindingView({
         hash: viewHash,
         page,
         top,
-        ids: queue.items.map((item) => item.id),
+        ids,
         start: (page - 1) * FINDINGS_PAGE,
-        total: queue.total,
+        total,
         selected: selectedRow.current,
       });
     };
     const scrolled = () => {
-      top = window.scrollY;
+      top = position() ?? top;
     };
     const waiting = restore.current;
     if (waiting) {
       restore.current = undefined;
       top = waiting.top;
-      requestAnimationFrame(() => window.scrollTo({ top: waiting.top }));
+      requestAnimationFrame(() => scroller.scrollTo({ top: waiting.top }));
     }
     save();
-    window.addEventListener("scroll", scrolled, { passive: true });
+    saveView.current = save;
+    scroller.addEventListener("scroll", scrolled, { passive: true });
     window.addEventListener("pagehide", save);
     return () => {
-      window.removeEventListener("scroll", scrolled);
+      scroller.removeEventListener("scroll", scrolled);
       window.removeEventListener("pagehide", save);
+      // The open finding has moved on to another page, which is saved instead.
+      if (split && openRow.current && !ids.includes(openRow.current)) return;
       // Leaving Findings has already forgotten the list; keep it that way.
       if (/^#findings?[/?]/.test(window.location.hash)) save();
     };
-  }, [viewHash, page, queue]);
+  }, [viewHash, page, queue, split]);
+  // The list follows the finding beside it, onto its next page too, and only
+  // moves when that row is out of sight.
+  const followed = useRef<string>(undefined);
+  useEffect(() => {
+    if (!split || !openId) followed.current = undefined;
+    if (!split || !openId || !queue || followed.current === openId) return;
+    const index = shown.current.ids.indexOf(openId);
+    if (index < 0) {
+      const saved = savedFindingView();
+      const at = saved?.hash === viewHash ? saved.ids.indexOf(openId) : -1;
+      const next = Math.floor(((saved?.start ?? 0) + at) / FINDINGS_PAGE) + 1;
+      if (at >= 0 && next !== page) {
+        setPage(next);
+        setSelected([]);
+        return;
+      }
+    }
+    followed.current = openId;
+    if (index < 0) return;
+    setCursor(openId);
+    selectedRow.current = openId;
+    saveView.current?.();
+    rows.current
+      ?.querySelector(`[data-finding-id="${CSS.escape(openId)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+    const item = queue.items.find((row) => row.id === openId);
+    if (item && filters.unreadOnly)
+      setKept((current) => {
+        const view = `${viewHash} ${page}`;
+        const others = current.view === view ? current.rows : [];
+        return {
+          view,
+          rows: [
+            ...others.filter((row) => row.item.id !== openId),
+            { item, index },
+          ],
+        };
+      });
+  }, [split, openId, queue, viewHash, page, filters.unreadOnly]);
+  // The dot goes as soon as the finding is saved as read.
+  const read = beside?.read;
+  useEffect(() => {
+    if (!read) return;
+    readTimes.current.set(read.id, Date.now());
+    setQueue((current) => current && markRead(current, new Set([read.id])));
+  }, [read]);
   const loadWorkspaces = useCallback(async () => {
     const values = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
@@ -439,6 +536,7 @@ export function FindingInbox({
     const timer = window.setTimeout(() => {
       setLoading(true);
       setError("");
+      const started = Date.now();
       const query = {
         ...listQuery(search, projectId, filters, sort, status, workspaceOwner),
         page,
@@ -447,7 +545,11 @@ export function FindingInbox({
       void request<FindingQueue>("/api/findings/search", "POST", query)
         .then((value) => {
           if (attempt !== sequence.current) return;
-          setQueue(value);
+          // An answer from before a finding was read still calls it unread.
+          const since = [...readTimes.current]
+            .filter(([, time]) => time > started)
+            .map(([id]) => id);
+          setQueue(markRead(value, new Set(since)));
         })
         .catch((cause) => {
           if (attempt === sequence.current)
@@ -476,6 +578,7 @@ export function FindingInbox({
     locationError,
     page,
     revision,
+    outsideChanges,
   ]);
   const searched = useRef({ search, projectId });
   useEffect(() => {
@@ -582,14 +685,34 @@ export function FindingInbox({
   ) as [keyof Filters, string | boolean][];
   const hasDate = filters.createdPeriod !== "all";
   const hasFilters = !!(search || projectId || active.length || hasDate);
-  const items = queue?.items || [];
+  const items = [...(queue?.items || [])];
+  if (kept.view === `${viewHash} ${page}` && filters.unreadOnly)
+    for (const { item, index } of kept.rows) {
+      const row = item.id === beside?.finding?.id ? beside.finding : item;
+      const category = queue?.workflow.find(
+        ({ key }) => key === (row.queueState || "triage"),
+      )?.category;
+      // Reading keeps a row here. Closing or snoozing it does not.
+      const leaves =
+        ["needs_review", "mine"].includes(status) &&
+        (category !== "open" || isFindingSnoozed(row));
+      if (!leaves && !items.some(({ id }) => id === item.id))
+        items.splice(index, 0, {
+          ...row,
+          readAt: row.readAt ?? new Date().toISOString(),
+        });
+    }
+  shown.current = {
+    ids: items.map(({ id }) => id),
+    total: (queue?.total ?? 0) + items.length - (queue?.items.length ?? 0),
+  };
   // The keys work from anywhere on the page, not only from a focused row.
-  const rows = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const step = (event: globalThis.KeyboardEvent) => {
       const by = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[event.key];
       const target = event.target as Element;
-      const open = event.key === "Enter" && target === document.body;
+      // Beside a finding, only a row that shows its focus opens.
+      const open = !split && event.key === "Enter" && target === document.body;
       if ((!by && !open) || event.shiftKey || !pageKey(event)) return;
       const links = [
         ...(rows.current?.querySelectorAll<HTMLElement>(
@@ -619,7 +742,7 @@ export function FindingInbox({
     };
     document.addEventListener("keydown", step);
     return () => document.removeEventListener("keydown", step);
-  }, []);
+  }, [split]);
   const workflow = Object.fromEntries(
     (queue?.workflow || []).map((s) => [s.key, s.name]),
   );
@@ -936,14 +1059,16 @@ export function FindingInbox({
               </Menu.RadioGroup>
             </Menu.Group>
             <Menu.Separator />
-            <Menu.CheckItem
-              checked={filters.unreadOnly}
-              onCheckedChange={(unreadOnly) =>
-                changeFilters({ ...filters, unreadOnly })
-              }
-            >
-              Unread only
-            </Menu.CheckItem>
+            {readOnly ? null : (
+              <Menu.CheckItem
+                checked={filters.unreadOnly}
+                onCheckedChange={(unreadOnly) =>
+                  changeFilters({ ...filters, unreadOnly })
+                }
+              >
+                Unread only
+              </Menu.CheckItem>
+            )}
             <Menu.Sub
               label="Severity"
               value={
@@ -1141,11 +1266,21 @@ export function FindingInbox({
             key={workspaceOwner}
             items={items}
             workflow={queue?.workflow || []}
-            selected={cursor}
+            selected={split ? undefined : cursor}
             onSelect={(item) => setCursor(item.id)}
-            onOpen={(item) => {
+            open={openId}
+            unreadMarks={!readOnly}
+            onOpen={(item, event) => {
               // Remembered before the page changes, for the way back.
               selectedRow.current = item.id;
+              if (!split || event.metaKey || event.ctrlKey || event.shiftKey)
+                return;
+              saveView.current?.();
+              if (!openId) return;
+              // One entry in the history for them all, so Back is the list.
+              event.preventDefault();
+              if (openId !== item.id)
+                window.location.replace(findingHref(item.id));
             }}
             actions={
               readOnly
@@ -1179,7 +1314,7 @@ export function FindingInbox({
             }
           />
         ) : null}
-        {queue && !queue.items.length && !loading && !error ? (
+        {queue && !items.length && !loading && !error ? (
           <div className="finding-inbox-empty">
             {hasFilters ? (
               <EmptyState
@@ -1230,6 +1365,7 @@ export function FindingInbox({
             setPage={(v) => {
               setPage(v);
               setSelected([]);
+              if (split) rows.current?.scrollTo({ top: 0 });
             }}
             controls="simple"
           />
@@ -1486,16 +1622,18 @@ export function FindingInbox({
                       })
                     }
                   />
-                  <Checkbox
-                    label="Unread only"
-                    checked={panel.draft.unreadOnly}
-                    onCheckedChange={(v) =>
-                      setPanel({
-                        ...panel,
-                        draft: { ...panel.draft, unreadOnly: v },
-                      })
-                    }
-                  />
+                  {readOnly ? null : (
+                    <Checkbox
+                      label="Unread only"
+                      checked={panel.draft.unreadOnly}
+                      onCheckedChange={(v) =>
+                        setPanel({
+                          ...panel,
+                          draft: { ...panel.draft, unreadOnly: v },
+                        })
+                      }
+                    />
+                  )}
                 </div>
               </div>
             ) : null}

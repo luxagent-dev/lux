@@ -37,12 +37,16 @@ export function savedFindingView(): SavedFindingView | undefined {
   return undefined;
 }
 
+/** Sent when the list changes under a finding open beside it, or the reverse. */
+export const FINDING_VIEW_SAVED = "lux:finding-view";
+
 export function saveFindingView(view: SavedFindingView) {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(view));
   } catch {
     // The list still works; it only forgets its place.
   }
+  window.dispatchEvent(new Event(FINDING_VIEW_SAVED));
 }
 
 /** Changes part of what is remembered and keeps the rest, such as the scroll. */

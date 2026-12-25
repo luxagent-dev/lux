@@ -87,6 +87,7 @@ import {
   useState,
   type FormEvent,
   type ComponentType,
+  type ComponentProps,
   type ReactNode,
   type ReactElement,
   type ReactPromise,
@@ -559,12 +560,17 @@ export function Dashboard({
   const [agentSort, setAgentSort] = useState<AgentListOrder>("status");
   // Wide screens show the agents beside the open one.
   const wide = useMediaQuery("(min-width: 1100px)");
+  // From here a finding opens beside its list instead of on its own page.
+  const roomForFinding = useMediaQuery("(min-width: 1024px)");
   // Counts saved changes to findings, so their count is read again.
   const [findingChanges, setFindingChanges] = useState(0);
   const findingChanged = useCallback(
     () => setFindingChanges((value) => value + 1),
     [],
   );
+  // The finding last saved as read: its dot goes, and the count goes down.
+  const [readFinding, setReadFinding] = useState<{ id: string }>();
+  const findingRead = useCallback((id: string) => setReadFinding({ id }), []);
   const [runPage, setRunPage] = useState(1);
   const [runTab, setRunTab] = useState("overview");
   const { rememberRoute, origin, returnFindingId, returnDisclosures } =
@@ -1346,27 +1352,35 @@ export function Dashboard({
     }
   };
 
-  // How many findings wait, beside Findings in the sidebar.
-  const [openFindings, setOpenFindings] = useState(0);
-  const readsFindings = !!state && state.role !== "billing";
+  // How many open findings this person has not read, beside Findings in the
+  // sidebar and where a finding would open. A role that cannot save what it
+  // reads has no unread findings.
+  const [unreadFindings, setUnreadFindings] = useState<number>();
+  const marksRead =
+    !!state &&
+    state.role !== "billing" &&
+    (!state.permissions || state.permissions.includes("write"));
   const workspaceRevision = state?.revision;
   useEffect(() => {
-    if (!readsFindings) return;
+    if (!marksRead) return;
     let live = true;
     void request<{ total: number }>("/api/findings/search", "POST", {
       feedStatus: "needs_review",
       snooze: "active",
+      unreadOnly: true,
       page: 1,
       pageSize: 1,
     })
       .then((queue) => {
-        if (live) setOpenFindings(queue.total);
+        if (live) setUnreadFindings(queue.total);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setUnreadFindings((known) => known ?? 0);
+      });
     return () => {
       live = false;
     };
-  }, [request, readsFindings, workspaceRevision, findingChanges]);
+  }, [request, marksRead, workspaceRevision, findingChanges, readFinding]);
 
   // The tab names the page, or the finding, run or agent on it.
   const tab =
@@ -1408,7 +1422,7 @@ export function Dashboard({
           : undefined
       }
       counts={{
-        findings: openFindings,
+        findings: unreadFindings ?? 0,
         runs: state ? waitingRuns(state).length : 0,
       }}
       switcher={
@@ -1491,7 +1505,11 @@ export function Dashboard({
   if (!state)
     return frame(
       [],
-      <BootPage route={route} backLink={backLink}>
+      <BootPage
+        route={route}
+        backLink={backLink}
+        loading={session !== "expired" && !notice.message}
+      >
         {session === "expired" ? (
           <SessionNotice />
         ) : notice.message ? (
@@ -1565,6 +1583,11 @@ export function Dashboard({
     },
   );
   const split = wide && route.name === "agent";
+  // Until a workspace has a finding, its setup has the page to itself.
+  const findingSplit =
+    roomForFinding &&
+    (route.name === "finding" ||
+      (route.name === "findings" && state.findings.length > 0));
   const currentWorkspace = workspaces?.workspaces.find(
     (workspace) => workspace.owner === workspaces.current,
   );
@@ -1602,6 +1625,7 @@ export function Dashboard({
         ? currentWorkspace.name
         : undefined,
     findingChanged,
+    findingRead,
     refreshSlot,
     openEditor,
     editorOpen: Boolean(editor),
@@ -1796,188 +1820,222 @@ export function Dashboard({
     settingsPage ?? (
       <main
         data-session-expired={session === "expired" || undefined}
-        className={`${mainClassFor(route)}${split ? " agent-split-page" : ""}`}
+        className={
+          findingSplit
+            ? "app-main finding-split-page"
+            : `${mainClassFor(route)}${split ? " agent-split-page" : ""}`
+        }
       >
-        {split ? (
-          <AgentNavigator
-            {...viewProps}
-            selectedId={route.id}
-            search={search}
-            setSearch={(value) => {
-              setSearch(value);
-              setRunPage(1);
-            }}
-          />
+        {findingSplit ? (
+          <div className="finding-list-pane">
+            <DeferredContent placeholder={<FindingListPlaceholder />}>
+              <FindingsView
+                {...viewProps}
+                changes={findingChanges}
+                beside={{
+                  openId: route.name === "finding" ? route.id : undefined,
+                  finding: openedFinding,
+                  read: readFinding,
+                }}
+                findingChanged={() => {
+                  findingChanged();
+                  if (route.name === "finding") void refresh(true);
+                }}
+              />
+            </DeferredContent>
+          </div>
         ) : null}
-        {backLink && !split ? (
-          <header className="app-header">{backLink}</header>
-        ) : null}
-        {route.name === "finding" ? (
-          <FindingCrumbs
-            id={route.id}
-            back={findingReturn(origin)}
-            finding={openedFinding}
-            origin={
-              state.projects.find(
-                (project) => project.id === openedFinding?.projectId,
-              )?.origin
-            }
-            request={request}
-            notify={notify}
-          />
-        ) : null}
-        <div className="page-shell">
-          {noticeBanner}
-          {!["reviews", "checks", "check", "findings"].includes(route.name) &&
-          // A finding shows its own title, unless it could not be read.
-          (route.name !== "finding" ||
-            (detailError?.id === route.id &&
-              queueFinding?.finding.id !== route.id)) ? (
-            <section className="page-top">
-              <div>
-                {title ? (
-                  <h1>{title}</h1>
-                ) : (
-                  <Placeholder width={280} size="title" />
-                )}
-              </div>
-              {canCreate &&
-              route.name !== "runs" &&
-              !(route.name === "agents" && !state.agents.length) ? (
-                <Button
-                  id="new-agent"
-                  className="primary-action"
-                  icon={<PlusIcon />}
-                  onClick={() =>
-                    route.name === "agents"
-                      ? setQuickStartOpen(true)
-                      : openEditor({
-                          type: state.projects.length ? "agent" : "setup",
-                        })
-                  }
-                >
-                  Create agent
-                </Button>
-              ) : null}
-            </section>
-          ) : null}
-          {route.name === "agents" ? (
-            <LockedFeature name="Agent swarm" className="mobile-locked" />
-          ) : null}
-          {route.name === "agents" && session === "ready" ? (
-            <QuickStart
-              request={request}
-              refresh={refresh}
-              sites={state.projects.map((project) => project.origin)}
-              start={start}
-              modal={
-                state.agents.length
-                  ? {
-                      open: quickStartOpen,
-                      onOpenChange: (open) => {
-                        setQuickStartOpen(open);
-                        if (!open)
-                          requestAnimationFrame(() =>
-                            document.getElementById("new-agent")?.focus(),
-                          );
-                      },
-                    }
-                  : undefined
-              }
-              manual={() => {
-                setQuickStartOpen(false);
-                openEditor({
-                  type: state.projects.length ? "agent" : "setup",
-                });
+        <FindingPane shown={findingSplit}>
+          {split ? (
+            <AgentNavigator
+              {...viewProps}
+              selectedId={route.id}
+              search={search}
+              setSearch={(value) => {
+                setSearch(value);
+                setRunPage(1);
               }}
             />
           ) : null}
-          {(route.name === "agents" && state.agents.length > 0) ||
-          (route.name === "runs" && state.runs.length > 0) ? (
-            <div className="toolbar filter-toolbar">
-              <div className="search-field">
-                <SearchIcon />
-                <Input
-                  ref={searchInput}
-                  aria-label="Search"
-                  maxLength={200}
-                  type="search"
-                  value={search}
-                  onValueChange={(value) => {
-                    setSearch(value);
-                    setRunPage(1);
-                  }}
-                  placeholder={`Search ${section}`}
-                />
-              </div>
-              {state.bounded ? (
-                <HistorySelect
-                  kind="project"
-                  request={request}
-                  label="Filter by project"
-                  value={projectFilter}
-                  onChange={setProjectFilter}
-                  optional
-                  initialItems={Object.fromEntries(
-                    state.projects.map((p) => [p.id, p.name]),
-                  )}
-                />
-              ) : (
-                <Select
-                  aria-label="Filter by project"
-                  value={projectFilter || null}
-                  onValueChange={(value) => {
-                    setProjectFilter(String(value ?? ""));
-                    setRunPage(1);
-                  }}
-                  placeholder="All projects"
-                  items={{
-                    "": "All projects",
-                    ...Object.fromEntries(
-                      state.projects.map((project) => [
-                        project.id,
-                        project.name,
-                      ]),
-                    ),
-                  }}
-                />
-              )}
-              {route.name === "agents" ? (
-                <AgentOrganizationControls
-                  view={agentView}
-                  sort={agentSort}
-                  setView={(value) => {
-                    setAgentView(value);
-                    setRunPage(1);
-                  }}
-                  setSort={(value) => {
-                    setAgentSort(value);
-                    setRunPage(1);
-                  }}
-                />
-              ) : null}
-              <span className="toolbar-refresh" ref={setRefreshSlot} />
-            </div>
+          {backLink && !split ? (
+            <header className="app-header">{backLink}</header>
           ) : null}
-          <div id="content">
-            <DeferredContent
-              key={route.name}
-              suspend={!["agents", "runs"].includes(route.name)}
-              placeholder={<RoutePlaceholder route={route} />}
-            >
-              {route.name === "usage" ? (
-                <UsagePage
-                  state={state}
-                  request={request}
-                  manageCredits={() => setDialog("billing")}
-                  manageLimits={() => navigate("workspace/general")}
-                />
-              ) : (
-                <WorkspaceView {...viewProps} />
-              )}
-            </DeferredContent>
+          {route.name === "finding" ? (
+            <FindingCrumbs
+              id={route.id}
+              back={findingReturn(origin)}
+              beside={findingSplit}
+              finding={openedFinding}
+              origin={
+                state.projects.find(
+                  (project) => project.id === openedFinding?.projectId,
+                )?.origin
+              }
+              request={request}
+              notify={notify}
+            />
+          ) : null}
+          <div className="page-shell">
+            {noticeBanner}
+            {!["reviews", "checks", "check", "findings"].includes(route.name) &&
+            // A finding shows its own title, unless it could not be read.
+            (route.name !== "finding" ||
+              (detailError?.id === route.id &&
+                queueFinding?.finding.id !== route.id)) ? (
+              <section className="page-top">
+                <div>
+                  {title ? (
+                    <h1>{title}</h1>
+                  ) : (
+                    <Placeholder width={280} size="title" />
+                  )}
+                </div>
+                {canCreate &&
+                route.name !== "runs" &&
+                !(route.name === "agents" && !state.agents.length) ? (
+                  <Button
+                    id="new-agent"
+                    className="primary-action"
+                    icon={<PlusIcon />}
+                    onClick={() =>
+                      route.name === "agents"
+                        ? setQuickStartOpen(true)
+                        : openEditor({
+                            type: state.projects.length ? "agent" : "setup",
+                          })
+                    }
+                  >
+                    Create agent
+                  </Button>
+                ) : null}
+              </section>
+            ) : null}
+            {route.name === "agents" ? (
+              <LockedFeature name="Agent swarm" className="mobile-locked" />
+            ) : null}
+            {route.name === "agents" && session === "ready" ? (
+              <QuickStart
+                request={request}
+                refresh={refresh}
+                sites={state.projects.map((project) => project.origin)}
+                start={start}
+                modal={
+                  state.agents.length
+                    ? {
+                        open: quickStartOpen,
+                        onOpenChange: (open) => {
+                          setQuickStartOpen(open);
+                          if (!open)
+                            requestAnimationFrame(() =>
+                              document.getElementById("new-agent")?.focus(),
+                            );
+                        },
+                      }
+                    : undefined
+                }
+                manual={() => {
+                  setQuickStartOpen(false);
+                  openEditor({
+                    type: state.projects.length ? "agent" : "setup",
+                  });
+                }}
+              />
+            ) : null}
+            {(route.name === "agents" && state.agents.length > 0) ||
+            (route.name === "runs" && state.runs.length > 0) ? (
+              <div className="toolbar filter-toolbar">
+                <div className="search-field">
+                  <SearchIcon />
+                  <Input
+                    ref={searchInput}
+                    aria-label="Search"
+                    maxLength={200}
+                    type="search"
+                    value={search}
+                    onValueChange={(value) => {
+                      setSearch(value);
+                      setRunPage(1);
+                    }}
+                    placeholder={`Search ${section}`}
+                  />
+                </div>
+                {state.bounded ? (
+                  <HistorySelect
+                    kind="project"
+                    request={request}
+                    label="Filter by project"
+                    value={projectFilter}
+                    onChange={setProjectFilter}
+                    optional
+                    initialItems={Object.fromEntries(
+                      state.projects.map((p) => [p.id, p.name]),
+                    )}
+                  />
+                ) : (
+                  <Select
+                    aria-label="Filter by project"
+                    value={projectFilter || null}
+                    onValueChange={(value) => {
+                      setProjectFilter(String(value ?? ""));
+                      setRunPage(1);
+                    }}
+                    placeholder="All projects"
+                    items={{
+                      "": "All projects",
+                      ...Object.fromEntries(
+                        state.projects.map((project) => [
+                          project.id,
+                          project.name,
+                        ]),
+                      ),
+                    }}
+                  />
+                )}
+                {route.name === "agents" ? (
+                  <AgentOrganizationControls
+                    view={agentView}
+                    sort={agentSort}
+                    setView={(value) => {
+                      setAgentView(value);
+                      setRunPage(1);
+                    }}
+                    setSort={(value) => {
+                      setAgentSort(value);
+                      setRunPage(1);
+                    }}
+                  />
+                ) : null}
+                <span className="toolbar-refresh" ref={setRefreshSlot} />
+              </div>
+            ) : null}
+            <div id="content">
+              <DeferredContent
+                key={route.name}
+                suspend={!["agents", "runs"].includes(route.name)}
+                placeholder={
+                  findingSplit && route.name === "findings" ? (
+                    <div />
+                  ) : (
+                    <RoutePlaceholder route={route} />
+                  )
+                }
+              >
+                {findingSplit && route.name === "findings" ? (
+                  <NoFindingSelected unread={marksRead ? unreadFindings : 0} />
+                ) : route.name === "usage" ? (
+                  <UsagePage
+                    state={state}
+                    request={request}
+                    manageCredits={() => setDialog("billing")}
+                    manageLimits={() => navigate("workspace/general")}
+                  />
+                ) : (
+                  <WorkspaceView {...viewProps} />
+                )}
+              </DeferredContent>
+            </div>
           </div>
-        </div>
+        </FindingPane>
       </main>
     ),
     <>
@@ -2359,15 +2417,72 @@ function mainClassFor(route: Route) {
   return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}${route.name === "finding" ? " finding-page-main" : ""}`;
 }
 
+/** The right side of Findings on wide screens; elsewhere, just the page. */
+function FindingPane({
+  shown,
+  children,
+}: {
+  shown: boolean;
+  children: ReactNode;
+}) {
+  return shown ? (
+    <div className="finding-pane finding-page-main">{children}</div>
+  ) : (
+    children
+  );
+}
+
+function NoFindingSelected({ unread }: { unread?: number }) {
+  return (
+    <div className="finding-none">
+      <BugIcon size={88} strokeWidth={0.4} />
+      {/* Empty until the count is known, so the text never changes its mind. */}
+      <p>
+        {unread === undefined
+          ? null
+          : unread
+            ? `${unread} unread ${unread === 1 ? "finding" : "findings"}`
+            : "No finding selected"}
+      </p>
+    </div>
+  );
+}
+
 function BootPage({
   route,
   backLink,
+  loading = false,
   children,
 }: {
   route: Route;
   backLink: ReactNode;
+  /** The page itself is on its way, not a message in its place. */
+  loading?: boolean;
   children: ReactNode;
 }) {
+  // The server does not know the screen's width, so CSS leaves out the side a
+  // narrow one has no room for.
+  if (loading && (route.name === "findings" || route.name === "finding"))
+    return (
+      <main className="app-main finding-split-page" aria-busy="true">
+        {route.name === "findings" ? (
+          <>
+            <div className="finding-list-pane">{children}</div>
+            <div className="finding-pane" data-wide-only />
+          </>
+        ) : (
+          <>
+            <div className="finding-list-pane" data-wide-only>
+              <FindingListPlaceholder />
+            </div>
+            <div className="finding-pane finding-page-main">
+              <div className="finding-bar" />
+              <div className="page-shell">{children}</div>
+            </div>
+          </>
+        )}
+      </main>
+    );
   return (
     <main className={mainClassFor(route)} aria-busy="true">
       {route.name === "finding" ? (
@@ -2392,7 +2507,7 @@ export function WorkspaceLoading() {
   const slow = useSlow(true);
   return (
     <WorkspaceFrame section={sectionFor(route)} actions={[]}>
-      <BootPage route={route} backLink={backLinkFor(route)}>
+      <BootPage route={route} backLink={backLinkFor(route)} loading>
         <WorkspaceBoot
           route={route}
           slow={slow}
@@ -2535,7 +2650,7 @@ function WorkspaceSidebar({
   const counted: Partial<
     Record<(typeof navigationItems)[number]["path"], [number, string]>
   > = {
-    findings: [counts?.findings ?? 0, "open"],
+    findings: [counts?.findings ?? 0, "unread"],
     runs: [counts?.runs ?? 0, "waiting on you"],
   };
   return (
@@ -2841,6 +2956,7 @@ function WorkspaceView(props: {
   companyName?: string;
   /** Called after a change that can move findings between lists. */
   findingChanged?: () => void;
+  findingRead?: (id: string) => void;
   refreshSlot?: HTMLElement | null;
   openEditor: (editor: EditorState) => void;
   editorOpen: boolean;
@@ -4834,9 +4950,16 @@ function runLength(run: RunSummary) {
   return minutes < 1 ? "Under 1 minute" : runDuration(minutes);
 }
 
-function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
+function FindingsView({
+  beside,
+  changes,
+  ...props
+}: Parameters<typeof WorkspaceView>[0] &
+  Pick<ComponentProps<typeof FindingInbox>, "beside" | "changes">) {
   return (
     <FindingInbox
+      beside={beside}
+      changes={changes}
       request={props.request}
       search={props.search}
       setSearch={props.setSearch}
@@ -4982,6 +5105,7 @@ function FindingView({
   openProjectFixSettings,
   fixesRevision,
   findingChanged,
+  findingRead,
 }: Parameters<typeof WorkspaceView>[0] & {
   id: string;
   queueFinding: FindingQueueDetail;
@@ -5008,12 +5132,16 @@ function FindingView({
   const readOnly = !!state.permissions && !state.permissions.includes("write");
   useEffect(() => {
     if (readOnly) return;
-    void request(`/api/findings/${id}/read`, "PUT", {}).catch((cause) =>
-      notify(
-        cause instanceof Error ? cause.message : "Could not save read status.",
-      ),
+    void request(`/api/findings/${id}/read`, "PUT", {}).then(
+      () => findingRead?.(id),
+      (cause) =>
+        notify(
+          cause instanceof Error
+            ? cause.message
+            : "Could not save read status.",
+        ),
     );
-  }, [id, request, notify, readOnly]);
+  }, [id, request, notify, readOnly, findingRead]);
   const [members, setMembers] = useState<
     { userId: string; email: string; role: string }[]
   >([]);

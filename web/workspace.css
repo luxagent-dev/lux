@@ -11164,9 +11164,6 @@ input[type="search"]::-webkit-search-cancel-button {
   width: auto;
   margin: var(--space-3) var(--space-4);
 }
-.finding-inbox {
-  container: findings / inline-size;
-}
 .finding-inbox .page-top {
   position: sticky;
   z-index: 10;
@@ -11176,7 +11173,8 @@ input[type="search"]::-webkit-search-cancel-button {
   height: calc(var(--u) * 3);
   min-height: 0;
   margin: 0;
-  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1);
+  /* On the titles' edge. */
+  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1.125 + 6px);
   border-bottom: 1px solid var(--console-line);
   background: var(--console-bg);
 }
@@ -11247,14 +11245,15 @@ input[type="search"]::-webkit-search-cancel-button {
   font-size: var(--text-console);
   list-style: none;
 }
-/* Two lines where the list is narrow: the console's own row. */
+/* Two lines: what is wrong, then how bad and where. The dot column is always
+   there, so every title starts on one edge. */
 .finding-list-row {
   position: relative;
   display: grid;
-  grid-template-columns: 1.15em minmax(0, 1fr) auto;
-  align-items: start;
-  gap: calc(var(--u) * 0.1875) calc(var(--em) * 0.7);
-  padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
+  grid-template-columns: 6px minmax(0, 1fr) auto;
+  gap: calc(var(--u) * 0.1875) calc(var(--u) * 0.5);
+  padding: calc(var(--u) * 0.75) calc(var(--u) * 1) calc(var(--u) * 0.75)
+    calc(var(--u) * 0.625);
   border-bottom: 1px solid var(--console-row-rule);
   line-height: 1.45;
   cursor: pointer;
@@ -11263,17 +11262,14 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-list.pending .finding-list-row {
   cursor: default;
 }
-.finding-list-lead {
+.finding-list-dot,
+.finding-list-state {
   display: grid;
   height: 1.45em;
   align-items: center;
 }
-/* In the row's margin, where it can never push a title. */
-.finding-list-lead > .unread-dot {
-  position: absolute;
-  left: calc(var(--u) * 0.1875);
-  width: 5px;
-  height: 5px;
+.finding-list-state {
+  justify-items: end;
 }
 .finding-list-title {
   min-width: 0;
@@ -11298,8 +11294,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-list-facts {
   display: flex;
   min-width: 0;
-  grid-column: 2 / -1;
-  grid-row: 2;
+  grid-column: 2;
   gap: calc(var(--em) * 0.7);
   color: var(--color-subtle);
 }
@@ -11313,8 +11308,6 @@ input[type="search"]::-webkit-search-cancel-button {
   /* Above the row's menu, which is invisible until the age gives way to it. */
   position: relative;
   z-index: 1;
-  grid-column: 3;
-  grid-row: 1;
   color: var(--color-subtle);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -11341,7 +11334,7 @@ input[type="search"]::-webkit-search-cancel-button {
   outline: 2px solid var(--console-focus);
   outline-offset: -2px;
 }
-/* The row's own actions wait over its age until the row is reached. */
+/* The row's own actions wait over its state and age until it is reached. */
 .finding-list-row > .control-tooltip {
   position: absolute;
   top: 50%;
@@ -11365,8 +11358,9 @@ input[type="search"]::-webkit-search-cancel-button {
   opacity: 1;
 }
 .finding-list-row:has(.finding-list-more:is(:focus-visible, [data-popup-open]))
-  > .finding-list-age,
-.finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
+  > :is(.finding-list-state, .finding-list-age),
+.finding-list-row:hover:has(.finding-list-more)
+  > :is(.finding-list-state, .finding-list-age) {
   visibility: hidden;
 }
 /* Nothing hovers on touch: a finding's page and Select hold the same actions. */
@@ -11374,45 +11368,19 @@ input[type="search"]::-webkit-search-cancel-button {
   .arc-button.finding-list-more {
     display: none;
   }
-  .finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
+  .finding-list-row:hover:has(.finding-list-more)
+    > :is(.finding-list-state, .finding-list-age) {
     visibility: visible;
-  }
-}
-/* One line where it fits: the console's wide row, in quiet columns. */
-@container findings (min-width: 760px) {
-  .finding-list-row {
-    height: calc(var(--u) * 2.5);
-    grid-template-columns: 1.15em minmax(0, 1fr) minmax(0, max-content) 2.8em;
-    align-items: center;
-    gap: calc(var(--em) * 0.75);
-    padding: 0 calc(var(--u) * 1);
-  }
-  .finding-list-title a {
-    display: block;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .finding-list-facts {
-    display: grid;
-    grid-column: 3;
-    grid-row: 1;
-    grid-template-columns: 6em 13em;
-    gap: calc(var(--em) * 1);
-  }
-  .finding-list-age {
-    grid-column: 4;
   }
 }
 .finding-inbox nav[aria-label="Pagination"],
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
 }
-/* On the rows' own columns. */
+/* Its name starts where the titles do. */
 .locked-feature.finding-locked {
-  display: grid;
-  grid-template-columns: 1.15em auto minmax(0, 1fr);
-  gap: calc(var(--em) * 0.7);
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
+  padding-left: calc(var(--u) * 1.125 + 6px);
   font-size: var(--text-console);
 }
 .finding-locked > svg {
@@ -11511,7 +11479,94 @@ input[type="search"]::-webkit-search-cancel-button {
   width: 160px;
 }
 
-/* One finding, on a page of its own. */
+/* Wide screens: the list on the left, the finding on the right. The window
+   scrolls the finding, and the list scrolls inside its own side. */
+@media (min-width: 1024px) {
+  .finding-split-page {
+    display: grid;
+    grid-template-columns: clamp(300px, 27vw, 400px) minmax(0, 1fr);
+    align-items: start;
+  }
+  .finding-split-page::before {
+    grid-row: 1;
+  }
+  .finding-list-pane {
+    position: sticky;
+    top: var(--inset);
+    display: flex;
+    height: calc(100dvh - var(--inset) * 2);
+    flex-direction: column;
+    grid-column: 1;
+    grid-row: 1;
+    border-right: 1px solid var(--console-line);
+  }
+  .finding-list-pane > .finding-inbox {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+  .finding-list-pane .page-top {
+    position: static;
+    flex: none;
+  }
+  .finding-list-pane .finding-inbox-list {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .finding-list-pane .finding-list-title a {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .finding-list-pane .finding-inbox-bulk {
+    position: static;
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: var(--space-3);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+    translate: none;
+  }
+  .finding-list-pane .finding-inbox-bulk > span {
+    grid-column: 1 / -1;
+  }
+  .finding-pane {
+    min-width: 0;
+    min-height: calc(100dvh - var(--inset) * 2);
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+@media (max-width: 1023px) {
+  .finding-split-page > [data-wide-only] {
+    display: none;
+  }
+}
+.finding-none {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: calc(var(--u) * 1);
+  color: var(--color-subtle);
+  font-size: var(--text-console);
+}
+.finding-none > svg {
+  width: calc(var(--u) * 5.5);
+  height: calc(var(--u) * 5.5);
+  color: var(--console-closed);
+}
+.finding-none > p {
+  min-height: 1.5em;
+  margin: 0;
+}
+
+/* One finding: the right side of Findings, or a page of its own. */
 .finding-page-main {
   display: flex;
   flex-direction: column;

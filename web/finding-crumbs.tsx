@@ -5,6 +5,7 @@ import { ControlTooltip } from "./ui.tsx";
 import { ExternalLink, urlLabel, webUrl } from "./finding-links.tsx";
 import { findingHref } from "./finding-address.ts";
 import {
+  FINDING_VIEW_SAVED,
   savedFindingView,
   updateFindingView,
   type SavedFindingView,
@@ -18,6 +19,7 @@ export function FindingCrumbs({
   id,
   back,
   finding,
+  beside = false,
   origin,
   request,
   notify,
@@ -25,6 +27,8 @@ export function FindingCrumbs({
   id: string;
   /** The page it was opened from; the list, unless a run or agent led here. */
   back: { href: string; label: string; previous?: boolean };
+  /** The list is on screen too, so nothing here has to lead back to it. */
+  beside?: boolean;
   /** Unknown until the finding has loaded. */
   finding?: { projectName?: string; surface: string; code?: string };
   /** The project's address, for a surface saved as a path. */
@@ -38,6 +42,9 @@ export function FindingCrumbs({
       ? url.host
       : url.pathname
     : finding?.surface.split(/[?#]/)[0];
+  const project =
+    finding?.projectName !== url?.host ? finding?.projectName : undefined;
+  const listBeside = beside && back.label === "Findings";
   const leave = useRef(back);
   leave.current = back;
   useEffect(() => {
@@ -54,19 +61,25 @@ export function FindingCrumbs({
   return (
     <header className="finding-bar">
       <nav className="finding-crumbs" aria-label="Breadcrumb">
-        <a className="finding-crumb-back" href={back.href}>
-          <PreviousIcon className="finding-crumb-arrow" />
-          {back.label}
-        </a>
-        {finding?.projectName && finding.projectName !== url?.host ? (
+        {listBeside ? null : (
+          <a className="finding-crumb-back" href={back.href}>
+            <PreviousIcon className="finding-crumb-arrow" />
+            {back.label}
+          </a>
+        )}
+        {project ? (
           <>
-            <NextIcon size={13} className="finding-crumb-step" />
-            <span className="finding-crumb-project">{finding.projectName}</span>
+            {listBeside ? null : (
+              <NextIcon size={13} className="finding-crumb-step" />
+            )}
+            <span className="finding-crumb-project">{project}</span>
           </>
         ) : null}
         {area ? (
           <>
-            <NextIcon size={13} className="finding-crumb-step" />
+            {listBeside && !project ? null : (
+              <NextIcon size={13} className="finding-crumb-step" />
+            )}
             <span
               className="finding-crumb-area"
               title={url ? urlLabel(url) : area}
@@ -79,7 +92,7 @@ export function FindingCrumbs({
           <span className="finding-crumb-code">{finding.code}</span>
         ) : null}
       </nav>
-      <FindingSteps id={id} request={request} notify={notify} />
+      <FindingSteps id={id} keys={!beside} request={request} notify={notify} />
     </header>
   );
 }
@@ -88,16 +101,29 @@ export function FindingCrumbs({
 // when it was left. Nothing to step through without a list.
 function FindingSteps({
   id,
+  keys: ownKeys,
   request,
   notify,
 }: {
   id: string;
+  /** J and K step here, unless a list beside the finding has them. */
+  keys: boolean;
   request: RequestFn;
   notify: (message: string) => void;
 }) {
   const [view, setView] = useState<SavedFindingView | undefined>(
     savedFindingView,
   );
+  // The list beside it can change, and can move to a page without this finding.
+  useEffect(() => {
+    const read = () => {
+      const saved = savedFindingView();
+      if (saved?.ids.includes(id)) setView(saved);
+    };
+    read();
+    window.addEventListener(FINDING_VIEW_SAVED, read);
+    return () => window.removeEventListener(FINDING_VIEW_SAVED, read);
+  }, [id]);
   const [busy, setBusy] = useState(false);
   const index = view ? view.ids.indexOf(id) : -1;
   // Back returns to the row of the finding on screen, on the page it is on.
@@ -147,6 +173,7 @@ function FindingSteps({
   const latest = useRef(step);
   latest.current = step;
   useEffect(() => {
+    if (!ownKeys) return;
     const keys = (event: KeyboardEvent) => {
       const by = ({ j: 1, k: -1 } as const)[event.key as "j" | "k"];
       if (!by || event.shiftKey || !pageKey(event)) return;
@@ -155,7 +182,7 @@ function FindingSteps({
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
-  }, []);
+  }, [ownKeys]);
   if (!view || index < 0) return null;
   return (
     <div
@@ -172,7 +199,7 @@ function FindingSteps({
           shape="square"
           className="frame-action"
           aria-label="Previous finding"
-          aria-keyshortcuts="k"
+          aria-keyshortcuts={ownKeys ? "k" : undefined}
           disabled={place <= 1}
           icon={<UpIcon size={17} />}
           onClick={() => void step(-1)}
@@ -184,7 +211,7 @@ function FindingSteps({
           shape="square"
           className="frame-action"
           aria-label="Next finding"
-          aria-keyshortcuts="j"
+          aria-keyshortcuts={ownKeys ? "j" : undefined}
           disabled={place >= total}
           icon={<DownIcon size={17} />}
           onClick={() => void step(1)}

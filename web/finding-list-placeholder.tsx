@@ -1,7 +1,7 @@
 import { FilterIcon } from "./icons.tsx";
 import { Pending, Placeholder } from "./loading.tsx";
 
-const ROWS = ["34%", "26%", "38%", "30%", "42%", "24%"] as const;
+const ROWS = ["82%", "64%", "90%", "72%", "86%", "58%"] as const;
 
 /** Rows laid out like FindingList, for a list that has not loaded. */
 export function FindingRowsPlaceholder({
@@ -13,10 +13,10 @@ export function FindingRowsPlaceholder({
     <Pending label={label} className="finding-list">
       {ROWS.map((title, index) => (
         <div className="finding-list-row" key={index}>
-          <span className="finding-list-lead" />
           <span className="finding-list-title">
             <Placeholder width={title} />
           </span>
+          <span className="finding-list-state" />
           <span className="finding-list-facts">
             <span className="severity-mark">
               <Placeholder width={64} />

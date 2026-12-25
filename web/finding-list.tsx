@@ -51,6 +51,8 @@ export function FindingList({
   items,
   workflow,
   selected,
+  open,
+  unreadMarks = true,
   selection,
   actions,
   onOpen,
@@ -60,6 +62,10 @@ export function FindingList({
   workflow: FindingQueue["workflow"];
   /** The row the keyboard is on, or the one just returned from. */
   selected?: string;
+  /** The finding on screen beside the list. */
+  open?: string;
+  /** Off for people whose role cannot save what they have read. */
+  unreadMarks?: boolean;
   /** While findings are being picked: the row's checkbox. */
   selection?: (item: FindingQueueItem) => ReactNode;
   onOpen?: (
@@ -82,15 +88,16 @@ export function FindingList({
         const state = findingState(item, workflow);
         const area = findingArea(item.surface);
         const closed = !!state && state.category !== "open";
+        const unread = unreadMarks && !item.readAt;
         return (
           <li
             key={item.id}
             className="finding-list-row"
             data-finding-id={item.id}
-            data-read={!!item.readAt}
+            data-read={!unread}
             data-closed={closed || undefined}
-            data-unread={item.readAt ? undefined : true}
-            data-selected={selected === item.id || undefined}
+            data-unread={unread || undefined}
+            data-selected={(open ?? selected) === item.id || undefined}
             // The whole row opens the finding, through its own link.
             onClick={(event) => {
               if (
@@ -112,10 +119,10 @@ export function FindingList({
                   );
             }}
           >
-            {/* One column holds the state or the checkbox, and the unread dot
-                sits in the row's margin, so nothing ever moves a title. */}
-            <span className="finding-list-lead">
-              {!item.readAt ? (
+            {/* The dot keeps its column when it is gone, so reading a finding
+                never moves its title. */}
+            <span className="finding-list-dot">
+              {unread ? (
                 <span
                   id={`unread-${item.id}`}
                   className="unread-dot"
@@ -123,22 +130,25 @@ export function FindingList({
                   aria-label="Unread"
                 />
               ) : null}
-              {selection?.(item) ?? (
-                <span role="img" aria-label={state?.name} title={state?.name}>
-                  <FindingStateMark state={state} workflow={workflow} />
-                </span>
-              )}
             </span>
             <span className="finding-list-title">
               <a
                 title={item.title}
                 href={findingHref(item.id)}
-                aria-describedby={item.readAt ? undefined : `unread-${item.id}`}
+                aria-current={open === item.id || undefined}
+                aria-describedby={unread ? `unread-${item.id}` : undefined}
                 onFocus={() => onSelect?.(item)}
                 onClick={onOpen ? (event) => onOpen(item, event) : undefined}
               >
                 {item.title}
               </a>
+            </span>
+            <span className="finding-list-state">
+              {selection?.(item) ?? (
+                <span role="img" aria-label={state?.name} title={state?.name}>
+                  <FindingStateMark state={state} workflow={workflow} />
+                </span>
+              )}
             </span>
             <span className="finding-list-facts">
               <SeverityMark level={item.severity} />
