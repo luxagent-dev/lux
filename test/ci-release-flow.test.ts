@@ -111,8 +111,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "${{ needs.admit.outputs.admitted_at }}",
   );
   assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
-  // Only the build that reads release credentials stays on our own machine.
-  for (const name of ["unit", "checks", "services", "images"])
+  for (const name of ["prepare", "unit", "checks", "services", "images"])
     assert.match(
       jobs[name]["runs-on"],
       /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
@@ -143,18 +142,8 @@ test("validation waits for its artifacts without starving builds or omitting rec
           step.if === "always()",
       ),
     );
-    // Only the build runs beside the store. The gate reads every other receipt
-    // from its job's outputs. Shards that share an output overwrite each other.
-    if (name === "prepare") {
-      assert(
-        steps.some(
-          (step: any) =>
-            step.with?.name?.startsWith("queue-validation-") &&
-            step.if === "always()",
-        ),
-      );
-      continue;
-    }
+    // The gate reads every receipt from its job's outputs. Shards that share an
+    // output overwrite each other.
     assert(
       steps.some(
         (step: any) =>
@@ -286,16 +275,69 @@ test("the app is shared through GitHub's cache only without its private keys", a
   );
   assert.equal(saves.length, 1);
   assert.equal(saves[0].if, "hashFiles('scripts/ci-shared-app.mjs') != ''");
-  // Next's compiler cache holds the same keys.
+  // Next's compiler cache holds the same keys, so it stays on the Mac mini.
+  for (const step of Object.values<any>(jobs).flatMap(({ steps }) => steps))
+    if (step.uses?.startsWith("actions/cache/"))
+      assert(!step.with.path.includes(".next"), step.with.path);
+});
+
+// The build job runs every package of the app, so the token must be gone by
+// then. The deployable build holds private keys, and pull request workflows can
+// read GitHub's cache and download its artifacts.
+test("the build never gets the Vercel token, and leaves GitHub's machines only encrypted", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
   const { steps } = jobs.prepare;
-  const compiler = steps.findIndex(
-    (step: any) =>
-      step.uses?.startsWith("actions/cache/save@") &&
-      step.with.path === ".next/cache",
+  const build = steps.findIndex((step: any) =>
+    step.run?.includes("create-application"),
   );
+  const withToken = steps.flatMap((step: any, index: number) =>
+    JSON.stringify(step).includes("secrets.VERCEL_TOKEN") ? [index] : [],
+  );
+  assert.deepEqual(
+    withToken.map((index: number) => steps[index].run),
+    [
+      "node scripts/ci-vercel-build.mjs configure",
+      "node scripts/ci-sealed-build.mjs key",
+    ],
+  );
+  assert(withToken.every((index: number) => index < build));
+  assert(!JSON.stringify(jobs.prepare.env).includes("secrets."));
+
+  const onGithub = "runner.environment == 'github-hosted'";
+  const onMini = "runner.environment == 'self-hosted'";
+  for (const step of steps) {
+    const path = String(step.with?.path ?? "");
+    if (path.includes("vercel-build")) assert.equal(step.if, onMini);
+    assert(!step.uses?.startsWith("actions/upload-artifact@"));
+  }
+  const saves = steps.filter(
+    (step: any) => step.with?.path === "sealed-build.bin",
+  );
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].if, onGithub);
+  const { deployable, gate } = jobs;
   assert.equal(
-    steps[compiler - 1].run,
-    "rm -f .next/cache/.previewinfo .next/cache/.rscinfo",
+    deployable.steps.find((step: any) => step.with?.["fail-on-cache-miss"]).with
+      .key,
+    saves[0].with.key,
   );
-  assert.equal(steps[compiler - 1].if, "runner.environment != 'self-hosted'");
+  assert(gate.needs.includes("deployable"));
+  assert(
+    gate.steps.some(
+      (step: any) =>
+        step.if ===
+        "always() && needs.prepare.outputs.sealed-sha256 != '' && needs.deployable.result != 'success'",
+    ),
+  );
+
+  // Its removal waits for the only reader and runs whatever happened to it.
+  const removal = jobs["remove-sealed"];
+  assert.deepEqual(removal.needs, ["prepare", "deployable"]);
+  assert.match(removal.if, /^always\(\) && /);
+  assert.deepEqual(removal.permissions, { actions: "write" });
+  assert(saves[0].with.key.startsWith("queue-sealed-"));
+  assert.match(removal.steps[0].run, /key=queue-sealed-&/);
+  assert(!JSON.stringify(removal).includes("secrets."));
 });

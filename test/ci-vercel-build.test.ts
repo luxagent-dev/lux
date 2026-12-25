@@ -3,7 +3,7 @@
 // environment fingerprint; a production migration runs during CI preparation.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -12,6 +12,7 @@ import {
   outputHash,
   publicEnvironmentHash,
   productionBuildEnvironment,
+  removeToken,
   verifyDeployableOutput,
 } from "../scripts/ci-vercel-build.mjs";
 
@@ -120,6 +121,7 @@ test("the real build receives exactly the pulled public production configuration
   const env = productionBuildEnvironment(
     {
       PATH: "/bin",
+      VERCEL_TOKEN: "never-for-the-build",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "fixture",
       NEXT_PUBLIC_DEV_ONLY: "true",
     },
@@ -136,4 +138,30 @@ test("the real build receives exactly the pulled public production configuration
     publicEnvironmentHash(env),
     publicEnvironmentHash({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "production" }),
   );
+});
+
+test("the downloaded settings reach the build without the Vercel token", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-settings-"));
+  const settings = join(root, ".env.production.local");
+  const token = "token-0123456789abcdef";
+  try {
+    await writeFile(
+      settings,
+      `CRON_SECRET="kept"\nVERCEL_TOKEN="${token}"\nVERCEL_ENV="production"\n`,
+    );
+    await writeFile(join(root, "project.json"), "{}");
+    await removeToken(root, token);
+    assert.equal(
+      await readFile(settings, "utf8"),
+      'CRON_SECRET="kept"\nVERCEL_ENV="production"\n',
+    );
+    await writeFile(join(root, "project.json"), JSON.stringify({ token }));
+    await assert.rejects(removeToken(root, token), (error: Error) => {
+      assert.match(error.message, /^project\.json holds the Vercel token/);
+      return !error.message.includes(token);
+    });
+    await assert.rejects(removeToken(root, undefined), /token is required/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
