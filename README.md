@@ -1,6 +1,6 @@
 # Lux
 
-Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. A bug counts only after a separate verification session reproduces it. Every confirmed finding comes with its recorded evidence: requests, screenshots, recordings, and reproduction steps.
+Lux runs software test agents with a specific assignment against a web app, HTTP API, MCP tool, or CLI. Each agent stays inside the scope and limits you set. Every finding comes with recorded evidence from the test that found it, and a separate session can check that the bug happens again. The evidence includes requests, screenshots, recordings, and reproduction steps.
 
 You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, Discord, or the command line.
 
@@ -19,9 +19,11 @@ You can drive Lux from the web dashboard, the REST API, its MCP server, Slack, D
 
 ## Quick start: standalone CLI
 
-The `lux` CLI needs no account, database, or server. It uses an installed [Codex CLI](https://github.com/openai/codex) signed in with your account or an `OPENAI_API_KEY`. It can also use a local model.
+The `lux` CLI needs no account, database, or server. It uses an installed [Codex CLI](https://github.com/openai/codex) signed in with your account or an `OPENAI_API_KEY`. It can also use a local model. You need Node.js 24+ and [Bun](https://bun.sh) 1.4.5+.
 
 ```sh
+git clone https://github.com/luxagent-dev/lux.git
+cd lux
 bun install
 bun run lux run https://your-app.example --instructions "Invalid logins must return HTTP 401."
 bun run lux report .lux/runs/<run-id>
@@ -91,7 +93,7 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Evidence and confirmation
 
-A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A separate verifier must produce a matching failure in a different context. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
+A candidate finding must quote an expectation from the assignment or project notes. It must also include an assertion that fails on observed evidence. A separate session can then try to reproduce the bug in a different context. New projects do this once for each new finding, within a check budget. Expected validation errors, tool failures, and blocked requests do not count as bug evidence.
 
 "Confirmed" means the evidence check passed. It is not a proof of correctness. The model still judges whether an expectation and procedure are appropriate, and cases with undefined expectations stay unresolved.
 
