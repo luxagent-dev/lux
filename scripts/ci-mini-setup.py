@@ -123,6 +123,19 @@ chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
 test ! -d {directory} || test "$(stat -c %U {directory})" = {account}
 """)
+        if name == "lux-mini-control":
+            # Never adopt existing shared evidence or follow a link into it.
+            guest(f"""
+test "$(stat -c %u /srv)" = 0
+test -z "$(find /srv -maxdepth 0 -perm /022)"
+test ! -L {STORE}-control
+if test -e {STORE}-control; then
+  test -d {STORE}-control
+  test "$(stat -c %U:%a {STORE}-control)" = {account}:700
+else
+  install -d -o {account} -g {account} -m 700 {STORE}-control
+fi
+""")
         configured = guest(f"test -f {directory}/.runner && echo configured || true").strip()
         if not configured:
             token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]

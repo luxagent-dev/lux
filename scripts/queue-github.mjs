@@ -313,8 +313,8 @@ export class GithubQueue {
     );
   }
   // CI artifacts live in the self-hosted CI artifact store; see ci-store.mjs.
-  async artifacts(runId) {
-    return list(runId);
+  async artifacts(runId, options) {
+    return list(runId, options);
   }
   async downloadFiles(runId, name, names) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
@@ -436,7 +436,7 @@ export class GithubQueue {
       };
       if (run.status === "completed") {
         const name = `queue-gate-${entry.candidate.sha}`;
-        const artifacts = await this.artifacts(run.id);
+        const artifacts = await this.artifacts(run.id, { privateStore: false });
         if (
           artifacts.some(
             (artifact) => artifact.name === name && !artifact.expired,

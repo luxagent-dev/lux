@@ -5,8 +5,9 @@
 //
 // Layout: <root>/runs/<run id>/<name>/ holds the files and .lux-store.json.
 // Writers fill <root>/tmp/<random>/ and rename it into place, so readers see a
-// whole artifact or none. All Lux runner accounts share the root's group;
-// entries are group-writable so any of them can replace or prune them.
+// whole artifact or none. Ordinary build artifacts are group-writable.
+// Release evidence lives entirely under a separate owner-only directory,
+// including staging and pruning. Never import legacy shared receipts.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -15,6 +16,7 @@ import {
   chmod,
   copyFile,
   glob,
+  lstat,
   mkdir,
   readFile,
   readdir,
@@ -23,6 +25,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -34,7 +37,31 @@ const MAX_BYTES = 4 * 1024 ** 3;
 export function storeRoot() {
   return resolve(process.env.LUX_CI_STORE || "/srv/lux-ci-store");
 }
-async function root() {
+function releaseEvidence(name) {
+  return /^(queue-production|queue-selection|release-cleanup-audit)-/.test(
+    name,
+  );
+}
+
+// The control account must never stage, chmod or prune through paths that
+// validation runners can redirect. It still reads shared integration output.
+const control = userInfo().username === "lux-actions";
+async function root(privateStore = false) {
+  if (privateStore) {
+    const directory = storeRoot() + "-control";
+    const parent = await lstat(dirname(directory));
+    const info = await lstat(directory);
+    assert(
+      parent.isDirectory() &&
+        (parent.uid === 0 || parent.uid === process.getuid()) &&
+        !(parent.mode & 0o022) &&
+        info.isDirectory() &&
+        info.uid === process.getuid() &&
+        (info.mode & 0o777) === 0o700,
+      "Unsafe release evidence store.",
+    );
+    return directory;
+  }
   const directory = storeRoot();
   try {
     assert((await stat(directory)).isDirectory());
@@ -95,8 +122,8 @@ function publicEntry(meta) {
 }
 
 // Every unexpired artifact of one workflow run, oldest first.
-export async function list(run = runId()) {
-  const directory = join(await root(), "runs", String(runId(run)));
+export async function list(run = runId(), { privateStore = control } = {}) {
+  const directory = join(await root(privateStore), "runs", String(runId(run)));
   let names = [];
   try {
     names = await readdir(directory);
@@ -105,15 +132,22 @@ export async function list(run = runId()) {
   }
   const entries = [];
   for (const name of names) {
+    if (!privateStore && releaseEvidence(name)) continue;
     const meta = await readMeta(join(directory, name));
-    if (meta && !expired(meta)) entries.push(publicEntry(meta));
+    if (meta && !expired(meta)) {
+      assert.equal(meta.name, name);
+      entries.push(publicEntry(meta));
+    }
   }
   return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 async function entry(run, name) {
   const directory = join(
-    await root(),
+    await root(
+      releaseEvidence(name) ||
+        (control && !/^queue-(gate|receipt|deployable)-/.test(name)),
+    ),
     "runs",
     String(runId(run)),
     checkName(name),
@@ -137,6 +171,7 @@ async function entry(run, name) {
 
 async function copyOut(directory, files, target) {
   for (const file of files) {
+    assert(file && !file.split(sep).includes(".."), "Invalid artifact path.");
     const destination = join(target, file);
     await mkdir(dirname(destination), { recursive: true });
     await copyFile(join(directory, file), destination);
@@ -170,7 +205,7 @@ function matchesGlob(name, pattern) {
 
 export async function remove(run, name) {
   const directory = join(
-    await root(),
+    await root(control || releaseEvidence(name)),
     "runs",
     String(runId(run)),
     checkName(name),
@@ -281,8 +316,9 @@ export async function put(
     if (ifNoFilesFound === "warn") console.log(`::warning::${message}`);
     return null;
   }
-  const base = await root();
-  const runDirectory = join(base, "runs", String(run));
+  const privateStore = control || releaseEvidence(name);
+  const base = await root(privateStore);
+  const runDirectory = join(base, "runs", String(runId(run)));
   const target = join(runDirectory, name);
   const existing = await readMeta(target);
   if (
@@ -339,7 +375,7 @@ export async function put(
     console.log(
       `Saved CI artifact ${name}: ${files.length} files, ${size} bytes.`,
     );
-    await prune({ keep: target }).catch((error) =>
+    await prune({ keep: target, privateStore }).catch((error) =>
       console.log(
         `::warning::The CI artifact store was not pruned: ${error.message}`,
       ),
@@ -356,9 +392,10 @@ export async function put(
 // for the next prune.
 export async function prune({
   keep,
+  privateStore = control,
   maxBytes = Number(process.env.LUX_CI_STORE_MAX_BYTES || MAX_BYTES),
 } = {}) {
-  const base = await root(),
+  const base = await root(privateStore),
     now = Date.now(),
     live = [];
   const quietly = (path) =>
