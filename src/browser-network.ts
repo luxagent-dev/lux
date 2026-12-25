@@ -9,11 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensure } from "./domain.ts";
 
-// The npm CLI can run with stock Playwright. Only the patched Chromium
-// transport sends every redirect hop through context.route.
+// Whether the installed Playwright has Lux's patch, which sends every redirect
+// hop through context.route.
 export function browserRoutesRedirects() {
   try {
-    const require = createRequire(import.meta.url);
+    const require = createRequire(
+      // The bundled browser server is CommonJS, where import.meta.url is empty.
+      typeof __filename === "string" ? __filename : import.meta.url,
+    );
     const fromPlaywright = createRequire(
       require.resolve("playwright/package.json"),
     );

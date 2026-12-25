@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import {
   MASKED_FIELDS,
   RUN_SCREENSHOT_BUDGET_BYTES,
@@ -26,7 +27,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_RECORDING_BYTES } from "./finding-reproduction.ts";
-import { Cookie, CookieJar } from "tough-cookie";
+import { Cookie, CookieJar, getPublicSuffix } from "tough-cookie";
 import { randomUUID, randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -66,6 +67,21 @@ import { startsLuxRun, startsLuxRunThroughMcp } from "./self-test.ts";
 import { SoftwareComputer } from "./software.ts";
 import type { ConnectorTargetPolicy } from "./connector-target-policy.ts";
 import { softwareSurface } from "./software-plan.ts";
+
+// Whether cookies can reach both addresses. Cookies ignore ports, and one site's
+// subdomains can share them.
+function sharesCookies(url: string, origins: string[]) {
+  const site = (value: string) => {
+    const { hostname } = new URL(value);
+    return isIP(hostname.replace(/^\[|\]$/g, ""))
+      ? hostname
+      : (getPublicSuffix(hostname, {
+          allowSpecialUseDomain: true,
+          ignoreError: true,
+        }) ?? hostname);
+  };
+  return origins.some((origin) => site(origin) === site(url));
+}
 
 export function stripDependencyCredentials(headers: Record<string, string>) {
   delete headers.authorization;
@@ -870,12 +886,20 @@ export class Executor {
           await socket.close();
         }
       });
-      // Record only the requests that Lux continued in Chromium.
+      // Requests Chromium sends itself, saved as evidence once they finish.
+      // When Chromium follows a redirect, the hop is traced to the request Lux
+      // checked.
       const routesRedirects = browserRoutesRedirects();
       const native = new WeakMap<Request, ReturnType<typeof activeTrace.get>>();
+      const checked = (request: Request) => {
+        if (routesRedirects) return native.has(request) ? request : undefined;
+        for (let hop: Request | null = request; hop; hop = hop.redirectedFrom())
+          if (native.has(hop)) return hop;
+      };
       const record = async (request: Request) => {
-        if (!native.has(request)) return;
-        const parent = native.get(request);
+        const sent = checked(request);
+        if (!sent) return;
+        const parent = native.get(sent);
         try {
           const response = await request.response();
           if (!response) return;
@@ -959,15 +983,23 @@ export class Executor {
               /* A new window has no frame yet; apply navigation scope. */
             }
           }
-          // Keep scoped reads in Chromium so long polls and streams stay open.
-          // Each redirect must come back here before Chromium sends it. Public
-          // dependencies use the transport that can omit and ignore cookies.
+          // Background reads that cannot change state go out from Chromium, so
+          // long polls and streams stay open as long as the page needs them.
+          // Page loads, writes, and assets stay here: routing turns off
+          // Chromium's cache, so Lux caches assets. Reads outside the agent's
+          // rules that could carry or set the project's cookies stay here too,
+          // because Chromium cannot leave its cookies out. With the Playwright
+          // patch, each redirect comes back here before Chromium sends it.
+          const scoped = inScope(request.url(), request.method(), run.snapshot);
+          const origins = targetOrigins(run.snapshot);
           if (
-            routesRedirects &&
             background &&
             !asset &&
             ["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-            inScope(request.url(), request.method(), run.snapshot)
+            (scoped ||
+              (routesRedirects
+                ? !sharesCookies(request.url(), origins)
+                : !origins.includes(new URL(request.url()).origin)))
           ) {
             ensure(
               network.bytes <= 1_000_000_000,
@@ -982,7 +1014,16 @@ export class Executor {
               false,
             );
             native.set(request, parent);
-            return await route.continue();
+            if (scoped) return await route.continue();
+            ensure(
+              ![...this.loginSecrets(), ...identity.secrets.values()].some(
+                (secret) => request.url().includes(secret),
+              ),
+              "Private credentials cannot be sent to a page dependency.",
+            );
+            const headers = await request.allHeaders();
+            stripDependencyCredentials(headers);
+            return await route.continue({ headers });
           }
           // One request on the way to the page's response. A redirect repeats
           // it, so every step passes the same scope and credential checks.
