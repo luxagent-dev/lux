@@ -1,8 +1,7 @@
 // Failures: a page's Markdown and the page disagree; a count on the results
 // page doesn't match its own table; agents can't read a page at its address
-// plus ".md" or by asking for Markdown; a person or a search engine gets the
-// Markdown; a cache gives one the other's copy; the two say different things; a
-// page is not in llms.txt; search engines can't find it in the sitemap; a page lacks its own address, description, or link preview picture; a
+// plus ".md" or find it in llms.txt; search engines can't find it in the
+// sitemap; a page lacks its own address, description, or link preview picture; a
 // replay shows the wrong step, never reaches the fix, or moves when
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
@@ -18,7 +17,6 @@ import { chromium, type BrowserContextOptions, type Page } from "playwright";
 import { parse } from "yaml";
 import { contentPages } from "../app/content-pages.ts";
 import { table } from "../app/content.ts";
-import { markdownAddress, publicPaths } from "../app/markdown-paths.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
@@ -148,193 +146,6 @@ async function previews() {
   checks.push("Every page names its address and has a link preview");
 }
 
-// Asks through a cache that follows the standard: it reuses a fresh copy, or one
-// that the server confirms, when the request matches the copy's Vary header.
-async function throughSharedCache(path: string, markdown: string) {
-  type Copy = {
-    accept: string;
-    response: Response;
-    body: string;
-    until: number;
-  };
-  let copies: Copy[] = [];
-  const now = () => Date.now() / 1000;
-  const ask = async (accept: string) => {
-    const copy = copies.find(
-      (item) =>
-        item.accept === accept ||
-        !/(^|,)\s*accept\s*(,|$)/i.test(
-          item.response.headers.get("vary") ?? "",
-        ),
-    );
-    if (copy && copy.until > now()) return copy.body;
-    const etag = copy?.response.headers.get("etag");
-    const response = await fetch(app.origin + path, {
-      headers: { accept, ...(etag ? { "if-none-match": etag } : {}) },
-    });
-    if (response.status === 304) return copy!.body;
-    const rules = response.headers.get("cache-control") ?? "";
-    const age = /s-maxage=(\d+)/.exec(rules) ?? /max-age=(\d+)/.exec(rules);
-    const body = await response.text();
-    copies = copies.filter((item) => item !== copy);
-    copies.unshift({
-      accept,
-      response,
-      body,
-      until: now() + Number(age?.[1] ?? 0),
-    });
-    return body;
-  };
-  for (const accept of [
-    "text/html",
-    "text/markdown",
-    "text/html",
-    "*/*",
-    "text/markdown",
-    "text/markdown",
-    "text/html",
-  ]) {
-    const body = await ask(accept);
-    if (accept === "text/markdown")
-      assert.equal(body, markdown, `${path}: cache`);
-    else assert.match(body, /^<!DOCTYPE html>/i, `${path}: cache, ${accept}`);
-  }
-}
-
-// People and search engines get HTML and only a request that prefers Markdown
-// gets Markdown, at one address. Shared caches are told to keep them apart.
-async function markdownVersions() {
-  const CHROME =
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
-  const get = (path: string, headers: Record<string, string>) =>
-    fetch(app.origin + path, { headers, redirect: "manual" });
-  const type = (response: Response) =>
-    response.headers.get("content-type")!.split(";")[0];
-  for (const path of publicPaths) {
-    const file = await get(markdownAddress(path), { accept: CHROME });
-    assert.equal(file.status, 200, path);
-    assert.equal(type(file), "text/markdown", path);
-    const canonical = /<([^>]+)>; rel="canonical"/.exec(
-      file.headers.get("link")!,
-    )![1]!;
-    assert.equal(
-      new URL(canonical).pathname,
-      path === "/home" ? "/" : path,
-      path,
-    );
-    const markdown = await file.text();
-    assert.match(markdown, /^---\n/);
-    assert.doesNotMatch(markdown, /undefined|NaN|\[object/, path);
-
-    // Each kind of request, twice and in turn, so a cache that ignores Accept
-    // would answer one with the other's copy.
-    const people: Record<string, string>[] = [
-      { accept: CHROME },
-      { accept: "*/*" },
-      // Who seems to be asking never decides.
-      { accept: "*/*", "user-agent": "GPTBot/1.2" },
-      { accept: CHROME, "user-agent": "Claude-User/1.0" },
-      { accept: "text/html, text/markdown;q=0.9" },
-    ];
-    for (const headers of [...people, ...people]) {
-      const agent = await get(path, {
-        accept: "text/markdown, text/html;q=0.9",
-        "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1)",
-      });
-      assert.equal(agent.status, 200, path);
-      assert.equal(type(agent), "text/markdown", path);
-      assert.match(agent.headers.get("vary")!, /(^|, *)Accept(,|$)/, path);
-      assert.equal(await agent.text(), markdown, path);
-      const page = await get(path, headers);
-      assert.equal(page.status, 200, path);
-      assert.equal(type(page), "text/html", JSON.stringify([path, headers]));
-      const html = await page.text();
-      assert.match(html, /^<!DOCTYPE html>/i);
-      const other = /<link rel="alternate" type="text\/markdown" href="([^"]+)/;
-      assert.equal(
-        new URL(other.exec(html)![1]!).pathname,
-        markdownAddress(path === "/home" ? "/" : path),
-      );
-    }
-    await throughSharedCache(path, markdown);
-  }
-  const sitemap = await read("/sitemap.xml");
-  for (const [, address] of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g))
-    assert.ok(publicPaths.includes(new URL(address!).pathname), address);
-  checks.push("Every page answers in HTML or Markdown, and caches stay apart");
-}
-
-const plainText = (text: string) =>
-  text.replace(/\s+/g, " ").replaceAll("’", "'").toLowerCase();
-
-// The generated Markdown and its page say the same things.
-async function sameWords() {
-  const { context, page } = await open("");
-  for (const path of ["/", "/pricing", "/privacy", "/terms", "/support"]) {
-    await page.goto(app.origin + path);
-    let shown = await page.locator("body").innerText();
-    shown += await page
-      .locator("[aria-label]")
-      .evaluateAll((all) =>
-        all.map((item) => ` ${item.getAttribute("aria-label")}`).join(""),
-      );
-    if (path === "/")
-      // The replay shows one bug at a time.
-      shown += await page.locator("#replay").innerHTML();
-    if (path === "/pricing")
-      for (const name of ["Anthropic", "Google"]) {
-        await page.getByRole("button", { name, exact: true }).click();
-        shown += ` ${await page.locator("main").innerText()}`;
-        if (name !== "Anthropic") continue;
-        await page.getByRole("button", { name: /^Lux credits/ }).click();
-        shown += ` ${await page.locator("table").last().innerText()}`;
-      }
-    const text = plainText(shown);
-    const markdown = (await read(markdownAddress(path)))
-      .split("---\n")
-      .slice(2)
-      .join("---\n");
-    const pieces = markdown
-      .split("\n")
-      .filter((line) => !line.startsWith("| ---"))
-      .flatMap((line) =>
-        line
-          .replace(/^(#+ (\d+\. )?|- )/, "")
-          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-          .replace(/[*`]/g, "")
-          .replace(" (Default)", "")
-          .split("|"),
-      )
-      .map((piece) => plainText(piece).trim())
-      .filter(Boolean);
-    assert.ok(pieces.length > 10, path);
-    for (const piece of pieces) {
-      // "Name: value" sits in two places on a card.
-      const found =
-        text.includes(piece) ||
-        piece.split(": ").every((part) => text.includes(part));
-      assert.ok(found, `${path} doesn't say: ${piece}`);
-    }
-    // And the other way: every heading and point of the page is in the file.
-    const file = plainText(markdown.replace(/[*`]/g, ""));
-    const said = await page
-      .locator(
-        path === "/"
-          ? "main section > div h2, #features h3, #pricing h3"
-          : "main h1, main h2, main dt, main article li, main section > p",
-      )
-      .allInnerTexts();
-    assert.ok(said.length >= 5, path);
-    for (const words of said)
-      assert.ok(
-        file.includes(plainText(words).trim()),
-        `${markdownAddress(path)} lacks: ${words}`,
-      );
-  }
-  await context.close();
-  checks.push("Each Markdown version says what its page says");
-}
-
 async function limits() {
   const guide = facts(await file("guides/preview-deployments"));
   assert.equal(guide.perPull, PREVIEW_CHECKS_PER_PULL);
@@ -345,6 +156,9 @@ async function limits() {
   assert.ok(!rule(guide.mostPerDay + 1).success);
   checks.push("The preview guide's limits are the product's limits");
 }
+
+const plainText = (text: string) =>
+  text.replace(/\s+/g, " ").replaceAll("’", "'").toLowerCase();
 
 // The downloads and structured data say what the page's table says.
 async function downloads(source: string, rows: Record<string, string>[]) {
@@ -649,7 +463,7 @@ async function looks(name: string, options: BrowserContextOptions) {
 
 // Going from the homepage to a guide and back must feel like one site.
 async function oneSite(name: string, options: BrowserContextOptions) {
-  const { context, page, errors } = await open("home", options);
+  const { context, page, errors } = await open("", options);
   let fonts = 0;
   let loads = 0;
   page.on("request", (request) => {
@@ -689,7 +503,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
   await page.getByRole("link", { name: "Lux home" }).click();
-  await page.waitForURL("**/home");
+  await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
   await page.waitForTimeout(800);
   const { bars, shift } = await page.evaluate(() => ({
@@ -701,22 +515,12 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");
 
-  // Pricing leads to its section on the homepage, and to its page from others.
   const bar = page.getByRole("navigation", { name: "Primary" });
-  const pricing = bar.getByRole("link", { name: "Pricing" });
-  assert.equal(await pricing.getAttribute("href"), "#pricing");
   await page.goto(`${app.origin}/guides/test-mcp-server`);
-  await pricing.click();
-  await page.waitForURL("**/pricing");
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.nav-bar [aria-current="page"]')?.textContent ===
-      "Pricing",
-  );
-
-  // The bar's other links lead to the homepage's sections from any page.
+  assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
+  // From any page, the bar's links lead to the homepage's sections.
   await bar.getByRole("link", { name: "Features" }).click();
-  await page.waitForURL("**/home#features");
+  await page.waitForURL(`${app.origin}/#features`);
   await page.waitForFunction(
     () =>
       Math.abs(
@@ -728,14 +532,91 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   checks.push(`${name}: the top bar stays in place from page to page`);
 }
 
+// "/" is the dashboard for someone who is signed in, so the other public pages
+// offer that, and no links to the homepage. The page itself is the same.
+async function signedIn(name: string, options: BrowserContextOptions) {
+  const context = await browser.newContext(options);
+  await context.addCookies([
+    { name: "__client_uat", value: "1766600000", url: app.origin },
+  ]);
+  const page = await context.newPage();
+  await page.route(`${app.origin}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Dashboard</h1>" }),
+  );
+  // What the bar shows at each paint, from the first one.
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const bar = document.querySelector(".nav-bar");
+      if (bar && document.readyState !== "loading")
+        seen.add(
+          [...bar.querySelectorAll("a")]
+            .filter((link) => link.getClientRects().length)
+            .map((link) => {
+              const { x, width } = link.getBoundingClientRect();
+              return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
+            })
+            .join("; "),
+        );
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  await page.waitForTimeout(600);
+  const seen = await page.evaluate(() => [
+    ...((window as any).seen as Set<string>),
+  ]);
+  for (const bar of seen)
+    assert.match(
+      bar,
+      /^Lux \d+ \d+; Dashboard \d+ \d+$/,
+      "Another link flashed.",
+    );
+  // The first text is in a stand-in for the font, up to a pixel wider.
+  const places = seen.map((bar) => bar.match(/\d+/g)!.map(Number));
+  for (const place of places)
+    place.forEach((x, at) =>
+      assert.ok(Math.abs(x - places[0]![at]!) <= 2, seen.join("\n")),
+    );
+  const home = await page
+    .locator("footer a:visible")
+    .evaluateAll((links) =>
+      links
+        .map((link) => link.getAttribute("href")!)
+        .filter((href) => href.startsWith("/#") || href === "/sign-in"),
+    );
+  assert.deepEqual(home, []);
+  await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${output}/signed in ${name}.png` });
+  // The dashboard is another app, so it loads as a new page.
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  await context.close();
+  checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+// The homepage has one address.
+async function oneAddress() {
+  const moved = await fetch(`${app.origin}/home`, { redirect: "manual" });
+  assert.equal(moved.status, 308);
+  assert.equal(
+    new URL(moved.headers.get("location")!, app.origin).pathname,
+    "/",
+  );
+  for (const path of ["", ...paths, ...textPages])
+    assert.doesNotMatch(await read(`/${path}`), /href="\/home["#]/, path);
+  checks.push("The homepage is only at /, and /home leads there");
+}
+
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
 const desktop = { viewport: { width: 1440, height: 900 } };
 try {
   const results = await Promise.allSettled([
     agentsAndSearch(),
     previews(),
-    markdownVersions(),
-    sameWords(),
     limits(),
     everyReport(),
     replays(),
@@ -744,6 +625,9 @@ try {
     copying(),
     oneSite("phone", phone),
     oneSite("desktop", desktop),
+    signedIn("phone", phone),
+    signedIn("desktop", desktop),
+    oneAddress(),
   ]);
   // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)

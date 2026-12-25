@@ -57,7 +57,6 @@ const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/results.csv/route.ts": "Static data.",
   "app/results.json/route.ts": "Static data.",
   "app/markdown/[...path]/route.ts": "Static text.",
-  "app/page-markdown/[page]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
   "app/api/health/route.ts": "Fixed liveness answer.",
   "app/design/screens.json/route.ts": "Static design data.",

@@ -525,11 +525,13 @@ export async function gateAgentAction(
         },
       };
     }
+    // A standing decision authorizes execution only through its grant.
     const approved = (
       await store.query(
         `UPDATE lux_action_approvals SET used_at=now() WHERE id=(
            SELECT id FROM lux_action_approvals WHERE owner=$1 AND access_id=$2
            AND request_hash=$3 AND decision='approved' AND used_at IS NULL
+           AND grant_id IS NULL
            AND expires_at>now() ORDER BY created_at DESC LIMIT 1 FOR UPDATE)
          RETURNING id,approver_email`,
         [access.owner, access.id, requestHash],

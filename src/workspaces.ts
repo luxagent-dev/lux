@@ -31,6 +31,12 @@ import {
 const respond = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
+// The name in a workspace's addresses, and the ones it had before a rename.
+// The database assigns the name, on first use for a personal workspace.
+const workspaceSlugSql = (owner: string) =>
+  `lux_workspace_slug(${owner}) AS slug, ARRAY(SELECT s.slug FROM lux_workspace_slugs s
+    WHERE s.owner=${owner} AND NOT s.current ORDER BY s.created_at,s.slug) AS "formerSlugs"`;
+
 export async function workspaceAPI(
   request: Request,
   store: PostgresStore,
@@ -54,7 +60,7 @@ export async function workspaceAPI(
   ) {
     const workspace = (
       await store.query(
-        "SELECT owner,name FROM lux_workspaces WHERE owner=$1",
+        `SELECT owner,name,${workspaceSlugSql("lux_workspaces.owner")} FROM lux_workspaces WHERE owner=$1`,
         [store.owner],
       )
     ).rows[0];
@@ -65,8 +71,11 @@ export async function workspaceAPI(
     });
   }
   if (path === "/api/workspaces" && method === "GET") {
+    const personal = (
+      await store.query(`SELECT ${workspaceSlugSql("$1::text")}`, [actor])
+    ).rows[0];
     const rows = await store.query(
-      `SELECT w.owner,w.name,m.role,false AS personal FROM lux_workspace_members m
+      `SELECT w.owner,w.name,m.role,false AS personal,${workspaceSlugSql("w.owner")} FROM lux_workspace_members m
        JOIN lux_workspaces w USING(owner) WHERE m.actor=$1 AND m.revoked_at IS NULL AND w.deleted_at IS NULL ORDER BY w.name,w.owner LIMIT 100`,
       [actor],
     );
@@ -77,6 +86,7 @@ export async function workspaceAPI(
           name: "Personal workspace",
           role: "admin",
           personal: true,
+          ...personal,
         },
         ...rows.rows,
       ],
@@ -115,7 +125,11 @@ export async function workspaceAPI(
         action: "workspace.created",
         resourceId: owner,
       });
-      return respond({ owner, name }, 201);
+      const names = await store.query(
+        `SELECT ${workspaceSlugSql("$1::text")}`,
+        [owner],
+      );
+      return respond({ owner, name, ...names.rows[0] }, 201);
     });
   }
   if (path === "/api/workspace/invitations/preview" && method === "POST") {
@@ -273,7 +287,10 @@ export async function workspaceAPI(
       store.owner,
       name,
     ]);
-    return respond({ owner: store.owner, name });
+    const names = await store.query(`SELECT ${workspaceSlugSql("$1::text")}`, [
+      store.owner,
+    ]);
+    return respond({ owner: store.owner, name, ...names.rows[0] });
   }
   if (path === "/api/workspace/invitations" && method === "POST") {
     await requireManualMembership(store);

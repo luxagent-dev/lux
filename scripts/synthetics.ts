@@ -14,7 +14,7 @@
 //
 // The full check signs in and writes, which keeps the production database
 // awake for about six minutes. So it runs only when something may have
-// changed, read from the deployment ID on the cached /home page:
+// changed, read from the deployment ID on the cached homepage:
 //
 // | Facts                                              | Full pass        |
 // | no earlier run, or its state cannot be read        | run              |
@@ -75,7 +75,7 @@ const clerkUser = process.env.LUX_SYNTHETIC_CLERK_USER_ID || "";
 // Fixed so one leftover can exist at most, and the next pass removes it.
 const syntheticOrigin = "https://lux-synthetic-check.example.com";
 const syntheticName = "Lux synthetic check";
-const publicPaths = ["/home", "/pricing", "/privacy", "/terms", "/support"];
+const publicPaths = ["/", "/pricing", "/privacy", "/terms", "/support"];
 const appSections = ["findings", "agents", "runs"];
 const pacing = {
   retryMs: 30 * 60_000,
@@ -149,7 +149,7 @@ const quickSteps: Record<string, (context: Context) => Promise<string | void>> =
         check(response.status === 200, `${path} returned ${response.status}.`);
         check(/<html/i.test(text), `${path} did not return a page.`);
         // The full check reads this instead of downloading the page again.
-        if (path === "/home")
+        if (path === "/")
           await writeFile(
             deploymentFile(),
             JSON.stringify({ id: deploymentIn(text), at: Date.now() }),
@@ -609,7 +609,7 @@ async function currentDeployment() {
     // No usable copy: read the page.
   }
   try {
-    const { response, text } = await request("/home");
+    const { response, text } = await request("/");
     return response.ok ? deploymentIn(text) : null;
   } catch {
     return null;

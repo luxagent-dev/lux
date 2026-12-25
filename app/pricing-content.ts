@@ -19,8 +19,7 @@ import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { EXAMPLE, exampleCost, usd, withMarkup } from "./pricing-example.ts";
 import type { Rate } from "./homepage/reading/pricing-rates.tsx";
 
-// The words and numbers of the pricing page. The page and its Markdown version
-// are both made from these, so they can't disagree. `code` marks a command.
+// The words and numbers of the pricing page. `code` marks a command.
 const whole = (cents: number) => `$${(cents / 100).toLocaleString("en-US")}`;
 const MIN = whole(CREDIT_PURCHASE_CENTS.min);
 const MAX = whole(CREDIT_PURCHASE_CENTS.max);

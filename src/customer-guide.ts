@@ -328,7 +328,7 @@ export const customerGuide = {
       "GET",
       "/workspaces",
       "read",
-      "List your personal and company workspaces.",
+      "List your personal and company workspaces. slug is a workspace's short name. formerSlugs are the ones it had before a rename.",
     ],
     [
       "POST",
@@ -523,7 +523,7 @@ export const customerGuide = {
       "POST",
       "/quickstart/approve",
       "write",
-      "Save a reviewed quickstart draft: {project, agent, credentials}. Credentials need the credentials permission. Starts no run.",
+      "Save a reviewed quickstart draft: {project, agent, credentials}. Saving credentials requires the credentials permission and must be allowed by the company workspace credential policy. Starts no run.",
     ],
     [
       "GET",
@@ -1370,7 +1370,7 @@ export const customerGuide = {
       "GET",
       "/findings/{id}/queue",
       "read",
-      "Read queue priority, state, assignee, workflow, resolution, and change history for one finding.",
+      "Read queue priority, state, assignee, workflow, resolution, and change history for one finding. id may also be the finding's code, such as NOR-12. Other finding actions need its UUID. To use a code from a finding queue shared with you, add workspaceOwner to the query.",
     ],
     [
       "GET",

@@ -25,14 +25,13 @@ export const site = {
 /**
  * Sections in page order. `nav` puts a section in the navigation, so the nav
  * always runs in the same order as the page and the highlight follows from it.
- * `page` is where the link leads from other pages, for a section with a page of its own.
  */
-export const sections: { id: SectionId; nav?: string; page?: string }[] = [
+export const sections: { id: SectionId; nav?: string }[] = [
   { id: "product", nav: "Product" },
   { id: "how-it-works", nav: "How it works" },
   { id: "replay" },
   { id: "features", nav: "Features" },
-  { id: "pricing", nav: "Pricing", page: "/pricing" },
+  { id: "pricing", nav: "Pricing" },
 ];
 
 export const hero: { title: string[]; text: string; cta: LinkTo } = {
@@ -46,6 +45,8 @@ export const pageLinks: LinkTo[] = [];
 
 /** At the end of the top bar, before the button it shares with the hero. */
 export const signIn: LinkTo = { label: "Sign in", href: "/sign-in" };
+/** Takes the place of both for someone who is signed in. */
+export const dashboard: LinkTo = { label: "Dashboard", href: "/" };
 
 /*
  * The page is a ladder: a section may lean only on what the ones above it explained. Each block also
@@ -213,7 +214,7 @@ export const footer = {
       links: [
         { label: "How it works", href: "#how-it-works" },
         { label: "Features", href: "#features" },
-        { label: "Pricing", href: "/pricing" },
+        { label: "Pricing", href: "#pricing" },
       ],
     },
     {
