@@ -1,3 +1,4 @@
+import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
   listAlertRecipients,
@@ -1438,7 +1439,19 @@ async function handleHostedAPI(
     await requireFindingTeamAdmin(workspace, userId);
     return send(await removeFindingTeamMember(workspace, memberDelete, userId));
   }
-  const queueItem = path.match(
+  // Only this read takes a code. Every other finding route takes the ID it
+  // returns, so approvals and spending checks see one form of address.
+  const findingCode = path.match(/^\/api\/findings\/([^/]+)\/queue$/)?.[1];
+  const queuePath =
+    method === "GET" && findingCode && findingCodePattern.test(findingCode)
+      ? `/api/findings/${await findingIdForCode(
+          store,
+          findingCode,
+          userId,
+          new URL(request.url).searchParams.get("workspaceOwner"),
+        )}/queue`
+      : path;
+  const queueItem = queuePath.match(
     /^\/api\/findings\/([a-f0-9-]{36})\/(queue|activity)$/,
   );
   if (queueItem) {
