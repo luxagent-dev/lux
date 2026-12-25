@@ -1,5 +1,5 @@
 name: Release jobs on GitHub machines
-on: {push: {branches: [ci/bench-jobs]}}
+on: {push: {branches: [ci/bench-jobs2]}}
 permissions: {contents: read, actions: read}
 env:
   LUX_CI_SHARED_BROWSER_BUILD: "true"
@@ -47,7 +47,9 @@ jobs:
           fail-on-cache-miss: true
       - run: node scripts/ci-partitions.mjs plan
       - run: node scripts/ci-production-build.mjs restore-browser
+      - name: Fonts
         if: github.job == 'checks'
+        run: node node_modules/playwright/cli.js install-deps chromium
       - run: fc-list | sort | head -60; fc-match sans-serif; fc-match monospace; fc-match system-ui
         if: github.job == 'checks'
       - name: Browser checks
@@ -66,11 +68,3 @@ jobs:
     timeout-minutes: 15
     env: {LUX_TEST_CONCURRENCY: "4", LUX_CI_SLOTS: "5", LUX_CI_PRODUCTION_BUILD: "true"}
     steps: *setup
-  tools:
-    runs-on: lux-mini-feedback
-    timeout-minutes: 1
-    steps:
-      - run: |
-          command -v zstd && zstd --version || echo "no zstd"
-          fc-match sans-serif; fc-match monospace; fc-match system-ui
-          fc-list | sed 's/.*: //' | sort -u | head -40
