@@ -218,7 +218,10 @@ export interface LocalSession {
   maxAge: number;
 }
 
-function startSession(person: LocalPerson, now = Date.now()): LocalSession {
+function startSession(
+  person: Pick<LocalPerson, "id" | "revision">,
+  now = Date.now(),
+): LocalSession {
   const expires = Math.floor(now / 1000) + SESSION_DAYS * 86400;
   const body = `${expires}.${person.id}.${person.revision}`;
   return { value: `${body}.${mac(body)}`, maxAge: SESSION_DAYS * 86400 };
@@ -442,15 +445,6 @@ export async function passwordSignIn(id: string) {
 const ownerPasswordNote =
   "The owner's password is the LUX_OWNER_PASSWORD setting. Change it there and restart the server.";
 
-async function setPassword(id: string, password: string) {
-  const revision = randomUUID();
-  const updated = await database().query(
-    "UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3 WHERE id=$1 AND removed_at IS NULL",
-    [id, await hashPassword(password), revision],
-  );
-  ensure(updated.rowCount, "Account not found.", 404);
-}
-
 // Changes a person's own password. Their other sessions end; this browser
 // gets a new session.
 export async function changePassword(
@@ -468,10 +462,20 @@ export async function changePassword(
     "Your current password is incorrect.",
     401,
   );
-  await setPassword(id, chosenPassword(next));
-  const updated = await findPerson(id);
-  ensure(updated, "Account not found.", 404);
-  return startSession(updated);
+  const hash = await hashPassword(chosenPassword(next));
+  const { rows } = await database().query<{ revision: string }>(
+    `UPDATE lux_local_people SET password_hash=$2,sign_in_revision=$3
+     WHERE id=$1 AND removed_at IS NULL AND sign_in_revision=$4
+     RETURNING sign_in_revision AS revision`,
+    [id, hash, randomUUID(), person.revision],
+  );
+  const updated = rows[0];
+  ensure(
+    updated,
+    "Your account changed. Sign in again to change your password.",
+    409,
+  );
+  return startSession({ id, revision: updated.revision });
 }
 
 // A reset link is pending until it is used, it expires, or the owner makes a
