@@ -198,8 +198,26 @@ try {
     const data = JSON.parse(
       await page.locator('script[type="application/ld+json"]').innerText(),
     );
-    assert.equal(data["@type"], "SoftwareApplication");
-    assert.equal(data.description, description);
+    const entries: Record<string, unknown>[] = data["@graph"];
+    const entry = (type: string) => {
+      const found = entries.find((item) => item["@type"] === type);
+      assert.ok(found, `The structured data needs a ${type}.`);
+      return found;
+    };
+    assert.equal(entry("WebSite").name, "Lux");
+    assert.equal(entry("SoftwareApplication").description, description);
+    const logo = await fetch(
+      app.origin + new URL(String(entry("Organization").logo)).pathname,
+    );
+    assert.equal(logo.headers.get("content-type"), "image/png");
+    // Everything it says about the product is also on the page.
+    const words = (await page.locator("main").innerText()).replace(/\s+/g, " ");
+    for (const feature of entry("SoftwareApplication").featureList as string[])
+      assert.ok(words.includes(feature), feature);
+    // Every entry that points at another one finds it.
+    const ids = new Set(entries.map((item) => item["@id"]));
+    for (const { publisher } of entries as { publisher?: { "@id": string } }[])
+      if (publisher) assert.ok(ids.has(publisher["@id"]));
     checks.push("search: title, address, structured data, and picture");
     await context.close();
   }
