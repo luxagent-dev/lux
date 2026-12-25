@@ -73,6 +73,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        env:
+          LUX_CI_STORE: /srv/lux-ci-feedback-store
         with: &feedback
           name: ci-feedback-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

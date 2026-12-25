@@ -319,6 +319,7 @@ export async function restoreDeployableBuild(expected) {
       expected.runId,
       `queue-deployable-${expected.sha}`,
       directory,
+      { expected: ["vercel-build.json", "vercel-build.tgz"] },
     );
     const receipt = await json(join(directory, "vercel-build.json"));
     const archive = join(directory, "vercel-build.tgz");

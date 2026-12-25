@@ -93,7 +93,12 @@ export async function waitForArtifact(kind) {
       lastJobsAt = Date.now();
     }
     if (artifactState(artifacts, producer, { name, runId }) === "available") {
-      await get(runId, name);
+      await get(runId, name, ".", {
+        expected:
+          kind === "app"
+            ? ["next-build.tgz", "next-build.json"]
+            : ["worker-image.json"],
+      });
       await mkdir("test-results", { recursive: true });
       await writeFile(
         `test-results/ci-artifact-${kind}.json`,

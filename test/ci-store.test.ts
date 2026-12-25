@@ -21,6 +21,8 @@ import { promisify } from "node:util";
 import {
   chmod,
   mkdir,
+  lstat,
+  symlink,
   mkdtemp,
   readFile,
   readdir,
@@ -228,6 +230,70 @@ test("missing outputs, conflicts, retries, and other runs are explicit", async (
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
+});
+
+test("validates the entire manifest and expected file set before restoring", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.base, { recursive: true, force: true }));
+  await cli(f, ["put"], {
+    INPUT_NAME: "receipt",
+    INPUT_PATH: "receipt.json",
+  });
+  const out = join(f.base, "out");
+  const manifest = join(f.store, "runs/100/receipt/.lux-store.json");
+  const meta = JSON.parse(await readFile(manifest, "utf8"));
+  const restore = (...args: string[]) =>
+    cli(f, ["get", "receipt", "--dir", out, ...args]);
+  for (const invalid of [
+    "../outside.json",
+    "/absolute.json",
+    "sub/../file.json",
+    "sub\\file.json",
+    "receipt.json",
+  ]) {
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...meta, files: ["receipt.json", invalid] }),
+    );
+    await assert.rejects(restore(), /Invalid artifact file path/);
+    await assert.rejects(stat(out), { code: "ENOENT" });
+  }
+  await writeFile(
+    manifest,
+    JSON.stringify({ ...meta, files: ["receipt.json", "other.json"] }),
+  );
+  await assert.rejects(
+    restore("--file", "receipt.json"),
+    /Unexpected artifact files/,
+  );
+  await assert.rejects(stat(out), { code: "ENOENT" });
+});
+
+test("restores regular files without following source or destination links", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.base, { recursive: true, force: true }));
+  await cli(f, ["put"], {
+    INPUT_NAME: "receipt",
+    INPUT_PATH: "receipt.json",
+  });
+  const out = join(f.base, "out");
+  const marker = join(f.workspace, "marker.json");
+  await writeFile(marker, "{}");
+  await symlink(f.workspace, out);
+  const restore = () => cli(f, ["get", "receipt", "--dir", out]);
+  await assert.rejects(restore(), /ENOTDIR|ELOOP/);
+  await rm(out);
+  await mkdir(out);
+  const output = join(out, "receipt.json");
+  await symlink(marker, output);
+  await restore();
+  assert((await lstat(output)).isFile());
+  assert.equal(await readFile(marker, "utf8"), "{}");
+  const payload = join(f.store, "runs/100/receipt/receipt.json");
+  await rm(payload);
+  await symlink(marker, payload);
+  await assert.rejects(restore(), /ELOOP/);
+  assert.equal(await readFile(output, "utf8"), '{"ok":true}\n');
 });
 
 test("pattern downloads keep one folder per artifact", async () => {

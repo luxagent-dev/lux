@@ -16,6 +16,8 @@ jobs:
           - lux-mini-feedback
           - ${{ vars.LUX_BUILD_RUNNER || 'lux-mini-amd64' }}
     runs-on: ${{ matrix.runner }}
+    env:
+      LUX_CI_STORE: ${{ matrix.runner == 'lux-mini-feedback' && '/srv/lux-ci-feedback-store' || '' }}
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +29,12 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = self-hosted
           test "$RUNNER_OS" = Linux
+          if [ "$LUX_CI_STORE" = /srv/lux-ci-feedback-store ]; then
+            test -d /srv/lux-ci-queue-store
+            test ! -r /srv/lux-ci-queue-store
+            test ! -w /srv/lux-ci-queue-store
+            test ! -x /srv/lux-ci-queue-store
+          fi
           node --version
           gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
           rm -rf runner-proof restored-proof
@@ -38,5 +46,5 @@ jobs:
           path: runner-proof/identity.txt
           retention-days: 1
       - name: Read the artifact back from the shared CI artifact store
-        run: node scripts/ci-store.mjs get "runner-proof-${{ matrix.runner }}" --dir restored-proof
+        run: node scripts/ci-store.mjs get "runner-proof-${{ matrix.runner }}" --dir restored-proof --file identity.txt
       - run: cmp runner-proof/identity.txt restored-proof/identity.txt

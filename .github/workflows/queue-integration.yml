@@ -452,7 +452,7 @@ jobs:
       - uses: ./.github/actions/dependencies
       - run: mkdir -p test-results
       - name: Read every validation partition from the CI artifact store
-        run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
+        run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results --file ci-partition.json
       - run: node scripts/ci-partitions.mjs verify
       - run: node scripts/ci-budget.mjs
         if: always()

@@ -319,7 +319,7 @@ export class GithubQueue {
   async downloadFiles(runId, name, names) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));
     try {
-      await get(runId, name, directory);
+      await get(runId, name, directory, { select: names });
       const result = {};
       for (const name of names) {
         try {

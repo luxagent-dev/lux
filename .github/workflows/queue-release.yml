@@ -79,7 +79,7 @@ jobs:
           node-version: 24.19.0
       - name: Read the selected release identity
         working-directory: source
-        run: node ../control/scripts/ci-store.mjs get "queue-selection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        run: node ../control/scripts/ci-store.mjs get "queue-selection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --file release-selection.json
       - name: Record release start
         working-directory: source
         run: node ../control/scripts/release-progress.mjs selected
