@@ -32,7 +32,7 @@ const output = resolve("public/design-thumbnails");
 async function assetFiles(folder: string): Promise<string[]> {
   const files = await readdir(folder, { withFileTypes: true });
   const nested = await Promise.all(
-    files.map((file) =>
+    files.map(async (file) =>
       file.isDirectory()
         ? assetFiles(join(folder, file.name))
         : [join(folder, file.name)],

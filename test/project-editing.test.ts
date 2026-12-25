@@ -57,7 +57,7 @@ test(
               "idempotency-key": randomUUID(),
               ...headers,
             },
-            body: body === undefined ? undefined : JSON.stringify(body),
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           }),
           access,
           (request, s) => hostedAPI(request, owner, access, s),

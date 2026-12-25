@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
 
 const started = performance.now();
 const budgetMs = 9000;
@@ -67,8 +66,8 @@ try {
     ...(code.length
       ? [
           [
-            join("node_modules", ".bin", "oxlint"),
-            ["--type-aware", "--deny-warnings", ...code],
+            "bun",
+            ["lint", "--no-script", "--type-aware", "--deny-warnings", ...code],
           ],
         ]
       : []),

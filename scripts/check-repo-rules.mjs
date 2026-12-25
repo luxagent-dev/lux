@@ -55,6 +55,7 @@ for (const file of [
 const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/llms.txt/route.ts": "Static text.",
   "app/markdown/[...path]/route.ts": "Static text.",
+  "app/page-markdown/[page]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
   "app/api/health/route.ts": "Fixed liveness answer.",
   "app/design/screens.json/route.ts": "Static design data.",
@@ -83,6 +84,7 @@ const MARKDOWN = new Set([
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "DEPLOYMENT.md",
+  "DESIGN.md",
   "README.md",
   "SECURITY.md",
 ]);

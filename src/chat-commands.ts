@@ -50,7 +50,7 @@ export async function chatAPI(input: ChatRunInput) {
             ...(key ? { "idempotency-key": key } : {}),
             ...headers,
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
         const response = await customerRequest(
           request,

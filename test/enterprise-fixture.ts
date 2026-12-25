@@ -56,7 +56,7 @@ export async function enterpriseFixture(name: string) {
           ...(workspace ? { "x-lux-workspace": workspace } : {}),
           ...headers,
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
     );
     let response: Response;

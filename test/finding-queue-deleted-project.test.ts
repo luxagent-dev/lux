@@ -86,7 +86,7 @@ test(
       hostedAPI(
         new Request(`https://lux.test/api${path}`, {
           method,
-          body,
+          ...(body === undefined ? {} : { body }),
           headers: {
             origin: "https://lux.test",
             "content-type": "application/json",

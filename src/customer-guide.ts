@@ -805,7 +805,7 @@ export const customerGuide = {
       "POST",
       "/findings/{id}/repair",
       "run",
-      "Start a bounded draft fix for a bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt with no uncertain publication; {feedback,sha} to update the same PR. No merge is performed.",
+      "Start a bounded draft fix for a bug after cleanup. Body: {} for the first attempt; {retry:true} for a closed failed attempt. If that attempt ended while publishing, Lux checks GitHub first: it starts a new attempt when nothing was published, returns the earlier attempt when its PR holds the fix, and otherwise refuses with what to check; {feedback,sha} to update the same PR. No merge is performed.",
     ],
     [
       "POST",
