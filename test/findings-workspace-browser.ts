@@ -334,6 +334,69 @@ try {
     await page.waitForFunction(
       () => document.querySelectorAll(".finding-list-row").length === 10,
     );
+    // Filters set beside an open finding stay on the way back, also after a
+    // reload.
+    for (const reload of [false, true]) {
+      await page.locator("#findings-nav").click();
+      await page.waitForFunction(
+        () => document.querySelectorAll(".finding-list-row").length === 50,
+      );
+      await page.locator(".finding-list-title a").first().click();
+      await page.waitForURL(/#finding\//);
+      await page
+        .getByRole("searchbox", { name: "Search findings" })
+        .fill("Finding 1");
+      await page.waitForFunction(
+        () => document.querySelectorAll(".finding-list-row").length === 10,
+      );
+      if (reload) {
+        await page.reload();
+        await page.waitForFunction(
+          () => document.querySelectorAll(".finding-list-row").length === 10,
+        );
+      }
+      await page.goBack();
+      await page.waitForURL(/#findings\?.*search=Finding/);
+      await page.waitForLoadState("networkidle");
+      assert.equal(await page.locator(".finding-list-row").count(), 10);
+      assert.equal(
+        await page
+          .getByRole("searchbox", { name: "Search findings" })
+          .inputValue(),
+        "Finding 1",
+      );
+      await page.getByRole("searchbox", { name: "Search findings" }).fill("");
+      await page.waitForFunction(
+        () => document.querySelectorAll(".finding-list-row").length === 50,
+      );
+    }
+
+    // Arrow keys pass over a folded group.
+    for (const [id, queueState] of [
+      [data.ids[50]!, "planned"],
+      [data.ids[52]!, "in_progress"],
+    ])
+      await f.pool.query(
+        "UPDATE lux_records SET data=data||jsonb_build_object('queueState',$3::text) WHERE owner=$1 AND kind='finding' AND id=$2",
+        [records, id, queueState],
+      );
+    await page.goto(
+      new URL("#findings?severity=high&snooze=active", page.url()).toString(),
+    );
+    const group = (state: string) =>
+      page.locator(`.finding-list-group[data-state="${state}"]`);
+    await group("in_progress").waitFor();
+    await group("planned").locator("summary").click();
+    await group("triage").locator(".finding-list-title a").last().focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(
+      await page.evaluate(
+        () =>
+          document.activeElement?.closest<HTMLElement>(".finding-list-group")
+            ?.dataset.state,
+      ),
+      "in_progress",
+    );
     // Leaving Findings forgets its filters.
     await page.locator("#home-nav").click();
     await page.locator("#findings-nav").click();
@@ -392,6 +455,17 @@ try {
   }
 
   // A member who may only read sees everything and is offered no change.
+  await f.pool.query(
+    "UPDATE lux_records SET data=data||jsonb_build_object('fixRequest',$3::jsonb) WHERE owner=$1 AND kind='finding' AND id=$2",
+    [
+      company,
+      shared.ids[1],
+      JSON.stringify({
+        requestedAt: new Date().toISOString(),
+        requestedBy: operator,
+      }),
+    ],
+  );
   const refused: string[] = [];
   for (const width of [1440, 390]) {
     const { page, context } = await app.page(viewer, company, width, "dark");
@@ -404,7 +478,14 @@ try {
     await heading(page, shared.titles[1]!).waitFor();
     await page.waitForLoadState("networkidle");
     await page.getByText("Keep the saved total.", { exact: true }).waitFor();
-    for (const name of ["Mark fixed", "More finding actions"])
+    await page.getByText("Waiting for deploy", { exact: true }).waitFor();
+    for (const name of [
+      "Mark fixed",
+      "More finding actions",
+      "Undo",
+      "Check now",
+      "Set up draft fixes",
+    ])
       assert.equal(await page.getByRole("button", { name }).count(), 0, name);
     assert.equal(
       await page.getByRole("combobox", { name: "State", exact: true }).count(),
