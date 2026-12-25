@@ -11334,12 +11334,14 @@ input[type="search"]::-webkit-search-cancel-button {
   outline: 2px solid var(--console-focus);
   outline-offset: -2px;
 }
-/* The row's own actions wait over its state and age until it is reached. */
+/* The row's own actions wait over its age until the row is reached. Its state
+   stays, so a change made here shows at once. */
 .finding-list-row > .control-tooltip {
   position: absolute;
-  top: 50%;
   right: calc(var(--u) * 0.5);
-  translate: 0 -50%;
+  /* Centered on the second line. */
+  bottom: calc(var(--u) * 0.75 + 0.725em);
+  translate: 0 50%;
   pointer-events: none;
 }
 .finding-list-row:is(:hover, :focus-within) > .control-tooltip {
@@ -11358,9 +11360,8 @@ input[type="search"]::-webkit-search-cancel-button {
   opacity: 1;
 }
 .finding-list-row:has(.finding-list-more:is(:focus-visible, [data-popup-open]))
-  > :is(.finding-list-state, .finding-list-age),
-.finding-list-row:hover:has(.finding-list-more)
-  > :is(.finding-list-state, .finding-list-age) {
+  > .finding-list-age,
+.finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
   visibility: hidden;
 }
 /* Nothing hovers on touch: a finding's page and Select hold the same actions. */
@@ -11368,8 +11369,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .arc-button.finding-list-more {
     display: none;
   }
-  .finding-list-row:hover:has(.finding-list-more)
-    > :is(.finding-list-state, .finding-list-age) {
+  .finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
     visibility: visible;
   }
 }
