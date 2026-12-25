@@ -58,7 +58,8 @@ export async function runBunTests({
       // The closing summary repeats every failure without its file.
       if (/^\d+ tests? failed:$/.test(line)) file = null;
       const name = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/.exec(line)?.[1];
-      if (name && (file || files.includes(name))) {
+      // Cancelling the suite also stops tests midway. Those did not fail.
+      if (name && !signal.aborted && (file || files.includes(name))) {
         failures++;
         onFailure({ file: file ?? name, name });
       }
