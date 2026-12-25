@@ -1,0 +1,264 @@
+name: "Proof: mini"
+on:
+  push:
+    branches:
+      - ci/bench-app-mini
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+env:
+  LUX_CI_SHARED_BROWSER_BUILD: "true"
+  LUX_CI_UI_SCOPE: candidate
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
+jobs:
+  admit:
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      admitted_at: "0"
+    steps:
+      - run: "true"
+  prepare:
+    needs: admit
+    runs-on: ${{ 'lux-mini-arm64' || 'ubuntu-24.04-arm' }}
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      sealed-sha256: ${{ steps.seal.outputs.sha256 }}
+      digest: ${{ steps.digest.outputs.sha256 }}
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: bun scripts/ci-partitions.mjs plan
+      - name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
+      - name: Stand in for Vercel's service
+        run: |-
+          echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
+      - name: Download the production settings
+        run: node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+          VERCEL_ORG_ID: team_bench
+          VERCEL_PROJECT_ID: prj_bench
+        id: public
+      - name: Make the key that encrypts this build
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs key
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+        id: seal-key
+      - name: Restore the local compiler cache
+        if: "runner.environment == 'self-hosted' "
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$RUNNER_TEMP/lux-next"
+          if [ -r "$cache/key" ] && [ "$(cat "$cache/key")" = "$CACHE_KEY" ] && [ -d "$cache/data" ]; then
+            mkdir -p .next
+            rm -rf .next/cache
+            cp -a "$cache/data" .next/cache
+          fi
+          # The build reuses thumbnails only while their source hash matches.
+          if [ -d "$cache/design-thumbnails" ]; then
+            cp -a "$cache/design-thumbnails" public/design-thumbnails
+          fi
+      - name: Build the exact production application before test fanout
+        run: node scripts/ci-vercel-build.mjs create-application
+        env:
+          CANDIDATE: ${{ github.sha }}
+          VERCEL_ORG_ID: team_bench
+          VERCEL_PROJECT_ID: prj_bench
+          LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      - uses: ./.github/actions/store
+        if: runner.environment == 'self-hosted'
+        with:
+          name: queue-app-${{ github.sha }}
+          path: |
+            next-build.tgz
+            next-build.json
+          retention-days: 1
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Assemble the deployable output of the same build
+        run: node scripts/ci-vercel-build.mjs create-deployable
+        env:
+          CANDIDATE: ${{ github.sha }}
+          VERCEL_ORG_ID: team_bench
+          VERCEL_PROJECT_ID: prj_bench
+      - name: Retain at most 3 GiB of local compiler cache
+        if: runner.environment == 'self-hosted'
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$RUNNER_TEMP/lux-next"
+          mkdir -p "$cache"
+          rm -f "$cache/key"
+          rm -rf "$cache/data" "$cache/design-thumbnails"
+          cp -a public/design-thumbnails "$cache/design-thumbnails"
+          if [ -d .next/cache ] && [ "$(du -sk .next/cache | cut -f1)" -le 3145728 ]; then
+            cp -a .next/cache "$cache/data"
+            printf '%s\n' "$CACHE_KEY" > "$cache/key"
+          fi
+      - run: node scripts/ci-release-contract.mjs
+      - name: Look for the token
+        if: always()
+        run: |-
+          T=standin; T="${T}token0123456789"
+          found="$(grep -rlF --exclude-dir=.git --exclude-dir=_temp "$T" "$GITHUB_WORKSPACE" 2>/dev/null | grep -v '/.github/workflows/bench-\|/gen.mjs' || true)"
+          echo "PROOF build: files with the token in the workspace: ${found:-none}"
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then echo "PROOF build: files with the token in home and tmp: $(grep -rlF "$T" "$HOME/.local" "$HOME/.config" "$HOME/.vercel" "$HOME/.bun" /tmp 2>/dev/null | head -5 | tr '\n' ' ')."; fi
+      - name: Look for private keys and settings
+        run: node scripts/bench-keys.mjs
+      - id: digest
+        run: echo "sha256=$(sha256sum vercel-build.tgz | cut -d" " -f1)" >> "$GITHUB_OUTPUT"
+      - name: Encrypt the deployable build
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs seal
+        env:
+          LUX_SEAL_KEY: ${{ steps.seal-key.outputs.key }}
+        id: seal
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: ./.github/actions/store
+        if: runner.environment == 'self-hosted'
+        with:
+          name: queue-deployable-${{ github.sha }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          retention-days: 3
+      - run: bun scripts/ci-partitions.mjs receipt prepare 1
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        with:
+          name: queue-acceptance-prepare-1-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+        if: always() && runner.environment == 'self-hosted'
+  deployable:
+    needs:
+      - admit
+      - prepare
+    if: needs.prepare.outputs.sealed-sha256 != ''
+    runs-on: lux-mini-arm64
+    timeout-minutes: 5
+    env:
+      CANDIDATE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the deployable build
+        run: node scripts/ci-sealed-build.mjs open
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+          LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
+      - uses: ./.github/actions/store
+        with:
+          name: queue-deployable-${{ github.sha }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          if-no-files-found: error
+          retention-days: 3
+  remove-sealed:
+    needs:
+      - prepare
+      - deployable
+    if: always() && !startsWith('lux-mini-arm64', 'lux-')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the encrypted build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=queue-sealed-&ref=$GITHUB_REF&per_page=100" --jq '.actions_caches[].id'; }
+          for id in $(list); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+          done
+          left="$(list)"
+          test -z "$left"
+  release:
+    needs:
+      - prepare
+    runs-on: lux-mini-arm64
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Read the build as the release does
+        env:
+          CANDIDATE: ${{ github.sha }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: node scripts/bench-restore.mjs
