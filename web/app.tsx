@@ -480,9 +480,6 @@ const navigationItems = [
   { path: "reviews", label: "Reviews", icon: PullRequestIcon },
   { path: "runs", label: "Runs", icon: HistoryIcon },
 ] as const;
-// The mobile bar holds the working destinations beside Settings. Runs is
-// linked from the Agents page on phones.
-const mobileBarItems = navigationItems.filter((item) => item.path !== "runs");
 // A section's code starts loading when someone points at or focuses its
 // link, so it is usually ready by the click. A failed early load is ignored
 // here; opening the section reports it as before.
@@ -1371,6 +1368,18 @@ export function Dashboard({
     };
   }, [request, readsFindings, workspaceRevision, findingChanges]);
 
+  // The tab names the page, or the finding, run or agent on it.
+  const tab =
+    route.name === "new-workspace"
+      ? "New workspace"
+      : route.name === "finding" && queueFinding?.finding.id === route.id
+        ? queueFinding.finding.title
+        : ((state && pageCopy(route, state, detail).title) ??
+          STATIC_TITLES[route.name]);
+  useEffect(() => {
+    document.title = tab ? `${tab} · Lux` : "Lux";
+  }, [tab]);
+
   const section = sectionFor(route);
   const backLink = backLinkFor(route);
   const frame = (
@@ -1832,12 +1841,6 @@ export function Dashboard({
                   <Placeholder width={280} size="title" />
                 )}
               </div>
-              {route.name === "agents" ? (
-                <a className="mobile-page-link" href="#runs">
-                  Runs
-                  <NextIcon />
-                </a>
-              ) : null}
               {canCreate &&
               route.name !== "runs" &&
               !(route.name === "agents" && !state.agents.length) ? (
@@ -2226,13 +2229,6 @@ function sectionFor(route: Route) {
 
 function backLinkFor(route: Route) {
   if (route.name === "run") return <BackLink href="#runs">All runs</BackLink>;
-  // Phones open Runs from the Agents page; wide screens list Runs in the sidebar.
-  if (route.name === "runs")
-    return (
-      <BackLink href="#agents" phoneOnly>
-        Agents
-      </BackLink>
-    );
   if (route.name === "logs")
     return route.finding ? (
       <BackLink href={findingHref(route.finding)}>Back to finding</BackLink>
@@ -2428,6 +2424,7 @@ function pageCopy(
     return {
       title: "Runs",
     };
+  if (route.name === "workspace") return { title: "Settings" };
   if (route.name === "logs")
     return {
       title: "Logs",
@@ -2743,18 +2740,12 @@ function MobileNavigation({
       <nav className="mobile-menu" aria-label="Mobile navigation">
         <div className="mobile-menu-shell">
           <div className="mobile-menu-bar">
-            {mobileBarItems.map((item) => (
+            {navigationItems.map((item) => (
               // design-system: native button: the mobile tab bar stacks an icon over its label.
               <button
                 key={item.path}
                 type="button"
-                aria-current={
-                  section === item.path
-                    ? "page"
-                    : section === "runs" && item.path === "agents"
-                      ? "true"
-                      : undefined
-                }
+                aria-current={section === item.path ? "page" : undefined}
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
                 onClick={() => {
@@ -8086,17 +8077,9 @@ function findingReturn(origin?: Route) {
   };
 }
 
-function BackLink({
-  href,
-  phoneOnly,
-  children,
-}: {
-  href: string;
-  phoneOnly?: boolean;
-  children: ReactNode;
-}) {
+function BackLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Link className={phoneOnly ? "back phone-only" : "back"} href={href}>
+    <Link className="back" href={href}>
       <PreviousIcon /> {children}
     </Link>
   );

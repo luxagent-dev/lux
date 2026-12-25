@@ -246,6 +246,7 @@ try {
     await heading(page, data.titles[40]!).waitFor();
     assert.equal(await page.locator(".finding-list-row").count(), 0);
     assert.equal(await scrolled(page), 0, "A finding opens at its top");
+    assert.equal(await page.title(), `${data.titles[40]} · Lux`);
     assert.equal(await place(page), `${at + 1} of 30`);
     assert.deepEqual((await app.audit(page, `${label}-finding`)).findings, []);
     await page.goBack();
@@ -468,6 +469,7 @@ try {
     await page
       .getByRole("button", { name: "More actions", exact: true })
       .click();
+    await page.getByRole("menu").waitFor();
     assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), [
       "Priority, assignee and tags",
       "Copy link",

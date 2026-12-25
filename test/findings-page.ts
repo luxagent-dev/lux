@@ -47,6 +47,14 @@ export const rowEdges = (page: Page) =>
       };
       return {
         unread: row.hasAttribute("data-unread"),
+        gap: (() => {
+          const dot = row.querySelector(".finding-list-lead > .unread-dot");
+          const mark = row.querySelector(".finding-list-lead svg");
+          return dot && mark
+            ? mark.getBoundingClientRect().left -
+                dot.getBoundingClientRect().right
+            : undefined;
+        })(),
         title: left(".finding-list-title a"),
         facts: left(".finding-list-facts"),
       };
@@ -64,6 +72,7 @@ export async function checkRowEdges(
   const edge = expected ?? rows[0]!.title;
   for (const row of rows) {
     assert.equal(row.title, edge, "Every title starts on the same line");
+    assert(row.gap === undefined || row.gap >= 6, `Unread dot: ${row.gap}px`);
     if (stacked)
       assert.equal(row.facts, edge, "The second line starts under the title");
   }

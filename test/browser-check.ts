@@ -259,25 +259,9 @@ try {
   await page.goto(`${app.origin}/#findings`);
   await page.locator(".findings-inbox-page").waitFor();
   assert.equal(await activeTab(), agentsTab);
-  // Phones reach Runs from Agents, so Runs keeps Agents marked and links back.
   await page.goto(`${app.origin}/#runs`);
-  const backToAgents = page
-    .locator(".app-header")
-    .getByRole("link", { name: "Agents", exact: true });
-  await backToAgents.waitFor();
-  assert.equal(await activeTab(), agentsTab);
-  assert.equal(
-    await navigation
-      .getByRole("button", { name: "Agents", exact: true })
-      .getAttribute("aria-current"),
-    "true",
-  );
-  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
-  assert.equal(await backToAgents.isVisible(), false);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await backToAgents.click();
-  await page.waitForURL(/#agents$/);
+  assert.equal(await activeTab(), agentsTab);
   await navigation.getByRole("button", { name: "Agents", exact: true }).click();
   await page
     .getByRole("link", { name: "Checkout journey", exact: true })
