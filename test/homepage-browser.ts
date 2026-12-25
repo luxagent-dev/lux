@@ -8,19 +8,21 @@
 //
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
-// heading moves between the two, the loading form's buttons are empty, or a
-// blocked Clerk script leaves no message.
+// heading moves between the two, the loading form's buttons are empty, a
+// blocked Clerk script leaves no message, or the page breaks the UI policy.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
 const output = "test-results/homepage";
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 await mkdir(output, { recursive: true });
 const app = await startProductionApp();
 const browser = await chromium.launch(
@@ -352,6 +354,8 @@ try {
         .getByRole("alert")
         .getByText(/didn’t load/)
         .waitFor();
+      const { failures } = await checkAccountPage(page, policy);
+      assert.deepEqual(failures, [], `${path} on a ${name}`);
       await page.screenshot({ path: `${output}${path}-${name}.png` });
     }
     assert.equal(headings[0], headings[1], "The heading must not move.");
