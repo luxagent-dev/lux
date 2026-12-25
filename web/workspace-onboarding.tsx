@@ -26,7 +26,7 @@ function Brand() {
   return (
     <a
       className="app-brand onboarding-brand"
-      href="/#home"
+      href="/#findings"
       aria-label="Lux home"
     >
       <img src="/logo.png" alt="" width={36} height={36} />
@@ -81,7 +81,7 @@ function OnboardingFrame({
 
 const leave = () => {
   if (history.length > 1) history.back();
-  else navigate("home");
+  else navigate("findings");
 };
 
 /** Creates a company workspace, then invites its first members. */
@@ -103,7 +103,7 @@ export function CreateWorkspace({
       .then(setWorkspace)
       .catch((cause) => setError(cause.message));
   }, [request, step]);
-  const open = () => navigate("home");
+  const open = () => navigate("findings");
   if (step === "invite")
     return (
       <OnboardingFrame label="Invite people" step={2}>
@@ -230,7 +230,7 @@ export function JoinWorkspace({
       .then(setPreview)
       .catch((cause) => setError(cause.message));
   }, [request, token]);
-  const notNow = () => location.assign("/#home");
+  const notNow = () => location.assign("/#findings");
   const role = preview?.role as WorkspaceRole | undefined;
   const roleName = role ? workspaceRoleLabels[role].toLowerCase() : "";
   const join = () => {
@@ -243,7 +243,7 @@ export function JoinWorkspace({
         token,
       },
     )
-      .then((result) => selectWorkspace(result.owner, false, "#home"))
+      .then((result) => selectWorkspace(result.owner, false, "#findings"))
       .catch((cause) => {
         setError(cause.message);
         setBusy(false);

@@ -1,7 +1,4 @@
-import { Button, LinkButton } from "./arc/button.tsx";
-import { LinkIcon, CopyIcon, DownloadIcon } from "./icons.tsx";
 import type { Finding } from "../src/domain.ts";
-import { ControlTooltip } from "./ui.tsx";
 import { reproductionSteps } from "../src/finding-steps.ts";
 import { findingTextParts } from "../src/finding-text.ts";
 
@@ -56,65 +53,6 @@ export function FindingText({ text }: { text: string }) {
     ) : (
       part.value
     ),
-  );
-}
-
-export function FindingReportActions({
-  finding,
-  url,
-  notify,
-}: {
-  finding: Finding;
-  url?: URL;
-  notify: (message: string) => void;
-}) {
-  return (
-    <div
-      className="finding-report-actions"
-      role="group"
-      aria-label="Report actions"
-    >
-      {url ? (
-        <ControlTooltip label="Copy link" portal placement="below">
-          <Button
-            variant="ghost"
-            className="finding-report-action"
-            icon={<LinkIcon />}
-            aria-label="Copy link"
-            onClick={() =>
-              void navigator.clipboard.writeText(url.href).then(
-                () => notify("Link copied."),
-                () => notify("Could not copy the link."),
-              )
-            }
-          >
-            <span className="finding-report-action-label">Copy link</span>
-          </Button>
-        </ControlTooltip>
-      ) : null}
-      <ControlTooltip label="Copy report" portal placement="below">
-        <Button
-          variant="ghost"
-          className="finding-report-action"
-          icon={<CopyIcon />}
-          aria-label="Copy report"
-          onClick={() => void copyFindingReport(finding, notify)}
-        >
-          <span className="finding-report-action-label">Copy report</span>
-        </Button>
-      </ControlTooltip>
-      <ControlTooltip label="Download report" portal placement="below">
-        <LinkButton
-          variant="ghost"
-          className="finding-report-action"
-          icon={<DownloadIcon />}
-          aria-label="Download report"
-          href={`/api/findings/${finding.id}/report`}
-        >
-          <span className="finding-report-action-label">Download</span>
-        </LinkButton>
-      </ControlTooltip>
-    </div>
   );
 }
 

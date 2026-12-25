@@ -7,7 +7,7 @@ import {
   type FindingDates,
 } from "../src/finding-dates.ts";
 import { SnoozeField } from "./finding-snooze.tsx";
-import { FindingViews } from "./finding-views.tsx";
+import { FindingViews, type FindingViewActions } from "./finding-views.tsx";
 import {
   findingViewHash,
   findingViewLocation,
@@ -20,11 +20,9 @@ import {
   useRef,
   useState,
   lazy,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
-import { SearchField } from "./arc/field.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
 import { Select } from "./arc/select.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
@@ -32,24 +30,27 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import {
+  BugIcon,
+  CloseIcon as RemoveIcon,
   DownloadIcon,
   FilterIcon,
+  LinkIcon,
   NotificationsIcon,
-  SelectIcon,
-  SortIcon,
-  UpDownIcon,
-  CheckIcon,
+  SaveViewIcon,
   SearchIcon,
+  SelectIcon,
   SettingsIcon,
-  CloseIcon as RemoveIcon,
-  BugIcon,
+  ViewsIcon,
   WarningIcon,
 } from "./icons.tsx";
-import { FindingList, orderedFindings } from "./finding-list.tsx";
+import { FindingList } from "./finding-list.tsx";
+import { FINDINGS_PAGE } from "./finding-list-page.ts";
+import { findingHref, isFindingAddress } from "./finding-address.ts";
+import { pageKey } from "./page-keys.ts";
 import { savedFindingView, saveFindingView } from "./finding-view-memory.ts";
 import { LockedFeature } from "./locked-feature.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
-import { ControlTooltip, DialogFrame, FilterTabs } from "./ui.tsx";
+import { ControlTooltip, DialogFrame } from "./ui.tsx";
 import { DeferredContent } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
@@ -162,38 +163,19 @@ const sortLabels: Record<FindingViewQuery["sort"], string> = {
   severity: "Highest severity",
   priority: "Highest priority",
 };
-// How long a row reached with the arrow keys rests before it opens, so passing
-// over findings does not mark them read.
-const ARROW_OPEN_MS = 200;
-
-// The usual order puts unread findings first, so a refresh would move the row
-// that was just opened. Beside an open finding rows keep their place; findings
-// that are new to the list come first.
-function keepOrder(next: FindingQueueItem[], shown: FindingQueueItem[]) {
-  const place = new Map(shown.map((item, index) => [item.id, index]));
-  return next.toSorted(
-    (a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1),
-  );
-}
-
-/** What the list shows, for the page beside it. */
-export type FindingListState = {
-  /** The first finding, kept while it stays in the list. */
-  id?: string;
-  /** Changes whenever that finding does. */
-  version?: string;
-  /** The workspace has no findings yet: only its setup is shown. */
-  alone?: boolean;
-  /** Loaded, or failed, with nothing to open. */
-  empty?: boolean;
+const statusLabels: Record<Status, string> = {
+  needs_review: "Open",
+  mine: "Assigned to me",
+  reviewed: "Done",
+  snoozed: "Snoozed",
+  all: "All findings",
 };
-/** The open finding beside the list, on wide screens. */
-export type FindingListPane = {
-  openId?: string;
-  /** False while openId is only the first of the list. */
-  opened: boolean;
-  onList: (list: FindingListState) => void;
-  openWithFocus: () => void;
+const severityLabels = {
+  "": "Any severity",
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
 };
 
 const roleLabel: Record<FindingWorkspace["role"], string> = {
@@ -201,14 +183,6 @@ const roleLabel: Record<FindingWorkspace["role"], string> = {
   admin: "Admin",
   member: "Member",
 };
-
-function WorkspaceMark({ name }: { name: string }) {
-  return (
-    <span className="finding-workspace-mark" aria-hidden="true">
-      {name.trim().charAt(0).toUpperCase()}
-    </span>
-  );
-}
 
 export function FindingInbox({
   request,
@@ -218,8 +192,6 @@ export function FindingInbox({
   setProjectId,
   empty,
   hasFindings,
-  changes: savedChanges = 0,
-  pane,
   companyName,
   readOnly = false,
 }: {
@@ -232,9 +204,6 @@ export function FindingInbox({
   setProjectId: (v: string) => void;
   empty: ReactNode;
   hasFindings: boolean;
-  /** Grows when the finding beside the list was changed. */
-  changes?: number;
-  pane?: FindingListPane;
   /** The person's role may read findings but not change them. */
   readOnly?: boolean;
 }) {
@@ -260,14 +229,13 @@ export function FindingInbox({
     [loading, setLoading] = useState(false),
     [revision, setRevision] = useState(0),
     [page, setPage] = useState(1);
-  const [shareSlot, setShareSlot] = useState<HTMLElement | null>(null);
-  const list = useRef<HTMLDivElement | null>(null);
+  const views = useRef<FindingViewActions>(null);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
   // Kept from before a reload, until the list it belongs to is on screen.
   const restore = useRef<{ page: number; top: number } | undefined>(undefined);
   const shownHash = useRef("");
-  const address = useRef(savedFindingView()?.address);
-  const shownQuery = useRef("");
-  const split = !!pane;
+  // The row last opened, or the one the keyboard is on.
+  const [cursor, setCursor] = useState(() => savedFindingView()?.selected);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const sequence = useRef(0),
     alive = useRef(true),
@@ -316,33 +284,14 @@ export function FindingInbox({
     setSelected([]);
   };
   useEffect(() => {
-    const read = (event?: HashChangeEvent) => {
+    const read = () => {
       try {
         setLocationError("");
+        const { hash } = window.location;
+        // Leaving for a finding, or back to the list already on screen.
+        if (isFindingAddress(hash) || (hash && hash === shownHash.current))
+          return;
         const saved = savedFindingView();
-        const hash = window.location.hash.startsWith("#finding/")
-          ? saved?.hash || ""
-          : window.location.hash;
-        // Back to the list that is already on screen.
-        if (hash && hash === shownHash.current) return;
-        // Beside a finding that opens over the list, the list stays as it is.
-        if (shownHash.current && window.location.hash.startsWith("#finding/"))
-          return;
-        // Back from a finding, after the filters beside it changed: the list
-        // keeps them, and its older address catches up.
-        if (
-          shownHash.current &&
-          hash === address.current &&
-          event?.oldURL.includes("#finding/")
-        ) {
-          address.current = shownHash.current;
-          const url = new URL(window.location.href);
-          url.hash = shownHash.current;
-          window.history.replaceState(null, "", url);
-          return;
-        }
-        if (!window.location.hash.startsWith("#finding/"))
-          address.current = window.location.hash;
         const view = findingViewLocation(hash);
         if (view) {
           if (saved?.hash === hash) restore.current = saved;
@@ -392,47 +341,48 @@ export function FindingInbox({
     if (!locationReady || locationError || !viewHash || !workspaceOwner) return;
     shownHash.current = viewHash;
     // An open finding keeps its own address.
-    if (window.location.hash.startsWith("#finding/")) return;
-    address.current = viewHash;
+    if (isFindingAddress(window.location.hash)) return;
     const url = new URL(window.location.href);
     url.hash = viewHash;
     window.history.replaceState(null, "", url);
   }, [locationReady, locationError, viewHash, workspaceOwner]);
-  // Remember the list for a reload or a return from a finding.
+  // Remember the list for a reload, a return from a finding, and the steps
+  // from one finding to the next.
+  const selectedRow = useRef(cursor);
+  selectedRow.current = cursor;
   useEffect(() => {
     if (!viewHash || !queue) return;
-    const scroller = split ? list.current : null;
-    let top = scroller ? scroller.scrollTop : window.scrollY;
+    let top = window.scrollY;
     const save = () => {
       saveFindingView({
         hash: viewHash,
         page,
         top,
-        address: address.current,
+        ids: queue.items.map((item) => item.id),
+        start: (page - 1) * FINDINGS_PAGE,
+        total: queue.total,
+        selected: selectedRow.current,
       });
     };
     const scrolled = () => {
-      top = scroller ? scroller.scrollTop : window.scrollY;
+      top = window.scrollY;
     };
     const waiting = restore.current;
     if (waiting) {
       restore.current = undefined;
       top = waiting.top;
-      requestAnimationFrame(() =>
-        (scroller || window).scrollTo({ top: waiting.top }),
-      );
+      requestAnimationFrame(() => window.scrollTo({ top: waiting.top }));
     }
     save();
-    const target = scroller || window;
-    target.addEventListener("scroll", scrolled, { passive: true });
+    window.addEventListener("scroll", scrolled, { passive: true });
     window.addEventListener("pagehide", save);
     return () => {
-      target.removeEventListener("scroll", scrolled);
+      window.removeEventListener("scroll", scrolled);
       window.removeEventListener("pagehide", save);
       // Leaving Findings has already forgotten the list; keep it that way.
       if (/^#findings?[/?]/.test(window.location.hash)) save();
     };
-  }, [viewHash, page, queue, split]);
+  }, [viewHash, page, queue]);
   const loadWorkspaces = useCallback(async () => {
     const values = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
@@ -496,19 +446,12 @@ export function FindingInbox({
       const query = {
         ...listQuery(search, projectId, filters, sort, status, workspaceOwner),
         page,
-        pageSize: 50,
+        pageSize: FINDINGS_PAGE,
       };
-      const asked = JSON.stringify(query);
       void request<FindingQueue>("/api/findings/search", "POST", query)
         .then((value) => {
           if (attempt !== sequence.current) return;
-          const same = shownQuery.current === asked;
-          shownQuery.current = asked;
-          setQueue((shown) =>
-            same && shown && split
-              ? { ...value, items: keepOrder(value.items, shown.items) }
-              : value,
-          );
+          setQueue(value);
         })
         .catch((cause) => {
           if (attempt === sequence.current)
@@ -537,8 +480,6 @@ export function FindingInbox({
     locationError,
     page,
     revision,
-    savedChanges,
-    split,
   ]);
   const searched = useRef({ search, projectId });
   useEffect(() => {
@@ -578,18 +519,28 @@ export function FindingInbox({
     setPanel(next);
     setMutation({ state: "idle" });
   };
+  // The menu that asked closes first, so its button is what gets focus back.
+  const openFromMenu = (next: Panel) =>
+    open(next, { currentTarget: filterTrigger.current! });
   const closePanel = () => {
     setPanel(null);
     requestAnimationFrame(() => {
       if (panelTrigger.current?.isConnected) panelTrigger.current.focus();
-      else
-        inbox.current
-          ?.querySelector<HTMLInputElement>('input[type="search"]')
-          ?.focus();
+      else filterTrigger.current?.focus();
     });
   };
   const close = () => {
     if (!busy) closePanel();
+  };
+  const showStatus = (next: Status) => {
+    setStatus(next);
+    setPage(1);
+    setSelected([]);
+  };
+  const changeSort = (next: FindingViewQuery["sort"]) => {
+    setSort(next);
+    setPage(1);
+    setSelected([]);
   };
   const changeFilters = (next: Filters) => {
     setFilters(next);
@@ -599,6 +550,8 @@ export function FindingInbox({
   const clear = () => {
     setSearch("");
     setProjectId("");
+    setSort("default");
+    setStatus("needs_review");
     changeFilters({ ...noFilters, timeZone: filters.timeZone });
   };
   const selectedWorkspace = workspaces.find((w) => w.owner === workspaceOwner);
@@ -632,86 +585,45 @@ export function FindingInbox({
       ) && !!v,
   ) as [keyof Filters, string | boolean][];
   const hasDate = filters.createdPeriod !== "all";
-  const filterCount = active.length + Number(hasDate) + Number(!!projectId);
   const hasFilters = !!(search || projectId || active.length || hasDate);
   const items = queue?.items || [];
-  const ordered = orderedFindings(items, queue?.workflow || []);
-  const kept = useRef<string | undefined>(undefined);
-  const first =
-    ordered.find((item) => item.id === kept.current) ||
-    // Closed groups start folded, so an open finding comes first.
-    ordered[0];
-  kept.current = first?.id;
-  const alone =
-    !!queue &&
-    !items.length &&
-    !hasFilters &&
-    status === "needs_review" &&
-    !hasFindings &&
-    !!workspaces.find((w) => w.owner === workspaceOwner)?.current;
-  const nothing = !items.length && (!!queue || !!error || !!locationError);
-  const onList = pane?.onList;
-  const firstId = first?.id;
-  const firstVersion = first && JSON.stringify(first);
+  // The keys work from anywhere on the page, not only from a focused row.
+  const rows = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    onList?.({ id: firstId, version: firstVersion, alone, empty: nothing });
-  }, [onList, firstId, firstVersion, alone, nothing]);
-  useEffect(() => () => onList?.({}), [onList]);
-  // The open finding is read as soon as it opens; the next load confirms it.
-  const openedId = pane?.opened ? pane.openId : undefined;
-  const seen = useRef(new Set<string>());
-  if (openedId) seen.current.add(openedId);
-  // Opening another finding beside the list replaces the open one, so Back
-  // returns to the list and not through every finding.
-  const openRow = (id: string, focus = false) => {
-    if (!pane || (pane.opened && pane.openId === id)) {
-      if (!focus) return;
-      const title = document.querySelector<HTMLElement>(
-        ".finding-page [data-finding-title]",
-      );
-      // Still loading: its title takes the focus once it is there.
-      if (title) title.focus();
-      else pane?.openWithFocus();
-      return;
-    }
-    if (focus) pane.openWithFocus();
-    if (pane.opened) window.location.replace(`#finding/${id}`);
-    else window.location.hash = `finding/${id}`;
-  };
-  const arrowOpen = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(arrowOpen.current), []);
-  const moveBetweenRows = (event: KeyboardEvent<HTMLElement>) => {
-    if (
-      !["ArrowDown", "ArrowUp"].includes(event.key) ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      !(event.target as Element).matches(".finding-list-title a")
-    )
-      return;
-    const rows = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>(
-        ".finding-list-title a",
-      ),
-    ].filter((row) => !row.closest("details:not([open])"));
-    const next =
-      rows[
-        rows.indexOf(event.target as HTMLElement) +
-          (event.key === "ArrowDown" ? 1 : -1)
+    const step = (event: globalThis.KeyboardEvent) => {
+      const by = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[event.key];
+      const target = event.target as Element;
+      const open = event.key === "Enter" && target === document.body;
+      if ((!by && !open) || event.shiftKey || !pageKey(event)) return;
+      const links = [
+        ...(rows.current?.querySelectorAll<HTMLElement>(
+          ".finding-list-title a",
+        ) || []),
       ];
-    event.preventDefault();
-    if (!next) return;
-    next.focus({ preventScroll: true });
-    next.closest("li")?.scrollIntoView({ block: "nearest" });
-    window.clearTimeout(arrowOpen.current);
-    const id =
-      next.closest<HTMLElement>("[data-finding-id]")?.dataset.findingId;
-    if (pane && id)
-      arrowOpen.current = window.setTimeout(() => {
-        if (document.activeElement === next) openRow(id);
-      }, ARROW_OPEN_MS);
-  };
+      const at = links.findIndex(
+        (link) =>
+          link.closest<HTMLElement>("[data-finding-id]")?.dataset.findingId ===
+          selectedRow.current,
+      );
+      if (!by) {
+        links[at]?.click();
+        return;
+      }
+      // Arrows still scroll from a control outside the rows.
+      if (
+        event.key.startsWith("Arrow") &&
+        target !== document.body &&
+        !rows.current?.contains(target)
+      )
+        return;
+      const next = links[at < 0 ? (by > 0 ? 0 : links.length - 1) : at + by];
+      event.preventDefault();
+      next?.focus({ preventScroll: true });
+      next?.closest("li")?.scrollIntoView({ block: "nearest" });
+    };
+    document.addEventListener("keydown", step);
+    return () => document.removeEventListener("keydown", step);
+  }, []);
   const workflow = Object.fromEntries(
     (queue?.workflow || []).map((s) => [s.key, s.name]),
   );
@@ -727,6 +639,87 @@ export function FindingInbox({
             : key === "tag"
               ? String(value)
               : String(value)[0]!.toUpperCase() + String(value).slice(1);
+  const created =
+    filters.createdPeriod === "custom"
+      ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
+      : datePeriodLabels[filters.createdPeriod];
+  // Everything that makes this list differ from the open findings. Each chip
+  // says one thing and takes it away again.
+  const chips: { key: string; text: string; name: string; off: () => void }[] =
+    [
+      ...(status !== "needs_review"
+        ? [
+            {
+              key: "status",
+              text: statusLabels[status],
+              name: `Stop showing ${statusLabels[status].toLowerCase()}`,
+              off: () => showStatus("needs_review"),
+            },
+          ]
+        : []),
+      ...(search
+        ? [
+            {
+              key: "search",
+              text: `“${search}”`,
+              name: `Clear search: ${search}`,
+              off: () => setSearch(""),
+            },
+          ]
+        : []),
+      ...(projectId
+        ? [
+            {
+              key: "project",
+              text: projectName,
+              name: `Remove project filter: ${projectName}`,
+              off: () => {
+                setProjectId("");
+                setPage(1);
+              },
+            },
+          ]
+        : []),
+      ...(hasDate
+        ? [
+            {
+              key: "created",
+              text: `Created: ${created}`,
+              name: `Remove Created: ${created} filter`,
+              off: () =>
+                changeFilters({
+                  ...filters,
+                  createdPeriod: "all",
+                  createdFrom: undefined,
+                  createdTo: undefined,
+                }),
+            },
+          ]
+        : []),
+      ...active.map(([key, value]) => ({
+        key,
+        text: filterLabel(key, value),
+        name:
+          typeof value === "boolean"
+            ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
+            : `Remove ${key} filter: ${filterLabel(key, value)}`,
+        off: () =>
+          changeFilters({
+            ...filters,
+            [key]: typeof value === "boolean" ? false : "",
+          }),
+      })),
+      ...(sort !== "default"
+        ? [
+            {
+              key: "sort",
+              text: sortLabels[sort],
+              name: `Remove sort: ${sortLabels[sort]}`,
+              off: () => changeSort("default"),
+            },
+          ]
+        : []),
+    ];
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -816,7 +809,7 @@ export function FindingInbox({
           ids: [item.id],
           workspaceOwner: item.workspaceOwner,
         });
-      window.location.hash = `finding/${item.findingId}`;
+      window.location.hash = findingHref(item.findingId);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Cannot open notification.",
@@ -863,7 +856,6 @@ export function FindingInbox({
             onClick={() => {
               setLocationError("");
               clear();
-              setStatus("needs_review");
             }}
           >
             Reset view
@@ -871,297 +863,259 @@ export function FindingInbox({
         </div>
       ) : null}
       <header className="page-top">
-        <div className="finding-inbox-title">
-          <h1>Findings</h1>
-          {selectedWorkspace ? (
-            <>
-              <Menu>
-                <ControlTooltip
-                  label={`Workspace: ${workspaceLabel(selectedWorkspace)}`}
-                  portal
-                  placement="below"
-                >
-                  <Menu.Trigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        className="finding-workspace-trigger"
-                        aria-label={workspaceLabel(selectedWorkspace)}
-                        disabled={busy}
-                      >
-                        <span className="finding-workspace-name">
-                          {workspaceLabel(selectedWorkspace)}
-                        </span>
-                        <UpDownIcon size={14} />
-                      </Button>
-                    }
-                  />
-                </ControlTooltip>
-                <Menu.Content align="start" className="finding-workspace-menu">
-                  <Menu.RadioGroup
-                    value={workspaceOwner}
-                    onValueChange={(value) =>
-                      changeWorkspace(String(value || ""))
-                    }
-                  >
-                    {workspaces.map((w) => (
-                      <Menu.RadioItem
-                        key={w.owner}
-                        value={w.owner}
-                        icon={<WorkspaceMark name={workspaceLabel(w)} />}
-                      >
-                        <span className="finding-workspace-name">
-                          {workspaceLabel(w)}
-                        </span>
-                        <span className="finding-workspace-role">
-                          {roleLabel[w.role]}
-                        </span>
-                      </Menu.RadioItem>
-                    ))}
-                  </Menu.RadioGroup>
-                  <Menu.Separator />
-                  <Menu.Item
-                    icon={<SettingsIcon />}
-                    onClick={() => setSettings(true)}
-                  >
-                    Queue settings
-                  </Menu.Item>
-                </Menu.Content>
-              </Menu>
-            </>
+        <h1>
+          Findings
+          {selectedWorkspace && !selectedWorkspace.current ? (
+            <span className="finding-inbox-owner">
+              {workspaceLabel(selectedWorkspace)}
+            </span>
           ) : null}
-        </div>
-        <div className="finding-inbox-heading-actions">
-          <span className="finding-view-share" ref={setShareSlot} />
-          {readOnly ? null : (
-            <ControlTooltip
-              label={selecting ? "Stop selecting" : "Select findings"}
-              portal
-              placement="below"
-            >
-              <Button
-                variant="ghost"
-                shape="square"
-                icon={selecting ? <CheckIcon /> : <SelectIcon />}
-                onClick={() => {
-                  setSelecting((v) => !v);
-                  setSelected([]);
-                }}
-                disabled={busy}
-                aria-label={selecting ? "Done" : "Select"}
-                aria-pressed={selecting}
-              />
-            </ControlTooltip>
-          )}
-          <ControlTooltip label="Export CSV" portal placement="below">
+        </h1>
+        {selecting ? (
+          <>
             <Button
               variant="ghost"
-              shape="square"
-              icon={<DownloadIcon />}
-              aria-label={exporting ? "Exporting…" : "Export CSV"}
-              disabled={busy || exporting || !queue?.total}
-              onClick={() => void exportCsv()}
-            />
-          </ControlTooltip>
-          <ControlTooltip label="Notifications" portal placement="below">
-            <Button
-              disabled={busy}
-              variant="ghost"
-              shape="square"
-              className="finding-notifications"
-              data-unread={unread ? true : undefined}
-              icon={<NotificationsIcon />}
-              aria-label={
-                unread ? `Notifications, ${unread} unread` : "Notifications"
+              disabled={busy || !items.length}
+              onClick={() =>
+                setSelected(
+                  selected.length === items.length
+                    ? []
+                    : items.map((item) => item.id),
+                )
               }
-              onClick={(e) => open({ kind: "notifications" }, e)}
-            />
-          </ControlTooltip>
-        </div>
-      </header>
-      <div className="finding-inbox-toolbar">
-        <SearchField
-          label="Search findings"
-          maxLength={200}
-          placeholder="Search findings"
-          value={search}
-          onValueChange={setSearch}
-        />
-        <ControlTooltip label="Filters" portal placement="below">
-          <Button
-            variant="ghost"
-            shape="square"
-            className="finding-filters"
-            aria-label={filterCount ? `Filters (${filterCount})` : "Filters"}
-            data-active={filterCount ? true : undefined}
-            onClick={(e) =>
-              open(
-                { kind: "filters", draft: { ...filters }, project: projectId },
-                e,
-              )
-            }
-            disabled={busy}
-            icon={<FilterIcon />}
-          />
-        </ControlTooltip>
+            >
+              {items.length && selected.length === items.length
+                ? "Deselect page"
+                : "Select page"}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setSelecting(false);
+                setSelected([]);
+              }}
+            >
+              Done
+            </Button>
+          </>
+        ) : null}
         <Menu>
-          <ControlTooltip
-            label={`Sort: ${sortLabels[sort]}`}
-            portal
-            placement="below"
-          >
+          <ControlTooltip label="Filter" portal placement="below">
             <Menu.Trigger
               render={
                 <Button
+                  ref={filterTrigger}
                   variant="ghost"
                   shape="square"
-                  aria-label="Sort findings"
-                  data-active={sort !== "default" || undefined}
-                  icon={<SortIcon />}
+                  className="frame-action"
+                  data-unread={unread ? true : undefined}
+                  aria-label={
+                    unread
+                      ? `Filter and view, ${unread} unread ${unread === 1 ? "notification" : "notifications"}`
+                      : "Filter and view"
+                  }
+                  disabled={busy}
+                  icon={<FilterIcon size={17} />}
                 />
               }
             />
           </ControlTooltip>
-          <Menu.Content align="end" className="finding-sort-menu">
-            <Menu.RadioGroup
-              value={sort}
-              onValueChange={(value) => {
-                setSort(value as FindingViewQuery["sort"]);
-                setPage(1);
-                setSelected([]);
-              }}
+          <Menu.Content align="end" className="finding-filter-menu">
+            <Menu.Group>
+              <Menu.Label>Show</Menu.Label>
+              <Menu.RadioGroup
+                value={status}
+                onValueChange={(value) => showStatus(value as Status)}
+              >
+                {(["needs_review", "mine", "reviewed", "snoozed"] as const).map(
+                  (key) => (
+                    <Menu.RadioItem key={key} value={key}>
+                      {statusLabels[key]}
+                    </Menu.RadioItem>
+                  ),
+                )}
+              </Menu.RadioGroup>
+            </Menu.Group>
+            <Menu.Separator />
+            <Menu.CheckItem
+              checked={filters.unreadOnly}
+              onCheckedChange={(unreadOnly) =>
+                changeFilters({ ...filters, unreadOnly })
+              }
             >
-              {Object.entries(sortLabels).map(([value, label]) => (
-                <Menu.RadioItem key={value} value={value}>
-                  {label}
-                </Menu.RadioItem>
-              ))}
-            </Menu.RadioGroup>
+              Unread only
+            </Menu.CheckItem>
+            <Menu.Sub
+              label="Severity"
+              value={
+                severityLabels[filters.severity as keyof typeof severityLabels]
+              }
+            >
+              <Menu.RadioGroup
+                value={filters.severity}
+                onValueChange={(value) =>
+                  changeFilters({ ...filters, severity: String(value) })
+                }
+              >
+                {Object.entries(severityLabels).map(([value, label]) => (
+                  <Menu.RadioItem key={value} value={value}>
+                    {label}
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </Menu.Sub>
+            <Menu.Sub label="Sort" value={sortLabels[sort]}>
+              <Menu.RadioGroup
+                value={sort}
+                onValueChange={(value) =>
+                  changeSort(value as FindingViewQuery["sort"])
+                }
+              >
+                {Object.entries(sortLabels).map(([value, label]) => (
+                  <Menu.RadioItem key={value} value={value}>
+                    {label}
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </Menu.Sub>
+            <Menu.Item
+              icon={<FilterIcon />}
+              onClick={() =>
+                openFromMenu({
+                  kind: "filters",
+                  draft: { ...filters },
+                  project: projectId,
+                })
+              }
+            >
+              More filters…
+            </Menu.Item>
+            <Menu.Separator />
+            <Menu.Item
+              icon={<ViewsIcon />}
+              disabled={!workspaceOwner}
+              onClick={() => views.current?.list(filterTrigger.current)}
+            >
+              Saved views…
+            </Menu.Item>
+            {chips.length && !readOnly ? (
+              <Menu.Item
+                icon={<SaveViewIcon />}
+                onClick={() => views.current?.save(filterTrigger.current)}
+              >
+                Save this view…
+              </Menu.Item>
+            ) : null}
+            {chips.length ? (
+              <Menu.Item
+                icon={<LinkIcon />}
+                onClick={() => views.current?.copyLink()}
+              >
+                Copy view link
+              </Menu.Item>
+            ) : null}
+            <Menu.Separator />
+            {readOnly ? null : (
+              <Menu.Item
+                icon={<SelectIcon />}
+                onClick={() => {
+                  setSelecting(true);
+                  setSelected([]);
+                }}
+              >
+                Select findings
+              </Menu.Item>
+            )}
+            <Menu.Item
+              icon={<DownloadIcon />}
+              disabled={exporting || !queue?.total}
+              onClick={() => void exportCsv()}
+            >
+              {exporting ? "Exporting…" : "Export CSV"}
+            </Menu.Item>
+            <Menu.Item
+              icon={<NotificationsIcon />}
+              onClick={() => openFromMenu({ kind: "notifications" })}
+            >
+              Notifications
+              {unread ? <span className="arc-item-value">{unread}</span> : null}
+            </Menu.Item>
+            {selectedWorkspace ? (
+              <>
+                <Menu.Separator />
+                {workspaces.length > 1 ? (
+                  <Menu.Sub
+                    label="Findings of"
+                    value={workspaceLabel(selectedWorkspace)}
+                  >
+                    <Menu.RadioGroup
+                      value={workspaceOwner}
+                      onValueChange={(value) =>
+                        changeWorkspace(String(value || ""))
+                      }
+                    >
+                      {workspaces.map((w) => (
+                        <Menu.RadioItem key={w.owner} value={w.owner}>
+                          <span className="arc-item-text">
+                            {workspaceLabel(w)}
+                          </span>
+                          <span className="arc-item-value">
+                            {roleLabel[w.role]}
+                          </span>
+                        </Menu.RadioItem>
+                      ))}
+                    </Menu.RadioGroup>
+                  </Menu.Sub>
+                ) : null}
+                <Menu.Item
+                  icon={<SettingsIcon />}
+                  onClick={() => setSettings(true)}
+                >
+                  Queue settings
+                </Menu.Item>
+              </>
+            ) : null}
           </Menu.Content>
         </Menu>
-        <FindingViews
-          key={workspaceOwner}
-          request={request}
-          workspaceOwner={workspaceOwner}
-          query={viewQuery}
-          filtered={
-            hasFilters || sort !== "default" || status !== "needs_review"
-          }
-          apply={applyView}
-          slot={shareSlot}
-          readOnly={readOnly}
-        />
-      </div>
-      <FilterTabs
-        className="finding-inbox-tabs"
-        label="Review status"
-        value={status}
-        options={(
-          [
-            ["needs_review", "Open"],
-            ["mine", "Assigned to me"],
-            ["reviewed", "Done"],
-            ["snoozed", "Snoozed"],
-          ] as const
-        ).map(([key, label]) => [
-          key,
-          <>
-            {label}
-            {/* Its room is kept while the list loads, so no tab moves. */}
-            {status === key ? <span>{queue?.total}</span> : null}
-          </>,
-        ])}
-        onChange={(next) => {
-          setStatus(next);
-          setPage(1);
-          setSelected([]);
-        }}
-      ></FilterTabs>
-      {selecting ? (
-        <div className="finding-inbox-active">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              setSelected(
-                selected.length === queue?.items.length
-                  ? []
-                  : queue?.items.map((f) => f.id) || [],
-              )
-            }
-          >
-            {selected.length === queue?.items.length
-              ? "Deselect page"
-              : "Select page"}
-          </Button>
-        </div>
-      ) : null}
-      {filterCount ? (
-        <div className="finding-inbox-active">
-          {projectId ? (
+      </header>
+      <FindingViews
+        key={workspaceOwner}
+        ref={views}
+        request={request}
+        workspaceOwner={workspaceOwner}
+        query={viewQuery}
+        apply={applyView}
+        say={(message, failed) =>
+          setMutation({ state: "settled", message, failed: Number(!!failed) })
+        }
+      />
+      {chips.length ? (
+        <div className="finding-chips" role="group" aria-label="Active filters">
+          {chips.map((chip) => (
             <Button
+              key={chip.key}
+              variant="ghost"
               size="sm"
-              aria-label={`Remove project filter: ${projectName}`}
-              onClick={() => {
-                setProjectId("");
-                setPage(1);
-              }}
+              className="finding-chip"
+              aria-label={chip.name}
+              onClick={chip.off}
             >
-              {projectName}
-              <RemoveIcon size={12} />
-            </Button>
-          ) : null}
-          {hasDate ? (
-            <Button
-              size="sm"
-              aria-label={`Remove Created: ${filters.createdPeriod === "custom" ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}` : datePeriodLabels[filters.createdPeriod]} filter`}
-              onClick={() =>
-                changeFilters({
-                  ...filters,
-                  createdPeriod: "all",
-                  createdFrom: undefined,
-                  createdTo: undefined,
-                })
-              }
-            >
-              Created:{" "}
-              {filters.createdPeriod === "custom"
-                ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
-                : datePeriodLabels[filters.createdPeriod]}
-              <RemoveIcon size={12} />
-            </Button>
-          ) : null}
-          {active.map(([key, value]) => (
-            <Button
-              key={key}
-              size="sm"
-              aria-label={
-                typeof value === "boolean"
-                  ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
-                  : `Remove ${key} filter: ${filterLabel(key, value)}`
-              }
-              variant="secondary"
-              onClick={() =>
-                changeFilters({
-                  ...filters,
-                  [key]: typeof value === "boolean" ? false : "",
-                })
-              }
-            >
-              {filterLabel(key, value)}
-              <RemoveIcon size={12} />
+              <span>{chip.text}</span>
+              <RemoveIcon size={14} />
             </Button>
           ))}
-          <Button variant="ghost" size="sm" onClick={clear}>
-            Clear filters
-          </Button>
+          {chips.length > 1 ? (
+            <Button variant="ghost" size="sm" onClick={clear}>
+              Clear all
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div
         className="finding-inbox-list"
         aria-busy={loading || undefined}
-        ref={list}
-        onKeyDown={moveBetweenRows}
+        ref={rows}
       >
         {error ? (
           <EmptyState
@@ -1202,28 +1156,12 @@ export function FindingInbox({
             key={workspaceOwner}
             items={items}
             workflow={queue?.workflow || []}
-            openId={pane?.openId}
-            seen={seen.current}
-            onOpen={
-              pane
-                ? (item, event) => {
-                    // Leave new tabs and windows to the browser.
-                    if (
-                      event.button ||
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey
-                    )
-                      return;
-                    event.preventDefault();
-                    // Enter reads the finding; a click only opens it.
-                    openRow(item.id, event.detail === 0);
-                  }
-                : undefined
-            }
-            assignees={assignees}
-            expanded={hasFilters}
+            selected={cursor}
+            onSelect={(item) => setCursor(item.id)}
+            onOpen={(item) => {
+              // Remembered before the page changes, for the way back.
+              selectedRow.current = item.id;
+            }}
             actions={
               readOnly
                 ? undefined
@@ -1273,6 +1211,13 @@ export function FindingInbox({
             ) : (
               <EmptyState
                 icon={<BugIcon size={20} />}
+                action={
+                  status === "needs_review" ? undefined : (
+                    <Button onClick={() => showStatus("needs_review")}>
+                      Show open findings
+                    </Button>
+                  )
+                }
                 title={
                   status === "snoozed"
                     ? "No snoozed findings."
@@ -1281,10 +1226,14 @@ export function FindingInbox({
                       : status === "mine"
                         ? "No open findings are assigned to you."
                         : hasFindings
-                          ? "No findings to review."
+                          ? "Nothing open"
                           : "No findings in this workspace."
                 }
-              />
+              >
+                {status === "needs_review" && hasFindings
+                  ? "New findings land here with the next run."
+                  : null}
+              </EmptyState>
             )}
           </div>
         ) : null}
@@ -1392,7 +1341,7 @@ export function FindingInbox({
                   </Button>
                   {panel.kind === "manage" ? (
                     <LinkButton
-                      href={`#finding/${panel.ids[0]}`}
+                      href={findingHref(panel.ids[0]!)}
                       aria-disabled={busy || undefined}
                       onClick={(event) => {
                         if (busy) event.preventDefault();
@@ -1574,15 +1523,20 @@ export function FindingInbox({
                       variant="ghost"
                       onClick={() => void openNotification(n)}
                     >
-                      {n.kind === "snooze_due" ? "Snooze ended: " : ""}
-                      {n.title}
-                      {!n.readAt ? (
-                        <span
-                          className="unread-dot"
-                          role="img"
-                          aria-label="Unread notification"
-                        />
-                      ) : null}
+                      {/* Its column is there read or not, so titles line up. */}
+                      <span className="unread-column">
+                        {!n.readAt ? (
+                          <span
+                            className="unread-dot"
+                            role="img"
+                            aria-label="Unread notification"
+                          />
+                        ) : null}
+                      </span>
+                      <span>
+                        {n.kind === "snooze_due" ? "Snooze ended: " : ""}
+                        {n.title}
+                      </span>
                     </Button>
                   ))
                 ) : (

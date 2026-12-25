@@ -3,7 +3,6 @@ import { Button } from "./arc/button.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { SearchField } from "./arc/field.tsx";
 import { Pending, Placeholder } from "./loading.tsx";
-import { Select } from "./arc/select.tsx";
 import type {
   RunLog,
   RunLogCounts,
@@ -16,7 +15,6 @@ import { EvidenceRecord } from "./evidence-detail.tsx";
 import { RunLogTimeline, clock, count, records } from "./run-log-timeline.tsx";
 import {
   AppIcon,
-  CheckIcon,
   FilesIcon,
   FilterIcon,
   GlobeIcon,
@@ -27,7 +25,10 @@ import {
 } from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
 
-const TYPES: Record<RunLogType, { label: string; icon: typeof AppIcon }> = {
+export const RUN_LOG_KINDS: Record<
+  RunLogType,
+  { label: string; icon: typeof AppIcon }
+> = {
   page: { label: "Page action", icon: AppIcon },
   network: { label: "Network", icon: WipeIcon },
   http: { label: "HTTP check", icon: GlobeIcon },
@@ -57,9 +58,6 @@ const NO_FILTERS: Filters = {
 };
 
 /** The address a record's own link opens: the logs page with that record open. */
-// Bars that make the chart worth reading beside a finding.
-const SHAPE_BINS = 6;
-
 export const runLogHref = (
   runId: string,
   findingId?: string,
@@ -73,15 +71,13 @@ export const runLogHref = (
 };
 
 /**
- * Every record saved from a run, with search and filters. The finding page
- * shows it as a section that starts on the records the finding cites. The
- * logs page shows the same list with every filter beside it.
+ * Every record saved from a run, with search and every filter beside the list.
+ * Opened from a finding, it starts on the records the finding cites.
  */
 export function RunLogs({
   runId,
   findingId,
   request,
-  page = false,
   record,
   notify,
 }: {
@@ -89,8 +85,6 @@ export function RunLogs({
   /** Marks this finding's records, and starts on them. */
   findingId?: string;
   request: RequestFn;
-  /** The full page: filters beside the list. */
-  page?: boolean;
   /** A record to open first. */
   record?: string;
   notify?: (message: string) => void;
@@ -228,19 +222,6 @@ export function RunLogs({
       onValueChange={setTyped}
     />
   );
-  const linkedToggle = (
-    <Button
-      className="run-logs-toggle"
-      variant="secondary"
-      aria-pressed={filters.linked}
-      icon={filters.linked ? <CheckIcon size={14} /> : <LinkIcon size={14} />}
-      onClick={() =>
-        setFilters((current) => ({ ...current, linked: !current.linked }))
-      }
-    >
-      Linked only
-    </Button>
-  );
   const summary = data ? (
     <span className="run-logs-count" role="status">
       {/* Read from the loaded answer, so the count always matches the list. */}
@@ -351,67 +332,9 @@ export function RunLogs({
       </>
     );
 
-  // Beside a finding the chart earns its place only when it has a shape to
-  // show; a bar or two says less than the list under it.
-  const timeline =
-    data?.timeline &&
-    (page ||
-      data.timeline.bins.filter((bin) => bin.count).length >= SHAPE_BINS) ? (
-      <RunLogTimeline timeline={data.timeline} />
-    ) : null;
-
-  if (!page)
-    return (
-      <div className="run-logs">
-        {/* Nothing to search when the run saved nothing. */}
-        {data && !data.total ? null : (
-          <div className="run-logs-toolbar">
-            {search}
-            {linkedToggle}
-            <Select
-              aria-label="Type"
-              value={filters.type[0] || ""}
-              items={{
-                "": "All types",
-                ...Object.fromEntries(
-                  (Object.keys(TYPES) as RunLogType[])
-                    .filter((type) => counts?.type[type])
-                    .map((type) => [type, TYPES[type].label]),
-                ),
-              }}
-              onValueChange={(value) =>
-                setFilters((current) => ({
-                  ...current,
-                  type: value ? [String(value)] : [],
-                }))
-              }
-            />
-            <Select
-              aria-label="Status"
-              value={filters.status.join(",")}
-              items={{
-                "": "Any status",
-                "4xx,5xx": "Failed",
-                ...Object.fromEntries(
-                  STATUSES.filter((status) => counts?.status[status]).map(
-                    (status) => [status, status],
-                  ),
-                ),
-              }}
-              onValueChange={(value) =>
-                setFilters((current) => ({
-                  ...current,
-                  status: value ? String(value).split(",") : [],
-                }))
-              }
-            />
-            {summary}
-          </div>
-        )}
-        {timeline}
-        {list}
-      </div>
-    );
+  const timeline = data?.timeline ? (
+    <RunLogTimeline timeline={data.timeline} />
+  ) : null;
 
   const groups = counts ? (
     <div className="run-logs-filters" id={`${id}-filters`}>
@@ -428,9 +351,12 @@ export function RunLogs({
         label="Type"
         counts={counts.type}
         names={Object.fromEntries(
-          Object.entries(TYPES).map(([key, value]) => [key, value.label]),
+          Object.entries(RUN_LOG_KINDS).map(([key, value]) => [
+            key,
+            value.label,
+          ]),
         )}
-        order={Object.keys(TYPES)}
+        order={Object.keys(RUN_LOG_KINDS)}
         selected={filters.type}
         toggle={(value) => toggle("type", value)}
       />
@@ -557,7 +483,7 @@ function LogRow({
   link?: () => void;
 }) {
   const id = useId();
-  const type = TYPES[log.type];
+  const type = RUN_LOG_KINDS[log.type];
   const Icon = type.icon;
   const status = runLogStatus(log.status);
   return (

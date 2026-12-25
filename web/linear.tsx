@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
@@ -147,7 +154,12 @@ type Operation =
   | { state: "creating" }
   | { state: "error"; message: string };
 
+/** What a menu beside the button can ask for. */
+export type LinearActions = { open: (step: Mode) => void };
+
 export function LinearFindingAction({
+  ref,
+  onReady,
   finding,
   request,
   resume,
@@ -155,6 +167,10 @@ export function LinearFindingAction({
   readOnly = false,
   primary = false,
 }: {
+  ref?: Ref<LinearActions>;
+  /** Whether an issue can be made or linked now. The caller's own menu then
+      offers both, so the button stands alone. */
+  onReady?: (ready: boolean) => void;
   /** The filled button of the bar it sits in. */
   primary?: boolean;
   /** Shows a linked issue without offering to create one. */
@@ -190,6 +206,9 @@ export function LinearFindingAction({
   useEffect(() => {
     if (resume) setOpen("create");
   }, [resume]);
+  useImperativeHandle(ref, () => ({ open: setOpen }), []);
+  const ready = !!context?.connected && !context.link && !readOnly;
+  useEffect(() => onReady?.(ready), [onReady, ready]);
   const reload = async () => {
     const value = await request<Context>(
       `/api/findings/${finding.id}/linear/context`,
@@ -261,6 +280,7 @@ export function LinearFindingAction({
         {context?.link ? (
           <LinkButton
             className="linear-finding-link"
+            variant="secondary"
             href={context.link.url}
             target="_blank"
             rel="noreferrer"
@@ -292,7 +312,7 @@ export function LinearFindingAction({
             >
               <Button
                 variant={primary ? "primary" : "secondary"}
-                icon={<LinearMark />}
+                icon={onReady ? undefined : <LinearMark />}
                 aria-label={createLabel}
                 disabled={operation.state === "creating"}
                 onClick={() => {
@@ -316,7 +336,7 @@ export function LinearFindingAction({
                 <span className="linear-create-label">{createLabel}</span>
               </Button>
             </ControlTooltip>
-            {context?.connected ? (
+            {context?.connected && !onReady ? (
               <Menu
                 onOpenChange={(value, details) => {
                   if (!value && details.reason === "escape-key")

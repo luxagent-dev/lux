@@ -14,16 +14,6 @@ export function FindingPlaceholder({ title }: { title?: string }) {
   return (
     <div className="finding-page finding-queue-detail">
       <div className="queue-detail-card">
-        <div className="finding-bar" aria-hidden="true">
-          <div className="finding-location pending">
-            <Placeholder width={200} />
-          </div>
-          <div className="finding-report-actions pending">
-            <div className="finding-placeholder-narrow finding-report-actions-pending">
-              <Placeholder width={240} />
-            </div>
-          </div>
-        </div>
         <div className="finding-heading">
           {title ? (
             <h1>{title}</h1>
@@ -33,7 +23,7 @@ export function FindingPlaceholder({ title }: { title?: string }) {
             </div>
           )}
           <Pending label="Loading finding" className="finding-facts">
-            <Placeholder width={280} />
+            <Placeholder width={150} />
           </Pending>
         </div>
         <div className="finding-content pending">
@@ -53,23 +43,6 @@ export function FindingPlaceholder({ title }: { title?: string }) {
               </section>
             ))}
           </div>
-        </div>
-        <div
-          className="finding-triage finding-triage-pending pending"
-          aria-hidden="true"
-        >
-          {(
-            [
-              ["Priority", 64],
-              ["Assignee", 88],
-              ["Tags", 88],
-            ] as const
-          ).map(([name, width]) => (
-            <span className="finding-value" key={name}>
-              <span>{name}</span>
-              <Placeholder width={width} />
-            </span>
-          ))}
         </div>
         <section className="finding-screenshot" aria-hidden="true">
           <h3>Screenshot</h3>

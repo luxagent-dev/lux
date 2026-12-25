@@ -1,9 +1,10 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Button } from "./arc/button.tsx";
+import { Menu } from "./arc/menu.tsx";
 import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
-import { CheckIcon, DownIcon, UserPlusIcon, MoreIcon } from "./icons.tsx";
+import { CheckIcon, EditIcon, MoreIcon, UserPlusIcon } from "./icons.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
-import { ControlTooltip } from "./ui.tsx";
+import { findingHref } from "./finding-address.ts";
 import { failureSurface } from "../src/finding-reading.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { date, type FindingQueue, type FindingQueueItem } from "./model.ts";
@@ -24,283 +25,202 @@ export function findingAge(value: string, now = Date.now()) {
   return `${Math.floor(days / 30)}mo`;
 }
 
-function Initial({ name }: { name: string }) {
-  return (
-    <span
-      className="finding-assignee"
-      role="img"
-      title={name}
-      aria-label={name}
-    >
-      {name.trim().charAt(0).toUpperCase() || "?"}
-    </span>
-  );
-}
-
-// Workflow order, with findings under a fix check between open and closed.
-function groupFindings(
-  items: FindingQueueItem[],
-  workflow: FindingQueue["workflow"],
-) {
-  const groups = new Map<string, FindingQueueItem[]>();
-  for (const item of items) {
-    const key = checkingFix(item)
-      ? CHECKING_FIX.key
-      : item.queueState || "triage";
-    groups.set(key, [...(groups.get(key) || []), item]);
+/** Where a finding is: the page's path, or its site when it is the front page. */
+export function findingArea(surface: string) {
+  try {
+    const url = new URL(surface);
+    return url.pathname === "/" ? url.host : url.pathname;
+  } catch {
+    return failureSurface(surface).label;
   }
-  const open = workflow.filter(
-    (state) => state.category === "open" && groups.has(state.key),
-  );
-  const unknown = [...groups.keys()]
-    .filter(
-      (key) =>
-        key !== CHECKING_FIX.key &&
-        !workflow.some((state) => state.key === key),
-    )
-    .map((key) => ({ key, name: key, category: "open" as const }));
-  const ordered = [
-    ...open,
-    ...unknown,
-    ...(groups.has(CHECKING_FIX.key) ? [CHECKING_FIX] : []),
-    ...workflow.filter(
-      (state) => state.category !== "open" && groups.has(state.key),
-    ),
-  ];
-  return { ordered, groups };
 }
 
-/** The findings in the order the list shows them. */
-export function orderedFindings(
-  items: FindingQueueItem[],
+/** The workflow state a row shows, with a fix that is being checked as its own. */
+export const findingState = (
+  item: FindingQueueItem,
   workflow: FindingQueue["workflow"],
-) {
-  const { ordered, groups } = groupFindings(items, workflow);
-  return ordered.flatMap((state) => groups.get(state.key) || []);
-}
+) =>
+  checkingFix(item)
+    ? CHECKING_FIX
+    : workflow.find((state) => state.key === (item.queueState || "triage"));
+
+type RowEvent = { currentTarget: HTMLElement };
 
 export function FindingList({
   items,
   workflow,
-  assignees,
-  expanded,
+  selected,
   selection,
   actions,
-  openId,
-  seen,
   onOpen,
+  onSelect,
 }: {
   items: FindingQueueItem[];
   workflow: FindingQueue["workflow"];
-  assignees: Record<string, string>;
-  expanded: boolean;
-  /** The finding shown beside the list. */
-  openId?: string;
-  /** Findings opened since the list was loaded. */
-  seen?: Set<string>;
+  /** The row the keyboard is on, or the one just returned from. */
+  selected?: string;
+  /** While findings are being picked: the row's checkbox. */
+  selection?: (item: FindingQueueItem) => ReactNode;
   onOpen?: (
     item: FindingQueueItem,
     event: MouseEvent<HTMLAnchorElement>,
   ) => void;
-  selection?: (item: FindingQueueItem) => ReactNode;
+  onSelect?: (item: FindingQueueItem) => void;
   /** Absent when the person's role cannot change findings. */
   actions?: {
-    assign: (
-      item: FindingQueueItem,
-      event: { currentTarget: HTMLElement },
-    ) => void;
-    manage: (
-      item: FindingQueueItem,
-      event: { currentTarget: HTMLElement },
-    ) => void;
+    assign: (item: FindingQueueItem, event: RowEvent) => void;
+    manage: (item: FindingQueueItem, event: RowEvent) => void;
     // Present only where the reader can start fix checks.
     markFixed?: (item: FindingQueueItem) => void;
     disabled: boolean;
   };
 }) {
-  const { ordered, groups } = groupFindings(items, workflow);
   return (
-    <div className="finding-list">
-      {ordered.map((state) => {
-        const rows = groups.get(state.key)!;
+    <ul className="finding-list" data-selecting={!!selection || undefined}>
+      {items.map((item) => {
+        const state = findingState(item, workflow);
+        const area = findingArea(item.surface);
+        const closed = !!state && state.category !== "open";
         return (
-          <details
-            key={state.key}
-            className="finding-list-group"
-            data-state={state.key}
-            data-category={state.category}
-            open={expanded || state.category === "open" || ordered.length === 1}
+          <li
+            key={item.id}
+            className="finding-list-row"
+            data-finding-id={item.id}
+            data-read={!!item.readAt}
+            data-closed={closed || undefined}
+            data-unread={item.readAt ? undefined : true}
+            data-selected={selected === item.id || undefined}
+            // The whole row opens the finding, through its own link.
+            onClick={(event) => {
+              if (
+                !(event.target as Element).closest(
+                  "a, button, input, label, [role=checkbox], [role=menu]",
+                ) &&
+                event.currentTarget.contains(event.target as Element)
+              )
+                event.currentTarget
+                  .querySelector<HTMLElement>(".finding-list-title a")
+                  ?.dispatchEvent(
+                    new window.MouseEvent("click", {
+                      bubbles: true,
+                      cancelable: true,
+                      detail: 1,
+                      metaKey: event.metaKey,
+                      ctrlKey: event.ctrlKey,
+                    }),
+                  );
+            }}
           >
-            <summary>
-              <DownIcon size={12} className="finding-list-chevron" />
-              <FindingStateMark state={state} workflow={workflow} />
-              <h3>{state.name}</h3>
-              <span className="finding-list-count">{rows.length}</span>
-            </summary>
-            <ul>
-              {rows.map((item) => {
-                const target = failureSurface(item.surface);
-                const path = (() => {
-                  try {
-                    return new URL(item.surface).pathname;
-                  } catch {
-                    return target.label;
+            {/* One column holds the state or the checkbox, and the unread dot
+                sits in the row's margin, so nothing ever moves a title. */}
+            <span className="finding-list-lead">
+              {!item.readAt ? (
+                <span
+                  id={`unread-${item.id}`}
+                  className="unread-dot"
+                  role="img"
+                  aria-label="Unread"
+                />
+              ) : null}
+              {selection?.(item) ?? (
+                <span title={state?.name}>
+                  <FindingStateMark state={state} workflow={workflow} />
+                  <span className="sr-only">{state?.name}</span>
+                </span>
+              )}
+            </span>
+            <span className="finding-list-title">
+              <a
+                title={item.title}
+                href={findingHref(item.id)}
+                aria-describedby={item.readAt ? undefined : `unread-${item.id}`}
+                onFocus={() => onSelect?.(item)}
+                onClick={onOpen ? (event) => onOpen(item, event) : undefined}
+              >
+                {item.title}
+              </a>
+            </span>
+            <span className="finding-list-facts">
+              <SeverityMark level={item.severity} />
+              <span className="finding-list-area" title={item.surface}>
+                {isFindingSnoozed(item)
+                  ? `Until ${date(item.snoozedUntil!)}`
+                  : area}
+              </span>
+            </span>
+            <time
+              className="finding-list-age"
+              dateTime={item.createdAt}
+              title={date(item.createdAt)}
+            >
+              {findingAge(item.createdAt)}
+            </time>
+            {actions && !selection ? (
+              <Menu>
+                <Menu.Trigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      shape="square"
+                      className="finding-list-more"
+                      aria-label={`Actions for ${item.title}`}
+                      disabled={actions.disabled}
+                      icon={<MoreIcon />}
+                    />
                   }
-                })();
-                const tags = item.tags || [];
-                const assignee = item.assigneeId
-                  ? assignees[item.assigneeId] || item.assigneeId
-                  : "";
-                const priority = item.priority || "normal";
-                const read = !!item.readAt || !!seen?.has(item.id);
-                return (
-                  <li
-                    key={item.id}
-                    className="finding-list-row"
-                    data-finding-id={item.id}
-                    data-read={read}
-                    data-closed={state.category !== "open" || undefined}
-                    // The whole row opens the finding, through its own link.
-                    onClick={(event) => {
-                      if (
-                        !(event.target as Element).closest(
-                          "a, button, input, label, [role=checkbox]",
-                        ) &&
-                        event.currentTarget.contains(event.target as Element)
-                      )
-                        event.currentTarget
-                          .querySelector<HTMLElement>(".finding-list-title a")
-                          ?.dispatchEvent(
-                            new window.MouseEvent("click", {
-                              bubbles: true,
-                              cancelable: true,
-                              detail: 1,
-                            }),
-                          );
-                    }}
-                  >
-                    {/* A column of its own, so every title starts on one line. */}
-                    <span className="finding-list-lead">
-                      {!read ? (
-                        <span
-                          className="unread-dot"
-                          role="img"
-                          aria-label="Unread"
-                        />
-                      ) : null}
-                      {selection?.(item)}
-                    </span>
-                    <div className="finding-list-title">
-                      <a
-                        title={item.title}
-                        href={`#finding/${item.id}`}
-                        aria-current={openId === item.id ? "true" : undefined}
-                        onClick={
-                          onOpen ? (event) => onOpen(item, event) : undefined
-                        }
-                      >
-                        {item.title}
-                      </a>
-                    </div>
-                    <time
-                      className="finding-list-age"
-                      dateTime={item.createdAt}
-                      title={date(item.createdAt)}
-                    >
-                      {findingAge(item.createdAt)}
-                    </time>
-                    <div className="finding-list-meta">
-                      <SeverityMark level={item.severity} />
-                      <span className="finding-list-path" title={path}>
-                        {path}
-                      </span>
-                      {isFindingSnoozed(item) ? (
-                        <span className="finding-list-snooze">
-                          Snoozed until {date(item.snoozedUntil!)}
-                        </span>
-                      ) : null}
-                      {priority === "urgent" || priority === "high" ? (
-                        <span
-                          className="finding-list-priority"
-                          data-priority={priority}
-                        >
-                          {priority === "urgent" ? "Urgent" : "High priority"}
-                        </span>
-                      ) : null}
-                      {/* A count says more than a tag cut to three letters. */}
-                      {tags.length > 2 ? (
-                        <span
-                          className="finding-list-more"
-                          title={tags.join(", ")}
-                        >
-                          {tags.length} tags
-                        </span>
-                      ) : tags.length ? (
-                        <span className="finding-list-tags">
-                          <span className="finding-tag">{tags[0]}</span>
-                          {tags.length > 1 ? (
-                            <span
-                              className="finding-list-more"
-                              title={tags.slice(1).join(", ")}
-                            >
-                              +{tags.length - 1}
-                            </span>
-                          ) : null}
-                        </span>
-                      ) : null}
-                      {assignee ? <Initial name={assignee} /> : null}
-                    </div>
-                    {actions ? (
-                      <div className="finding-list-actions">
-                        {actions.markFixed &&
-                        state.category === "open" &&
-                        state.key !== CHECKING_FIX.key &&
-                        !item.duplicateOf &&
-                        !item.pullRequest &&
-                        ["confirmed", "suspected"].includes(item.status) ? (
-                          <ControlTooltip label="Mark fixed">
-                            <Button
-                              variant="ghost"
-                              shape="square"
-                              size="sm"
-                              icon={<CheckIcon size={14} />}
-                              aria-label={`Mark fixed: ${item.title}`}
-                              disabled={actions.disabled}
-                              onClick={() => actions.markFixed!(item)}
-                            />
-                          </ControlTooltip>
-                        ) : null}
-                        <ControlTooltip label="Assign">
-                          <Button
-                            variant="ghost"
-                            shape="square"
-                            size="sm"
-                            icon={<UserPlusIcon size={14} />}
-                            aria-label={`Assign ${item.title}`}
-                            disabled={actions.disabled}
-                            onClick={(event) => actions.assign(item, event)}
-                          />
-                        </ControlTooltip>
-                        <ControlTooltip label="Manage">
-                          <Button
-                            variant="ghost"
-                            shape="square"
-                            size="sm"
-                            icon={<MoreIcon size={14} />}
-                            aria-label={`Manage ${item.title}`}
-                            disabled={actions.disabled}
-                            onClick={(event) => actions.manage(item, event)}
-                          />
-                        </ControlTooltip>
-                      </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
+                />
+                <RowMenu item={item} closed={closed} actions={actions} />
+              </Menu>
+            ) : null}
+          </li>
         );
       })}
-    </div>
+    </ul>
+  );
+}
+
+function RowMenu({
+  item,
+  closed,
+  actions,
+}: {
+  item: FindingQueueItem;
+  closed: boolean;
+  actions: NonNullable<Parameters<typeof FindingList>[0]["actions"]>;
+}) {
+  // A dialog opened from here gives the focus back to the row's own button.
+  const from = (): RowEvent => ({
+    currentTarget: document.querySelector<HTMLElement>(
+      `[data-finding-id="${CSS.escape(item.id)}"] .finding-list-more`,
+    )!,
+  });
+  return (
+    <Menu.Content align="end">
+      {actions.markFixed &&
+      !closed &&
+      !checkingFix(item) &&
+      !item.duplicateOf &&
+      !item.pullRequest &&
+      ["confirmed", "suspected"].includes(item.status) ? (
+        <Menu.Item
+          icon={<CheckIcon />}
+          onClick={() => actions.markFixed!(item)}
+        >
+          Mark fixed
+        </Menu.Item>
+      ) : null}
+      <Menu.Item
+        icon={<UserPlusIcon />}
+        onClick={() => actions.assign(item, from())}
+      >
+        Assign…
+      </Menu.Item>
+      <Menu.Item
+        icon={<EditIcon />}
+        onClick={() => actions.manage(item, from())}
+      >
+        Manage…
+      </Menu.Item>
+    </Menu.Content>
   );
 }

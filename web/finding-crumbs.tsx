@@ -1,0 +1,188 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "./arc/button.tsx";
+import { DownIcon, NextIcon, PreviousIcon, UpIcon } from "./icons.tsx";
+import { ControlTooltip } from "./ui.tsx";
+import { ExternalLink, urlLabel, webUrl } from "./finding-links.tsx";
+import { findingHref } from "./finding-address.ts";
+import {
+  savedFindingView,
+  saveFindingView,
+  type SavedFindingView,
+} from "./finding-view-memory.ts";
+import { FINDINGS_PAGE } from "./finding-list-page.ts";
+import { pageKey } from "./page-keys.ts";
+import type { RequestFn } from "./model.ts";
+
+/** The open finding's header: where it is, and its place in the list. */
+export function FindingCrumbs({
+  id,
+  back,
+  finding,
+  origin,
+  request,
+  notify,
+}: {
+  id: string;
+  /** The page it was opened from; the list, unless a run or agent led here. */
+  back: { href: string; label: string; previous?: boolean };
+  /** Unknown until the finding has loaded. */
+  finding?: { projectName?: string; surface: string };
+  /** The project's address, for a surface saved as a path. */
+  origin?: string;
+  request: RequestFn;
+  notify: (message: string) => void;
+}) {
+  const url = finding && webUrl(finding.surface, origin);
+  const area = url
+    ? url.pathname === "/"
+      ? url.host
+      : url.pathname
+    : finding?.surface.split(/[?#]/)[0];
+  const leave = useRef(back);
+  leave.current = back;
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !pageKey(event)) return;
+      event.preventDefault();
+      // The list is the page before this one, so its history stays short.
+      if (leave.current.previous) window.history.back();
+      else window.location.hash = leave.current.href;
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, []);
+  return (
+    <header className="finding-bar">
+      <nav className="finding-crumbs" aria-label="Breadcrumb">
+        <a className="finding-crumb-back" href={back.href}>
+          <PreviousIcon className="finding-crumb-arrow" />
+          {back.label}
+        </a>
+        {finding?.projectName && finding.projectName !== url?.host ? (
+          <>
+            <NextIcon size={13} className="finding-crumb-step" />
+            <span className="finding-crumb-project">{finding.projectName}</span>
+          </>
+        ) : null}
+        {area ? (
+          <>
+            <NextIcon size={13} className="finding-crumb-step" />
+            <span
+              className="finding-crumb-area"
+              title={url ? urlLabel(url) : area}
+            >
+              {url ? <ExternalLink href={url.href}>{area}</ExternalLink> : area}
+            </span>
+          </>
+        ) : null}
+      </nav>
+      <FindingSteps id={id} request={request} notify={notify} />
+    </header>
+  );
+}
+
+// "2 of 7", and the findings before and after it, in the order the list had
+// when it was left. Nothing to step through without a list.
+function FindingSteps({
+  id,
+  request,
+  notify,
+}: {
+  id: string;
+  request: RequestFn;
+  notify: (message: string) => void;
+}) {
+  const [view, setView] = useState<SavedFindingView | undefined>(
+    savedFindingView,
+  );
+  const [busy, setBusy] = useState(false);
+  const index = view ? view.ids.indexOf(id) : -1;
+  // Back returns to the row of the finding on screen, on the page it is on.
+  useEffect(() => {
+    if (!view || index < 0) return;
+    const page = Math.floor((view.start + index) / FINDINGS_PAGE) + 1;
+    if (view.selected !== id || view.page !== page)
+      saveFindingView({ ...view, selected: id, page });
+  }, [view, id, index]);
+  const place = view ? view.start + index + 1 : 0;
+  const total = view ? Math.max(view.total, view.start + view.ids.length) : 0;
+  const step = async (by: 1 | -1) => {
+    if (!view || index < 0 || busy) return;
+    if (by < 0 ? place <= 1 : place >= total) return;
+    let list = view;
+    let next = list.ids[index + by];
+    if (!next) {
+      setBusy(true);
+      try {
+        const { extendFindingView } = await import("./finding-list-pages.ts");
+        list = await extendFindingView(
+          view,
+          by > 0 ? "after" : "before",
+          request,
+        );
+        next = list.ids[list.ids.indexOf(id) + by];
+      } catch (cause) {
+        notify(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load the next finding.",
+        );
+      } finally {
+        setBusy(false);
+      }
+      if (!next) return;
+      saveFindingView(list);
+      setView(list);
+    }
+    // One entry in the history for the whole walk, so Back is the list.
+    window.location.replace(findingHref(next));
+  };
+  const latest = useRef(step);
+  latest.current = step;
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      const by = ({ j: 1, k: -1 } as const)[event.key as "j" | "k"];
+      if (!by || event.shiftKey || !pageKey(event)) return;
+      event.preventDefault();
+      void latest.current(by);
+    };
+    document.addEventListener("keydown", keys);
+    return () => document.removeEventListener("keydown", keys);
+  }, []);
+  if (!view || index < 0) return null;
+  return (
+    <div
+      className="finding-steps"
+      role="group"
+      aria-label="Findings in this list"
+    >
+      <span className="finding-place">
+        {place} of {total}
+      </span>
+      <ControlTooltip label="Previous finding" portal placement="below">
+        <Button
+          variant="ghost"
+          shape="square"
+          className="frame-action"
+          aria-label="Previous finding"
+          aria-keyshortcuts="k"
+          disabled={place <= 1}
+          icon={<UpIcon size={17} />}
+          onClick={() => void step(-1)}
+        />
+      </ControlTooltip>
+      <ControlTooltip label="Next finding" portal placement="below">
+        <Button
+          variant="ghost"
+          shape="square"
+          className="frame-action"
+          aria-label="Next finding"
+          aria-keyshortcuts="j"
+          disabled={place >= total}
+          icon={<DownIcon size={17} />}
+          onClick={() => void step(1)}
+        />
+      </ControlTooltip>
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import { findingHref } from "./finding-address.ts";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import type {
@@ -375,7 +376,7 @@ function BugReport({
         <LinkButton
           variant="ghost"
           className="check-open"
-          href={`#finding/${bug.id}`}
+          href={findingHref(bug.id)}
         >
           Open finding
         </LinkButton>

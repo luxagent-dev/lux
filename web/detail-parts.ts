@@ -7,6 +7,6 @@ export { PauseButton, RunBudgetRecovery } from "./run-budget.tsx";
 export { RunDiagnosticsView } from "./run-diagnostics.tsx";
 export { VerificationTimeDefault } from "./verification-time-default.tsx";
 export {
-  VerifyFinding,
+  VerifyFindingDialog,
   VerificationSettings,
 } from "./finding-verification.tsx";

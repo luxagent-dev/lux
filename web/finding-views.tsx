@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
-import { LinkIcon, SaveViewIcon, ViewsIcon } from "./icons.tsx";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import {
   findingViewHash,
@@ -36,27 +40,31 @@ type Panel =
       error?: string;
     };
 
+/** What the filter menu asks for. Focus returns to the element it names. */
+export type FindingViewActions = {
+  list: (from: HTMLElement | null) => void;
+  save: (from: HTMLElement | null) => void;
+  copyLink: () => void;
+};
+
+/** The dialogs for saved views. The filter menu opens them. */
 export function FindingViews({
+  ref,
   request,
   workspaceOwner,
   query,
-  filtered,
-  slot,
   apply,
-  readOnly = false,
+  say,
 }: {
-  /** Opens saved views without offering to change them. */
-  readOnly?: boolean;
+  ref: Ref<FindingViewActions>;
   request: RequestFn;
   workspaceOwner: string;
   query: FindingViewQuery;
-  filtered: boolean;
-  /** Where the actions for the current view go. */
-  slot: HTMLElement | null;
   apply: (query: FindingViewQuery) => void;
+  /** Reports what happened to a copied link. */
+  say: (message: string, failed?: boolean) => void;
 }) {
   const [panel, setPanel] = useState<Panel>({ kind: "closed" });
-  const [copyMessage, setCopyMessage] = useState("");
   const generation = useRef(0),
     trigger = useRef<HTMLElement | null>(null);
   useEffect(
@@ -148,76 +156,34 @@ export function FindingViews({
         });
     }
   };
+  useImperativeHandle(ref, () => ({
+    list: (from) => {
+      trigger.current = from;
+      void list();
+    },
+    save: (from) => {
+      trigger.current = from;
+      setPanel({
+        kind: "edit",
+        phase: "editing",
+        id: crypto.randomUUID(),
+        name: "",
+        query,
+        rename: false,
+      });
+    },
+    copyLink: () => {
+      const link = new URL(window.location.pathname, window.location.origin);
+      link.hash = findingViewHash(query, workspaceOwner);
+      void navigator.clipboard.writeText(link.href).then(
+        () => say("View link copied."),
+        () =>
+          say("Could not copy the link. Copy the page address instead.", true),
+      );
+    },
+  }));
   return (
-    <div className="finding-view-controls">
-      <ControlTooltip label="Saved views" portal placement="below">
-        <Button
-          variant="ghost"
-          shape="square"
-          icon={<ViewsIcon />}
-          aria-label="Views"
-          disabled={!workspaceOwner}
-          onClick={(event) => {
-            trigger.current = event.currentTarget;
-            void list();
-          }}
-        />
-      </ControlTooltip>
-      {filtered && slot
-        ? createPortal(
-            <>
-              {readOnly ? null : (
-                <ControlTooltip label="Save view" portal placement="below">
-                  <Button
-                    variant="ghost"
-                    shape="square"
-                    icon={<SaveViewIcon />}
-                    aria-label="Save view"
-                    onClick={(event) => {
-                      trigger.current = event.currentTarget;
-                      setPanel({
-                        kind: "edit",
-                        phase: "editing",
-                        id: crypto.randomUUID(),
-                        name: "",
-                        query,
-                        rename: false,
-                      });
-                    }}
-                  />
-                </ControlTooltip>
-              )}
-              <ControlTooltip label="Copy view link" portal placement="below">
-                <Button
-                  variant="ghost"
-                  shape="square"
-                  icon={<LinkIcon />}
-                  aria-label="Copy view link"
-                  onClick={() => {
-                    const link = new URL(
-                      window.location.pathname,
-                      window.location.origin,
-                    );
-                    link.hash = findingViewHash(query, workspaceOwner);
-                    void navigator.clipboard.writeText(link.href).then(
-                      () => setCopyMessage("View link copied."),
-                      () =>
-                        setCopyMessage(
-                          "Could not copy the link. Copy the page address instead.",
-                        ),
-                    );
-                  }}
-                />
-              </ControlTooltip>
-            </>,
-            slot,
-          )
-        : null}
-      {copyMessage ? (
-        <span className="finding-view-feedback" role="status">
-          {copyMessage}
-        </span>
-      ) : null}
+    <>
       <Dialog.Root
         open={panel.kind !== "closed"}
         onOpenChange={(open) => {
@@ -333,7 +299,7 @@ export function FindingViews({
                 ) : (
                   <p>
                     No saved views yet. Filter your findings, then choose Save
-                    view.
+                    this view.
                   </p>
                 )}
               </div>
@@ -373,6 +339,6 @@ export function FindingViews({
           </DialogFrame>
         ) : null}
       </Dialog.Root>
-    </div>
+    </>
   );
 }

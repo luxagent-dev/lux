@@ -1,14 +1,7 @@
-import { DownIcon, SearchIcon } from "./icons.tsx";
+import { FilterIcon } from "./icons.tsx";
 import { Pending, Placeholder } from "./loading.tsx";
 
-const ROWS = [
-  ["74%", 148],
-  ["52%", 112],
-  ["66%", 132],
-  ["58%", 120],
-  ["80%", 152],
-  ["48%", 104],
-] as const;
+const ROWS = ["34%", "26%", "38%", "30%", "42%", "24%"] as const;
 
 /** Rows laid out like FindingList, for a list that has not loaded. */
 export function FindingRowsPlaceholder({
@@ -18,29 +11,31 @@ export function FindingRowsPlaceholder({
 }) {
   return (
     <Pending label={label} className="finding-list">
-      <div className="finding-list-group finding-list-group-pending">
-        <Placeholder width={64} />
-        <DownIcon size={12} className="finding-list-chevron" />
-      </div>
-      {ROWS.map(([title, meta], index) => (
+      {ROWS.map((title, index) => (
         <div className="finding-list-row" key={index}>
-          <div className="finding-list-title">
+          <span className="finding-list-lead" />
+          <span className="finding-list-title">
             <Placeholder width={title} />
-          </div>
+          </span>
+          <span className="finding-list-facts">
+            <span className="severity-mark">
+              <Placeholder width={64} />
+            </span>
+            <span className="finding-list-area">
+              <Placeholder width={88} />
+            </span>
+          </span>
           <span className="finding-list-age">
             <Placeholder width={20} />
           </span>
-          <div className="finding-list-meta">
-            <Placeholder width={meta} />
-          </div>
         </div>
       ))}
     </Pending>
   );
 }
 
-/** The whole list before its code or its workspace is here. Labels that never
-    change are already in place, so only the rows arrive. */
+/** The whole list before its code or its workspace is here. What never
+    changes is already in place, so only the rows arrive. */
 export function FindingListPlaceholder({
   label = "Loading findings",
 }: {
@@ -49,32 +44,12 @@ export function FindingListPlaceholder({
   return (
     <div className="finding-inbox">
       <header className="page-top">
-        <div className="finding-inbox-title">
-          <h1>Findings</h1>
-        </div>
-      </header>
-      <div className="finding-inbox-toolbar" aria-hidden="true">
-        <div className="arc-search">
-          <SearchIcon />
-          <span>Search findings</span>
-        </div>
-        <span className="finding-toolbar-room" />
-      </div>
-      <div
-        className="lux-filter-tabs finding-inbox-tabs finding-inbox-tabs-pending"
-        aria-hidden="true"
-      >
-        <span data-active>
-          Open
-          <span />
+        <h1>Findings</h1>
+        <span className="frame-action" aria-hidden="true">
+          <FilterIcon size={17} />
         </span>
-        <span>Assigned to me</span>
-        <span>Done</span>
-        <span>Snoozed</span>
-      </div>
-      <div className="finding-inbox-list">
-        <FindingRowsPlaceholder label={label} />
-      </div>
+      </header>
+      <FindingRowsPlaceholder label={label} />
     </div>
   );
 }

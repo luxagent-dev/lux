@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { Route } from "./model.ts";
+import { savedFindingView } from "./finding-view-memory.ts";
 
 type Position = {
   disclosures?: Record<string, boolean>;
@@ -85,25 +86,22 @@ export function useWorkspaceNavigation(
         !document.querySelector("[data-inbox-ready]")
       )
         return false;
-      // Beside its list a finding opens from there, and the focus stays there.
-      if (
-        saved.focusId &&
-        !document.activeElement?.closest(".finding-list-pane")
-      ) {
+      // The row last on screen: stepping between findings moves it.
+      const focusId =
+        (route.name === "findings" && savedFindingView()?.selected) ||
+        saved.focusId;
+      if (focusId) {
         const link = [
           ...document.querySelectorAll<HTMLAnchorElement>(
-            ".finding-review-link, .run-finding-option, .finding-inbox a[href^='#finding/']",
+            ".finding-review-link, .run-finding-option, .finding-list-title a",
           ),
         ].find(
           (element) =>
             element.offsetParent !== null &&
             element.closest<HTMLElement>("[data-finding-id]")?.dataset
-              .findingId === saved.focusId,
+              .findingId === focusId,
         );
-        const fallback = document.querySelector<HTMLElement>(
-          '.finding-inbox input[type="search"]',
-        );
-        (link || fallback)?.focus({ preventScroll: true });
+        link?.focus({ preventScroll: true });
       }
       window.scrollTo({ top: saved.top, behavior: "instant" });
       pending.current = undefined;

@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@cloudflare/kumo/components/link";
 import type { Evidence, Finding } from "../src/domain.ts";
-import { describeEvidence } from "./model.ts";
+import { Button } from "./arc/button.tsx";
+import { Pending, Placeholder } from "./loading.tsx";
+import { date, describeEvidence, timeOfDay, type RequestFn } from "./model.ts";
+import { RUN_LOG_KINDS, runLogHref } from "./run-logs.tsx";
+import type { RunLogPage } from "../src/run-logs.ts";
+import { runLogStatus } from "../src/run-log-status.ts";
 
 // The finding's screenshot when it has one, else its first saved record.
 export function findingEvidenceItem(
@@ -156,5 +161,106 @@ export function EvidenceGallery({
         </div>
       ) : null}
     </figure>
+  );
+}
+
+const LOG_ROWS = 8;
+
+/** The records a finding cites, one quiet line each. A row opens its record. */
+export function FindingLog({
+  finding,
+  request,
+}: {
+  finding: Pick<Finding, "id" | "runId">;
+  request: RequestFn;
+}) {
+  const { id, runId } = finding;
+  const [page, setPage] = useState<RunLogPage>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      setError("");
+      try {
+        const next = await request<RunLogPage>(
+          `/api/runs/${runId}/logs?findingId=${id}&limit=${LOG_ROWS}`,
+        );
+        if (live) setPage(next);
+      } catch (cause) {
+        if (live)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "The records could not be loaded.",
+          );
+      }
+    };
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [id, runId, request, attempt]);
+  if (error)
+    return (
+      <div className="finding-retry" role="alert">
+        <p>{error}</p>
+        <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>
+          Retry
+        </Button>
+      </div>
+    );
+  if (!page)
+    return (
+      <Pending label="Loading records" className="finding-log">
+        {["46%", "38%"].map((width) => (
+          <div className="finding-log-row" key={width}>
+            <Placeholder width={48} />
+            <Placeholder width={72} />
+            <Placeholder width={width} />
+          </div>
+        ))}
+      </Pending>
+    );
+  if (!page.logs.length)
+    return (
+      <p className="hint">
+        {page.total
+          ? "No records are linked to this finding."
+          : "No records were saved from this run."}
+      </p>
+    );
+  return (
+    <ul className="finding-log">
+      {page.logs.map((log) => {
+        const { icon: Icon, label } = RUN_LOG_KINDS[log.type];
+        const status = runLogStatus(log.status);
+        return (
+          <li key={log.id}>
+            <a
+              className="finding-log-row"
+              href={runLogHref(runId, id, log.id)}
+              data-bad={status === "4xx" || status === "5xx" ? true : undefined}
+            >
+              <time
+                className="finding-log-time"
+                dateTime={log.at}
+                title={date(log.at)}
+              >
+                {timeOfDay(log.at)}
+              </time>
+              <span className="finding-log-kind">
+                <Icon />
+                <span>{label}</span>
+              </span>
+              <span className="finding-log-what">
+                {[log.verb, log.path || log.target].filter(Boolean).join(" ")}
+              </span>
+              <span className="finding-log-result">{log.status}</span>
+            </a>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -7,9 +7,14 @@ export type SavedFindingView = {
   hash: string;
   page: number;
   top: number;
-  /** The list's address in the history, which stays behind while a finding
-      is open and the filters beside it change. */
-  address?: string;
+  /** The findings in the order the list shows them. */
+  ids: string[];
+  /** How many findings of the list come before the first of them. */
+  start: number;
+  /** How many the whole list has. */
+  total: number;
+  /** The finding last opened or reached with the keyboard. */
+  selected?: string;
 };
 
 export function savedFindingView(): SavedFindingView | undefined {
@@ -20,7 +25,10 @@ export function savedFindingView(): SavedFindingView | undefined {
       saved.hash.startsWith("#findings?") &&
       Number.isInteger(saved.page) &&
       saved.page > 0 &&
-      Number.isFinite(saved.top)
+      Number.isFinite(saved.top) &&
+      Array.isArray(saved.ids) &&
+      Number.isInteger(saved.start) &&
+      Number.isInteger(saved.total)
     )
       return saved;
   } catch {
@@ -46,16 +54,23 @@ export function forgetFindingView() {
 }
 
 /**
- * The open findings, or those of one project, without any other filter. Built
- * by hand: src/finding-view-inputs.ts would add its validator to the first load.
+ * The open findings, those of one project, or every finding with a word in it.
+ * Built by hand: src/finding-view-inputs.ts would add its validator to the
+ * first load.
  */
-export function openFindingsRoute(project?: { id: string; owner?: string }) {
+export function openFindingsRoute(
+  project?: { id: string; owner?: string },
+  search?: string,
+  owner = project?.owner,
+) {
   const query = new URLSearchParams({
-    ...(project?.owner ? { workspaceOwner: project.owner } : {}),
+    ...(owner ? { workspaceOwner: owner } : {}),
     ...(project ? { projectId: project.id } : {}),
+    ...(search ? { search } : {}),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    snooze: "active",
-    feedStatus: "needs_review",
+    ...(search
+      ? { snooze: "all" }
+      : { snooze: "active", feedStatus: "needs_review" }),
   });
   return `findings?${query}`;
 }
