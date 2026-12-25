@@ -96,7 +96,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - name: Install the pinned Vercel CLI when needed
         run: |
           if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
@@ -179,7 +179,7 @@ jobs:
             vercel-build.tgz
             vercel-build.json
           retention-days: 3
-      - run: node scripts/ci-partitions.mjs receipt prepare 1
+      - run: bun scripts/ci-partitions.mjs receipt prepare 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -238,7 +238,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: full
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-unit
       - run: bun run local:stop
@@ -246,7 +246,7 @@ jobs:
       - run: scripts/ci-clean-local.sh
         if: always()
       - id: receipt
-        run: node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+        run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -301,12 +301,12 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
       - run: bun run --parallel --no-exit-on-error ci:security ci:browser ci:traces ci:review
-      - run: node scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
+      - run: bun scripts/ci-partitions.mjs receipt browser 1 contracts 1 security 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -361,14 +361,14 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: services
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-integration
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3 worker 4 local 1
+      - run: bun scripts/ci-partitions.mjs receipt hosted 1 worker 1 worker 2 worker 3 worker 4 local 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -415,7 +415,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: container
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
       - uses: ./.github/actions/store
         with:
@@ -423,7 +423,7 @@ jobs:
           path: ${{ matrix.kind }}-image.json
           if-no-files-found: error
           retention-days: 3
-      - run: node scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -470,7 +470,7 @@ jobs:
       - run: mkdir -p test-results
       - name: Read every validation partition from the CI artifact store
         run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
-      - run: node scripts/ci-partitions.mjs verify
+      - run: bun scripts/ci-partitions.mjs verify
         env:
           CI_JOB_RECEIPTS: ${{ toJSON(needs.unit.outputs) }}
       - run: node scripts/ci-budget.mjs

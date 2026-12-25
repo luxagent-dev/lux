@@ -140,11 +140,17 @@ export function ciCommands(directory, baseSha) {
     .split(/\s+/)
     .filter((word) => word && !word.startsWith("-")))
     commands.push(["bun", ["run", name]]);
-  if (workflow.includes("run: node scripts/ci-feedback.mjs --base")) {
+  if (workflow.includes("scripts/ci-feedback.mjs")) {
+    // A check that skips the tests must never look like one that passed them.
+    const feedback = workflow.match(
+      /run: (bun|node) scripts\/ci-feedback\.mjs --base/,
+    );
+    if (!feedback)
+      throw new Error("check.yml runs the affected tests in an unknown way.");
     if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
       throw new Error("Affected feedback needs the exact merge base.");
     commands.push([
-      process.execPath,
+      feedback[1],
       ["scripts/ci-feedback.mjs", "--base", baseSha],
     ]);
   }

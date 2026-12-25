@@ -23,16 +23,23 @@ test("backup CI retains the affected test command from the workflow", async () =
   const root = mkdtempSync(join(tmpdir(), "lux-mini-commands-"));
   try {
     mkdirSync(join(root, ".github/workflows"), { recursive: true });
-    writeFileSync(
-      join(root, ".github/workflows/check.yml"),
-      'run: bun run --parallel --no-exit-on-error lint check\nrun: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"\n',
-    );
-    assert.deepEqual(ciCommands(root, "a".repeat(40)), [
-      ["bun", ["run", "lint"]],
-      ["bun", ["run", "check"]],
-      [process.execPath, ["scripts/ci-feedback.mjs", "--base", "a".repeat(40)]],
-    ]);
-    assert.throws(() => ciCommands(root, "not-a-commit"));
+    const workflow = (tests: string) =>
+      writeFileSync(
+        join(root, ".github/workflows/check.yml"),
+        `run: bun run --parallel --no-exit-on-error lint check\n${tests}\n`,
+      );
+    for (const runtime of ["node", "bun"]) {
+      workflow(`run: ${runtime} scripts/ci-feedback.mjs --base "$CI_BASE_SHA"`);
+      assert.deepEqual(ciCommands(root, "a".repeat(40)), [
+        ["bun", ["run", "lint"]],
+        ["bun", ["run", "check"]],
+        [runtime, ["scripts/ci-feedback.mjs", "--base", "a".repeat(40)]],
+      ]);
+      assert.throws(() => ciCommands(root, "not-a-commit"));
+    }
+    // A reworded step must stop the backup check, not drop the tests from it.
+    workflow("run: bunx scripts/ci-feedback.mjs");
+    assert.throws(() => ciCommands(root, "a".repeat(40)), /unknown way/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

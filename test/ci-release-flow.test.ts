@@ -144,7 +144,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
       (step: any) =>
         step.id === "receipt" &&
         step.run ===
-          "node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
+          "bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
         step.if === "always()",
     ),
   );
@@ -160,7 +160,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
   );
   assert.equal(
     jobs.gate.steps.find(
-      (step: any) => step.run === "node scripts/ci-partitions.mjs verify",
+      (step: any) => step.run === "bun scripts/ci-partitions.mjs verify",
     ).env.CI_JOB_RECEIPTS,
     "${{ toJSON(needs.unit.outputs) }}",
   );
