@@ -561,6 +561,7 @@ html[data-smooth]:has(.landing) {
 
   /* Until the highlight has been placed, the selected item paints it itself. */
   :not([data-glide-ready]) > [data-glide][aria-checked="true"],
+  :not([data-glide-ready]) > [data-glide][aria-pressed="true"],
   :not([data-glide-ready]) > [data-glide]:has(> [aria-pressed="true"]) {
     background: #222;
   }

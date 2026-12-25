@@ -30,12 +30,15 @@ export function Footer() {
         <div data-scene-text>
           <div className="grid gap-11 lg:grid-cols-[1fr_auto] lg:gap-16">
             <div>
-              <a href="#top" className="inline-flex items-center gap-3">
+              <ActionLink
+                to={{ href: "#top" }}
+                className="inline-flex items-center gap-3"
+              >
                 <LogoMark size={38} />
                 <span className="serif wordmark -mt-1 text-[1.75rem] leading-7 text-[#e6e6e4]">
                   {site.brand}
                 </span>
-              </a>
+              </ActionLink>
               <p className="mt-[1.125rem] max-w-[19.375rem] text-[1.125rem] font-medium leading-[1.625rem] text-[#a6a6a4]">
                 {footer.text}
               </p>

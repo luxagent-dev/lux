@@ -17,7 +17,7 @@ import {
 } from "../src/run-cost-copy.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
 import { EXAMPLE, exampleCost, usd, withMarkup } from "./pricing-example.ts";
-import type { Rate } from "./pricing-rates.tsx";
+import type { Rate } from "./homepage/reading/pricing-rates.tsx";
 
 // The words and numbers of the pricing page. The page and its Markdown version
 // are both made from these, so they can't disagree. `code` marks a command.

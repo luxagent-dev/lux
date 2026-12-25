@@ -1,5 +1,1 @@
-export {
-  default,
-  homepageMetadata as metadata,
-  homepageViewport as viewport,
-} from "../../homepage/homepage";
+export { default, homepageMetadata as metadata } from "../../homepage/homepage";

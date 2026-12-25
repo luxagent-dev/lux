@@ -40,6 +40,9 @@ export const hero: { title: string[]; text: string; cta: LinkTo } = {
   cta: { label: "Get started", href: "/sign-up" },
 };
 
+/** Pages in the top bar, after the sections of the homepage. */
+export const pageLinks: LinkTo[] = [];
+
 /** At the end of the top bar, before the button it shares with the hero. */
 export const signIn: LinkTo = { label: "Sign in", href: "/sign-in" };
 
