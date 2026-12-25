@@ -6,6 +6,7 @@
 // refuses.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/finding-list-changes-browser.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "playwright";

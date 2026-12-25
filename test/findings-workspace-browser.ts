@@ -9,6 +9,7 @@
 // three headers stop lining up; an empty list leaves the finding side blank.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/findings-workspace-browser.
+import "./clerk-accounts.ts";
 import {
   checkRowEdges,
   openFindingsMenu,
