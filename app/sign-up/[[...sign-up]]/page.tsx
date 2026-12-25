@@ -73,7 +73,11 @@ async function InvitedAccount({
     <LocalAuthForm
       key={sendCode ? "send-code" : "create-account"}
       title="Create your account"
-      subtitle={`To join ${invitation.joining}`}
+      subtitle={
+        needsCode && codeSent
+          ? `We emailed you a code to join ${invitation.joining}.`
+          : `To join ${invitation.joining}`
+      }
       lead={
         sso ? (
           <SsoChoice name={sso.name} redirectUrl={redirectUrl} />

@@ -103,3 +103,9 @@ const directories: Record<IdentityKind, () => Promise<IdentityDirectory>> = {
 export function identityDirectory() {
   return directories[identityKind()]();
 }
+
+// Whether this person's invitations only work for people who have an account.
+export async function inviteesNeedAccount(inviter: string) {
+  if (identityKind() !== "local") return false;
+  return (await import("./local-accounts.ts")).inviteesNeedAccount(inviter);
+}

@@ -319,9 +319,17 @@ export function invitationInPath(path: string) {
 
 // How an invited person shows that the address is theirs. Without email, the
 // server owner's own invitation is enough: the owner already controls every
-// account on the server.
+// account on the server. Findings queue invitations store the inviter's bare ID.
 const addressProof = (invitedBy: string) =>
-  emailAvailable() ? "code" : isServerOwner(invitedBy) ? "owner" : undefined;
+  emailAvailable()
+    ? "code"
+    : invitedBy === OWNER_ID || isServerOwner(invitedBy)
+      ? "owner"
+      : undefined;
+
+// Whether this person's invitations only work for people who have an account.
+export const inviteesNeedAccount = (inviter: string) =>
+  !ssoSettings() && !addressProof(inviter);
 
 const invitationEnded =
   "This invitation has expired or was cancelled. Ask for a new link.";
@@ -350,14 +358,16 @@ const alreadyJoined = (email: string) =>
 // can then make the account.
 export async function sendActivationCode(link: InvitationLink, token: string) {
   requirePasswords("Passwords are off.");
-  await enforceRate(database, {
-    key: "local-activation-email",
-    bucket: "write",
-    limit: 10,
-    storage: "refuse",
-  });
   const invitation = await pendingInvitation(link, token);
-  ensure(invitation, invitationEnded, 404);
+  if (!invitation) {
+    await enforceRate(database, {
+      key: "local-activation-invalid",
+      bucket: "write",
+      limit: 30,
+      storage: "refuse",
+    });
+    throw new UserError(invitationEnded, 404);
+  }
   ensure(
     !(await findPersonByEmail(invitation.email)),
     alreadyJoined(invitation.email),
@@ -367,6 +377,13 @@ export async function sendActivationCode(link: InvitationLink, token: string) {
     key: `local-activation-email:${tokenDigest(invitation.email)}`,
     bucket: "write",
     limit: 2,
+    storage: "refuse",
+  });
+  // Only codes that are sent count toward the server's limit.
+  await enforceRate(database, {
+    key: "local-activation-email",
+    bucket: "write",
+    limit: 10,
     storage: "refuse",
   });
   const code = randomBytes(24).toString("hex");

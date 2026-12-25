@@ -6,8 +6,10 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
+import { csrf, hostedAPI } from "../src/hosted-api.ts";
 import {
   createAccountFromInvitation,
+  type InvitationLink,
   createPasswordReset,
   localAccount,
   localOwner,
@@ -23,7 +25,9 @@ import { digest } from "../src/secrets.ts";
 
 // Failures: an invitation link alone makes an account for someone else's
 // address; a code works for another invitation, twice or after it expires; a
-// server without email can't add people; the upgrade signs existing members out.
+// server without email can't add people, or its administrators are not told who
+// can; made-up links use up the codes real people need; the upgrade signs
+// existing members out.
 test(
   "new accounts confirm their address and existing members keep access",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
@@ -49,6 +53,7 @@ test(
       LUX_OWNER_EMAIL: "owner@example.test",
       LUX_OWNER_PASSWORD: randomBytes(24).toString("hex"),
       LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+      LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
       APP_ORIGIN: "http://localhost:3100",
       EMAIL_API_URL: `http://127.0.0.1:${(mail.address() as AddressInfo).port}`,
     });
@@ -160,13 +165,34 @@ test(
         );
         return value;
       };
-      const join = (invitation: string, code?: string) =>
-        createAccountFromInvitation(
-          "workspaceInvite",
-          invitation,
-          password,
-          code,
+      const join = (
+        invitation: string,
+        code?: string,
+        link: InvitationLink = "workspaceInvite",
+      ) => createAccountFromInvitation(link, invitation, password, code);
+      const api = async (
+        inviter: string,
+        path: string,
+        body?: object,
+        workspace?: string,
+      ) => {
+        const response = await hostedAPI(
+          new Request(`${process.env.APP_ORIGIN}/api${path}`, {
+            method: body ? "POST" : "GET",
+            headers: {
+              "content-type": "application/json",
+              origin: process.env.APP_ORIGIN!,
+              "x-lux-csrf": csrf(workspace ?? inviter),
+              ...(workspace ? { "x-lux-workspace": workspace } : {}),
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          }),
+          inviter,
         );
+        const result = await response.json();
+        assert(response.ok, JSON.stringify(result));
+        return result;
+      };
 
       await t.test("without email, only the owner's invitation", async () => {
         const fromMember = await invite(
@@ -184,6 +210,76 @@ test(
           "first@example.test",
         );
       });
+
+      await t.test("the owner's invitations made through the app", async () => {
+        await pool.query(
+          "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,$3,'owner@example.test','admin'),($4,$2,$5,'member@example.test','admin')",
+          [
+            randomUUID(),
+            company,
+            localOwner("owner"),
+            randomUUID(),
+            localOwner(member),
+          ],
+        );
+        for (const [name, inviter, refused] of [
+          ["owner", localOwner("owner"), false],
+          ["member", localOwner(member), true],
+        ] as const) {
+          const details = await api(inviter, "/workspace", undefined, company);
+          assert.equal(details.inviteesNeedAccount, refused);
+          const { inviteUrl } = await api(
+            inviter,
+            "/workspace/invitations",
+            { email: `${name}-company@example.test`, role: "viewer" },
+            company,
+          );
+          const queue = await api(inviter, "/findings/team/invites", {
+            email: `${name}-queue@example.test`,
+          });
+          assert.equal(queue.needsAccount, refused);
+          for (const [link, value] of [
+            [
+              "workspaceInvite",
+              new URL(inviteUrl).searchParams.get("workspaceInvite"),
+            ],
+            [
+              "findingInvite",
+              new URL(queue.inviteUrl).searchParams.get("token"),
+            ],
+          ] as const) {
+            const joining = join(value!, undefined, link);
+            if (refused) await assert.rejects(joining, /Ask the server owner/);
+            else assert(await personIn(await joining));
+          }
+        }
+      });
+
+      await t.test(
+        "made-up links don't use up the server's codes",
+        async () => {
+          email(true);
+          const tried = await Promise.allSettled(
+            Array.from({ length: 65 }, () =>
+              sendActivationCode("workspaceInvite", token()),
+            ),
+          );
+          const reasons = tried.map((result) =>
+            String((result as PromiseRejectedResult).reason),
+          );
+          // The limit is per minute, and the attempts can span two of them.
+          const ended = reasons.filter((reason) =>
+            /expired or was cancelled/.test(reason),
+          ).length;
+          assert(ended >= 30 && ended <= 60, `${ended} attempts were checked`);
+          await sendActivationCode(
+            "workspaceInvite",
+            await invite("third@example.test", localOwner(member)),
+          );
+          assert.deepEqual(messages.pop()?.to, ["third@example.test"]);
+          await pool.query("DELETE FROM lux_local_activations");
+        },
+      );
 
       await t.test("with email, a code sent to the address", async () => {
         email(true);
