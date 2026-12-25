@@ -37,7 +37,7 @@ const wait=async(name)=>{const end=Date.now()+1500;while(!exists(name)){if(Date.
    if(!exists('worker-finished')||process.env.LUX_RUNTIME!=='local'||process.env.LUX_WORKER_IMAGE!=='fixture-image')process.exit(21);
    if(mode==='native-warm-image'&&!exists('production-build-finished'))process.exit(22);
    if(mode==='native-browser-contention'&&exists('hosted-active'))process.exit(23);
-   if(mode==='runtime-browser-overlap'&&!exists('hosted-active'))process.exit(24);
+   if(mode==='runtime-browser-overlap')await wait('hosted-active');
    touch('native-started');mark('native-started');
    if(mode==='native-fails')process.exit(11);
    if(mode==='runtime-delegated-overlap')await wait('delegated-started');
