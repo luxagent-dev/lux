@@ -248,6 +248,8 @@ export async function publishRepair(
       parents: [plan.startSha],
     }),
   );
+  // If a response is lost after this, the commit ID shows what was published.
+  await store.update("run", run.id, { repairCommit: commit.sha });
   await api(
     prefix + (plan.pullNumber ? `/git/refs/heads/${plan.branch}` : "/git/refs"),
     plan.pullNumber ? "PATCH" : "POST",
