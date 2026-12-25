@@ -146,7 +146,9 @@ try {
     const updating = req.method === "PUT" && path.endsWith("/queue");
     if (updating) updates.push(path);
     if (
-      (failSearch && path.endsWith("/search")) ||
+      (failSearch &&
+        path.endsWith("/search") &&
+        Buffer.concat(chunks).includes('"missing"')) ||
       (updating && path.includes(failAssignment) && failAssignment)
     ) {
       failSearch = false;
@@ -424,6 +426,12 @@ try {
   );
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await pickInFindingsMenu(page, "Assigned to me");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 2,
+  );
+  // The address the list wrote opens the same list again.
+  await page.waitForURL(/assignedToMe=true/);
+  await page.reload();
   await page.waitForFunction(
     () => document.querySelectorAll(".finding-list-row").length === 2,
   );
