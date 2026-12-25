@@ -64,7 +64,7 @@
     "test:repair": "node --test test/repair.test.ts test/repair-hosted.test.ts && node test/repair-browser.ts && node test/review-browser.ts",
     "test:models:browser": "node test/browser-check.ts",
     "pretest:browser": "node -e \"require('node:fs').mkdirSync('test-results', {recursive:true})\"",
-    "lint": "node scripts/lint.mjs && node scripts/check-design.mjs && node scripts/check-repo-rules.mjs",
+    "lint": "bun scripts/lint.mjs && bun scripts/check-design.mjs && bun scripts/check-repo-rules.mjs",
     "prepare": "node scripts/install-hooks.mjs",
     "hooks:install": "node scripts/install-hooks.mjs",
     "check:push": "node scripts/pre-push.mjs",
