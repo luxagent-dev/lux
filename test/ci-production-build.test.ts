@@ -232,19 +232,30 @@ test("the app copy that jobs share has none of the deployed build's keys or sett
     assert.deepEqual(await Promise.all(paths.map(read)), before);
     assert.deepEqual(await buildKeys(root), keys);
 
+    const random = randomBytes(12).toString("hex");
+    const address = `https://ping.example/${random}`;
+    const pem = `-----BEGIN PRIVATE KEY-----\n${random}\n-----END PRIVATE KEY-----`;
+    await writeFile(join(root, "fixture.ts"), "-----BEGIN PRIVATE KEY-----");
+    execFileSync("git", ["add", "fixture.ts"], { cwd: root });
     const secret = `sk_${randomBytes(12).toString("hex")}`;
     for (const [path, value] of [
       ["dist/app.js", keys[3]!],
       [".next/server/chunks/page.js", `const key = "${secret}";`],
+      [".next/server/chunks/page.js", `fetch("${address}")`],
+      [".next/server/chunks/page.js", `const pem = ${JSON.stringify(pem)};`],
     ]) {
       const original = await readFile(join(root, path!), "utf8");
       await writeFile(join(root, path!), value!);
       await assert.rejects(
-        share({ PAYMENT_SECRET: secret }),
+        share({ PAYMENT_SECRET: secret, PING_URL: address, APP_KEY: pem }),
         (error: Error) => {
-          assert.match(error.message, /build key 4|PAYMENT_SECRET/);
+          assert.match(
+            error.message,
+            /build key 4|PAYMENT_SECRET|PING_URL|APP_KEY/,
+          );
           assert(!error.message.includes(value!));
-          assert(!error.message.includes(secret));
+          for (const value of [secret, random])
+            assert(!error.message.includes(value));
           return true;
         },
       );
