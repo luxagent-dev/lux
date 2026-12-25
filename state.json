@@ -31432,11 +31432,19 @@
       "number": 1509,
       "head": "e2466b9511fd226cb70bfd7847b63398db1cfa9b",
       "devSha": "e2466b9511fd226cb70bfd7847b63398db1cfa9b",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-25T16:47:46.815Z",
       "requestedAt": "2026-12-25T16:47:18.000Z",
       "separateRelease": false,
-      "checkId": 160194880004
+      "checkId": 160194880004,
+      "base": "23b328a1be0b5257d6eaf540fa306d9d6d2db497",
+      "candidate": {
+        "sha": "fa9d83643eb46cf107ae0f9aac8f3f2e69558498",
+        "tree": "7911a9dc9f048e121ac971fff021a177ed04b114",
+        "base": "23b328a1be0b5257d6eaf540fa306d9d6d2db497",
+        "head": "e2466b9511fd226cb70bfd7847b63398db1cfa9b",
+        "branch": "lux-queue/candidate/1509-e2466b9511fd-23b328a1be0b"
+      }
     }
   ],
   "release": null,
