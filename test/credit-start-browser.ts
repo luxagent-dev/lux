@@ -4,7 +4,8 @@
 // wrong amount or skips Stripe, the return from Stripe shows no result,
 // switching to your own key keeps sending credits, an OpenAI agent is offered
 // credits, the key dialog asks for a separate alias or drops accented
-// letters from it, and the dialogs break at phone width or in either color scheme.
+// letters from it, someone who is signed in can't see the prices before they
+// buy, and the dialogs break at phone width or in either color scheme.
 // Real app and dialogs; hosted account, billing and run responses are
 // intercepted, so no provider, Stripe or run work starts.
 // Evidence: test-results/credit-start/*.png, requests.json and ui.json.
@@ -15,6 +16,7 @@ import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { creditPrices } from "../app/pricing-content.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
@@ -239,6 +241,29 @@ try {
     await billing.getByText("Balance: $1.00").waitFor();
     await billing.getByLabel("Amount in dollars").fill("25");
     await audit(page, "buy", width, theme);
+    // Every price is there before paying.
+    await billing.getByRole("button", { name: "See all prices" }).click();
+    const sonnet = creditPrices(Date.now()).models.find(
+      ({ name }) => name === "Sonnet 5.5",
+    )!;
+    await billing
+      .getByRole("row", {
+        name: `${sonnet.name} ${sonnet.input} ${sonnet.cached} ${sonnet.output}`,
+      })
+      .waitFor();
+    // No name or price breaks over two lines, and the table fits the dialog.
+    assert.deepEqual(
+      await billing.locator("table").evaluate((table) => ({
+        broken: [...table.querySelectorAll("td")].filter((cell) => {
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          return text.getClientRects().length > 1;
+        }).length,
+        wide: table.scrollWidth > table.parentElement!.clientWidth,
+      })),
+      { broken: 0, wide: false },
+    );
+    await audit(page, "prices", width, theme);
     await billing.getByRole("button", { name: "Buy credits" }).click();
     await page.waitForURL((url) => !url.search.includes("billing"));
     await billing.getByText("Payment received.").waitFor();

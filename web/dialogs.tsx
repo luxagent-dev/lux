@@ -2,6 +2,7 @@ import { VerificationTimeDefault } from "./verification-time-default.tsx";
 import { availableProviderKeyAlias } from "../src/provider-key-inputs.ts";
 import type { SavedProviderKey } from "../src/provider-key-storage.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
+import { CreditPrices } from "./credit-prices.tsx";
 import { ModelLabel } from "./model-label.tsx";
 import {
   DEFAULT_MODEL,
@@ -296,7 +297,7 @@ export function PreflightDialog({
             </NativeSelect>
           </label>
         ) : null}
-        {prepaid ? <p className="hint">Anthropic’s price plus 30%.</p> : null}
+        {prepaid ? <CreditPrices /> : null}
         {!result && !error ? (
           <div className="loading-line">
             <Loader /> Checking the run…
@@ -1199,7 +1200,7 @@ export function BillingDialog({
         title="Credits"
         description={
           status?.enabled
-            ? "Credits pay for runs on Claude models at Anthropic’s price plus 30%."
+            ? "Credits pay for runs on Claude models."
             : "New runs use your own provider key."
         }
         onClose={close}
@@ -1246,10 +1247,11 @@ export function BillingDialog({
                 description={
                   status.paymentBlocked
                     ? "A past payment needs review before you can buy more."
-                    : `From $${min} to $${max}.`
+                    : `From $${min} to $${max}. The card processing fee comes out of this amount.`
                 }
               />
             ) : null}
+            {status.enabled ? <CreditPrices /> : null}
             {status.purchases.length ? (
               <ul className="credit-purchases">
                 {status.purchases.map((purchase) => (
