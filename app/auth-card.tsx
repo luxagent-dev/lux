@@ -7,20 +7,19 @@ import {
   SLOW_AFTER_MS,
   useSlow,
 } from "../web/loading.tsx";
-import styles from "./auth-page.module.css";
+import { look } from "./homepage/account-look.ts";
 
-// Holds Clerk's exact card size while Clerk's script loads, so the links
-// below never move. Clerk owns the title and subtitle copy; keep them equal.
+// Holds the place of Clerk's form while its script loads, with the same parts
+// at the same size, so nothing moves when it arrives. Clerk owns the copy;
+// keep them equal.
 const copy = {
   "sign-in": {
     title: "Sign in to Lux",
-    subtitle: "Welcome back! Please sign in to continue",
     switchText: "Don’t have an account?",
     switchLabel: "Sign up",
   },
   "sign-up": {
     title: "Create your account",
-    subtitle: "Welcome! Please fill in the details to get started.",
     switchText: "Already have an account?",
     switchLabel: "Sign in",
   },
@@ -39,29 +38,26 @@ function Card({
 }) {
   const text = copy[flow];
   return (
-    <div className={styles.card} data-flow={flow}>
-      <div className={styles.cardBody}>
-        <h1 className={styles.cardTitle}>{text.title}</h1>
-        <p className={styles.cardSubtitle}>{text.subtitle}</p>
-        {children}
-      </div>
-      <div className={styles.cardFooter}>
-        <p>
-          {text.switchText} <a href={switchUrl}>{text.switchLabel}</a>
-        </p>
-      </div>
+    <div>
+      <h1 className={look.title}>{text.title}</h1>
+      <div className={look.message} />
+      {children}
+      <p className={look.footer}>
+        {text.switchText}{" "}
+        <a href={switchUrl}>
+          {text.switchLabel}
+        </a>
+      </p>
     </div>
   );
 }
 
 function Field({ label }: { label: string }) {
   return (
-    <>
-      <p className={styles.fieldLabel}>{label}</p>
-      <div className={styles.field}>
-        <Placeholder width="46%" />
-      </div>
-    </>
+    <div className={look.field}>
+      <p className={look.label}>{label}</p>
+      <div className={look.input} />
+    </div>
   );
 }
 
@@ -79,16 +75,16 @@ export function AuthCardPending({
     <Card flow={flow} switchUrl={switchUrl}>
       <Pending
         label={flow === "sign-in" ? "Loading sign-in" : "Loading sign-up"}
+        className={look.pending}
       >
-        <div className={styles.providerButton}>
-          <span className={styles.providerMark} />
-          <Placeholder width={128} />
+        <div className={look.quiet}>
+          <Placeholder width={144} />
         </div>
-        <p className={styles.divider}>or</p>
+        <p className={look.divider}>or</p>
         <Field label="Email address" />
         {flow === "sign-up" ? <Field label="Password" /> : null}
-        <div className={styles.submit}>
-          <Placeholder width={62} />
+        <div className={look.quiet}>
+          <Placeholder width={64} />
         </div>
       </Pending>
     </Card>
@@ -104,19 +100,21 @@ export function AuthCardFailed({
 }) {
   return (
     <Card flow={flow} switchUrl={switchUrl}>
-      <div className={styles.failure} role="alert">
-        <h2>{flow === "sign-in" ? "Sign-in" : "Sign-up"} didn’t load</h2>
-        <p>Check your connection, then try again.</p>
-        <div className={styles.failureActions}>
-          {/* design-system: native button: matches Clerk's own buttons on this brand page. */}
+      <div role="alert">
+        <h2 className={look.failed}>
+          {flow === "sign-in" ? "Sign-in" : "Sign-up"} didn’t load
+        </h2>
+        <p className={look.failedText}>Check your connection, then try again.</p>
+        <div className={look.actions}>
+          {/* design-system: native button: the same button as Clerk's form, from the homepage's look. */}
           <button
             type="button"
-            className={styles.primary}
+            className={look.strong}
             onClick={() => window.location.reload()}
           >
             Try again
           </button>
-          <a className={styles.secondary} href="/support">
+          <a className={look.quiet} href="/support">
             Contact support
           </a>
         </div>

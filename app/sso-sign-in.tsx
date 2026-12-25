@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import styles from "./auth-page.module.css";
+import { look } from "./homepage/account-look.ts";
 import { authUrl } from "./auth-redirect";
 
 // Single sign-on on a self-hosted server's sign-in and account pages.
@@ -19,7 +19,7 @@ export function SsoButton({
   redirectUrl: string;
 }) {
   return (
-    <a className={styles.ssoButton} href={authUrl("/sso/start", redirectUrl)}>
+    <a className={look.quiet} href={authUrl("/sso/start", redirectUrl)}>
       Continue with {name}
     </a>
   );
@@ -30,7 +30,7 @@ export function SsoChoice(props: { name: string; redirectUrl: string }) {
   return (
     <>
       <SsoButton {...props} />
-      <p className={styles.localDivider}>or</p>
+      <p className={look.divider}>or</p>
     </>
   );
 }
@@ -48,8 +48,8 @@ export async function SsoFailureNotice({
       : undefined;
   if (!message) return null;
   return (
-    <div className={styles.notice} role="alert">
-      <p className={styles.noticeTitle}>Couldn't sign you in</p>
+    <div className={look.notice} role="alert">
+      <p className={look.noticeTitle}>Couldn't sign you in</p>
       <p>{message}</p>
     </div>
   );
@@ -71,13 +71,12 @@ export function SsoOnlyCard({
   footer: ReactNode;
 }) {
   return (
-    <div className={styles.localCard}>
-      <div>
-        <h1 className={styles.cardTitle}>{title}</h1>
-        {subtitle ? <p className={styles.cardSubtitle}>{subtitle}</p> : null}
-      </div>
+    <div>
+      <h1 className={look.title}>{title}</h1>
+      {subtitle ? <p className={look.subtitle}>{subtitle}</p> : null}
+      <div className={look.message} />
       <SsoButton name={name} redirectUrl={redirectUrl} />
-      <p className={styles.localFooter}>{footer}</p>
+      <p className={look.footer}>{footer}</p>
     </div>
   );
 }

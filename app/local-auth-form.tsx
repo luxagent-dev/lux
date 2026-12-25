@@ -1,9 +1,7 @@
 "use client";
 
-import { useActionState, type ReactNode } from "react";
-import { Input } from "@cloudflare/kumo/components/input";
-import "@cloudflare/kumo/styles/standalone";
-import styles from "./auth-page.module.css";
+import { useActionState, useId, type ReactNode } from "react";
+import { look } from "./homepage/account-look.ts";
 import type { FormResult } from "./local-session";
 
 export interface LocalAuthField {
@@ -40,42 +38,51 @@ export default function LocalAuthForm({
   footer?: ReactNode;
 }) {
   const [result, run, pending] = useActionState(action, {});
+  const id = useId();
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
-    <form className={styles.localCard} action={run}>
-      <div>
-        <h1 className={styles.cardTitle}>{title}</h1>
-        {subtitle ? <p className={styles.cardSubtitle}>{subtitle}</p> : null}
+    <form action={run}>
+      <h1 className={look.title}>{title}</h1>
+      {subtitle ? <p className={look.subtitle}>{subtitle}</p> : null}
+      <div className={look.message}>
+        {result.error ? (
+          <p id="local-auth-error" className={look.error} role="alert">
+            {result.error}
+          </p>
+        ) : null}
       </div>
       {lead}
       {Object.entries(hidden).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
       {fields.map((field, index) => (
-        <Input
-          key={field.name}
-          label={field.label}
-          name={field.name}
-          type={field.type}
-          autoComplete={field.autoComplete}
-          required
-          readOnly={field.value !== undefined}
-          defaultValue={field.value}
-          autoFocus={index === firstEditable}
-          aria-invalid={result.error ? true : undefined}
-          aria-describedby={result.error ? "local-auth-error" : undefined}
-        />
+        <div key={field.name} className={look.field}>
+          <label className={look.label} htmlFor={`${id}-${field.name}`}>
+            {field.label}
+          </label>
+          {/* design-system: native input: the same field as Clerk's form, from the homepage's look. */}
+          <input
+            id={`${id}-${field.name}`}
+            className={look.input}
+            name={field.name}
+            type={field.type}
+            autoComplete={field.autoComplete}
+            required
+            readOnly={field.value !== undefined}
+            defaultValue={field.value}
+            autoFocus={index === firstEditable}
+            aria-invalid={
+              result.error && field.value === undefined ? true : undefined
+            }
+            aria-describedby={result.error ? "local-auth-error" : undefined}
+          />
+        </div>
       ))}
-      {result.error ? (
-        <p id="local-auth-error" className={styles.localError} role="alert">
-          {result.error}
-        </p>
-      ) : null}
-      {/* design-system: native button: matches the primary action of the hosted sign-in card on this page. */}
-      <button className={styles.localSubmit} type="submit" disabled={pending}>
+      {/* design-system: native button: the same button as Clerk's form, from the homepage's look. */}
+      <button className={look.strong} type="submit" disabled={pending}>
         {pending ? pendingLabel : submit}
       </button>
-      {footer ? <p className={styles.localFooter}>{footer}</p> : null}
+      {footer ? <p className={look.footer}>{footer}</p> : null}
     </form>
   );
 }
