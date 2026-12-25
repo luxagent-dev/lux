@@ -499,18 +499,13 @@ test("the gate needs a passing receipt from every unit shard of this run", async
       counts,
     ).map((partition) => ({ ...identity, ...partition, passed: true }));
     const unit = receipts.filter(({ suite }) => suite === "unit");
-    const stored = join(f.root, ".cache/ci-results/queue-validation-rest");
-    await mkdir(stored, { recursive: true });
-    await writeFile(
-      join(stored, "ci-partition.json"),
-      JSON.stringify(receipts.filter(({ suite }) => suite !== "unit")),
-    );
+    await mkdir(join(f.root, ".cache/ci-results"), { recursive: true });
     const { jobs } = parse(
       await readFile(".github/workflows/queue-integration.yml", "utf8"),
       { merge: true },
     );
     const { run: carry } = jobs.gate.steps.find((step: any) =>
-      step.name?.startsWith("Read the unit test receipts"),
+      step.name?.startsWith("Read the receipts"),
     );
     const { run: send } = jobs.unit.steps.find(
       (step: any) => step.id === "receipt",
@@ -534,10 +529,14 @@ test("the gate needs a passing receipt from every unit shard of this run", async
         },
       });
       const line = await readFile(file, "utf8");
-      const [, name, value] = /^(unit-\d)=(.+)\n$/.exec(line)!;
-      assert.equal(name, `unit-${shard}`);
+      const [, name, value] = /^(receipt-\d)=([\w+/=]+)\n$/.exec(line)!;
+      assert.equal(name, `receipt-${shard}`);
       return value;
     };
+    const rest = await output(
+      receipts.filter(({ suite }) => suite !== "unit"),
+      1,
+    );
     const verify = async (units: any[]) => {
       await rm(join(f.root, "receipt.json"), { force: true });
       for (const name of await readdir(join(f.root, ".cache/ci-results")))
@@ -547,7 +546,7 @@ test("the gate needs a passing receipt from every unit shard of this run", async
           });
       const outputs: Record<string, string | undefined> = {};
       for (const [index, receipt] of units.entries())
-        outputs[`unit-${index + 1}`] = receipt
+        outputs[`receipt-${index + 1}`] = receipt
           ? await output(receipt, index + 1)
           : "";
       execFileSync("bash", ["-e", "-c", carry], {
@@ -555,7 +554,11 @@ test("the gate needs a passing receipt from every unit shard of this run", async
         env: {
           PATH: process.env.PATH,
           NODE_ENV: "test",
-          CI_JOB_RECEIPTS: JSON.stringify(outputs),
+          UNIT: JSON.stringify(outputs),
+          // The other jobs' receipts arrive together, as one job writes them.
+          CHECKS: JSON.stringify({ "receipt-1": rest }),
+          SERVICES: "{}",
+          IMAGES: JSON.stringify({ "receipt-1": "", worker: "{}" }),
         },
       });
       const { status } = spawnSync(
