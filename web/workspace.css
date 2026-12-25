@@ -11449,6 +11449,15 @@ textarea.arc-input:disabled {
   .finding-list:not(.pending) .finding-list-row:hover {
     background: color-mix(in srgb, var(--color-bg-selected) 60%, transparent);
   }
+  /* Opaque, to cover a long line of details, in the row's own shade. */
+  .finding-list-row:hover:not(:has(a[aria-current="true"]))
+    .finding-list-actions {
+    background: color-mix(
+      in srgb,
+      var(--color-bg-selected) 60%,
+      var(--color-kumo-canvas)
+    );
+  }
 }
 .finding-list-row:has(a[aria-current="true"]),
 .finding-list:not(.pending)
@@ -12291,7 +12300,7 @@ textarea.arc-input:disabled {
     align-self: start;
     line-height: 32px;
   }
-  .finding-triage .finding-tag-input {
+  .finding-triage .finding-tag-input:first-child {
     margin-left: calc(var(--space-1) * -1);
   }
 }
@@ -12558,6 +12567,8 @@ textarea.arc-input:disabled {
     width: 100%;
     max-width: 280px;
     min-height: 36px;
+  }
+  .finding-triage .finding-tag-input:first-child {
     margin-left: calc(var(--space-1) * -1);
   }
   .finding-tags-editor .finding-tag {

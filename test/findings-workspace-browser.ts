@@ -5,7 +5,8 @@
 // sidebar does not filter the list; a missing screenshot or fix is left out
 // without a word; a feature that is not built can be focused or pressed; a
 // member who may only read is offered changes the server refuses; a personal
-// workspace shows company words; a phone loses the list or its actions.
+// workspace shows company words; a phone loses the list or its actions; the
+// three headers stop lining up; an empty list leaves the finding side blank.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/findings-workspace-browser.
 import assert from "node:assert/strict";
@@ -104,6 +105,7 @@ async function seed(workspace: string | undefined): Promise<Saved> {
       basis: "Checkout offers to pay.",
       suggestedFix: index ? "Keep the saved total." : "",
       evidenceIds: [],
+      tags: index === 4 ? ["checkout", "delivery", "mobile"] : [],
       fingerprint: `workspace-${index}`,
       createdAt: at,
       updatedAt: at,
@@ -187,6 +189,38 @@ try {
       workspace ? /Northwind/ : /Personal workspace/,
       "The list names its own workspace",
     );
+
+    // The three headers share one lower edge.
+    const edges = await page.evaluate(() =>
+      [
+        ".lux-sidebar .workspace-switcher",
+        ".finding-inbox .page-top",
+        ".finding-bar",
+      ].map((selector) => {
+        const box = document.querySelector(selector)!.getBoundingClientRect();
+        return { middle: box.top + box.height / 2, bottom: box.bottom };
+      }),
+    );
+    for (const edge of edges)
+      assert(Math.abs(edge.middle - edges[0]!.middle) <= 1, "Header centers");
+    assert(
+      Math.abs(edges[1]!.bottom - edges[2]!.bottom) <= 1,
+      "Header lower edges",
+    );
+    // Many tags are counted; the names stay one hover away.
+    const tagged = row(page, data.ids[4]!).getByText("3 tags", { exact: true });
+    assert.equal(
+      await tagged.getAttribute("title"),
+      "checkout, delivery, mobile",
+    );
+    // With nothing in the list, the other side says why it is empty.
+    const search = page.getByRole("searchbox", { name: "Search findings" });
+    await search.fill("nothing matches this");
+    await page.getByText("No finding open", { exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Clear search and filters", exact: true })
+      .click();
+    await heading(page, data.titles[0]!).waitFor();
 
     // Filters, page and scroll position survive opening, reloading and Back.
     await page.getByRole("button", { name: "Filters", exact: true }).click();
