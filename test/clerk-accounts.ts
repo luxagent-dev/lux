@@ -1,4 +1,4 @@
-import { nativeIdentityActive } from "./enterprise-identity.ts";
+import { clerkReply, nativeIdentityActive } from "./enterprise-identity.ts";
 
 // Answers Clerk account lookups for tests that sign in as made-up people, so
 // no request leaves the computer. Import this before anything in src, because
@@ -14,11 +14,11 @@ globalThis.fetch = async (input, init) => {
   if (nativeIdentityActive || url.hostname !== "api.clerk.com" || !id)
     return upstream(input, init);
   if (deletedAccounts.has(id))
-    return Response.json(
+    return clerkReply(
       { errors: [{ code: "resource_not_found", message: "not found" }] },
-      { status: 404 },
+      404,
     );
-  return Response.json({
+  return clerkReply({
     object: "user",
     id,
     banned: blockedAccounts.has(id),
