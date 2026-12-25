@@ -47,7 +47,7 @@ async function mode(page: Page, expected: string) {
     ([value, background]) =>
       document.documentElement.dataset.mode === value &&
       getComputedStyle(document.body).backgroundColor === background,
-    [expected, expected === "dark" ? "rgb(17, 17, 19)" : "rgb(250, 250, 250)"],
+    [expected, expected === "dark" ? "rgb(10, 10, 10)" : "rgb(250, 250, 250)"],
   );
 }
 try {

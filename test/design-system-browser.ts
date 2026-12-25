@@ -20,7 +20,7 @@ const app = await createLux({ directory, worker: false, port: 0 });
 const browser = await chromium.launch();
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 const receipts: Record<string, unknown>[] = [];
-const canvas = { light: "rgb(250, 250, 250)", dark: "rgb(17, 17, 19)" };
+const canvas = { light: "rgb(250, 250, 250)", dark: "rgb(10, 10, 10)" };
 
 async function theme(page: Page) {
   return page.evaluate(() => ({

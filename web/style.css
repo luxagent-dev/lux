@@ -58,12 +58,12 @@
   --duration-enter: 220ms;
   --duration-reveal: 240ms;
 
-  --color-strong: light-dark(#18181b, #e7e7e9);
-  --color-default: light-dark(#3f3f46, #bdbdc5);
-  --color-subtle: light-dark(#666666, #939399);
-  --color-bg-selected: light-dark(#f0f0f2, #252529);
-  --color-border: light-dark(#e4e4e7, #2a2a2e);
-  --color-border-strong: light-dark(#d4d4d8, #303034);
+  --color-strong: light-dark(#18181b, #f4f4f2);
+  --color-default: light-dark(#3f3f46, #c4c4c2);
+  --color-subtle: light-dark(#666666, #949494);
+  --color-bg-selected: light-dark(#f0f0f0, #1c1c1c);
+  --color-border: light-dark(#e5e5e5, #212121);
+  --color-border-strong: light-dark(#d4d4d4, #303030);
   --color-severity-low: light-dark(#5d5d5d, #bdbdc5);
   --color-severity-medium: light-dark(#956500, #d8c3a1);
   --color-severity-high: light-dark(#a85c19, #e2ad83);
@@ -93,16 +93,16 @@
   --shadow-dialog: 0 16px 56px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.16));
 
   /* Map Lux roles onto Kumo so its controls share the same palette. */
-  --color-kumo-canvas: light-dark(#fafafa, #111113);
-  --color-kumo-base: light-dark(#ffffff, #18181b);
-  --color-kumo-elevated: light-dark(#ffffff, #1b1b1f);
-  --color-kumo-recessed: light-dark(#f4f4f5, #151518);
-  --color-kumo-overlay: light-dark(#ffffff, #202024);
-  --color-kumo-control: light-dark(#ffffff, #222226);
+  --color-kumo-canvas: light-dark(#fafafa, #0a0a0a);
+  --color-kumo-base: light-dark(#ffffff, #101010);
+  --color-kumo-elevated: light-dark(#ffffff, #141414);
+  --color-kumo-recessed: light-dark(#f4f4f4, #0f0f0f);
+  --color-kumo-overlay: light-dark(#ffffff, #1a1a1a);
+  --color-kumo-control: light-dark(#ffffff, #161616);
   --color-kumo-tint: var(--color-bg-selected);
-  --color-kumo-fill: light-dark(#ececef, #303036);
-  --color-kumo-fill-hover: light-dark(#e4e4e7, #38383e);
-  --color-kumo-interact: light-dark(#e4e4e7, #38383e);
+  --color-kumo-fill: light-dark(#ececec, #2a2a2a);
+  --color-kumo-fill-hover: light-dark(#e4e4e4, #333333);
+  --color-kumo-interact: light-dark(#e4e4e4, #333333);
   --color-kumo-line: var(--color-border);
   --color-kumo-hairline: var(--color-border);
   --color-kumo-contrast: var(--color-strong);
@@ -111,16 +111,16 @@
   --text-color-kumo-subtle: var(--color-subtle);
   --text-color-kumo-inactive: var(--color-subtle);
   --text-color-kumo-placeholder: light-dark(#666666, #85858d);
-  --text-color-kumo-inverse: light-dark(#fafafa, #171719);
-  --text-color-kumo-danger: light-dark(#a52a2a, #e5adad);
+  --text-color-kumo-inverse: light-dark(#fafafa, #141414);
+  --text-color-kumo-danger: light-dark(#b4232c, #f2777e);
   --color-kumo-default: var(--color-default);
   --color-kumo-subtle: var(--color-subtle);
-  --color-kumo-brand: light-dark(#18181b, #ededee);
+  --color-kumo-brand: light-dark(#18181b, #f3efe6);
   --color-kumo-brand-hover: light-dark(#3f3f46, #ffffff);
-  --color-brand-active: light-dark(#000000, #dedee2);
+  --color-brand-active: light-dark(#000000, #e2ded5);
   --color-kumo-focus: light-dark(#3f3f46, #bdbdc5);
-  --color-kumo-danger: light-dark(#a52a2a, #e5adad);
-  --color-kumo-success: light-dark(#1f7a45, #a6d2b5);
+  --color-kumo-danger: light-dark(#b4232c, #f2777e);
+  --color-kumo-success: light-dark(#1f7a45, #4cb862);
   --text-color-kumo-warning: light-dark(#8a5a00, #d8c3a1);
   --color-kumo-warning: light-dark(#8a5a00, #d8c3a1);
   /* Agents list: in-progress text and one mark per run outcome. */
