@@ -1,37 +1,299 @@
 ---
-title: How often Lux is right
-description: We replayed all 86 bugs Lux reported in seven apps over three days. 69 were real, 17 were arguable, and none were wrong. Read every report and what the replay showed.
+title: Bugs Lux found, and how often it was right
+description: Watch six real bugs Lux found, then read all 86 reports we replayed. 69 were real, 17 were arguable, none were wrong, and 22 got a detail wrong.
+published: "2026-12-24"
+updated: "2026-12-25"
 ---
 
-In December 2026, Lux tested seven apps and reported 86 bugs. We replayed every one on the version of the app it was reported against.
+Watch six real bugs happen, then after the fix. Or read all 86 reports, and what AI checkers saw when they replayed each one.
 
-## How we checked
+## Six real bugs
 
-We wrote the rules down before the first replay. Then separate AI checkers followed each report's steps in a real browser, on the same version of the app that Lux tested, and saved a script and a screenshot for each one.
+Each comes from a different app. The steps run on the version Lux tested, then on the fixed one.
 
-- **Real** means the bug happened, and it misleads someone, blocks them, or loses their work.
-- **Arguable** means it happened, but a sensible maintainer could say the app is meant to work that way.
-- **Wrong** means it did not happen as reported.
+### Model release dates: The DeepSeek filter finds nothing
 
-The 86 are every report from these seven apps. We left out 41 others: 21 about sites we don't own, 13 from a deleted project, 5 about Lux itself, and 2 about demo shops.
+Choose DeepSeek and the page says 0 rows, as if DeepSeek had never released a model. The catalog has seven.
 
-## What Lux got wrong
+#### The bug
 
-Every report described something that happened. But **17 of the 86 were arguable**. Some asked for a feature the app never promised, and some called a deliberate choice a bug.
+1. Open the list of models.
 
-**22 reports also got a detail wrong**, such as a distance, a count, or a guess about the cause. In one, Lux said a player could be blocked from the right answer. The app never asks that question. Select a report above to read what was wrong with it.
+   ![The Model release dates page with a table of models and search filters.](/bugs/deepseek/before-1.webp "pointer 16.1 55.3")
 
-## What this does not tell you
+2. Choose DeepSeek as the provider.
 
-- **How many bugs Lux missed.** We only checked what it reported.
-- **How it does on your app.** All seven apps belong to the person who makes Lux. They are small and public, and most have no sign-in.
-- **How other models do.** Every run used Claude Sonnet 5.5, for up to 25 minutes, $1.50, and three reports.
-- **What a person would decide.** The checkers were AI too. They could see later fixes, but had to judge from the replay alone.
-- **How it does on serious bugs.** Lux rated 21 reports medium and 65 low. It rated none high or critical.
+   ![The Provider filter set to DeepSeek.](/bugs/deepseek/before-2.webp "pointer 95.9 14.4")
 
-Two of the 86 share one cause, but people would notice them as different problems, so we count both.
+3. Press Search. The table is empty.
 
-## Every report
+   ![An empty table that says 200 OK, 0 rows.](/bugs/deepseek/before-3.webp "mark 86.7 19.5 11.7 2.4")
+
+#### After the fix
+
+1. Open the list of models.
+
+   ![The Model release dates page with a table of models and search filters.](/bugs/deepseek/after-1.webp "pointer 16.1 55.3")
+
+2. Choose DeepSeek as the provider.
+
+   ![The Provider filter set to DeepSeek.](/bugs/deepseek/after-2.webp "pointer 95.9 14.4")
+
+3. Press Search. All seven models are there.
+
+   ![A table of DeepSeek models that says 200 OK, 7 rows.](/bugs/deepseek/after-3.webp "mark 86.7 19.5 11.7 2.4")
+
+#### Expected
+
+The filter shows the seven DeepSeek models.
+
+#### What Lux saw
+
+The page asked for `deepseek-ai`. The catalog calls the company `deepseek`, so nothing could match.
+
+#### The fix
+
+The filter now sends the name the catalog uses. [Pull request 1](https://github.com/gholtzap/model-release-dates/pull/1)
+
+### Dailyo: The right city is marked wrong
+
+The daily puzzle asks for St. Petersburg. Put your pin on the one in Russia and you are told you missed by 8,407 km.
+
+#### The bug
+
+1. Reach question 3 of the daily puzzle.
+
+   ![A map puzzle that says Find St. Petersburg.](/bugs/cities/before-1.webp "pointer 92.7 31.7; mark 1.2 18.6 24.6 5.6")
+
+2. Enlarge the map.
+
+   ![The enlarged world map.](/bugs/cities/before-2.webp "pointer 59 18")
+
+3. Put the pin on St. Petersburg, Russia.
+
+   ![A pin on St. Petersburg, Russia.](/bugs/cities/before-3.webp "pointer 50 93.7")
+
+4. Press Check pin. The game wanted Florida.
+
+   ![The result: St. Petersburg, United States. 8,407 km away.](/bugs/cities/before-4.webp "mark 1.8 74.1 20.1 5.5")
+
+#### After the fix
+
+1. Reach question 3. It now names the country.
+
+   ![A map puzzle that says Find St. Petersburg, United States.](/bugs/cities/after-1.webp "pointer 92.7 31.7; mark 1.2 18.6 41.5 5.6")
+
+2. Enlarge the map.
+
+   ![The enlarged world map.](/bugs/cities/after-2.webp "pointer 23.3 34.7")
+
+3. Put the pin on St. Petersburg, Florida.
+
+   ![A pin on St. Petersburg, Florida.](/bugs/cities/after-3.webp "pointer 50 93.7")
+
+4. Press Check pin. 4 km away.
+
+   ![The result: 4 km away.](/bugs/cities/after-4.webp "mark 1.8 74.1 14.4 5.5")
+
+#### Expected
+
+The question names one city, or accepts both.
+
+#### What Lux saw
+
+The country appeared only after you answered. Eight names in the game belong to two cities.
+
+#### The fix
+
+When two cities share a name, the question says which country. [Pull request 248](https://github.com/gholtzap/Dailyo/pull/248)
+
+### Nutritionmaxx: Per serving changes nothing
+
+Turn on Per serving and seeds still show 24% of your daily calories. That is the number for 100 grams. A serving is about 7%.
+
+#### The bug
+
+1. Open Food categories and find Seed. 100 g is 24% of your daily calories.
+
+   ![Food categories, with the Seed card showing 24% calories.](/bugs/serving/before-1.webp "pointer 2.1 90.7; mark 59.9 35.6 37.9 28.8")
+
+2. Turn on Per serving. It still says 24%.
+
+   ![Per serving is on and the Seed card still shows 24% calories.](/bugs/serving/before-2.webp "mark 59.9 35.6 37.9 28.8")
+
+#### After the fix
+
+1. Open Food categories and find Seed. 100 g is 24% of your daily calories.
+
+   ![Food categories, with the Seed card showing 24% calories.](/bugs/serving/after-1.webp "pointer 2.1 90.7; mark 59.9 35.6 37.9 28.8")
+
+2. Turn on Per serving. It says 7%.
+
+   ![Per serving is on and the Seed card shows 7% calories.](/bugs/serving/after-2.webp "mark 59.9 35.6 37.9 28.8")
+
+#### Expected
+
+The numbers change to one serving of each food.
+
+#### What Lux saw
+
+The label changed from “per 100g” to “per serving”. The numbers did not.
+
+#### The fix
+
+Category averages now use each food’s serving size. [Pull request 12](https://github.com/gholtzap/nutritionmaxx/pull/12)
+
+### Hexmix: Compare throws away your colors
+
+Set ivory text on navy, look at a comparison, and close it. Your colors are gone, and Undo can’t bring them back.
+
+#### The bug
+
+1. Set ivory text on a navy background.
+
+   ![A sample site with ivory text on navy.](/bugs/compare/before-1.webp "pointer 69.3 94.7")
+
+2. Open More tools.
+
+   ![The More tools menu, open.](/bugs/compare/before-2.webp "pointer 60.6 52.3")
+
+3. Choose Compare palettes.
+
+   ![Two palettes side by side, with neutral text and background.](/bugs/compare/before-3.webp "pointer 2.7 4.3")
+
+4. Close the comparison. The navy is now black.
+
+   ![The sample site, now light gray on near-black.](/bugs/compare/before-4.webp "mark 28.6 89.6 13.6 8.4")
+
+#### After the fix
+
+1. Set ivory text on a navy background.
+
+   ![A sample site with ivory text on navy.](/bugs/compare/after-1.webp "pointer 69.3 94.7")
+
+2. Open More tools.
+
+   ![The More tools menu, open.](/bugs/compare/after-2.webp "pointer 60.6 52.3")
+
+3. Choose Compare palettes.
+
+   ![Two palettes side by side, both on navy.](/bugs/compare/after-3.webp "pointer 2.7 4.3")
+
+4. Close the comparison. The colors are still yours.
+
+   ![The sample site, still ivory on navy.](/bugs/compare/after-4.webp "mark 28.6 89.6 13.6 8.4")
+
+#### Expected
+
+Looking at a comparison leaves your palette alone.
+
+#### What Lux saw
+
+Compare replaced ivory `#f2f2e9` and navy `#101820` with a neutral gray and black, and closing it kept them.
+
+#### The fix
+
+Compare keeps the text and background you chose. [Pull request 242](https://github.com/gholtzap/hexmix/pull/242)
+
+### React ASCII: Search ignores what you type
+
+Open the command palette and type. The box stays empty and the list never gets shorter.
+
+#### The bug
+
+1. Press Control and K on the dashboard.
+
+   ![The React ASCII dashboard.](/bugs/palette/before-1.webp)
+
+2. The command palette opens.
+
+   ![The command palette, listing eight commands.](/bugs/palette/before-2.webp "pointer 50 24.2")
+
+3. Type “scale”. The box is still empty.
+
+   ![The search box is empty and all eight commands are still listed.](/bugs/palette/before-3.webp "mark 32.7 22.8 34.6 2.8")
+
+#### After the fix
+
+1. Press Control and K on the dashboard.
+
+   ![The React ASCII dashboard.](/bugs/palette/after-1.webp)
+
+2. The command palette opens.
+
+   ![The command palette, listing eight commands.](/bugs/palette/after-2.webp "pointer 50 24.2")
+
+3. Type “scale”. One command is left.
+
+   ![The search box says scale and one command is listed.](/bugs/palette/after-3.webp "mark 32.7 22.8 34.6 2.8")
+
+#### Expected
+
+The list shows only commands that match.
+
+#### What Lux saw
+
+Every key you pressed was cleared before the next one, at every typing speed we tried.
+
+#### The fix
+
+The box keeps your text and filters the list. [Pull request 6](https://github.com/gholtzap/react-ascii/pull/6)
+
+### State diagram tool: The edit box opens in the wrong place
+
+Zoom in and click a label to edit it. The box opens over empty canvas, more than 200 pixels away.
+
+#### The bug
+
+1. Open the editor with its first diagram.
+
+   ![A diagram with three states.](/bugs/editbox/before-1.webp)
+
+2. Press = five times to zoom in.
+
+   ![The diagram zoomed in to 249%.](/bugs/editbox/before-2.webp "pointer 36.7 34.8")
+
+3. Click the label “a”. Its edit box opens far below.
+
+   ![A small edit box over empty canvas, far from the label.](/bugs/editbox/before-3.webp "mark 42.9 46.4 3.6 4.3")
+
+#### After the fix
+
+1. Open the editor with its first diagram.
+
+   ![A diagram with three states.](/bugs/editbox/after-1.webp)
+
+2. Press = five times to zoom in.
+
+   ![The diagram zoomed in to 249%.](/bugs/editbox/after-2.webp "pointer 36.7 34.8")
+
+3. Click the label “a”. The edit box opens on it.
+
+   ![A small edit box over the label.](/bugs/editbox/after-3.webp "mark 34.9 33 3.6 4.3")
+
+#### Expected
+
+The box opens on the label you clicked.
+
+#### What Lux saw
+
+The box opened where the label would be with no zoom.
+
+#### The fix
+
+Edit boxes now follow the zoom. [Pull request 3](https://github.com/gholtzap/state-diagram-tool/pull/3)
+
+## How often Lux was right
+
+In December 2026, Lux reported 86 bugs in seven apps. All seven belong to the person who makes Lux. AI checkers replayed every report on the version Lux tested.
+
+- **69 real.** The bug happened, and it misleads someone, blocks them, or loses their work.
+- **17 arguable.** It happened, but a sensible maintainer could say the app is meant to work that way.
+- **0 wrong.** It did not happen as reported.
+
+22 of the 86 also got a detail wrong, such as a distance, a count, or a guess about the cause.
+
+## All 86 reports
 
 | Report                                                                                                                                                                          | App                 | Severity | Result   | What the replay showed                                                                                                                                                                                                                                                                    | Why                                                                                                                                                                                                                   | Wrong detail                                                                                                                                                                                                                                                                                                   | Replay                              |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
@@ -52,12 +314,12 @@ Two of the 86 share one cause, but people would notice them as different problem
 | Batch Test reports 'ERROR' (counted Failed, no reason shown) for a string that Animate rejects normally                                                                         | State diagram tool  | Low      | Arguable | Batch showed ab ACCEPTED, abc ERROR with no reason, and ba REJECTED (1 Passed, 2 Failed), while Animate said 'No transition from q2 on symbol "c". String rejected!'.                                                                                                                     | It happens, but the panel's tip tells users to use only the diagram's alphabet and the code marks other symbols as errors on purpose, so a maintainer could defend ERROR even though the missing reason is unhelpful. |                                                                                                                                                                                                                                                                                                                |                                     |
 | Batch Test labels correctly rejected strings as "Failed" (Contains '101' with 100 and 0 shows 2 Passed, 2 Failed)                                                               | State diagram tool  | Low      | Arguable | Contains '101' with 101, 1101, 100 and 0 gave 2 ACCEPTED and 2 REJECTED rows under a summary of 4 Total, 2 Passed, 2 Failed.                                                                                                                                                              | It happens and the word Failed can mislead, but the rows below say REJECTED and a maintainer could say Passed and Failed simply mean accepted and rejected.                                                           |                                                                                                                                                                                                                                                                                                                |                                     |
 | Ctrl+F, Ctrl++/Ctrl+= , Ctrl+- and Ctrl+0 are hijacked: browser Find and page zoom are blocked and the canvas zooms or fits instead                                             | State diagram tool  | Low      | Arguable | With the canvas in use, Ctrl+F fitted the view, Ctrl+= and Ctrl+- zoomed the canvas and Ctrl+0 reset it, and each key press was cancelled so the browser would not act on it.                                                                                                             | It happens, but nothing the app documents is broken, and canvas tools often take over the zoom keys, so a maintainer could keep it (Ctrl+F is the harder one to defend).                                              | Browser find is not fully unavailable: with the test-string box focused, Ctrl+F was not cancelled.                                                                                                                                                                                                             |                                     |
-| Cities asks "Find St. Petersburg" without a country and scores a correct pin in Russia as 8,407 km off (the answer is St. Petersburg, Florida)                                  | Dailyo              | Medium   | Real     | Question 3 on 2026-12-22 read only "Find St. Petersburg", and a pin at 60.16° N, 28.02° E was scored "St. Petersburg, United States", "8,407 km away".                                                                                                                                    | The game's own city list holds both cities, but the question never says which one it wants, so a correct pin in Russia is scored as a large miss.                                                                     |                                                                                                                                                                                                                                                                                                                | [Replay](/bugs#dailyo)              |
+| Cities asks "Find St. Petersburg" without a country and scores a correct pin in Russia as 8,407 km off (the answer is St. Petersburg, Florida)                                  | Dailyo              | Medium   | Real     | Question 3 on 2026-12-22 read only "Find St. Petersburg", and a pin at 60.16° N, 28.02° E was scored "St. Petersburg, United States", "8,407 km away".                                                                                                                                    | The game's own city list holds both cities, but the question never says which one it wants, so a correct pin in Russia is scored as a large miss.                                                                     |                                                                                                                                                                                                                                                                                                                | [Replay](/results#dailyo)              |
 | Saved palettes tab shows only the 6 newest palettes, with no way to reach older ones except Search                                                                              | Hexmix              | Medium   | Real     | After saving 7 palettes, the Saved tab listed only My palette 7 to My palette 2, with no count or Load more button; Search showed "7 palettes" including My palette 1.                                                                                                                    | The tab is labelled Saved but silently leaves out saved palettes, so older ones look lost.                                                                                                                            |                                                                                                                                                                                                                                                                                                                |                                     |
-| Compare replaces the palette's custom Text and Background colors with neutral ones, and Close comparison keeps the change                                                       | Hexmix              | Medium   | Real     | The editor had Text #1a1f3a and Background #f4efe6; Compare showed palette A with #171717 and #ffffff, and Close comparison returned to colors=171717-ffffff-d96c3f-f2c9a0-8a3b1a with Undo disabled.                                                                                     | Opening and closing Compare discards the user's own Text and Background colors; the project's docs describe neutral colors for the theme control, which was not used.                                                 |                                                                                                                                                                                                                                                                                                                | [Replay](/bugs#hexmix)              |
-| UI "DeepSeek" provider filter always returns 0 models because it sends `provider=deepseek-ai`                                                                                   | Model release dates | Medium   | Real     | Choosing DeepSeek and clicking Search requested provider=deepseek-ai and showed "200 OK · 0 rows" and "0 results", while the API returned 7 models for provider=deepseek.                                                                                                                 | The page offers a DeepSeek filter that can never match, because the catalog's provider id is deepseek.                                                                                                                | The page text contains "No models found", but the results area collapses and cuts it off, so it is not visible at any of 7 screen sizes tested (375x812 to 1920x1080); the user sees a blank table.                                                                                                            | [Replay](/bugs#model-release-dates) |
+| Compare replaces the palette's custom Text and Background colors with neutral ones, and Close comparison keeps the change                                                       | Hexmix              | Medium   | Real     | The editor had Text #1a1f3a and Background #f4efe6; Compare showed palette A with #171717 and #ffffff, and Close comparison returned to colors=171717-ffffff-d96c3f-f2c9a0-8a3b1a with Undo disabled.                                                                                     | Opening and closing Compare discards the user's own Text and Background colors; the project's docs describe neutral colors for the theme control, which was not used.                                                 |                                                                                                                                                                                                                                                                                                                | [Replay](/results#hexmix)              |
+| UI "DeepSeek" provider filter always returns 0 models because it sends `provider=deepseek-ai`                                                                                   | Model release dates | Medium   | Real     | Choosing DeepSeek and clicking Search requested provider=deepseek-ai and showed "200 OK · 0 rows" and "0 results", while the API returned 7 models for provider=deepseek.                                                                                                                 | The page offers a DeepSeek filter that can never match, because the catalog's provider id is deepseek.                                                                                                                | The page text contains "No models found", but the results area collapses and cuts it off, so it is not visible at any of 7 screen sizes tested (375x812 to 1920x1080); the user sees a blank table.                                                                                                            | [Replay](/results#model-release-dates) |
 | Provider filter offers only 5 of the catalog's 20 providers, and a link with another valid provider (e.g. `?provider=qwen`) silently shows all 190 models                       | Model release dates | Medium   | Real     | The provider=qwen link showed a blank Provider box, "200 OK · 10 rows" and "1–10 of 190" starting with OpenAI models, and removed provider from the address; the menu listed 5 providers while /api/providers listed 20, with 18 Qwen models.                                             | The page drops a valid catalog provider without saying so and presents an unfiltered list as a success, and its provider filter cannot reach 15 of the catalog's 20 providers.                                        |                                                                                                                                                                                                                                                                                                                |                                     |
-| Food categories shows per-100 g averages while labelled "per serving", and the Per serving toggle does not change the numbers                                                   | Nutritionmaxx       | Medium   | Real     | With Per serving on and off, the Seed card showed the same Calories 24%, Protein 39% and Fiber 70% while the subtitle changed between "per serving" and "per 100g"; from the CSV, Seed calories are 23.6% per 100 g and 7.4% per serving.                                                 | The page labels per-100 g numbers as "per serving", and the toggle changes only the label.                                                                                                                            |                                                                                                                                                                                                                                                                                                                | [Replay](/bugs#nutritionmaxx)       |
+| Food categories shows per-100 g averages while labelled "per serving", and the Per serving toggle does not change the numbers                                                   | Nutritionmaxx       | Medium   | Real     | With Per serving on and off, the Seed card showed the same Calories 24%, Protein 39% and Fiber 70% while the subtitle changed between "per serving" and "per 100g"; from the CSV, Seed calories are 23.6% per 100 g and 7.4% per serving.                                                 | The page labels per-100 g numbers as "per serving", and the toggle changes only the label.                                                                                                                            |                                                                                                                                                                                                                                                                                                                | [Replay](/results#nutritionmaxx)       |
 | Dietary filters leave rye, oat and barley flours under Gluten free, soy sauce under Soy free, and honey and mayonnaise under Vegan or Egg free                                  | Nutritionmaxx       | Medium   | Real     | With Gluten free, Vegan, Soy free and Egg free on, searching flour still listed Barley Flour, Oat Flour, Rye Flour, Rye Flour (Type 70) and Rye Flour (Type 85), and Soy Sauce, Honey and Mayonnaise were still found.                                                                    | The app says Gluten free excludes "wheat, barley, rye, oats", Soy free "soy products", Vegan "all animal products" and Egg free "all egg products", and it still shows these foods.                                   |                                                                                                                                                                                                                                                                                                                |                                     |
 | Similar foods ignores Dietary preferences and lists shellfish with Shellfish free on                                                                                            | Nutritionmaxx       | Medium   | Real     | With Shellfish free on (583 of 602 foods), Hake Roe's Similar foods listed Cockle, Clam, Limpet (100%) and Mussel (99%), and Explore found none of the four.                                                                                                                              | The allergy filter says it excludes mollusks and the rest of the app hides them, but this list recommends them.                                                                                                       |                                                                                                                                                                                                                                                                                                                |                                     |
 | Weekly plan keeps a food hidden by a dietary preference in its list but drops it from the nutrient totals, and shows the wrong serving size                                     | Nutritionmaxx       | Medium   | Real     | After Egg free was turned on, the egg row stayed at 1.5x / week but its serving changed from "1 large (50g)" to "100g", calories fell from 719 to 703 kcal and vitamin A from 18.9 to 1.8 mcg; the CSV gives the same four totals.                                                        | The plan lists a food that it silently leaves out of the totals, and shows the wrong serving size for it.                                                                                                             |                                                                                                                                                                                                                                                                                                                |                                     |
@@ -67,7 +329,7 @@ Two of the 86 share one cause, but people would notice them as different problem
 | Docs examples use prop names that don't exist (DataTable `rows`, LogViewer `entries`, Runbook `selectedKey`/`onStepSelect`)                                                     | React ASCII         | Medium   | Real     | The examples use rows=, entries=, selectedKey= and onStepSelect=, none of which are in the PROPS tables on the same pages, and four recipes repeat wrong names.                                                                                                                           | Copying the documented example gives broken code: the table and log viewer crash and the runbook ignores its selection props.                                                                                         | The report says the table renders no data and the log viewer gets no lines; with only the example's props both throw a TypeError instead.                                                                                                                                                                      |                                     |
 | AsciiInputOTP: clearing a middle digit shifts the later digits left                                                                                                             | React ASCII         | Medium   | Real     | Clearing digit 3 of 123456 gave the cells 1 2 4 5 6 _ and otp: "12456"; typing 7 into the empty fourth cell put it in the first.                                                                                                                                                          | Correcting one digit moves the others into the wrong cells and reports a wrong code.                                                                                                                                  | The steps leave out where to click: a click on the left half of the digit puts the caret before it and Backspace then does nothing; the bug needs the caret after the digit.                                                                                                                                   |                                     |
 | AsciiDataTable sorts text that contains digits as dates, so Sort by REGION on the gallery table gives the wrong order                                                           | React ASCII         | Medium   | Real     | Sorting REGION ascending shows us-east-1, eu-west-1, us-west-2 on page 1 of 2, with ap-southeast missing from it; Chrome reads the first two as 1 January 2001 and us-west-2 as 1 February 2001.                                                                                          | A column the table marks as sorted ascending is in the wrong order.                                                                                                                                                   |                                                                                                                                                                                                                                                                                                                |                                     |
-| Command palette search box ignores typing: the query is cleared on every keystroke, so the list never filters                                                                   | React ASCII         | Medium   | Real     | Typing scale left the box empty after every key with all 8 commands listed, at every typing speed tried; filling the box in one step was cleared too.                                                                                                                                     | The search box offered by the palette cannot be used at all.                                                                                                                                                          |                                                                                                                                                                                                                                                                                                                | [Replay](/bugs#react-ascii)         |
+| Command palette search box ignores typing: the query is cleared on every keystroke, so the list never filters                                                                   | React ASCII         | Medium   | Real     | Typing scale left the box empty after every key with all 8 commands listed, at every typing speed tried; filling the box in one step was cleared too.                                                                                                                                     | The search box offered by the palette cannot be used at all.                                                                                                                                                          |                                                                                                                                                                                                                                                                                                                | [Replay](/results#react-ascii)         |
 | Ctrl+Z undoes two steps at once, skipping the most recent previous state                                                                                                        | State diagram tool  | Medium   | Real     | With Even 0s & 1s loaded and q4 added, one Ctrl+Z showed the older 3-state Ends with 'ab' diagram (q0, q1, q2) and the status 'Undid: clear diagram'.                                                                                                                                     | Help says Ctrl+Z undoes the last action, but it also throws away the diagram that was there before the edit.                                                                                                          |                                                                                                                                                                                                                                                                                                                |                                     |
 | Export > SVG silently saves a PNG image and reports 'Exported diagram as SVG'                                                                                                   | State diagram tool  | Medium   | Real     | Choosing SVG and clicking Export downloaded state-diagram.png, whose first bytes (89 50 4e 47) are a PNG, while the status said 'Exported diagram as SVG'.                                                                                                                                | The app offers SVG and reports SVG, but gives the user a PNG.                                                                                                                                                         |                                                                                                                                                                                                                                                                                                                |                                     |
 | Dragging a state at a zoomed-out view snaps it to the left, and the drop then creates an extra state                                                                            | State diagram tool  | Medium   | Real     | At 48% zoom, a 2px left drag of the state at screen (1100,200) moved it to (934,295) and added a second state, q4, at the drop point; the same drag at 100% moved it 2px.                                                                                                                 | Help says states can be dragged to reposition them, but here the state jumps and an unwanted state appears.                                                                                                           |                                                                                                                                                                                                                                                                                                                |                                     |
@@ -113,7 +375,7 @@ Two of the 86 share one cause, but people would notice them as different problem
 | Ctrl+Z right after editing a transition label appears to do nothing (edit creates two undo entries)                                                                             | State diagram tool  | Low      | Real     | After changing a to x with Enter, the first Ctrl+Z said 'Undid: edit transition' but the label stayed x; the second Ctrl+Z restored a.                                                                                                                                                    | The app says it undid the edit when nothing changed.                                                                                                                                                                  |                                                                                                                                                                                                                                                                                                                |                                     |
 | Clicking blank canvas in view mode does not create a state, contrary to Help                                                                                                    | State diagram tool  | Low      | Real     | Plain clicks at (800,500) and (900,400), and a slow 90 ms click, added no state; the count stayed at 3.                                                                                                                                                                                   | The first line of Help says 'Click blank canvas to create new states', and it does not work.                                                                                                                          |                                                                                                                                                                                                                                                                                                                |                                     |
 | Ctrl+Shift+Z does not redo, although Help lists it                                                                                                                              | State diagram tool  | Low      | Real     | After undoing an added state, Ctrl+Shift+Z left 3 states; Ctrl+Y then restored the fourth.                                                                                                                                                                                                | Help lists 'Ctrl+Y or Ctrl+Shift+Z to redo action', and Ctrl+Shift+Z does nothing.                                                                                                                                    |                                                                                                                                                                                                                                                                                                                |                                     |
-| Inline transition-label and state-rename editors appear in the wrong place when the canvas is zoomed                                                                            | State diagram tool  | Low      | Real     | At 249% zoom the clicked label was at (292,228) but its edit box opened at (500,340), and the q2 rename box opened at (600,303) while q2 was at (540,135).                                                                                                                                | Click-to-edit and double-click-to-rename are documented as inline, but the box opens in empty canvas away from the item.                                                                                              | The distances are understated: the label box was about 236px away, not about 120px, and the rename box was about 168px below and 60px right of q2, not about 100px below.                                                                                                                                      | [Replay](/bugs#state-diagram-tool)  |
+| Inline transition-label and state-rename editors appear in the wrong place when the canvas is zoomed                                                                            | State diagram tool  | Low      | Real     | At 249% zoom the clicked label was at (292,228) but its edit box opened at (500,340), and the q2 rename box opened at (600,303) while q2 was at (540,135).                                                                                                                                | Click-to-edit and double-click-to-rename are documented as inline, but the box opens in empty canvas away from the item.                                                                                              | The distances are understated: the label box was about 236px away, not about 120px, and the rename box was about 168px below and 60px right of q2, not about 100px below.                                                                                                                                      | [Replay](/results#state-diagram-tool)  |
 | Ctrl+S adds an unwanted state and also toggles Add State mode                                                                                                                   | State diagram tool  | Low      | Real     | One Ctrl+S on a fresh page added q3 at the canvas corner (0,0) and switched the button to 'Click Canvas'; the next canvas click added q4.                                                                                                                                                 | The README says Ctrl+S toggles Add State mode, but it also creates a half-hidden state.                                                                                                                               |                                                                                                                                                                                                                                                                                                                |                                     |
 | Add Transition button stays highlighted as 'Select States' after the transition is created                                                                                      | State diagram tool  | Low      | Real     | After adding q0→q2 the mode was view, but the button still read 'Select States' and stayed teal, and a blank click then added q3.                                                                                                                                                         | The toolbar button tells the user a mode is on when it is off.                                                                                                                                                        |                                                                                                                                                                                                                                                                                                                |                                     |
 | Clearing a transition label and pressing Enter silently turns it into 'a', with no undo entry                                                                                   | State diagram tool  | Low      | Real     | Clearing the q0 loop label b and pressing Enter changed it to a, and Ctrl+Z then said 'Undid: load diagram' and replaced the template with the earlier default diagram.                                                                                                                   | The edit silently changes the automaton, and the documented Ctrl+Z removes the whole loaded template instead of the edit.                                                                                             |                                                                                                                                                                                                                                                                                                                |                                     |
@@ -121,3 +383,19 @@ Two of the 86 share one cause, but people would notice them as different problem
 | Switching templates during an animation shows the old run's verdict over the new diagram                                                                                        | State diagram tool  | Low      | Real     | With aaaaaaaaaab animating, loading Even 0s & 1s ended with 'No transition from q0 on symbol "a". String rejected!' over a diagram of q00, q01, q10 and q11, with 0011 in the input box.                                                                                                  | The app shows a verdict for a diagram and string that are no longer on screen.                                                                                                                                        |                                                                                                                                                                                                                                                                                                                |                                     |
 | Collapsing the toolbar hides the only control that can expand it again                                                                                                          | State diagram tool  | Low      | Real     | After clicking ▲, the ▼ button sat above the window (top -91, bottom -68), a click at (30,20) did nothing and a normal click could not reach it; Enter, with the button still focused, brought the toolbar back.                                                                          | The app offers a collapse button whose expand button is off-screen, so a mouse user loses the whole toolbar.                                                                                                          |                                                                                                                                                                                                                                                                                                                |                                     |
 | Batch Test panel's 'Current Diagram' alphabet and counts go stale when the diagram is edited with the panel open                                                                | State diagram tool  | Low      | Real     | With Batch Test open, after relabelling an edge to x and adding q3, the panel still said 'Alphabet: {a, b}' and '3 states, 6 transitions'.                                                                                                                                                | The panel is headed 'Current Diagram' but describes the earlier diagram.                                                                                                                                              |                                                                                                                                                                                                                                                                                                                |                                     |
+
+## How we checked
+
+We wrote the rules down before the first replay. Then separate AI checkers followed each report's steps in a real browser, and saved a script and a screenshot for each one.
+
+The 86 are every report from these seven apps. We left out 41 others: 21 about sites we don't own, 13 from a deleted project, 5 about Lux itself, and 2 about demo shops.
+
+Two of the 86 share one cause, but people would notice them as different problems, so we count both.
+
+## What this does not tell you
+
+- **How many bugs Lux missed.** We only checked what it reported.
+- **How it does on your app.** The seven apps are small and public, and most have no sign-in.
+- **How other models do.** Every run used Claude Sonnet 5.5, for up to 25 minutes, $1.50, and three reports.
+- **What a person would decide.** The checkers were AI. They could see later fixes, but had to judge from the replay alone.
+- **How it does on serious bugs.** Lux rated 21 reports medium and 65 low. It rated none high or critical.

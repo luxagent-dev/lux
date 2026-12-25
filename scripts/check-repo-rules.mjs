@@ -54,6 +54,8 @@ for (const file of [
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/llms.txt/route.ts": "Static text.",
+  "app/results.csv/route.ts": "Static data.",
+  "app/results.json/route.ts": "Static data.",
   "app/markdown/[...path]/route.ts": "Static text.",
   "app/page-markdown/[page]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",

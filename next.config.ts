@@ -38,6 +38,16 @@ const config: NextConfig = {
       "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
+  // The results page replaced these two. A link to one bug keeps its #id.
+  async redirects() {
+    return ["/bugs", "/accuracy"].flatMap((source) =>
+      ["", ".md"].map((type) => ({
+        source: source + type,
+        destination: `/results${type}`,
+        permanent: true,
+      })),
+    );
+  },
   async rewrites() {
     return [
       // Crawlers and feed readers ask for this address without reading the page.

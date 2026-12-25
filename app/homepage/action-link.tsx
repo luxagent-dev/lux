@@ -34,7 +34,7 @@ export const hrefFrom = (atHome: boolean, href: string) =>
 
 /** The public pages share one frame, so moving between them must not reload it. */
 const PUBLIC =
-  /^\/(?:home|docs|pricing|privacy|terms|support|results|bugs|accuracy|guides\/[\w-]+)?(?:#.*)?$/;
+  /^\/(?:home|docs|pricing|privacy|terms|support|results|guides\/[\w-]+)?(?:#.*)?$/;
 
 /** Every link on a public page. Between public pages only the middle of the page changes. */
 export function PublicLink({ href = "", ...props }: ComponentProps<"a">) {

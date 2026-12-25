@@ -84,8 +84,7 @@ export const config = {
     // Public pages come here only when a request mentions Markdown. Next.js
     // needs this list written out; a test compares it with the pages.
     {
-      source:
-        "/(home|bugs|accuracy|pricing|privacy|terms|support|guides/[^/.]+)",
+      source: "/(home|results|pricing|privacy|terms|support|guides/[^/.]+)",
       has: [{ type: "header", key: "accept", value: ".*text/markdown.*" }],
     },
     "/signed-out",
