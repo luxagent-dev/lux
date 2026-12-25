@@ -26,8 +26,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   backup:
-    if: vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+    if: github.ref == 'refs/heads/main' && vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
+    runs-on:
+      group: lux-maintenance
+      labels: lux-mini-maintenance
     timeout-minutes: 30
     env:
       POSTGRES_VERSION: ${{ vars.LUX_BACKUP_POSTGRES_VERSION || '17' }}
@@ -36,31 +38,42 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/dependencies
-      # The runners have Podman but no sudo. The PostgreSQL image supplies both
-      # the disposable restore server and matching pg_dump and pg_restore.
-      - name: Start PostgreSQL for the dump and restore check
-        run: |
-          image="docker.io/library/postgres:$POSTGRES_VERSION-bookworm"
-          podman pull -q "$image" >/dev/null
-          podman run -d --rm --name "lux-backup-check-$GITHUB_RUN_ID" \
-            --label lux_role=backup-check -p 127.0.0.1:54329:5432 \
-            -e POSTGRES_USER=backup -e POSTGRES_HOST_AUTH_METHOD=trust \
-            "$image" >/dev/null
-          mkdir -p "$RUNNER_TEMP/bin"
-          for tool in pg_dump pg_restore; do
-            printf '#!/bin/sh\nexec podman run --rm --network host -v "$RUNNER_TEMP:$RUNNER_TEMP" %s %s "$@"\n' \
-              "$image" "$tool" > "$RUNNER_TEMP/bin/$tool"
-            chmod +x "$RUNNER_TEMP/bin/$tool"
-          done
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          for attempt in $(seq 60); do
-            podman exec "lux-backup-check-$GITHUB_RUN_ID" pg_isready -q -h 127.0.0.1 -U backup && exit 0
-            sleep 1
-          done
-          echo "::error::The restore check database did not start."
-          exit 1
       - name: Back up, check the restore, and upload
         run: |
+          image="docker.io/library/postgres:$POSTGRES_VERSION-bookworm"
+          container="lux-backup-check-$GITHUB_RUN_ID"
+          restore=$(mktemp -d "$RUNNER_TEMP/check.XXXXXX")
+          trap 'podman rm --force --ignore "$container" >/dev/null; rm -rf "$restore"' EXIT
+          # Only this account can traverse the outer directory. The inner one
+          # must be writable by PostgreSQL's mapped UID in rootless Podman.
+          mkdir -m 777 "$restore/socket"
+          podman pull -q "$image" >/dev/null
+          POSTGRES_PASSWORD=$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')
+          export POSTGRES_PASSWORD
+          podman run -d --rm --name "$container" --network none \
+            --label lux_role=backup-check -v "$restore/socket:$restore/socket" \
+            -e POSTGRES_USER=backup -e POSTGRES_PASSWORD -e POSTGRES_INITDB_ARGS=--auth-local=trust \
+            "$image" -c listen_addresses= -c "unix_socket_directories=$restore/socket" >/dev/null
+          unset POSTGRES_PASSWORD
+          for attempt in $(seq 60); do
+            if podman exec "$container" sh -ec 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q -h "$1" -U backup' sh "$restore/socket"; then
+              break
+            fi
+            if [ "$attempt" = 60 ]; then
+              echo "::error::The restore check database did not start."
+              exit 1
+            fi
+            sleep 1
+          done
+          mkdir -m 700 "$restore/bin"
+          for tool in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec podman run --rm --network host -e PGPASSWORD -v "$RUNNER_TEMP:$RUNNER_TEMP" %s %s "$@"\n' \
+              "$image" "$tool" > "$restore/bin/$tool"
+            chmod +x "$restore/bin/$tool"
+          done
+          export PATH="$restore/bin:$PATH"
+          LUX_BACKUP_CHECK_SERVER_URL=$(node -e 'console.log("postgres://backup@localhost/postgres?" + new URLSearchParams({host:process.argv[1]}))' "$restore/socket")
+          export LUX_BACKUP_CHECK_SERVER_URL
           mkdir -p test-results
           node scripts/backup-database.mjs > test-results/database-backup.json
           cat test-results/database-backup.json
@@ -68,7 +81,6 @@ jobs:
           # Keep the dump where the pg_dump and pg_restore containers can see it.
           TMPDIR: ${{ runner.temp }}
           LUX_BACKUP_DATABASE_URL: ${{ secrets.LUX_BACKUP_DATABASE_URL }}
-          LUX_BACKUP_CHECK_SERVER_URL: postgres://backup@127.0.0.1:54329/postgres
           S3_BUCKET: ${{ vars.LUX_BACKUP_S3_BUCKET }}
           AWS_REGION: ${{ vars.LUX_BACKUP_AWS_REGION }}
           AWS_ACCESS_KEY_ID: ${{ secrets.LUX_BACKUP_AWS_ACCESS_KEY_ID }}

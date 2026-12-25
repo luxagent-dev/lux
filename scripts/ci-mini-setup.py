@@ -9,6 +9,13 @@ import sys
 from pathlib import Path
 
 REPOSITORY = "luxagent-dev/lux"
+ORGANIZATION = REPOSITORY.split("/")[0]
+MAINTENANCE = "lux-mini-maintenance"
+MAINTENANCE_GROUP = "lux-maintenance"
+MAINTENANCE_WORKFLOWS = {
+    f"{REPOSITORY}/.github/workflows/{name}.yml@refs/heads/main"
+    for name in ("database-backup", "queue-secrets")
+}
 VM = "l9-ci"
 RUNNERS = {
     "lux-mini-control": ["lux-mini-control"],
@@ -17,6 +24,7 @@ RUNNERS = {
     "lux-mini-ci-3": ["lux-mini-arm64"],
     "lux-mini-feedback": ["lux-mini-feedback"],
     "lux-mini-app-build": ["lux-mini-build-arm64"],
+    MAINTENANCE: [MAINTENANCE],
 }
 # Release builds read deployment credentials before a candidate reaches main.
 # Their account is separate from pull request code and from the queue's key.
@@ -24,6 +32,7 @@ RUNNERS = {
 ACCOUNTS = {
     "lux-mini-control": "lux-actions",
     "lux-mini-app-build": "lux-app-build",
+    MAINTENANCE: "lux-maintenance",
 }
 # Pull request checks and release control are short, and someone is waiting for
 # them. They come before release tests when the machine is busy.
@@ -78,7 +87,23 @@ test "$(cat enabled compressor zpool shrinker_enabled | tr '\\n' ' ')" = "Y lz4 
     print("Configured compressed swap")
 
 
+def restricted_maintenance_group():
+    path = f"orgs/{ORGANIZATION}/actions/runner-groups"
+    groups = github(path, "--paginate", "--slurp")
+    group = next((g for page in groups for g in page["runner_groups"]
+                  if g["name"] == MAINTENANCE_GROUP), None)
+    if (not group or group["default"] or group["visibility"] != "selected"
+            or not group["allows_public_repositories"] or not group["restricted_to_workflows"]
+            or set(group["selected_workflows"]) != MAINTENANCE_WORKFLOWS):
+        raise RuntimeError(f"Configure the restricted {MAINTENANCE_GROUP} runner group before setup (see DEPLOYMENT.md).")
+    repos = github(f"{path}/{group['id']}/repositories", "--paginate", "--slurp")
+    if {repo["full_name"] for page in repos for repo in page["repositories"]} != {REPOSITORY}:
+        raise RuntimeError(f"Allow only {REPOSITORY} to use the {MAINTENANCE_GROUP} runner group.")
+    return group
+
+
 def main():
+    maintenance_group = restricted_maintenance_group()
     # Never create a VM, enlarge a disk, or start an unrelated stopped VM.
     instances = subprocess.check_output(["limactl", "list", "--json"], text=True)
     assert any(json.loads(line).get("name") == VM and
@@ -96,7 +121,7 @@ cd /var/cache/lux-actions
 curl -fsSL {shlex.quote(archive['download_url'])} -o runner.tar.gz
 printf '%s\\n' {shlex.quote(archive['sha256_checksum'] + '  runner.tar.gz')} | sha256sum -c -
 apt-get update -qq
-apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
+apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt slirp4netns python3-venv libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
 getent group {STORE_GROUP} >/dev/null || groupadd --system {STORE_GROUP}
 install -d -o root -g {STORE_GROUP} -m 2770 {STORE}
 cat > /etc/systemd/system/luxfast.slice <<'SLICE'
@@ -112,47 +137,80 @@ systemctl daemon-reload
     for name, labels in RUNNERS.items():
         account = ACCOUNTS.get(name, "lux-validation")
         directory = "/home/lux-actions/runner" if name == "lux-mini-control" else f"/home/{account}/{name}"
+        maintenance = name == MAINTENANCE
+        scope = f"orgs/{ORGANIZATION}" if maintenance else f"repos/{REPOSITORY}"
+        url = f"https://github.com/{ORGANIZATION if maintenance else REPOSITORY}"
+        group_option = f"--runnergroup {MAINTENANCE_GROUP} --no-default-labels" if maintenance else ""
+        tool_cache = f"Environment=RUNNER_TOOL_CACHE={directory}/_work/_tool\n" if maintenance else ""
+        service = f"actions.runner.{(ORGANIZATION if maintenance else REPOSITORY).replace('/', '-')}.{name}.service"
         guest(f"""
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
 usermod -aG {STORE_GROUP} {account}
+""")
+        if maintenance:
+            guest(f"runuser -u {account} -- chmod 700 /home/{account}")
+        else:
+            guest(f"""
 cat > /etc/sudoers.d/{account} <<'SUDOERS'
 {account} ALL=(root) NOPASSWD: /usr/sbin/sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 SUDOERS
 chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
-test ! -d {directory} || test "$(stat -c %U {directory})" = {account}
 """)
-        configured = guest(f"test -f {directory}/.runner && echo configured || true").strip()
+        # Existing feedback jobs own their runner directory. Never execute or
+        # edit files there as root, including svc.sh and the service name file.
+        as_runner = f"runuser -u {account} -- bash -ec"
+        configured = guest(f"{as_runner} 'test ! -f {directory}/.runner || echo configured'").strip()
         if not configured:
-            token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
+            token = github(f"{scope}/actions/runners/registration-token", "-X", "POST")["token"]
+            config = f"./config.sh --unattended --url {url} --name {name} --labels {','.join(labels)} --work _work {group_option}"
             guest(f"""
-install -d -o {account} -g {account} -m 700 {directory}
-tar -xzf /var/cache/lux-actions/runner.tar.gz -C {directory}
-chown -R {account}:{account} {directory}
+cat /var/cache/lux-actions/runner.tar.gz | {as_runner} 'umask 077; mkdir -p {directory}; cd {directory}; tar -xzf -'
+runuser -u {account} -- bash -se <<'CONFIG'
 cd {directory}
-sudo -u {account} ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
-./svc.sh install {account}
+export ACTIONS_RUNNER_INPUT_TOKEN={shlex.quote(token)}
+{config}
+CONFIG
 """)
-        identity = json.loads(guest(f"cat {directory}/.runner").lstrip("\ufeff"))
-        assert identity["agentName"] == name and identity["gitHubUrl"] == f"https://github.com/{REPOSITORY}", "The runner directory belongs to another registration."
+        identity = json.loads(guest(f"{as_runner} 'cat {directory}/.runner'").lstrip("\ufeff"))
+        assert identity["agentName"] == name and identity["gitHubUrl"] == url, "The runner directory belongs to another registration."
+        registered = github(f"{scope}/actions/runners", "--paginate", "--slurp")
+        runner = next(item for page in registered for item in page["runners"] if item["id"] == identity["agentId"])
+        if maintenance:
+            members = github(f"orgs/{ORGANIZATION}/actions/runner-groups/{maintenance_group['id']}/runners", "--paginate", "--slurp")
+            if not any(item["id"] == runner["id"] for page in members for item in page["runners"]):
+                raise RuntimeError("The maintenance runner is no longer in the restricted group.")
         guest(f"""
-cd {directory}
-sed -i '/^NODE_OPTIONS=/d' .env
-printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
-./svc.sh start
+{as_runner} 'cd {directory}; sed -i "/^NODE_OPTIONS=/d" .env; echo NODE_OPTIONS=--max-old-space-size=1536 >> .env'
+if ! test -f /etc/systemd/system/{service}; then
+  {as_runner} 'cd {directory}; cp bin/runsvc.sh .; chmod 755 runsvc.sh; echo {service} > .service'
+  cat > /etc/systemd/system/{service} <<'UNIT'
+[Unit]
+Description=GitHub Actions runner {name}
+After=network-online.target
+[Service]
+User={account}
+WorkingDirectory={directory}
+{tool_cache}ExecStart={directory}/runsvc.sh
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+fi
+systemctl enable --now {service}
 # A runner started before it joined the store group cannot write artifacts.
-service=$(cat .service)
-pid=$(systemctl show -p MainPID --value "$service")
+pid=$(systemctl show -p MainPID --value {service})
 gid=$(getent group {STORE_GROUP} | cut -d: -f3)
-grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
+grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart {service}
 """)
         if name in FAST:
-            use_fast_lane(name, directory)
-        registered = github(f"repos/{REPOSITORY}/actions/runners")["runners"]
-        runner = next(item for item in registered if item["name"] == name)
+            use_fast_lane(name, directory, service)
         subprocess.run(["gh", "api", "-X", "PUT",
-                        f"repos/{REPOSITORY}/actions/runners/{runner['id']}/labels", "--input", "-"],
+                        f"{scope}/actions/runners/{runner['id']}/labels", "--input", "-"],
                        input=json.dumps({"labels": labels}), text=True, check=True,
                        stdout=subprocess.DEVNULL)
         print(f"Configured {name}: {', '.join(labels)}")
@@ -162,10 +220,10 @@ grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$servi
     configure_autostart()
 
 
-def use_fast_lane(name, directory):
+def use_fast_lane(name, directory, service):
     """Move one runner into the fast lane. A running job is never interrupted."""
     print(guest(f"""
-service=$(cat {directory}/.service)
+service={service}
 install -d "/etc/systemd/system/$service.d"
 printf '[Service]\\nSlice=luxfast.slice\\n' > "/etc/systemd/system/$service.d/lane.conf"
 systemctl daemon-reload
@@ -230,7 +288,7 @@ runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman start lux-buil
         token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
         guest(f"""
 uid=$(id -u lux-build)
-runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name lux-mini-build --replace --labels lux-mini-bootstrap --work /home/lux-build/work
+runuser -u lux-build -- env XDG_RUNTIME_DIR=/run/user/$uid podman exec lux-build-runner ./config.sh --unattended --url https://github.com/{REPOSITORY} --name lux-mini-build --replace --labels lux-mini-bootstrap --work /home/lux-build/work
 """)
     guest("""
 uid=$(id -u lux-build)
