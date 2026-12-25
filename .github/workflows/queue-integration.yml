@@ -96,7 +96,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - name: Install the pinned Vercel CLI when needed
         run: |
           if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
@@ -196,7 +196,7 @@ jobs:
             vercel-build.tgz
             vercel-build.json
           retention-days: 3
-      - run: node scripts/ci-partitions.mjs receipt prepare 1
+      - run: bun scripts/ci-partitions.mjs receipt prepare 1
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -255,14 +255,14 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: full
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - run: node scripts/local.ts test-unit
       - run: bun run local:stop
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -347,7 +347,7 @@ jobs:
       - name: Install the browser's fonts
         if: runner.environment == 'github-hosted'
         run: node node_modules/playwright/cli.js install-deps chromium
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: bun run --parallel --no-exit-on-error lint format:check check
         if: matrix.shard == 1
       - &own-store
@@ -407,7 +407,7 @@ jobs:
       - run: node scripts/ci-production-build.mjs restore
       # The first machine also runs the checks that are not split.
       - run: bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:security ci:traces ci:review' || '' }}
-      - run: node scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -477,7 +477,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: services
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: scripts/ci-clean-local.sh
       - *own-store
       - *wait-app
@@ -501,7 +501,7 @@ jobs:
         if: always()
       - run: scripts/ci-clean-local.sh
         if: always()
-      - run: node scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -558,11 +558,11 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: container
-      - run: node scripts/ci-partitions.mjs plan
+      - run: bun scripts/ci-partitions.mjs plan
       - run: node scripts/ci-images.mjs build "${{ matrix.kind }}"
       - id: worker
         run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
-      - run: node scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
+      - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
@@ -641,7 +641,7 @@ jobs:
               writeFileSync(`${directory}/ci-partition.json`,gunzipSync(Buffer.from(receipt,'base64')));
             }
           JS
-      - run: node scripts/ci-partitions.mjs verify
+      - run: bun scripts/ci-partitions.mjs verify
       # Recorded like a failed test, so the release asks for a fix, not a retry.
       - name: Require the self-hosted server check
         if: always() && needs.server.result != 'success'

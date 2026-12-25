@@ -159,3 +159,25 @@ test("slow",async()=>{writeFileSync("${name}.started","");${name === "slow" ? 'p
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("scripts that run on Bun don't read a local .env", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-bun-env-"));
+  try {
+    await writeFile(
+      join(root, "bunfig.toml"),
+      await readFile(resolve("bunfig.toml")),
+    );
+    await writeFile(join(root, ".env"), "PLANTED_SETTING=live");
+    await writeFile(
+      join(root, "script.mjs"),
+      "console.log(process.env.PLANTED_SETTING);",
+    );
+    const { stdout } = spawnSync("bun", ["script.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.equal(stdout.trim(), "undefined");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

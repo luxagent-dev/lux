@@ -193,7 +193,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
     jobs.unit.steps.some(
       (step: any) =>
         step.run ===
-          "node scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
+          "bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}" &&
         step.if === "always()",
     ),
   );
