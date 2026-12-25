@@ -18,6 +18,7 @@ import type { TestContext } from "node:test";
 import { Pool } from "pg";
 import { contentPages } from "../app/content-pages.ts";
 import { migrate } from "../scripts/migrate.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { failure, hostedAPI } from "../src/hosted-api.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -241,13 +242,20 @@ test("no workspace can take a path Lux uses", options, async (t) => {
     (await readdir(directory, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
+  // Node cannot import a .tsx file, so read the page list from its source.
+  const links = await readFile(new URL("public-links.tsx", app), "utf8");
+  const list = links.match(/publicPages = \{([^}]*)\}/)?.[1] || "";
+  const templatePages = [...list.matchAll(/^\s*"?([\w-]+)"?:/gm)].map(
+    (match) => match[1]!,
+  );
+  assert(templatePages.includes("pricing"), "The public page list moved");
   const paths = new Set([
     ...(await folders(app)),
     ...(await folders(new URL("(public)/", app))),
     ...(await folders(new URL("../public/", import.meta.url))),
     ...Object.keys(contentPages).map((path) => path.split("/")[0]!),
-    // Pages built from one template, and the words the app's own pages use.
-    ..."pricing privacy terms support".split(" "),
+    ...templatePages,
+    // The words the app's own pages use.
     ..."home agents runs findings reviews checks usage feed".split(" "),
     ..."agent run finding check logs workspace new-workspace".split(" "),
   ]);
@@ -384,11 +392,45 @@ test("a code opens only a finding the person may read", options, async (t) => {
 
   // Saving a finding returns its code, and nothing can change it later.
   const store = new PostgresStore(company, pool);
-  await store.update("finding", first, {
+  const project = await store.insert(
+    "project",
+    projectSchema.parse({ name: "Store", origin: "https://store.test" }),
+  );
+  const agent = await store.insert(
+    "agent",
+    agentSchema.parse({ projectId: project.id, name: "Checkout" }),
+  );
+  const run = await store.insert("run", {
+    agentId: agent.id,
+    snapshot: { project, agent },
+    state: "completed",
+    phase: "explore",
+    verifierSessionIds: [],
+    actions: 0,
+    deadline: Date.now() + 60_000,
+    cleanPasses: 0,
+    discoveryVersion: 1,
+  });
+  const created = await store.insert("finding", {
+    runId: run.id,
+    projectId: project.id,
+    title: "Bank check drops the discount",
+    severity: "medium",
+    surface: "/checkout",
+    expected: "The discount stays",
+    basis: "The cart showed it",
+    actual: "The discount is gone",
+    steps: "Pay by bank",
+    evidenceIds: [],
+    status: "suspected",
+    fingerprint: "bank-check",
+  });
+  assert.equal(created.code, "NOR-3");
+  const updated = await store.update("finding", created.id, {
     code: "NOR-7",
     note: "Seen on phones",
   });
-  const saved = await store.get("finding", first);
-  assert.equal(saved.code, "NOR-1");
-  assert.equal(saved.note, "Seen on phones");
+  assert.equal(updated.code, "NOR-3");
+  assert.equal(updated.note, "Seen on phones");
+  assert.deepEqual(await store.get("finding", created.id), updated);
 });
