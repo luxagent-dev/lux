@@ -84,11 +84,18 @@ export function Palette({
   const has = (text: string) =>
     text.toLowerCase().includes(query.toLowerCase());
   const queue = found?.queue;
+  // Until the answer to these words is here, only what already matches them.
+  const matches =
+    found?.query === query
+      ? found.queue.items
+      : query
+        ? (queue?.items ?? []).filter((item) => has(item.title))
+        : [];
   const groups: Group[] = [
     {
       name: "Findings",
       entries: [
-        ...(queue?.items || []).map((item) => ({
+        ...matches.map((item) => ({
           id: item.id,
           label: item.title,
           icon: (
