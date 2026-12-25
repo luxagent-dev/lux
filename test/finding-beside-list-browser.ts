@@ -5,6 +5,7 @@
 // a row under the pointer hides its state; a filter, sort or page chosen beside
 // a finding is lost on Back or Escape; a page chosen while the list loads is
 // replaced by the list; a finding that arrives takes the focus from a menu opened meanwhile;
+// joining a shared queue shows the person's own list;
 // a refresh or a resize closes a dialog and drops what was typed in it;
 // a new finding is not counted until a reload; a view-only member, who cannot
 // save what they read, is told everything is unread; a narrow screen shows both.
@@ -168,8 +169,18 @@ try {
       workspace ? "light" : "dark",
     );
     page.setDefaultTimeout(15_000);
+    // Older browsers have no Navigation API.
+    if (workspace)
+      await context.addInitScript(() =>
+        Object.defineProperty(window, "navigation", { value: undefined }),
+      );
     const { origin } = new URL(page.url());
     await page.goto(`${origin}/#findings`);
+    await page.reload();
+    assert.equal(
+      await page.evaluate(() => "navigation" in window && !!window.navigation),
+      !workspace,
+    );
     await ready(page).waitFor();
 
     // Nothing is open, and both counts say the same.
@@ -611,6 +622,45 @@ try {
     await row(page, ids[4]!).and(page.locator("[data-selected]")).waitFor();
     await context.close();
     console.log(`ok   ${label}`);
+  }
+
+  // Someone new accepts an invitation to a shared queue, and the answer comes
+  // after their own empty list. They see the queue, also after a reload. Had
+  // they opened another page by then, they stay there.
+  for (const wentOn of [false, true]) {
+    const guest = `user_guest_${wentOn}_${suffix}`;
+    const invited = await f.call(
+      owner,
+      "/findings/team/invites",
+      "POST",
+      { email: `${guest}@example.test`, role: "member" },
+      "",
+    );
+    assert.equal(invited.status, 201, JSON.stringify(invited.data));
+    const { page, context } = await app.page(guest, "", 1440, "dark");
+    page.setDefaultTimeout(15_000);
+    const { origin } = new URL(page.url());
+    const release = await hold(page, "**/api/findings/team/invites/accept");
+    await page.goto("about:blank");
+    await page.goto(
+      `${origin}/?findingInvite=${new URL(invited.data.inviteUrl).searchParams.get("token")}#findings`,
+    );
+    await page.waitForURL(/#findings\?workspaceOwner=/);
+    if (wentOn) await page.locator("#runs-nav").click();
+    release();
+    await page.getByText("You joined the finding queue.").waitFor();
+    if (wentOn) assert.equal(new URL(page.url()).hash, "#runs");
+    else
+      for (const reload of [false, true]) {
+        if (reload) await page.reload();
+        await row(page, personal.ids[4]!).waitFor();
+        assert.match(
+          decodeURIComponent(page.url()),
+          new RegExp(`workspaceOwner=clerk:${owner}`),
+        );
+      }
+    await context.close();
+    console.log(`ok   invitation, ${wentOn ? "on another page" : "waiting"}`);
   }
 
   const { page, context } = await app.page(viewer, company, 1440, "dark");
