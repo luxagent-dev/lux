@@ -52,10 +52,11 @@ try {
   await page.getByLabel(/^Application URL/).fill("https://shop.example.test");
   await page.getByRole("button", { name: /^Project options/ }).click();
   await page.getByLabel(/^Project name/).fill("Shop");
-  await page.getByRole("button", { name: "Add project", exact: true }).click();
-  await page.getByRole("button", { name: "Add project", exact: true }).waitFor({
-    state: "hidden",
-  });
+  const adding = page.getByRole("dialog");
+  await adding
+    .getByRole("button", { name: "Add project", exact: true })
+    .click();
+  await adding.waitFor({ state: "hidden" });
   assert.deepEqual(await listed(page, "added", "Shop"), ["Shop"]);
   assert.equal(
     await projects(page).getByText("No projects.", { exact: true }).count(),
@@ -109,6 +110,7 @@ try {
         (response) => response.request().method() === "POST" && !response.ok(),
       );
       await form
+        .getByRole("dialog")
         .getByRole("button", { name: "Add project", exact: true })
         .click();
       await rejected;
