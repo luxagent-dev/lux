@@ -200,13 +200,13 @@ try {
     );
     assert.deepEqual((await app.audit(page, `${label}-list`)).findings, []);
     // At the narrowest split the workspace name shortens beside the buttons.
-    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.setViewportSize({ width: 1100, height: 960 });
     const [workspaceName, select] = await Promise.all([
       page.locator(".finding-workspace-trigger").boundingBox(),
       page.getByRole("button", { name: "Select", exact: true }).boundingBox(),
     ]);
     assert(workspaceName!.x + workspaceName!.width <= select!.x);
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 1440, height: 960 });
     const listAddress = page.url();
     const target = data.ids[40]!;
     await row(page, target).scrollIntoViewIfNeeded();

@@ -223,6 +223,14 @@ try {
   await inbox.getByText("No notifications yet.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await inbox.waitFor({ state: "detached" });
+  // The dialog returns the focus on the next frame. Pressing a key before that
+  // would open it again.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   assert.match(
     (await page.evaluate(() =>
       document.activeElement?.getAttribute("aria-label"),
