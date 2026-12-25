@@ -69,6 +69,21 @@ test("advanced commands preserve explicit limits and reach any API operation", a
   );
 });
 
+test("API paths allow root and trailing slashes but reject empty segments", () => {
+  for (const path of ["/", "/agents/", "/Agents_1/run-2/"]) {
+    assert.deepEqual(parseAdvancedCommand(`api GET ${path}`), {
+      method: "GET",
+      path,
+    });
+  }
+  for (const path of ["//", "/agents//", "/agents//runs"]) {
+    assert.throws(
+      () => parseAdvancedCommand(`api GET ${path}`),
+      /Use an API path/,
+    );
+  }
+});
+
 test("Slack formatting preserves command JSON and target URLs", () => {
   assert.equal(
     normalizeSlackCommand(
