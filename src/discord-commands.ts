@@ -264,7 +264,7 @@ export class LuxDiscordAPI {
         ...(key ? { "idempotency-key": key } : {}),
         ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: "error",
       signal: AbortSignal.any([
         AbortSignal.timeout(20000),

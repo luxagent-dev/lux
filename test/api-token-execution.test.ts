@@ -190,7 +190,7 @@ test(
           new Request(`${origin}/api/v1${path}`, {
             method,
             headers: { "content-type": "application/json" },
-            body: body === undefined ? undefined : JSON.stringify(body),
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           }),
           store.owner,
           access,

@@ -446,7 +446,9 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           : {}),
         evidence: (
           await Promise.all(
-            candidate.evidenceIds.map((id) => this.store.get("evidence", id)),
+            candidate.evidenceIds.map(async (id) =>
+              this.store.get("evidence", id),
+            ),
           )
         ).map(evidenceText),
       });
@@ -1208,7 +1210,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       const selected = evidenceIds
         ? await this.evidenceFor(run, evidenceIds)
         : await Promise.all(
-            recentTestEvidence(saved).map((e) =>
+            recentTestEvidence(saved).map(async (e) =>
               this.store.get("evidence", e.id),
             ),
           );

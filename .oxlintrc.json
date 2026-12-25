@@ -1,5 +1,4 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node"],
   "categories": {
     "correctness": "error"
@@ -9,7 +8,7 @@
     "eslint/no-lonely-if": "error",
     "eslint/no-useless-return": "error",
     "oxc/no-accumulating-spread": "error",
-    "typescript/await-thenable": ["error", { "allowMixedPromiseArrays": true }],
+    "typescript/await-thenable": "error",
     "typescript/ban-ts-comment": "error",
     "typescript/consistent-type-assertions": [
       "error",

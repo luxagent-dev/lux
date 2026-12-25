@@ -1,3 +1,4 @@
+import { findingCodePattern } from "./finding-code.ts";
 import { workspacePermission } from "./workspace-permissions.ts";
 import { canAcknowledgeDeletedAccountCleanup } from "./deleted-account-recovery-access.ts";
 import {
@@ -43,6 +44,19 @@ const pathValues = {
   },
 } as const;
 type PathValue = keyof typeof pathValues;
+// Reading one finding also takes the code people see, such as NOR-12.
+const findingIdOrCode = {
+  schema: z.union([z.string().uuid(), z.string().regex(findingCodePattern)]),
+  json: {
+    type: "string",
+    maxLength: 36,
+    description: "The finding's UUID or its code, such as NOR-12.",
+  },
+};
+const pathValue = (operation: string, value: PathValue) =>
+  operation === "GET /findings/{id}/queue"
+    ? findingIdOrCode
+    : pathValues[value];
 function routeValues(path: string) {
   return [...path.matchAll(/\{(\w+)\}/g)].map((match) => {
     ensure(match[1]! in pathValues, `Unknown path value ${match[1]}.`);
@@ -73,7 +87,7 @@ export const mcpOperations = customerGuide.operations.map(
     };
     const required: string[] = [];
     for (const value of values) {
-      properties[value] = pathValues[value].json;
+      properties[value] = pathValue(`${method} ${path}`, value).json;
       required.push(value);
     }
     const body = customerGuide.inputSchemas[`${method} ${path}`];
@@ -292,7 +306,12 @@ export async function callCustomerTool(
       for (const value of routeValues(operation.path))
         path = path.replace(
           `{${value}}`,
-          encodeURIComponent(pathValues[value].schema.parse(args[value])),
+          encodeURIComponent(
+            pathValue(
+              `${operation.method} ${operation.path}`,
+              value,
+            ).schema.parse(args[value]),
+          ),
         );
       const search = query.size ? `?${query}` : "";
       const request = new Request(`${appOrigin()}/api/v1${path}${search}`, {

@@ -182,7 +182,7 @@ async function settledWithin(
   ms: number,
   work: (Promise<unknown> | undefined)[],
 ) {
-  await within(ms, Promise.allSettled(work));
+  await within(ms, Promise.allSettled(work.map(async (step) => step)));
 }
 const LOADS_CONTENT = ["document", "script", "stylesheet", "fetch", "xhr"];
 const CONTENT_WAIT_MS = 3000;

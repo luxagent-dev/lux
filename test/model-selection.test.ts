@@ -132,7 +132,7 @@ test(
               "content-type": "application/json",
               "x-lux-csrf": csrf(store.owner),
             },
-            body: JSON.stringify(body),
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           }),
           store.owner,
         );
