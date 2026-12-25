@@ -6,6 +6,7 @@
 // desktop width in either theme.
 // Browser uses the built app and real PostgreSQL handlers. Only identity is
 // supplied by this fixture. Evidence: test-results/home/*.png and receipt.json.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

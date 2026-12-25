@@ -6,6 +6,7 @@ import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { clerkClient, requireIdentityEnabled } from "./clerk-identity.ts";
 import { personOwner, requirePersonId } from "./identity.ts";
 import { ensure } from "./domain.ts";
+import { cancelInvitationsFrom } from "./invitation-access.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import {
@@ -175,6 +176,8 @@ async function syncMember(
         [store.owner, actor],
       );
     }
+    if (role !== "admin")
+      await cancelInvitationsFrom(store, actor, store.owner);
     await recordWorkspaceAudit(store, {
       actor: "system:directory",
       action: role

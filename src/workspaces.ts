@@ -9,6 +9,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
+import {
+  cancelInvitationsFrom,
+  INVITATION_ENDED,
+  inviterAccountActive,
+  WORKSPACE_INVITER_ACTIVE,
+} from "./invitation-access.ts";
 import { digest } from "./secrets.ts";
 import { emailAvailable } from "./email.ts";
 import {
@@ -138,13 +144,13 @@ export async function workspaceAPI(
       await store.query(
         `SELECT w.name,i.email,i.role,i.expires_at,i.accepted_at,i.accepted_by,i.revoked_at,w.deleted_at,
           (SELECT m.email FROM lux_workspace_members m WHERE m.owner=i.owner AND m.actor=i.created_by LIMIT 1) AS inviter
-         FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1`,
+         FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1 AND (i.accepted_at IS NOT NULL OR ${WORKSPACE_INVITER_ACTIVE})`,
         [digest(token)],
       )
     ).rows[0];
     ensure(
       invitation && !invitation.revoked_at && !invitation.deleted_at,
-      "Invitation is unavailable.",
+      INVITATION_ENDED,
       404,
     );
     const status = invitation.accepted_at
@@ -178,24 +184,33 @@ export async function workspaceAPI(
     );
     const invitation = (
       await store.query(
-        "SELECT owner FROM lux_workspace_invitations WHERE token_hash=$1",
+        "SELECT owner,created_by,accepted_at FROM lux_workspace_invitations WHERE token_hash=$1",
         [digest(token)],
       )
     ).rows[0];
     ensure(invitation, "Invitation not found.", 404);
+    ensure(
+      invitation.accepted_at ||
+        (await inviterAccountActive(invitation.created_by)),
+      INVITATION_ENDED,
+      404,
+    );
     // Lock the target workspace, not the accepting user's personal account.
     const target = new PostgresStore(invitation.owner, store.pool);
     return target.transaction(async () => {
       await requireManualMembership(target);
       const current = (
         await target.query(
-          `SELECT i.*,w.deleted_at AS workspace_deleted FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1 FOR UPDATE OF i,w`,
+          `SELECT i.*,w.deleted_at AS workspace_deleted,${WORKSPACE_INVITER_ACTIVE} AS inviter_active FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner) WHERE i.token_hash=$1 FOR UPDATE OF i,w`,
           [digest(token)],
         )
       ).rows[0];
       ensure(
-        current && !current.revoked_at && !current.workspace_deleted,
-        "Invitation is unavailable.",
+        current &&
+          !current.revoked_at &&
+          !current.workspace_deleted &&
+          (current.accepted_at || current.inviter_active),
+        INVITATION_ENDED,
         404,
       );
       ensure(
@@ -267,7 +282,7 @@ export async function workspaceAPI(
     const invitations = await store.query(
       `SELECT i.id,i.email,i.role,i.expires_at AS "expiresAt",
         (SELECT m.email FROM lux_workspace_members m WHERE m.owner=i.owner AND m.actor=i.created_by LIMIT 1) AS "invitedBy"
-       FROM lux_workspace_invitations i WHERE i.owner=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() ORDER BY i.created_at DESC LIMIT 100`,
+       FROM lux_workspace_invitations i WHERE i.owner=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() AND ${WORKSPACE_INVITER_ACTIVE} ORDER BY i.created_at DESC LIMIT 100`,
       [store.owner],
     );
     return respond({
@@ -297,7 +312,7 @@ export async function workspaceAPI(
     const input = workspaceInvitationInput.parse(await jsonBody(request));
     const { reserved, ...created } = await store.transaction(async () => {
       const count = await store.query(
-        "SELECT count(*)::int AS n FROM lux_workspace_invitations WHERE owner=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>now()",
+        `SELECT count(*)::int AS n FROM lux_workspace_invitations i WHERE i.owner=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() AND ${WORKSPACE_INVITER_ACTIVE}`,
         [store.owner],
       );
       ensure(
@@ -377,6 +392,8 @@ export async function workspaceAPI(
         "UPDATE lux_workspace_members SET role=$3 WHERE owner=$1 AND id=$2",
         [store.owner, member, role],
       );
+      if (role !== "admin")
+        await cancelInvitationsFrom(store, current.actor, store.owner);
       return respond({ id: member, role });
     });
   }
@@ -399,6 +416,7 @@ export async function workspaceAPI(
         "UPDATE lux_workspace_members SET revoked_at=COALESCE(revoked_at,now()) WHERE owner=$1 AND id=$2",
         [store.owner, member],
       );
+      await cancelInvitationsFrom(store, target.actor, store.owner);
       return respond({ revoked: true });
     });
   }
@@ -460,6 +478,7 @@ export async function revokeActorWorkspaces(
         "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
         [owner, actor],
       );
+      await cancelInvitationsFrom(store, actor, owner);
       await recordWorkspaceAudit(store, {
         actor: by,
         action: "workspace.member.revoked",
@@ -467,4 +486,6 @@ export async function revokeActorWorkspaces(
       });
     });
   }
+  // Findings queues, and invitations left from a company they left earlier.
+  await cancelInvitationsFrom(personal, actor);
 }
