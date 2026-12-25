@@ -7,6 +7,8 @@ Connect Lux once. Then ask for a test in the same place you write the code, and 
 
 ## Connect
 
+You need a Lux account. [Create one](/sign-up) first.
+
 ### Claude Code
 
 Run this in your terminal:
@@ -79,9 +81,10 @@ Ask Lux to check that the last bug is fixed on the live site.
 
 ## Before you start a test
 
+- **Choose who pays for the AI model.** In Lux, save an OpenAI, Anthropic, or Google key, or buy [Lux credits](/pricing). Don't paste a key into the chat.
 - **Test only apps you own** or have written permission to test.
 - **Use a test account.** Lux signs in, submits forms, and changes data.
-- **Give it an address it can reach.** For `localhost`, use the `lux` command on that computer.
+- **Give it an address it can reach.** For `localhost`, use [the `lux` command](https://github.com/luxagent-dev/lux#quick-start-standalone-cli) on that computer.
 - **Set a cost limit.** Lux stops the run when it gets there.
 
 Some actions need your approval. Your agent gives you a link, you approve it, and it carries on.
