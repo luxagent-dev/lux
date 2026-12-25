@@ -1044,6 +1044,9 @@ export const assertionComparisonSchema = z
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
 export interface Finding extends RecordBase {
+  // The short code people see, such as NOR-12. The hosted database assigns it
+  // and it never changes; a finding saved on this computer has none.
+  code?: string;
   snoozedUntil?: string;
   readBy?: Record<string, string>;
   verificationAutoAttemptedAt?: string;

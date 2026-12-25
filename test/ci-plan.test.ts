@@ -458,6 +458,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
       "test-shards.mjs",
       "ci-production-build.mjs",
       "ci-archive.mjs",
+      "ci-shared-app.mjs",
       "ci-worker-cache.mjs",
       "ci-store.mjs",
       "checked-source.mjs",
