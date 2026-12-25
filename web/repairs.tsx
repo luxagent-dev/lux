@@ -57,11 +57,15 @@ export function Repairs({
   request,
   onChange,
   configure,
+  readOnly = false,
 }: {
+  /** The person's role may read fixes but not start one. */
+  readOnly?: boolean;
   projectId: string;
   findingId?: string;
   request: RequestFn;
   onChange?: () => void;
+  /** Absent when the person's role cannot change the project's fix settings. */
   configure?: () => void;
 }) {
   const [status, setStatus] = useState<Status>();
@@ -241,6 +245,9 @@ export function Repairs({
         </LinkButton>
       </LayerCard>
     );
+  // Setting fixes up is all this could offer, and the role does not allow it.
+  if (findingId && status && phase === "setup" && !configure && !error)
+    return null;
   if (configure && !findingId)
     return (
       <SettingsRow
@@ -282,7 +289,7 @@ export function Repairs({
                   ) : null}
                   {heading}
                 </h3>
-                {phase === "ready" ? (
+                {phase === "ready" && configure ? (
                   <Button
                     variant="ghost"
                     className="fix-settings-trigger"
@@ -322,7 +329,7 @@ export function Repairs({
                   ) : null}
                 </dl>
               ) : null}
-              {phase === "setup" ? (
+              {phase === "setup" && configure ? (
                 <>
                   <p className="fix-setup-copy">
                     Lux writes the change in your repository and opens a draft
@@ -338,7 +345,7 @@ export function Repairs({
                   </Button>
                 </>
               ) : null}
-              {phase === "ready" ? (
+              {phase === "ready" && !readOnly ? (
                 <Button
                   variant="secondary"
                   className="primary-action fix-primary"
@@ -372,7 +379,7 @@ export function Repairs({
         <div className="repair-result">
           <StatusBadge value={latest.result?.state || latest.state} />
           <a href={`#run/${latest.id}`}>View fix run</a>
-          {canRetry ? (
+          {canRetry && !readOnly ? (
             <Button
               disabled={busy}
               onClick={() =>

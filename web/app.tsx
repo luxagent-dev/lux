@@ -5326,6 +5326,7 @@ function FindingView({
             deployed={!!finding.fixRequest?.deploymentId}
             request={request}
             refresh={changed}
+            readOnly={readOnly}
           />
         ) : null}
         {finding.pullRequest ? (
@@ -5470,7 +5471,12 @@ function FindingView({
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
                   key={`${finding.id}-${fixesRevision}`}
-                  configure={() => openProjectFixSettings(finding.projectId)}
+                  configure={
+                    !state.permissions || state.permissions.includes("admin")
+                      ? () => openProjectFixSettings(finding.projectId)
+                      : undefined
+                  }
+                  readOnly={readOnly}
                   projectId={finding.projectId}
                   findingId={finding.id}
                   request={request}
