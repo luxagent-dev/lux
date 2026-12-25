@@ -55,11 +55,16 @@ export default function AccuracyPage() {
             <span>
               Updated <time dateTime={updated}>{longDay(updated)}</time>
             </span>
-            {Object.entries(DOWNLOADS).map(([format, { path }]) => (
-              <a key={format} className={styles.textLink} href={path}>
-                Download {format}
+            <span>
+              Download{" "}
+              <a className={styles.textLink} href={DOWNLOADS.CSV.path}>
+                CSV
+              </a>{" "}
+              or{" "}
+              <a className={styles.textLink} href={DOWNLOADS.JSON.path}>
+                JSON
               </a>
-            ))}
+            </span>
           </p>
         </header>
         <ReportEye reports={all} />
