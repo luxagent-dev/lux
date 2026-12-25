@@ -200,3 +200,21 @@ test("validation waits for its artifacts without starving builds or omitting rec
     );
   assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
 });
+
+// The image built in every release, yet its server could not start.
+test("a release needs a self-hosted server that starts", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  assert.equal(jobs.server.steps.at(-1).run, "bun run test:self-hosted");
+  assert(jobs.gate.needs.includes("server"));
+  const at = (match: (step: any) => boolean) =>
+    jobs.gate.steps.findIndex(match);
+  const required = at((step) => step.if === "needs.server.result != 'success'");
+  assert.match(jobs.gate.steps[required].run, /exit 1/);
+  assert(
+    required <
+      at((step) => step.with?.name === "queue-receipt-${{ inputs.candidate }}"),
+    "The receipt that allows the release comes after this check",
+  );
+});
