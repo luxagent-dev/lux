@@ -424,6 +424,7 @@ export async function createLux(
               page: z.number().default(1),
               pageSize: z.number().default(50),
               actionableOnly: z.boolean().default(false),
+              unreadOnly: z.boolean().default(false),
               feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
               search: z.string().default(""),
               projectId: z.string().optional(),
@@ -449,6 +450,9 @@ export async function createLux(
                 b.id.localeCompare(a.id),
             )
             .filter((finding) => finding.status !== "duplicate")
+            .filter(
+              (finding) => !query.unreadOnly || !finding.readBy?.["local-test"],
+            )
             .filter(
               (finding) =>
                 !query.actionableOnly ||
