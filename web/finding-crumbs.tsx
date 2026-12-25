@@ -6,7 +6,7 @@ import { ExternalLink, urlLabel, webUrl } from "./finding-links.tsx";
 import { findingHref } from "./finding-address.ts";
 import {
   savedFindingView,
-  saveFindingView,
+  updateFindingView,
   type SavedFindingView,
 } from "./finding-view-memory.ts";
 import { FINDINGS_PAGE } from "./finding-list-page.ts";
@@ -105,7 +105,7 @@ function FindingSteps({
     if (!view || index < 0) return;
     const page = Math.floor((view.start + index) / FINDINGS_PAGE) + 1;
     if (view.selected !== id || view.page !== page)
-      saveFindingView({ ...view, selected: id, page });
+      updateFindingView({ selected: id, page });
   }, [view, id, index]);
   const place = view ? view.start + index + 1 : 0;
   const total = view ? Math.max(view.total, view.start + view.ids.length) : 0;
@@ -134,7 +134,11 @@ function FindingSteps({
         setBusy(false);
       }
       if (!next) return;
-      saveFindingView(list);
+      updateFindingView({
+        ids: list.ids,
+        start: list.start,
+        total: list.total,
+      });
       setView(list);
     }
     // One entry in the history for the whole walk, so Back is the list.

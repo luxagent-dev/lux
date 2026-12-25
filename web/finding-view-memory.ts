@@ -45,6 +45,12 @@ export function saveFindingView(view: SavedFindingView) {
   }
 }
 
+/** Changes part of what is remembered and keeps the rest, such as the scroll. */
+export function updateFindingView(changes: Partial<SavedFindingView>) {
+  const saved = savedFindingView();
+  if (saved) saveFindingView({ ...saved, ...changes });
+}
+
 export function forgetFindingView() {
   try {
     sessionStorage.removeItem(KEY);
