@@ -170,7 +170,7 @@ export async function publishRepair(
       "Invalid evidence format.",
     );
   }
-  const claimed = await store.transaction(async () => {
+  const publishedOrReady = async () => {
     const current = await store.get("run", run.id);
     if (current.repairResult) return current.repairResult;
     ensure(
@@ -184,10 +184,9 @@ export async function publishRepair(
       "A prior publication has an unknown result. Inspect the Lux branch before another attempt.",
       409,
     );
-    await store.update("run", run.id, { repairPublishing: true });
-    return null;
-  });
-  if (claimed) return claimed;
+  };
+  const earlier = await publishedOrReady();
+  if (earlier) return earlier;
   const prefix = `/repos/${plan.repository}`;
   const base = gh.ref.parse(await api(prefix + `/git/ref/heads/${baseBranch}`));
   ensure(
@@ -209,6 +208,14 @@ export async function publishRepair(
   const parent = gh.commit.parse(
     await api(prefix + `/git/commits/${plan.startSha}`),
   );
+  // Claim after every read and just before the first write. A failed read leaves
+  // the fix retryable; a failed write may have reached GitHub, so it does not.
+  const claimed = await store.transaction(async () => {
+    const result = await publishedOrReady();
+    if (!result) await store.update("run", run.id, { repairPublishing: true });
+    return result;
+  });
+  if (claimed) return claimed;
   const entries = [];
   for (const file of [
     ...payload.files,
