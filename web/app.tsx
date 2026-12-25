@@ -228,7 +228,7 @@ import {
 import { FindingCrumbs } from "./finding-crumbs.tsx";
 import { findingAge } from "./finding-list.tsx";
 import { pageKey } from "./page-keys.ts";
-import { lastSearchHref } from "./search-address.ts";
+import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
 import { LockedFeature } from "./locked-feature.tsx";
@@ -610,6 +610,15 @@ export function Dashboard({
     };
     document.addEventListener("keydown", open);
     return () => document.removeEventListener("keydown", open);
+  }, []);
+  useEffect(() => {
+    // An early search page kept what was searched for. Nothing shows it now.
+    try {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("lux-searches:")) localStorage.removeItem(key);
+    } catch {
+      // Blocked storage holds nothing.
+    }
   }, []);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -1580,11 +1589,6 @@ export function Dashboard({
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
     route,
     workspaceOwner: workspaces?.current,
-    searchScope: workspaces
-      ? `${workspaces.actor} ${workspaces.current}`
-      : state.hosted
-        ? undefined
-        : "local",
     returnFindingId,
     returnDisclosures,
     state,
@@ -2887,8 +2891,6 @@ function WorkspaceView(props: {
   fixesRevision: number;
   resumeLinearFindingId?: string;
   clearResumeLinearFinding: () => void;
-  /** Whose recent searches this browser shows. Unknown while it loads. */
-  searchScope?: string;
   /** The open workspace, for links that name it. */
   workspaceOwner?: string;
 }) {
@@ -3129,9 +3131,7 @@ function RoutePlaceholder({ route }: { route: Route }) {
 function SearchPlaceholder() {
   return (
     <div className="finding-inbox search-page">
-      <header className="page-top">
-        <h1>Search</h1>
-      </header>
+      <h1 className="sr-only">Search</h1>
       <div className="search-page-top" role="status" aria-label="Loading">
         <div className="arc-search">
           <SearchIcon />
@@ -4924,7 +4924,6 @@ function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
   return (
     <SearchPage
       request={props.request}
-      scope={props.searchScope}
       owner={props.workspaceOwner}
       describeRun={(run) => {
         const facts = {

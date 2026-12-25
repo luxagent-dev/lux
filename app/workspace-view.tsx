@@ -5,7 +5,6 @@ import { useAccountSession } from "./account-session";
 import "@cloudflare/kumo/styles/standalone";
 import "../web/workspace.css";
 import type { State } from "../web/model";
-import { forgetSearches } from "../web/recent-searches.ts";
 
 export default function WorkspaceView({
   initialState,
@@ -29,12 +28,7 @@ function SignedInDashboard(
     "accountAction" | "accountEmail" | "signOut"
   >,
 ) {
-  const { email, signOut: endSession } = useAccountSession();
-  // The next person at this browser must not see what was searched for.
-  const signOut = () => {
-    forgetSearches();
-    endSession();
-  };
+  const { email, signOut } = useAccountSession();
   return (
     <Dashboard
       {...props}

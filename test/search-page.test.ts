@@ -1,30 +1,92 @@
-// Failures: an address loses what was typed or its type; special characters
-// break the marks; a match far into a long text is not shown; one person's
-// searches show for someone else or in another workspace, or outlive a log out.
+// Failures: an address loses what was typed, its type or a filter, or keeps a
+// broken one; a filter stays on a type that doesn't have it; special characters
+// break the marks; a match far into a long text is not shown.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  clearSearches,
-  forgetSearches,
-  recentSearches,
-  saveSearch,
-} from "../web/recent-searches.ts";
-import { readSearch, searchHref } from "../web/search-address.ts";
+  chooseFilter,
+  chooseType,
+  findingFilters,
+  readSearch,
+  searchHref,
+  type Search,
+} from "../web/search-address.ts";
 import { matches, matchParts, matchSnippet } from "../web/search-match.ts";
 import { isWorkspaceHash, routeFromHash } from "../web/model.ts";
 
+const search = (more: Partial<Search> = {}): Search => ({
+  query: "",
+  type: "all",
+  filters: {},
+  ...more,
+});
+const project = "0b2f7a3e-8a55-4c39-9d0c-2f6f4f1f7a11";
+
 test("a search survives its own address", () => {
-  for (const search of [
-    { query: "", type: "all" },
-    { query: "100% a&b #1 + “é”", type: "all" },
-    { query: "NOR-12", type: "finding" },
-  ] as const)
-    assert.deepEqual(readSearch(searchHref(search)), search);
-  assert.equal(searchHref({ query: "  ", type: "all" }), "#search");
+  for (const value of [
+    search(),
+    search({ query: "100% a&b #1 + “é”" }),
+    search({ query: "NOR-12", type: "finding" }),
+    search({ query: "pay", filters: { project } }),
+    search({ type: "run", filters: { project, status: "unfinished" } }),
+    search({
+      query: "pay",
+      type: "finding",
+      filters: {
+        project,
+        severity: "low",
+        state: "in_progress",
+        assignee: "unassigned",
+        tag: "a & b",
+        dates: {
+          createdPeriod: "custom",
+          createdFrom: "2026-02-01",
+          timeZone: "Europe/Paris",
+        },
+      },
+    }),
+  ])
+    assert.deepEqual(readSearch(searchHref(value)), value);
+  assert.equal(searchHref(search({ query: "  " })), "#search");
   assert.equal(readSearch("#search?type=people").type, "all");
   assert.equal(readSearch(`#search?q=${"x".repeat(900)}`).query.length, 200);
   assert.deepEqual(routeFromHash("#search?q=pay"), { name: "search" });
   assert(isWorkspaceHash("#search?q=pay"));
+});
+
+test("an address with broken filters opens without them", () => {
+  for (const part of [
+    "project=1",
+    "severity=huge",
+    "status=toString",
+    "created=custom",
+    "created=today&from=2026-02-01",
+    "created=last7&timeZone=Mars",
+  ])
+    assert.deepEqual(readSearch(`#search?q=pay&${part}`), {
+      ...search({ query: "pay" }),
+    });
+});
+
+test("a filter brings its type, and a type drops filters it doesn't have", () => {
+  const start = search({ query: "pay", filters: { project } });
+  const low = chooseFilter(start, "severity", "low");
+  assert.equal(low.type, "finding");
+  assert.deepEqual(low.filters, { project, severity: "low" });
+  const active = chooseFilter(low, "status", "active");
+  assert.equal(active.type, "run");
+  assert.deepEqual(active.filters, { project, status: "active" });
+  assert.deepEqual(chooseType(low, "all"), start);
+  assert.deepEqual(chooseFilter(low, "severity", undefined), {
+    ...start,
+    type: "finding",
+  });
+  assert.equal(readSearch("#search?q=pay&severity=low").type, "finding");
+  assert.equal(readSearch("#search?q=pay&status=active").type, "run");
+  assert.deepEqual(findingFilters({ assignee: "unassigned", project }), {
+    assigneeId: "",
+    projectId: project,
+  });
 });
 
 test("matches are found literally and in any case", () => {
@@ -37,40 +99,4 @@ test("matches are found literally and in any case", () => {
   assert(snippet.startsWith("…") && snippet.endsWith("…"));
   assert(snippet.includes("the needle after") && snippet.length < 120);
   assert.equal(matchSnippet(long, "absent"), undefined);
-});
-
-test("recent searches belong to one person in one workspace", () => {
-  const values: Record<string, string> = { "lux-sidebar-open": "false" };
-  // Methods stay out of Object.keys, as they do on real storage.
-  Object.defineProperties(values, {
-    getItem: { value: (key: string) => values[key] ?? null },
-    setItem: { value: (key: string, value: string) => (values[key] = value) },
-    removeItem: { value: (key: string) => delete values[key] },
-  });
-  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    value: values,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    saveSearch("ann one", "pay");
-    saveSearch("ann one", "cart");
-    saveSearch("ann one", "PAY");
-    saveSearch("ann two", "refund");
-    assert.deepEqual(recentSearches("ann one"), ["PAY", "cart"]);
-    assert.deepEqual(recentSearches("bob one"), []);
-    clearSearches("ann one");
-    assert.deepEqual(recentSearches("ann one"), []);
-    assert.deepEqual(recentSearches("ann two"), ["refund"]);
-    for (let at = 0; at < 20; at++) saveSearch("ann one", `word ${at}`);
-    assert.equal(recentSearches("ann one").length, 8);
-    forgetSearches();
-    assert.deepEqual(Object.keys(values), ["lux-sidebar-open"]);
-    values["lux-searches:ann one"] = "{broken";
-    assert.deepEqual(recentSearches("ann one"), []);
-  } finally {
-    if (before) Object.defineProperty(globalThis, "localStorage", before);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
 });

@@ -2,8 +2,10 @@
 // from a field; a code, tag, page or word in what happened finds nothing; a
 // fragment of an ID matches unrelated runs; another workspace's records show;
 // Enter opens a result of older words; the arrow keys, Back or a reload lose
-// the search; a failed type hides the others; recent searches leak between
-// workspaces or stay after Clear history; a view-only member can't search.
+// the search or its filters; a filter looks only at the rows already loaded, or
+// stays on a type that doesn't have it; anything shows before someone types; a
+// failed type hides the others; searches an early version saved stay in the
+// browser; a view-only member can't search or filter.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/search-page-browser.
 import assert from "node:assert/strict";
@@ -69,6 +71,12 @@ async function seed(workspace: string | undefined, only: string) {
     snapshot: { agent, project },
   };
   await put("run", run);
+  const stopped = { ...run, id: randomUUID(), state: "stopped" };
+  await put("run", stopped);
+  const help = await call("/projects", {
+    name: "Help desk",
+    origin: "https://help.example.test",
+  });
   const finding = async (title: string, more: object) => {
     const id = randomUUID();
     await put("finding", {
@@ -109,7 +117,16 @@ async function seed(workspace: string | undefined, only: string) {
       surface: `https://shop.example.test/slow/${index + 1}`,
       queueState: index === 27 ? "fixed" : undefined,
     });
-  return { first, run, agent, project };
+  // The last of the slow pages in every order, and the only one like it.
+  await finding("Slow help page", {
+    projectId: help.id,
+    severity: "low",
+    assigneeId: owner,
+    tags: ["search only"],
+    createdAt: at(60 * 24 * 50),
+    updatedAt: at(60 * 24 * 50),
+  });
+  return { first, run, agent, project, help };
 }
 const personal = await seed(undefined, "personal");
 const shared = await seed(company, "company");
@@ -128,6 +145,34 @@ const settled = async (page: Page, text: string) => {
       !!document.querySelector(".search-page[data-inbox-ready]"),
     text,
   );
+};
+// Nothing under the filters: only the page's name and the hidden count.
+const blank = (page: Page) =>
+  page.waitForFunction(
+    () =>
+      [...document.querySelectorAll(".search-page > *")].every(
+        (part) =>
+          part.matches("h1.sr-only, .search-page-top") ||
+          (part.matches(".sr-only") && !part.textContent),
+      ) && !!document.querySelector(".search-page-top input"),
+  );
+const rows = (page: Page, count: number) =>
+  page.waitForFunction(
+    (n) =>
+      !!document.querySelector(".search-page[data-inbox-ready]") &&
+      document.querySelectorAll("[data-search-row]").length === n,
+    count,
+  );
+const pressed = (page: Page, name: string) =>
+  page
+    .locator(".search-page-top")
+    .getByRole("button", { name, exact: true, pressed: true })
+    .waitFor();
+const choose = async (page: Page, filter: string, value: string) => {
+  await page.getByRole("button", { name: "Filter", exact: true }).click();
+  await page.getByRole("menuitem", { name: new RegExp(`^${filter}`) }).click();
+  await page.getByRole("menuitemradio", { name: value, exact: true }).click();
+  await page.getByRole("menu").first().waitFor({ state: "detached" });
 };
 const focused = (page: Page) =>
   page.evaluate(() => document.activeElement?.textContent ?? "");
@@ -171,8 +216,24 @@ try {
         .getByRole("button", { name: "Search", exact: true })
         .filter({ visible: true })
         .click();
-      await page.getByText("Search this workspace", { exact: true }).waitFor();
+      await field(page).waitFor();
+      await blank(page);
       assert(await field(page).evaluate((e) => e === document.activeElement));
+      // Someone who tabs back to the field sees the line under it turn blue.
+      const byKey = page.locator(".search-page-top[data-by-key]");
+      assert.equal(await byKey.count(), 0);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await byKey.waitFor();
+      assert.equal(
+        await field(page).evaluate(
+          (e) => getComputedStyle(e.parentElement!, "::after").height,
+        ),
+        "2px",
+      );
+      await page.keyboard.press("Tab");
+      assert.equal(await byKey.count(), 0);
+      await field(page).click();
       assert.equal(await page.title(), "Search · Lux");
       assert.deepEqual((await app.audit(page, `${name}-empty`)).findings, []);
 
@@ -217,7 +278,7 @@ try {
         .getByRole("button", { name: "Show more", exact: true })
         .click();
       await page.waitForFunction(
-        () => document.querySelectorAll("[data-search-row]").length === 28,
+        () => document.querySelectorAll("[data-search-row]").length === 29,
       );
       assert.equal(await page.locator("[data-closed]").count(), 1);
       await page.reload();
@@ -232,7 +293,99 @@ try {
         1,
       );
       assert.deepEqual((await app.audit(page, `${name}-type`)).findings, []);
+      assert.equal(
+        await page
+          .locator(".finding-list-title a")
+          .evaluateAll(
+            (links) =>
+              new Set(links.map((link) => link.getBoundingClientRect().left))
+                .size,
+          ),
+        1,
+        "titles share one left edge",
+      );
+
+      // A filter reaches a finding that no loaded row shows.
       await page.getByRole("button", { name: "All", exact: true }).click();
+      await rows(page, 5);
+      await choose(page, "Severity", "Low");
+      await rows(page, 1);
+      await pressed(page, "Findings");
+      const low = page.getByRole("button", {
+        name: "Remove severity filter: Low",
+        exact: true,
+      });
+      await low.waitFor();
+      assert.deepEqual((await app.audit(page, `${name}-filter`)).findings, []);
+      await page.reload();
+      await rows(page, 1);
+      await low.waitFor();
+      await page.locator("[data-search-row]").click();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      await page.goBack();
+      await rows(page, 1);
+      await low.waitFor();
+      // Filters alone show nothing.
+      await field(page).fill("");
+      await blank(page);
+      await low.waitFor();
+      await settled(page, "slow");
+      await rows(page, 1);
+      await low.click();
+      await rows(page, 25);
+      assert.equal(await low.count(), 0);
+      // A project stays on for every type; a severity doesn't.
+      await choose(page, "Project", "Help desk");
+      await choose(page, "Severity", "High");
+      await page.getByText("No findings match these filters.").waitFor();
+      await page.getByRole("button", { name: "All", exact: true }).click();
+      await rows(page, 1);
+      assert.equal(await page.locator(".finding-chip").count(), 1);
+      await settled(page, "checkout");
+      await page.getByText("No results match these filters.").waitFor();
+      await page
+        .getByRole("button", { name: "Clear filters", exact: true })
+        .click();
+      await group(page, "Agents").locator("mark").first().waitFor();
+      await group(page, "Runs").getByRole("link").nth(1).waitFor();
+      await choose(page, "Status", "Didn't finish");
+      await pressed(page, "Runs");
+      await rows(page, 1);
+      // The rest of the filters, from their addresses.
+      const far = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
+      for (const [filter, chip] of [
+        [`assignee=${owner}`, "Workspace owner"],
+        ["tag=search+only", "search only"],
+        ["state=fixed", ""],
+        [
+          `created=custom&to=${far}&timeZone=UTC`,
+          `Created: Any time to ${far}`,
+        ],
+        [`project=${data.help.id}`, "Help desk"],
+      ]) {
+        await page.evaluate((hash) => {
+          location.hash = hash;
+        }, `#search?q=slow&${filter}`);
+        await rows(page, 1);
+        await page.locator(".finding-chip", { hasText: chip }).waitFor();
+      }
+      await choose(page, "Project", "All projects");
+      await rows(page, 5);
+
+      // While newer words are on their way, no key opens an older result.
+      let slow = 700;
+      await page.route("**/api/findings/search", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, slow));
+        await route.fallback();
+      });
+      await settled(page, "zebra");
+      await field(page).fill("slow page 3");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: "Slow page 3" }).waitFor();
+      await page.goBack();
+      await rows(page, 1);
+      slow = 0;
 
       // Enter waits for the results of the words on screen.
       await field(page).fill(data.first.code.toLowerCase());
@@ -257,31 +410,19 @@ try {
       await page.goto(`${new URL(page.url()).origin}/#findings`);
       await page.locator(".finding-list-row").first().waitFor();
       await page.keyboard.press("/");
-      await page.getByRole("heading", { name: "Recent searches" }).waitFor();
+      await field(page).waitFor();
+      await blank(page);
       await page.keyboard.type("a/b");
       assert.equal(await field(page).inputValue(), "a/b");
       await field(page).fill("");
-      assert.deepEqual((await app.audit(page, `${name}-recent`)).findings, []);
-      await page.keyboard.press("ArrowDown");
-      await page.keyboard.press("Enter");
-      await group(page, "Findings").locator("mark").first().waitFor();
+      await blank(page);
+      // What an early version saved is removed.
+      await page.evaluate(() => localStorage.setItem("lux-searches:me", "[]"));
+      await page.reload();
+      await field(page).waitFor();
       assert.equal(
-        await field(page).inputValue(),
-        data.first.code.toLowerCase(),
-      );
-      await field(page).fill("");
-      await page
-        .getByRole("button", { name: "Clear history", exact: true })
-        .click();
-      await page.getByText("Search this workspace", { exact: true }).waitFor();
-      assert.equal(
-        await page.evaluate(
-          () =>
-            Object.keys(localStorage).filter((key) =>
-              key.startsWith("lux-searches:"),
-            ).length,
-        ),
-        0,
+        await page.evaluate(() => localStorage.getItem("lux-searches:me")),
+        null,
       );
 
       // One type failing leaves the others, and it can be tried again.

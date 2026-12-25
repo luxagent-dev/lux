@@ -54,7 +54,8 @@ export function forgetFindingView() {
 }
 
 /**
- * The open findings, those of one project, or every finding with a word in it.
+ * The open findings, those of one project, or every finding with a word in it
+ * that passes the filters.
  * Built by hand: src/finding-view-inputs.ts would add its validator to the
  * first load.
  */
@@ -62,6 +63,7 @@ export function openFindingsRoute(
   project?: { id: string; owner?: string },
   search?: string,
   owner = project?.owner,
+  filters: Record<string, string> = {},
 ) {
   const query = new URLSearchParams({
     ...(owner ? { workspaceOwner: owner } : {}),
@@ -71,6 +73,7 @@ export function openFindingsRoute(
     ...(search
       ? { snooze: "all" }
       : { snooze: "active", feedStatus: "needs_review" }),
+    ...filters,
   });
   return `findings?${query}`;
 }

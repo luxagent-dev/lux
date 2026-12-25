@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -11,6 +12,7 @@ import type { Agent, Project } from "../src/domain.ts";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
 import { SearchField } from "./arc/field.tsx";
+import { FilterChips } from "./filter-chips.tsx";
 import { FilterTabs } from "./filter-tabs.tsx";
 import { findingHref } from "./finding-address.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
@@ -18,13 +20,7 @@ import { findingAge, findingArea, findingState } from "./finding-list.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
 import { openFindingsRoute } from "./finding-view-memory.ts";
 import type { Page } from "./history.tsx";
-import {
-  AgentIcon,
-  FolderIcon,
-  HistoryIcon,
-  SearchIcon,
-  WarningIcon,
-} from "./icons.tsx";
+import { AgentIcon, FolderIcon, SearchIcon, WarningIcon } from "./icons.tsx";
 import {
   date,
   type FindingQueue,
@@ -32,19 +28,22 @@ import {
   type RequestFn,
   type RunSummary,
 } from "./model.ts";
+import { rememberSearch } from "./last-search.ts";
 import {
-  clearSearches,
-  recentSearches,
-  saveSearch,
-} from "./recent-searches.ts";
-import {
+  chooseType,
+  findingFilters,
   readSearch,
-  rememberSearch,
+  runStatuses,
   SEARCH_LENGTH,
   searchHref,
   type Search,
   type SearchType,
 } from "./search-address.ts";
+import {
+  SearchFilterMenu,
+  searchChips,
+  useFilterNames,
+} from "./search-filters.tsx";
 import { matches, matchParts, matchSnippet } from "./search-match.ts";
 import { SeverityMark } from "./severity-mark.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -80,18 +79,19 @@ type Found = {
   next?: { page?: number; cursor?: string };
   error?: string;
 };
-type Results = Search & { found: Partial<Record<Kind, Found>> };
+type Results = Search & {
+  /** The address of the search these answer. */
+  href: string;
+  found: Partial<Record<Kind, Found>>;
+};
 
 /** Everything in the workspace that the person may see, by what is typed. */
 export function SearchPage({
   request,
-  scope,
   owner,
   describeRun,
 }: {
   request: RequestFn;
-  /** The person and workspace whose recent searches these are. */
-  scope?: string;
   /** The open workspace. */
   owner?: string;
   describeRun: (run: RunSummary) => { outcome: RunOutcome; text: string };
@@ -100,25 +100,28 @@ export function SearchPage({
   const [results, setResults] = useState<Results>();
   const [attempt, setAttempt] = useState(0);
   const [adding, setAdding] = useState(false);
-  const [recent, setRecent] = useState<string[]>([]);
+  // Reached with a key, not by opening the page or a click.
+  const [byKey, setByKey] = useState(false);
   const page = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
   // Enter pressed before the results came opens the first one when they do.
   const openFirst = useRef(false);
   const latest = useRef(0);
-  const query = search.query.trim();
-  const { type } = search;
+  const href = searchHref(search);
+  // The search as its address holds it: the same until something changes it.
+  const asked = useMemo(() => readSearch(href), [href]);
+  const { query, type, filters } = asked;
+  const filtered = Object.keys(filters).length > 0;
+  const { names, failed: unnamed, load } = useFilterNames(request, filters);
   const delay = useTypingDelay(query, 200);
-  const settled =
-    !!results && results.query === query && results.type === search.type;
+  const settled = results?.href === href;
 
-  useEffect(() => {
-    if (scope) setRecent(recentSearches(scope));
-  }, [scope]);
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     const read = () => {
       if (!/^#search(\?|$)/.test(window.location.hash)) return;
+      openFirst.current = false;
       setSearch(readSearch(window.location.hash));
       field.current?.focus({ preventScroll: true });
     };
@@ -126,19 +129,18 @@ export function SearchPage({
     return () => window.removeEventListener("hashchange", read);
   }, []);
   useEffect(() => {
-    const href = searchHref({ query, type });
     rememberSearch(href);
     if (
       window.location.hash !== href &&
       /^#search(\?|$)/.test(window.location.hash)
     )
       window.history.replaceState(window.history.state, "", href);
-  }, [query, type]);
+  }, [href]);
 
   const read = useCallback(
     async (
       kind: Kind,
-      text: string,
+      { query: text, filters }: Search,
       pageSize: number,
       next?: Found["next"],
     ): Promise<Found> => {
@@ -148,6 +150,7 @@ export function SearchPage({
           "/api/findings/search",
           "POST",
           {
+            ...findingFilters(filters),
             search: text,
             page: number,
             pageSize,
@@ -174,6 +177,11 @@ export function SearchPage({
           kind,
           search: text,
           pageSize,
+          projectId: filters.project,
+          runOutcomes:
+            kind === "run" && filters.status
+              ? runStatuses[filters.status].outcomes
+              : undefined,
           ...(next?.cursor ? { cursor: next.cursor } : {}),
         },
       );
@@ -204,12 +212,16 @@ export function SearchPage({
   useEffect(() => {
     const turn = ++latest.current;
     setAdding(false);
-    if (!query) return;
+    if (!query) {
+      // The next words start from a blank page, not from older results.
+      setResults(undefined);
+      return;
+    }
     const timer = window.setTimeout(() => {
       const kinds = type === "all" ? KINDS : [type];
       void Promise.all(
         kinds.map((kind) =>
-          read(kind, query, type === "all" ? FEW : MANY).catch(
+          read(kind, asked, type === "all" ? FEW : MANY).catch(
             (cause: unknown): Found => ({
               rows: [],
               error:
@@ -220,8 +232,8 @@ export function SearchPage({
       ).then((found) => {
         if (turn !== latest.current) return;
         setResults({
-          query,
-          type,
+          ...asked,
+          href,
           found: Object.fromEntries(
             kinds.map((kind, index) => [kind, found[index]!]),
           ),
@@ -232,13 +244,8 @@ export function SearchPage({
       latest.current++;
       window.clearTimeout(timer);
     };
-  }, [query, type, attempt, read, delay]);
+  }, [asked, href, query, type, attempt, read, delay]);
 
-  const remember = () => {
-    if (!scope || !query) return;
-    saveSearch(scope, query);
-    setRecent(recentSearches(scope));
-  };
   const links = () => [
     ...(page.current?.querySelectorAll<HTMLElement>("[data-search-row]") ?? []),
   ];
@@ -255,16 +262,29 @@ export function SearchPage({
     const typing = event.target === field.current;
     if ((!typing && at < 0) || (typing && by < 0)) return;
     event.preventDefault();
+    // Rows still on screen from older words are not what was asked for.
+    if (typing && !settled) return;
     const next = at + by;
-    if (next < 0) field.current?.focus();
-    else {
+    if (next < 0) {
+      field.current?.focus();
+      setByKey(true);
+    } else {
       rows[next]?.focus({ preventScroll: true });
       rows[next]?.closest("li")?.scrollIntoView({ block: "nearest" });
     }
   };
-  const change = (next: Partial<Search>) => {
+  const change = (next: Search) => {
     openFirst.current = false;
-    setSearch((previous) => ({ ...previous, ...next }));
+    setSearch(next);
+  };
+  const chips = searchChips(search, names, (next) => {
+    change(next);
+    // The chip that was pressed is gone.
+    filterTrigger.current?.focus();
+  });
+  const clearFilters = () => {
+    change({ ...search, filters: {} });
+    filterTrigger.current?.focus();
   };
   const addMore = async (kind: Kind) => {
     const before = results?.found[kind];
@@ -273,7 +293,7 @@ export function SearchPage({
     setAdding(true);
     let after: Found;
     try {
-      const more = await read(kind, query, MANY, before.next);
+      const more = await read(kind, asked, MANY, before.next);
       const known = new Set(before.rows.map((row) => row.id));
       after = {
         ...more,
@@ -321,77 +341,62 @@ export function SearchPage({
       aria-labelledby="search-title"
       data-inbox-ready={!query || settled ? true : undefined}
       onKeyDown={move}
+      onKeyUp={(event) => {
+        if (event.key === "Tab" && event.target === field.current)
+          setByKey(true);
+      }}
+      onBlur={() => setByKey(false)}
     >
-      <header className="page-top">
-        <h1 id="search-title">Search</h1>
-      </header>
-      <div className="search-page-top" role="search">
+      <h1 id="search-title" className="sr-only">
+        Search
+      </h1>
+      <div
+        className="search-page-top"
+        role="search"
+        data-by-key={byKey || undefined}
+      >
         <SearchField
           inputRef={field}
           label="Search this workspace"
-          placeholder="Search"
+          placeholder="Search this workspace"
           maxLength={SEARCH_LENGTH}
           value={search.query}
-          onValueChange={(value) => change({ query: value })}
+          onValueChange={(value) => change({ ...search, query: value })}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            if (!query) return;
-            if (settled) links()[0]?.click();
+            // What is in the field decides, not what was last drawn.
+            const typed = { ...search, query: event.currentTarget.value };
+            if (!typed.query.trim()) return;
+            if (results?.href === searchHref(typed)) links()[0]?.click();
             else openFirst.current = true;
           }}
         />
-        <FilterTabs
-          label="Show"
-          variant="pills"
-          value={type}
-          options={TYPES}
-          onChange={(value) => change({ type: value })}
-        />
+        <div className="search-page-filters">
+          <FilterTabs
+            label="Show"
+            variant="pills"
+            value={type}
+            options={TYPES}
+            onChange={(value) => change(chooseType(search, value))}
+          />
+          <SearchFilterMenu
+            search={search}
+            change={change}
+            names={names}
+            failed={unnamed}
+            load={load}
+            trigger={filterTrigger}
+          />
+        </div>
+        <FilterChips chips={chips} clear={clearFilters} />
       </div>
       <p role="status" className="sr-only">
         {query && settled && !failed
           ? `${count} ${count === 1 ? "result" : "results"} shown`
           : ""}
       </p>
-      {!query ? (
-        recent.length ? (
-          <section aria-labelledby="recent-searches">
-            <header className="search-group">
-              <h2 id="recent-searches">Recent searches</h2>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  if (scope) clearSearches(scope);
-                  setRecent([]);
-                  field.current?.focus();
-                }}
-              >
-                Clear history
-              </Button>
-            </header>
-            <ul className="finding-list">
-              {recent.map((text) => (
-                <ResultRow
-                  key={text}
-                  href={searchHref({ query: text, type })}
-                  lead={<HistoryIcon />}
-                  title={text}
-                />
-              ))}
-            </ul>
-          </section>
-        ) : (
-          <EmptyState
-            icon={<SearchIcon size={20} />}
-            title="Search this workspace"
-          >
-            Find a finding by its title, page, tag or code, or an agent, run or
-            project by name.
-          </EmptyState>
-        )
-      ) : !results ? (
+      {!query ? null : !results ? (
         <FindingRowsPlaceholder label="Searching" />
       ) : failed ? (
         <EmptyState
@@ -411,16 +416,18 @@ export function SearchPage({
           icon={<SearchIcon size={20} />}
           title={`Nothing matches “${query}”`}
           action={
-            type === "all" ? undefined : (
-              <Button onClick={() => change({ type: "all" })}>
+            filtered ? (
+              <Button onClick={clearFilters}>Clear filters</Button>
+            ) : type === "all" ? undefined : (
+              <Button onClick={() => change(chooseType(search, "all"))}>
                 Search everything
               </Button>
             )
           }
         >
-          {type === "all"
+          {type === "all" && !filtered
             ? "Check the spelling, or try fewer words."
-            : `No ${NAMES[type].toLowerCase()} match.`}
+            : `No ${type === "all" ? "results" : NAMES[type].toLowerCase()} match${filtered ? " these filters" : ""}.`}
         </EmptyState>
       ) : !groups.length ? (
         <FindingRowsPlaceholder label="Searching" />
@@ -436,7 +443,7 @@ export function SearchPage({
                     size="sm"
                     aria-label={`Show all ${NAMES[kind].toLowerCase()}`}
                     onClick={() => {
-                      change({ type: kind });
+                      change(chooseType(search, kind));
                       field.current?.focus();
                     }}
                   >
@@ -445,8 +452,7 @@ export function SearchPage({
                 ) : type === "finding" ? (
                   <a
                     className="search-group-link"
-                    href={`#${openFindingsRoute(undefined, results.query, owner)}`}
-                    onClick={remember}
+                    href={`#${openFindingsRoute(undefined, results.query, owner, findingFilters(results.filters))}`}
                   >
                     Filter in Findings
                   </a>
@@ -461,7 +467,6 @@ export function SearchPage({
                       query={results.query}
                       workflow={found.workflow ?? []}
                       describeRun={describeRun}
-                      onOpen={remember}
                     />
                   ))}
                 </ul>
@@ -506,15 +511,13 @@ function FoundRow({
   query,
   workflow,
   describeRun,
-  onOpen,
 }: {
   row: Row;
   query: string;
   workflow: FindingQueue["workflow"];
   describeRun: (run: RunSummary) => { outcome: RunOutcome; text: string };
-  onOpen: () => void;
 }) {
-  const shared = { href: row.href, query, onOpen };
+  const shared = { href: row.href, query };
   if (row.kind === "finding") {
     const { item } = row;
     const state = findingState(item, workflow);
@@ -615,26 +618,24 @@ function ResultRow({
   href,
   lead,
   title,
-  query = "",
+  query,
   detail,
   facts,
   at,
   findingId,
   unread,
   closed,
-  onOpen,
 }: {
   href: string;
   lead: ReactNode;
   title: string;
-  query?: string;
+  query: string;
   detail?: string;
   facts?: ReactNode;
   at?: string;
   findingId?: string;
   unread?: boolean;
   closed?: boolean;
-  onOpen?: () => void;
 }) {
   return (
     <li
@@ -650,7 +651,7 @@ function ResultRow({
         {lead}
       </span>
       <span className="finding-list-title">
-        <a data-search-row href={href} title={title} onClick={onOpen}>
+        <a data-search-row href={href} title={title}>
           <Marked text={title} query={query} />
           {detail ? (
             <span className="search-detail">
