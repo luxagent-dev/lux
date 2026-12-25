@@ -268,6 +268,12 @@ try {
       })),
       { broken: 0, wide: false },
     );
+    assert.equal(
+      (await billing.innerText()).match(/card processing fee|spending limit/g)
+        ?.length,
+      2,
+      "The card fee and the monthly limit each appear once.",
+    );
     await audit(page, "prices", width, theme);
     await billing.getByRole("button", { name: "Buy credits" }).click();
     await page.waitForURL((url) => !url.search.includes("billing"));
@@ -284,6 +290,10 @@ try {
     await runNow(claude.id);
     await preflight.getByText("This run holds $2.00").waitFor();
     await audit(page, "ready", width, theme);
+    await preflight.getByRole("button", { name: "See all prices" }).click();
+    await preflight
+      .getByText(/card processing fee .* Your monthly spending limit is \$3/)
+      .waitFor();
     // Your own key is still a choice, and it stops sending credits.
     await payWith.selectOption("customer_key");
     await preflight.getByText(/billing key "default" is unavailable/).waitFor();

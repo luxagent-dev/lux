@@ -32,7 +32,8 @@ export function useMonthlyLimit(request: RequestFn) {
 
 // The homepage's price list, for someone who is about to pay with credits.
 // The homepage opens the dashboard for them, so a link there can't show it.
-export function CreditPrices({ limit }: { limit: string }) {
+// Give `limit` where the card fee and the monthly limit are not already shown.
+export function CreditPrices({ limit }: { limit?: string }) {
   const prices = creditPrices(Date.now());
   return (
     <Collapsible.Root className="usage-estimate-breakdown">
@@ -40,7 +41,8 @@ export function CreditPrices({ limit }: { limit: string }) {
       <Collapsible.DefaultPanel className="usage-estimate-details">
         <div className="usage-estimate-content">
           <p>
-            {prices.example} {prices.fee} {limit}
+            {prices.example}
+            {limit === undefined ? null : ` ${prices.fee} ${limit}`}
           </p>
           <p>{prices.text}</p>
           <Table>

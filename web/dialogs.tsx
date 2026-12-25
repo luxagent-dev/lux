@@ -1253,7 +1253,7 @@ export function BillingDialog({
                 }
               />
             ) : null}
-            {status.enabled ? <CreditPrices limit={limit} /> : null}
+            {status.enabled ? <CreditPrices /> : null}
             {status.purchases.length ? (
               <ul className="credit-purchases">
                 {status.purchases.map((purchase) => (
