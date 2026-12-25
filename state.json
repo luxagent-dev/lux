@@ -31635,11 +31635,19 @@
       "number": 1511,
       "head": "d016bf1a34a16a67fe8b2be9974ff30deeec7219",
       "devSha": "d016bf1a34a16a67fe8b2be9974ff30deeec7219",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-25T17:05:45.054Z",
       "requestedAt": "2026-12-25T17:04:58.000Z",
       "separateRelease": false,
-      "checkId": 160201832686
+      "checkId": 160201832686,
+      "base": "23b328a1be0b5257d6eaf540fa306d9d6d2db497",
+      "candidate": {
+        "sha": "f4703348d798042ac5583e3de84583ffaf248d78",
+        "tree": "eb1739ace5ab3aeb4721d8ce143050165461d2e4",
+        "base": "23b328a1be0b5257d6eaf540fa306d9d6d2db497",
+        "head": "d016bf1a34a16a67fe8b2be9974ff30deeec7219",
+        "branch": "lux-queue/candidate/1511-d016bf1a34a1-23b328a1be0b"
+      }
     }
   ],
   "release": null,
