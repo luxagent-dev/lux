@@ -524,7 +524,7 @@ jobs:
             next-build.json
           if-no-files-found: error
           # On the Mac mini every job that copies the app saves it to one store.
-          overwrite: "true"
+          keep: "true"
           retention-days: 1
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
