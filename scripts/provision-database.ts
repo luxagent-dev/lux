@@ -36,6 +36,23 @@ if (values.help) {
   const owner = new URL(
     values.backup ? directDatabaseUrl(migration) : migration,
   );
+  if (
+    ["host", "hostaddr", "port", "dbname"].some((key) =>
+      owner.searchParams.has(key),
+    )
+  )
+    throw new Error(
+      "Put the migration database host, port and database name in the URL itself, not in query parameters.",
+    );
+  const connectionOptions = new Set([
+    "ssl",
+    "sslmode",
+    "sslrootcert",
+    "sslnegotiation",
+    "channel_binding",
+    // These pg options are not supported by the pg_dump connection URI.
+    ...(values.backup ? [] : ["uselibpqcompat", "enableChannelBinding"]),
+  ]);
   const variable = values.backup
     ? "LUX_BACKUP_DATABASE_URL"
     : "LUX_RUNTIME_DATABASE_URL";
@@ -49,6 +66,19 @@ if (values.help) {
   const path = resolve(values.output);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const runtime = new URL(owner);
+  runtime.hash = "";
+  runtime.search = "";
+  for (const [key, value] of owner.searchParams)
+    if (connectionOptions.has(key)) runtime.searchParams.append(key, value);
+  // pg enables TLS when a client certificate or key is supplied, even without
+  // sslmode. Keep TLS enabled without handing off the owner's client identity.
+  if (
+    !runtime.searchParams.get("sslmode") &&
+    (owner.searchParams.get("sslcert") || owner.searchParams.get("sslkey"))
+  )
+    runtime.searchParams.set("sslmode", "verify-full");
+  // libpq expects percent escapes in connection URIs, including for spaces.
+  runtime.search = runtime.search.replaceAll("+", "%20");
   runtime.username = role;
   runtime.password = randomBytes(32).toString("hex");
   try {
@@ -73,6 +103,13 @@ if (values.help) {
     url.pathname !== owner.pathname
   )
     throw new Error("The output file belongs to a different database or role.");
+  if (
+    url.hash ||
+    [...url.searchParams.keys()].some((key) => !connectionOptions.has(key))
+  )
+    throw new Error(
+      "The output file has unsupported URL options. Use a fresh output file and replace the old restricted configuration.",
+    );
   await chmod(path, 0o600);
   const pool = new Pool({
     connectionString: migration,

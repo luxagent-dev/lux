@@ -5,34 +5,6 @@
   "app/(public)/bugs/page.tsx": {
     "frame evidence.module.css": 1
   },
-  "app/account/password/change-password.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/account/password/page.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/alert-emails/page.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/auth-card.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/auth-page.module.css": {
-    "palette #00000026": 1,
-    "palette #101a2c": 1,
-    "palette #16203a": 1,
-    "palette #16223a": 1,
-    "palette #1a2740": 1,
-    "palette #243453": 1,
-    "palette #cbd4e3": 1,
-    "palette #f2a7a7": 1,
-    "palette #f7f8fb": 1,
-    "palette #ffffff14": 1,
-    "palette #ffffff30": 1
-  },
-  "app/auth-page.tsx": {
-    "frame auth-page.module.css": 1
-  },
   "app/evidence.module.css": {
     "palette #00000099": 1,
     "palette #040404": 1,
@@ -52,6 +24,10 @@
     "palette #ffffff14": 1,
     "palette #ffffff1a": 1,
     "palette #ffffff24": 2
+  },
+  "app/homepage/account-page.tsx": {
+    "size 1.5rem": 1,
+    "size max(0.875rem,13px)": 1
   },
   "app/homepage/action-link.tsx": {
     "color #fcfcfa": 1
@@ -218,6 +194,7 @@
     "shadow inset 0 0 0 1px #262626,0 0.75rem 2.5rem rgb(0 0 0/0.55)": 1,
     "shadow inset 0 0 0 1px rgb(243 239 230/0.55)": 1,
     "shadow inset 0 0 0 1px var(--color-danger,#f0565f),inset 0 0 2.75rem -0.5rem color-mix(in srgb,var(--color-danger,#f0565f) 60%,transparent)": 1,
+    "shadow inset 0 0 0 4rem #0a0a0a": 1,
     "size 0.75rem": 1,
     "size 0.8125rem": 1,
     "size 1.1875rem": 1,
@@ -275,28 +252,10 @@
     "color #4a4a4a": 1,
     "color #6e6e6e": 1
   },
-  "app/local-auth-form.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/public-links.tsx": {
-    "frame public-information.module.css": 1
-  },
   "app/replay.tsx": {
     "frame evidence.module.css": 1
   },
   "app/report-eye.tsx": {
     "frame evidence.module.css": 1
-  },
-  "app/reset-password/page.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/sign-in/[[...sign-in]]/page.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/sign-up/[[...sign-up]]/page.tsx": {
-    "frame auth-page.module.css": 1
-  },
-  "app/sso-sign-in.tsx": {
-    "frame auth-page.module.css": 1
   }
 }

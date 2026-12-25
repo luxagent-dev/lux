@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 // How many old uses are left. Lower it with the list. Never raise it.
-const OLD_USES = 286;
+const OLD_USES = 267;
 
 const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;

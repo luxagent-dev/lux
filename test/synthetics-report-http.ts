@@ -75,7 +75,7 @@ const server = createServer((req, res) => {
         .writeHead(healthStatus, { "content-type": "application/json" })
         .end(JSON.stringify({ status: healthStatus === 200 ? "ok" : "down" }));
     if (path.startsWith("/api/v1")) apiCalls++;
-    if (path === "/home") homeReads++;
+    if (path === "/") homeReads++;
     if (path === "/api/v1/tokens")
       return res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify([
@@ -87,7 +87,7 @@ const server = createServer((req, res) => {
           },
         ]),
       );
-    if (["/home", "/pricing", "/privacy", "/terms", "/support"].includes(path))
+    if (["/", "/pricing", "/privacy", "/terms", "/support"].includes(path))
       return res
         .writeHead(200, { "content-type": "text/html" })
         .end(
@@ -264,7 +264,7 @@ await paced(
   "ran",
 );
 
-// The quick check already downloads /home every minute. The full check uses
+// The quick check already downloads the homepage every minute. The full check uses
 // its copy of the deployment ID instead of downloading the page again.
 deployment = "dpl_fifth";
 await paced(

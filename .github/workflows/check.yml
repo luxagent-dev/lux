@@ -60,12 +60,14 @@ jobs:
         run: bun run --parallel --no-exit-on-error lint format:check check
       - name: Run affected fast unit and tooling tests
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
+        # Older copies of mini-backup.mjs find this step by its exact text. Until
+        # the Mac mini has the current copy, it must keep starting with node.
         run: node scripts/ci-feedback.mjs --base "$CI_BASE_SHA"
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - name: Enforce the development feedback budget
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'dev'
-        run: node scripts/ci-budget.mjs dev
+        run: bun scripts/ci-budget.mjs dev
         env:
           CI_VALIDATION_RESULT: ${{ job.status }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

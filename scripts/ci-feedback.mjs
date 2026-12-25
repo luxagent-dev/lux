@@ -58,8 +58,9 @@ try {
       ? "deferred"
       : "unchanged";
   if (files.length) {
+    // The suite starts Bun's test runner itself, beside a few Node-only files.
     const result = spawnSync(
-      process.execPath,
+      "node",
       [
         fileURLToPath(new URL("test-suite.mjs", import.meta.url)),
         "unit",
