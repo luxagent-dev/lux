@@ -320,7 +320,7 @@ async function sameWords() {
       .locator(
         path === "/"
           ? "main section > div h2, #features h3, #pricing h3"
-          : "main h1, main h2, main dt, main li, main section > p",
+          : "main h1, main h2, main dt, main article li, main section > p",
       )
       .allInnerTexts();
     assert.ok(said.length >= 5, path);

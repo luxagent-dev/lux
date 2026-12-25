@@ -38,16 +38,16 @@ export default async function Page({ params }: PageProps) {
     <ReadingPage
       path={information}
       title={page.title}
-      // Pricing has its own cards and tables, which need the whole width.
-      group={information === "pricing" ? undefined : GROUP}
-    >
-      {information === "support" && (
-        <p className="mt-6 text-[1.125rem]">
+      lead={
+        information === "support" ? (
           <a className={LINK} href={`mailto:${SUPPORT_EMAIL}`}>
             {SUPPORT_EMAIL}
           </a>
-        </p>
-      )}
+        ) : undefined
+      }
+      // Pricing has its own cards and tables, which need the whole width.
+      group={information === "pricing" ? undefined : GROUP}
+    >
       {information === "pricing" && <Pricing />}
       {page.sections.map(([title, ...blocks]) => (
         <Prose key={title}>

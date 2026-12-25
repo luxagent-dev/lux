@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../console-parts.tsx";
 import { Icon } from "../icons.tsx";
 import { LogoMark } from "../ui.tsx";
@@ -60,26 +60,15 @@ export function PushDemo({
   limit: number;
   comments: Record<Outcome, ReactNode>;
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  const [commits, setCommits] = useState<Commit[]>([]);
-  const [comment, setComment] = useState<Comment>();
+  // It opens on the first commit's result, so there is something to read at once.
+  const [commits, setCommits] = useState<Commit[]>([{ state: "tested" }]);
+  const [comment, setComment] = useState<Comment | undefined>({
+    outcome: "bug",
+    commit: 0,
+  });
   const latest = commits.at(-1);
   const used = commits.filter(({ state }) => state !== "skipped").length;
   const full = commits.length === names.length;
-
-  // The first commit is pushed when the demo comes into view.
-  useEffect(() => {
-    const seen = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry!.isIntersecting) return;
-        seen.disconnect();
-        setCommits((now) => (now.length ? now : [{ state: "testing" }]));
-      },
-      { threshold: 0.5 },
-    );
-    seen.observe(root.current!);
-    return () => seen.disconnect();
-  }, []);
 
   useEffect(() => {
     if (latest?.state !== "testing") return;
@@ -121,12 +110,9 @@ export function PushDemo({
     })[state];
 
   return (
-    <div
-      ref={root}
-      className="mt-6 grid overflow-hidden rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] leading-6 text-[#a4a4a2] md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]"
-    >
+    <div className="mt-6 grid overflow-hidden rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] leading-6 text-[#a4a4a2] md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <div className="flex flex-col p-5 sm:p-6">
-        {/* Every commit keeps its place, so nothing moves. */}
+        {/* Every commit keeps its place, so nothing moves. The ones still to come are dim. */}
         <ol className="grow">
           {names.map((name, index) => {
             const commit = commits[index];
@@ -142,6 +128,11 @@ export function PushDemo({
                 <span className="flex h-6 items-center" aria-hidden="true">
                   <CommitMark state={commit?.state} bug={index === 0} />
                 </span>
+                {!commit && (
+                  <p className="text-[#858585]" aria-hidden="true">
+                    {name}
+                  </p>
+                )}
                 {commit && (
                   <div>
                     <p className="flex justify-between gap-4">

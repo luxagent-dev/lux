@@ -54,9 +54,9 @@ export function CodeBlock({
       ) : (
         <pre
           tabIndex={0}
-          className="min-w-0 flex-1 overflow-x-auto py-3 font-mono text-[max(0.875rem,12px)] leading-6 text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="min-w-0 flex-1 overflow-x-auto py-3 font-mono max-sm:whitespace-pre-wrap max-sm:[overflow-wrap:anywhere] text-[max(0.875rem,12px)] leading-6 text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
-          <code ref={text} className="block w-fit min-w-full">
+          <code ref={text} className="block min-w-full sm:w-fit">
             {code.split("\n").map((line, index) => (
               <span key={index} className={`block px-4 ${look(line)}`}>
                 {line}

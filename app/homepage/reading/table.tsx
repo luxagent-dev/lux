@@ -14,14 +14,14 @@ export function Table({
   const cell = "px-4 py-3 text-right first:text-left sm:px-6 lg:px-8";
   return (
     <div className="mt-6 overflow-x-auto rounded-[1.25rem] border border-line-strong bg-card">
-      <table className="w-full border-collapse text-[1.0625rem] leading-6 tabular-nums">
+      <table className="w-full border-collapse sm:table-fixed text-[1.0625rem] leading-6 tabular-nums">
         <thead>
           <tr className="text-[max(0.9375rem,13px)] text-[#a4a4a2]">
             {head.map((name, index) => (
               <th
                 key={index}
                 scope="col"
-                className={`${cell} align-bottom font-normal`}
+                className={`${cell} align-bottom font-normal first:sm:w-[40%]`}
               >
                 {name}
               </th>

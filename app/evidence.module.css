@@ -242,6 +242,7 @@
 }
 /* Tall enough for all but the longest report, so the page rarely moves. */
 .reportDetail {
+  align-self: flex-start;
   width: 100%;
   max-width: 720px;
   min-height: 320px;
@@ -333,9 +334,6 @@
   position: relative;
   z-index: 1;
   background: var(--page-bg);
-}
-.replaySteps [role="group"] {
-  margin-left: calc(var(--space-3) * -1);
 }
 .replaySteps ol {
   margin-top: var(--space-3);
@@ -495,7 +493,6 @@
 /* Guides */
 .narrow {
   max-width: 688px;
-  margin-inline: auto;
 }
 
 @keyframes light {
