@@ -53,9 +53,11 @@ const authCopy: ComponentProps<typeof AuthProvider>["localization"] = {
   formFieldInputPlaceholder__emailAddress: "",
   formFieldInputPlaceholder__password: "",
   formFieldInputPlaceholder__signUpPassword: "",
+  // Each of these fits on one line of the narrowest phone.
   unstable__errors: {
+    form_identifier_exists__email_address: "That email is already in use.",
     form_password_incorrect: "Incorrect password. Try again.",
-    form_password_pwned: "Found in a data breach. Choose another.",
+    form_password_pwned: "Found in a breach. Choose another.",
     passwordComplexity: { sentencePrefix: "Use" },
     zxcvbn: { goodPassword: "Meets the requirements." },
   },
