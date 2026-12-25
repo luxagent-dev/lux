@@ -6,6 +6,7 @@ import {
   mkdtemp,
   mkdir,
   writeFile,
+  readdir,
   readFile,
   rm,
   rename,
@@ -15,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
+import { parse } from "yaml";
 import { fullInventory, partitionPlan } from "../scripts/ci-partitions.mjs";
 
 async function fixture() {
@@ -503,8 +505,59 @@ test("the gate needs a passing receipt from every unit shard of this run", async
       join(stored, "ci-partition.json"),
       JSON.stringify(receipts.filter(({ suite }) => suite !== "unit")),
     );
+    const { jobs } = parse(
+      await readFile(".github/workflows/queue-integration.yml", "utf8"),
+      { merge: true },
+    );
+    const { run: carry } = jobs.gate.steps.find((step: any) =>
+      step.name?.startsWith("Read the unit test receipts"),
+    );
+    const { run: send } = jobs.unit.steps.find(
+      (step: any) => step.id === "receipt",
+    );
+    // What the unit job writes for one shard, exactly as the workflow does it.
+    const output = async (receipt: any, shard: number) => {
+      await mkdir(join(f.root, "test-results"), { recursive: true });
+      await writeFile(
+        join(f.root, "test-results/ci-partition.json"),
+        JSON.stringify(receipt, null, 2),
+      );
+      const file = join(f.root, "job-output");
+      await rm(file, { force: true });
+      execFileSync("bash", ["-e", "-c", send], {
+        cwd: f.root,
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "test",
+          GITHUB_OUTPUT: file,
+          SHARD: String(shard),
+        },
+      });
+      const line = await readFile(file, "utf8");
+      const [, name, value] = /^(unit-\d)=(.+)\n$/.exec(line)!;
+      assert.equal(name, `unit-${shard}`);
+      return value;
+    };
     const verify = async (units: any[]) => {
       await rm(join(f.root, "receipt.json"), { force: true });
+      for (const name of await readdir(join(f.root, ".cache/ci-results")))
+        if (name.startsWith("job-output-"))
+          await rm(join(f.root, ".cache/ci-results", name), {
+            recursive: true,
+          });
+      const outputs: Record<string, string | undefined> = {};
+      for (const [index, receipt] of units.entries())
+        outputs[`unit-${index + 1}`] = receipt
+          ? await output(receipt, index + 1)
+          : "";
+      execFileSync("bash", ["-e", "-c", carry], {
+        cwd: f.root,
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "test",
+          CI_JOB_RECEIPTS: JSON.stringify(outputs),
+        },
+      });
       const { status } = spawnSync(
         process.execPath,
         [resolve("scripts/ci-partitions.mjs"), "verify"],
@@ -517,14 +570,6 @@ test("the gate needs a passing receipt from every unit shard of this run", async
             GITHUB_RUN_ID: identity.runId,
             GITHUB_RUN_ATTEMPT: identity.runAttempt,
             LUX_CI_PARTITION_COUNTS: JSON.stringify(counts),
-            CI_JOB_RECEIPTS: JSON.stringify(
-              Object.fromEntries(
-                units.map((receipt, index) => [
-                  `unit-${index + 1}`,
-                  receipt ? JSON.stringify(receipt) : "",
-                ]),
-              ),
-            ),
           },
         },
       );
