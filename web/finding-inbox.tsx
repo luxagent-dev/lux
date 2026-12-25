@@ -187,6 +187,7 @@ export function FindingInbox({
   hasFindings,
   companyName,
   readOnly = false,
+  changed,
 }: {
   /** The open company workspace, or nothing in a personal one. */
   companyName?: string;
@@ -199,6 +200,8 @@ export function FindingInbox({
   hasFindings: boolean;
   /** The person's role may read findings but not change them. */
   readOnly?: boolean;
+  /** Called after a change that can move findings between lists. */
+  changed?: () => void;
 }) {
   const [workspaces, setWorkspaces] = useState<FindingWorkspace[]>([]);
   const [workspaceOwner, setWorkspaceOwner] = useState("");
@@ -766,6 +769,7 @@ export function FindingInbox({
     setMutation({ state: "settled", message, failed: failed.length });
     setSelected(failed);
     refresh();
+    if (completed) changed?.();
     if (failed.length)
       setPanel((current) =>
         current && "ids" in current ? { ...current, ids: failed } : current,
@@ -785,6 +789,7 @@ export function FindingInbox({
         message: "Marked fixed. Lux checks it after the next deploy.",
         failed: 0,
       });
+      changed?.();
     } catch (cause) {
       setMutation({
         state: "settled",
@@ -1636,6 +1641,7 @@ export function FindingInbox({
             close={() => setSettings(false)}
             saved={() => {
               refresh();
+              changed?.();
               void loadWorkspaces();
             }}
           />

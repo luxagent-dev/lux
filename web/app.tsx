@@ -4856,6 +4856,7 @@ function FindingsView(props: Parameters<typeof WorkspaceView>[0]) {
       }
       hasFindings={props.state.findings.length > 0}
       companyName={props.companyName}
+      changed={props.findingChanged}
       readOnly={
         !!props.state.permissions && !props.state.permissions.includes("write")
       }
