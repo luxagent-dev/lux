@@ -32,6 +32,10 @@
       "sizes": [14]
     },
     {
+      "selector": ".mobile-topbar .workspace-switcher-name",
+      "sizes": [15]
+    },
+    {
       "selector": ".app-brand-label",
       "sizes": [16]
     },
