@@ -98,6 +98,16 @@ ${body}\n`,
         false,
         `${name} was not reported.\n${bad.output}`,
       );
+    // A failed release reruns the files named here, so none may be missing.
+    const { failedTests } = JSON.parse(
+      await readFile(join(root, "test-results/suite-unit.json"), "utf8"),
+    ) as { failedTests: { file: string | null }[] };
+    assert.deepEqual(
+      [...new Set(failedTests.map(({ file }) => file))].sort(),
+      Object.keys(planted)
+        .map((name) => `test/${name}.test.ts`)
+        .sort(),
+    );
     assert.throws(
       () =>
         bunTestDurations(join(root, "test-results/suite-unit-bun.xml"), [

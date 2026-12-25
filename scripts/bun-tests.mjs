@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -50,7 +50,7 @@ export async function runBunTests({
     },
   );
   let file = null;
-  let failures = 0;
+  const failed = new Set();
   // A failure is recorded as it happens, so it survives a later job timeout.
   const read = async (stream, output) => {
     for await (const line of createInterface({ input: stream })) {
@@ -62,7 +62,7 @@ export async function runBunTests({
       const name = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/.exec(line)?.[1];
       // Cancelling the suite also stops tests midway. Those did not fail.
       if (name && !signal.aborted && (file || files.includes(name))) {
-        failures++;
+        failed.add(file ?? name);
         onFailure({ file: file ?? name, name });
       }
     }
@@ -84,14 +84,20 @@ export async function runBunTests({
     read(child.stdout, process.stdout),
     read(child.stderr, process.stderr),
   ]);
-  if (code && !failures)
+  // Bun names no test for an error thrown after a file's tests have ended.
+  for (const { file: late, passed } of suitesIn(report))
+    if (!passed && !failed.has(late)) {
+      failed.add(late);
+      onFailure({ file: late, name: "error outside a test" });
+    }
+  if (code && !failed.size)
     onFailure({ file: null, name: `bun test stopped with code ${code}` });
   return code;
 }
 
-// How long each file took, and proof that every file ran.
-export function bunTestDurations(report, files) {
-  const suites = [
+function suitesIn(report) {
+  if (!existsSync(report)) return [];
+  return [
     ...readFileSync(report, "utf8").matchAll(
       /<testsuite name="(test\/[\w-]+\.test\.ts)"[^>]*? failures="(\d+)"[^>]*? time="([\d.]+)"/g,
     ),
@@ -100,6 +106,11 @@ export function bunTestDurations(report, files) {
     elapsedMs: Number(seconds) * 1000,
     passed: failures === "0",
   }));
+}
+
+// How long each file took, and proof that every file ran.
+export function bunTestDurations(report, files) {
+  const suites = suitesIn(report);
   const ran = new Set(suites.map(({ file }) => file));
   const missing = files.filter((file) => !ran.has(file));
   if (missing.length || ran.size !== suites.length)
