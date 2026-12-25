@@ -246,7 +246,7 @@ test("a backup check reports whether it passed and what it ran", async () => {
       passed: true,
       steps: [step("git merge", 0), step("bun run lint", 0)],
     }),
-    "Passed on mini: git merge, bun run lint",
+    "Passed on mini: bun run lint",
   );
   assert.equal(
     statusDescription({

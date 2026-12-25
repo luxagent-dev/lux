@@ -204,7 +204,11 @@ export function statusDescription(receipt) {
   const failed = receipt.steps.find((step) => step.exitCode !== 0);
   return (
     receipt.passed
-      ? `Passed on ${receipt.host}: ${receipt.steps.map((step) => step.command).join(", ")}`
+      ? `Passed on ${receipt.host}: ${receipt.steps
+          .map((step) => step.command)
+          // The merge command alone would fill the text.
+          .filter((command) => !command.startsWith("git "))
+          .join(", ")}`
       : `Failed on ${receipt.host}: ${failed?.command ?? "no steps ran"}`
   ).slice(0, 140);
 }
