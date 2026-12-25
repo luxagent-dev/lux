@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Link } from "@cloudflare/kumo/components/link";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { SettingsSurface } from "./ui.tsx";
@@ -75,10 +76,14 @@ export function ConnectorsDialog({
             <Button onClick={() => setToken("")}>Done</Button>
           </div>
           <p>
-            On a machine in the private network, install the{" "}
-            <code>luxagent</code> package, set <code>LUX_CONNECTOR_TOKEN</code>,
-            and run <code>lux connector --help</code>. The machine needs Podman
-            and the approved worker image.
+            The machine in the private network needs Podman, the approved worker
+            image, and a clone of{" "}
+            <Link href="https://github.com/luxagent-dev/lux">
+              the Lux repository
+            </Link>
+            . In the clone, run <code>bun install</code>, set{" "}
+            <code>LUX_CONNECTOR_TOKEN</code> to this token, and run{" "}
+            <code>bun run lux connector --help</code>.
           </p>
         </section>
       ) : editing ? (
@@ -110,6 +115,12 @@ export function ConnectorsDialog({
             });
           }}
         >
+          {editing === "new" ? (
+            <p>
+              Setup needs help from Lux, because the worker image is not public.{" "}
+              <Link href="/support">Contact support</Link>
+            </p>
+          ) : null}
           <Input
             label="Connector name"
             value={name}
