@@ -30,14 +30,14 @@ ensure(
 // Keep this unref'ed guard armed until process exit: a failed release can leave
 // native handles alive after the Effect program and its finalizers finish.
 setTimeout(() => process.exit(1), hardEnd - Date.now()).unref();
-const policy = connectorTargetPolicy(process.env.LUX_CONNECTOR_TARGET_ORIGINS);
-const checkRun = (run: Run) => {
-  ensure(
-    policy || !run.snapshot.agent.connectorId,
-    "Private worker target approval is missing.",
-  );
-  policy?.checkRun(run);
-};
+const policy = connectorTargetPolicy(
+  process.env.LUX_CONNECTOR_TARGET_ORIGINS,
+  () =>
+    log.warn(
+      "The connector host did not send its approved targets. This run is held to the targets it started with. Update the luxagent package on the connector host.",
+    ),
+);
+const checkRun = (run: Run) => policy.checkRun(run);
 const rpc = remoteConnection(origin, runId, token);
 operationalLogs().forward((events, signal) =>
   rpc("logs", "batch", [events], signal).then(() => {}),

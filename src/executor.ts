@@ -778,34 +778,32 @@ export class Executor {
         identity.blocked.push(message);
         await this.store.event(run.id, `Browser request blocked: ${message}`);
       };
-      identity.proxy ??= await startBrowserProxy(
-        async (hostname, port, origin) => {
-          const own = targetOrigins(run.snapshot).some((target) => {
-            if (this.targetPolicy)
-              return target === origin && this.targetPolicy.allows(origin);
-            const u = new URL(target);
-            return (
-              u.hostname.replace(/^\[|\]$/g, "") === hostname &&
-              (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
-            );
-          });
-          try {
-            ensure(
-              own || !run.snapshot.agent.strictBrowserScope,
-              `Outside scope: ${hostname}:${port}`,
-            );
-            return await checkedAddress(
-              hostname,
-              own && run.snapshot.project.allowLocal,
-            );
-          } catch (error) {
-            await blocked(
-              `${hostname}:${port}: ${error instanceof Error ? error.message : "Connection refused"}`,
-            );
-            throw error;
-          }
-        },
-      );
+      identity.proxy ??= await startBrowserProxy(async (hostname, port) => {
+        const own = targetOrigins(run.snapshot).some((target) => {
+          if (this.targetPolicy && !this.targetPolicy.allows(target))
+            return false;
+          const u = new URL(target);
+          return (
+            u.hostname.replace(/^\[|\]$/g, "") === hostname &&
+            (Number(u.port) || (u.protocol === "https:" ? 443 : 80)) === port
+          );
+        });
+        try {
+          ensure(
+            own || !run.snapshot.agent.strictBrowserScope,
+            `Outside scope: ${hostname}:${port}`,
+          );
+          return await checkedAddress(
+            hostname,
+            own && run.snapshot.project.allowLocal,
+          );
+        } catch (error) {
+          await blocked(
+            `${hostname}:${port}: ${error instanceof Error ? error.message : "Connection refused"}`,
+          );
+          throw error;
+        }
+      });
       const viewport = identity.restore?.viewport ?? DEFAULT_VIEWPORT;
       const context = await this.browser.newContext({
         serviceWorkers: "block",

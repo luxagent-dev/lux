@@ -152,7 +152,6 @@ export async function startBrowserProxy(
   check: (
     hostname: string,
     port: number,
-    origin: string,
   ) => Promise<{ address: string; family: number }>,
 ): Promise<BrowserProxy> {
   const sockets = new Set<Socket>();
@@ -162,17 +161,22 @@ export async function startBrowserProxy(
     socket.on("error", () => socket.destroy());
     return socket;
   };
-
+  const split = (authority: string, fallback: number) => {
+    const url = new URL("http://" + authority);
+    return {
+      hostname: url.hostname.replace(/^\[|\]$/g, ""),
+      port: Number(url.port) || fallback,
+    };
+  };
   const forward = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url || "");
       ensure(url.protocol === "http:", "Unsupported proxy request.");
-      const hostname = url.hostname.replace(/^\[|\]$/g, "");
-      const port = Number(url.port) || 80;
+      const { hostname, port } = split(url.host, 80);
       const socket = track(
         await openConnection(
           hostname,
-          await check(hostname, port, url.origin),
+          await check(hostname, port),
           port,
           false,
         ),
@@ -203,15 +207,13 @@ export async function startBrowserProxy(
   server.on("connect", async (req, client: Socket, head: Buffer) => {
     track(client);
     try {
-      const url = new URL(`https://${req.url}`);
-      const hostname = url.hostname.replace(/^\[|\]$/g, "");
-      const port = Number(url.port) || 443;
+      const { hostname, port } = split(req.url || "", 443);
       const upstream = track(
         await openConnection(
           hostname,
-          await check(hostname, port, url.origin),
+          await check(hostname, port),
           port,
-          true,
+          port !== 80,
         ),
       );
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");

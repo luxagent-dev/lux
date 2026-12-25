@@ -10,10 +10,29 @@ const originsInput = z
   .min(1)
   .max(100);
 
-export function connectorTargetPolicy(value: string | undefined) {
-  if (value === undefined) return undefined;
-  const origins = new Set(originsInput.parse(JSON.parse(value)));
-  const allows = (origin: string) => origins.has(origin);
+function runOrigins(run: Run) {
+  const { project, agent } = run.snapshot;
+  return [
+    ...targetOrigins(run.snapshot),
+    ...(project.mcps ?? [])
+      .filter((connection) =>
+        agent.mcpTools.some((tool) => tool.startsWith(connection.name + "/")),
+      )
+      .map((connection) => new URL(connection.url).origin),
+  ];
+}
+
+// An older lux command starts connector workers without the approved origins.
+// Such a run is held to the origins it started with. Other workers have no limit.
+export function connectorTargetPolicy(
+  value: string | undefined,
+  approvalMissing?: () => void,
+) {
+  let origins =
+    value === undefined
+      ? undefined
+      : new Set(originsInput.parse(JSON.parse(value)));
+  const allows = (origin: string) => !origins || origins.has(origin);
   const checkOrigin = (origin: string) =>
     ensure(
       allows(origin),
@@ -24,19 +43,13 @@ export function connectorTargetPolicy(value: string | undefined) {
     allows,
     checkOrigin,
     checkRun(run: Run) {
-      for (const origin of targetOrigins(run.snapshot)) checkOrigin(origin);
-      for (const connection of run.snapshot.project.mcps ?? []) {
-        if (
-          run.snapshot.agent.mcpTools.some((tool) =>
-            tool.startsWith(connection.name + "/"),
-          )
-        )
-          checkOrigin(new URL(connection.url).origin);
+      if (!origins && run.snapshot.agent.connectorId) {
+        origins = new Set(runOrigins(run));
+        approvalMissing?.();
       }
+      for (const origin of runOrigins(run)) checkOrigin(origin);
     },
   };
 }
 
-export type ConnectorTargetPolicy = NonNullable<
-  ReturnType<typeof connectorTargetPolicy>
->;
+export type ConnectorTargetPolicy = ReturnType<typeof connectorTargetPolicy>;
