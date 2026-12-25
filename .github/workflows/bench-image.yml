@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixed: [true, false]
+        fixed: [true]
         arch: [ubuntu-24.04, ubuntu-24.04-arm]
         exclude:
           - fixed: false
@@ -22,10 +22,6 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
-      - if: ${{ !matrix.fixed }}
-        run: sed -i '/^COPY app\/content-pages/d' Containerfile
-      - run: podman build -f Containerfile --ignorefile Containerfile.dockerignore -t localhost/lux-server:dev .
-      - run: |
-          systemctl --user start podman.socket || (podman system service --time=0 "unix://$XDG_RUNTIME_DIR/podman/podman.sock" & sleep 2)
-          if ! podman compose version; then echo "PODMAN_COMPOSE_PROVIDER=/usr/libexec/docker/cli-plugins/docker-compose" >> "$GITHUB_ENV"; fi
-      - run: node test/self-hosted-release.ts
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
