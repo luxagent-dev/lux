@@ -7,7 +7,10 @@ export const metadata = {
   title: "Lux · Bugs",
   description:
     "Scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs.",
-  icons: { icon: { url: "/logo.png", type: "image/png" }, apple: "/logo.png" },
+  icons: {
+    icon: { url: "/brand/lux-icon.png", type: "image/png", sizes: "96x96" },
+    apple: { url: "/brand/lux-avatar.png", sizes: "512x512" },
+  },
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (

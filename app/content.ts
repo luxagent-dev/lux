@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import type { ContentPath } from "./content-pages.ts";
+import { shareMetadata } from "./share-metadata.ts";
 
 export type Section = { title: string; body: string };
 export type ContentPage = {
@@ -54,14 +55,13 @@ export const slug = (text: string) =>
 
 export function pageMetadata(path: ContentPath) {
   const { title, description } = readPage(path);
+  const shared = shareMetadata(path, title, description);
   return {
-    title: `${title} · Lux`,
-    description,
+    ...shared,
     alternates: {
-      canonical: `/${path}`,
+      ...shared.alternates,
       types: { "text/markdown": `/${path}.md` },
     },
-    openGraph: { title, description, url: `/${path}` },
   };
 }
 

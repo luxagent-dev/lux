@@ -25,6 +25,15 @@
         "size": 512,
         "logoWidth": 0.8,
         "use": "The bot or app picture in Discord, Slack, and other chat apps, and anywhere on a dark surface where the drawing should read as drawn. Black ink on a paper square reads on light and dark themes, and the drawing stays inside the circle or rounded square that apps crop it to."
+      },
+      {
+        "path": "public/brand/lux-icon.png",
+        "url": "/brand/lux-icon.png",
+        "ink": "#18181b",
+        "background": "#fafafa",
+        "size": 96,
+        "logoWidth": 0.94,
+        "use": "The icon in browser tabs and search results. It is square because search engines skip icons that are not, and the paper keeps the ink visible in a dark tab."
       }
     ],
     "minimumWidthPx": 20,
