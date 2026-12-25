@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { markdownAddress } from "./markdown-paths.ts";
 
 /** The picture in link previews of the homepage and every other public page. */
 export const sharePicture = {
@@ -18,10 +17,7 @@ export function shareMetadata(
   return {
     title: `${title} · Lux`,
     description,
-    alternates: {
-      canonical: `/${path}`,
-      types: { "text/markdown": markdownAddress(`/${path}`) },
-    },
+    alternates: { canonical: `/${path}` },
     openGraph: {
       type: "website",
       siteName: "Lux",

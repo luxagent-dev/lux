@@ -35,8 +35,12 @@ test(
     const root = await mkdtemp(join(tmpdir(), "lux-runtime-role-"));
     const output = join(root, "runtime.env");
     const ownerUrl = new URL(db.url);
-    ownerUrl.username = ownerName;
-    ownerUrl.password = ownerPassword;
+    ownerUrl.username = "";
+    ownerUrl.password = "";
+    ownerUrl.searchParams.set("user", ownerName);
+    ownerUrl.searchParams.set("password", ownerPassword);
+    const sslmode = ownerUrl.searchParams.get("sslmode") ?? "disable";
+    ownerUrl.searchParams.set("sslmode", sslmode);
     ownerUrl.pathname = `/${dbName}`;
     const controlUrl = new URL(db.url);
     controlUrl.pathname = `/${dbName}`;
@@ -71,12 +75,22 @@ test(
       const first = await command();
       const value = await readFile(output, "utf8");
       const saved = parseEnv(value).LUX_RUNTIME_DATABASE_URL!;
-      const password = new URL(saved).password;
+      const runtimeUrl = new URL(saved);
+      const password = runtimeUrl.password;
+      assert.equal(runtimeUrl.searchParams.get("sslmode"), sslmode);
+      assert(!runtimeUrl.searchParams.has("user"));
+      assert(!runtimeUrl.searchParams.has("password"));
+      assert(!value.includes(ownerPassword));
       assert(!first.stdout.includes(password));
       assert(!first.stderr.includes(password));
       assert.equal((await stat(output)).mode & 0o777, 0o600);
       await command();
       assert.equal(await readFile(output, "utf8"), value);
+      runtimeUrl.searchParams.set("password", ownerPassword);
+      const unsafe = `LUX_RUNTIME_DATABASE_URL=${JSON.stringify(runtimeUrl)}\n`;
+      await writeFile(output, unsafe);
+      await assert.rejects(command(), /unsupported URL options/);
+      assert.equal(await readFile(output, "utf8"), unsafe);
       runtime = new Pool({ connectionString: saved, max: 1 });
       await requireRestrictedDatabase(runtime);
       // A pooler can drop client startup options. The role itself must still
