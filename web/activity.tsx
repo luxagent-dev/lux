@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Button } from "./arc/button.tsx";
 import { DialogFrame, SpendMeter } from "./ui.tsx";
-import { relativeDate, type RequestFn, type State } from "./model.ts";
+import {
+  relativeDate,
+  waitingRuns,
+  type RequestFn,
+  type State,
+} from "./model.ts";
 import type { WorkspaceSummary } from "../src/workspace-summary.ts";
 import { runFinished } from "../src/run-transitions.ts";
 import { ledgerChart, monthSpend, shortDay } from "./activity-chart.ts";
@@ -58,8 +63,10 @@ export function ActivityDialog({
       ),
     state.revision,
   );
+  const waiting = new Set(waitingRuns(state).map((run) => run.id));
   const running = state.runs.filter(
-    (run) => !runFinished(run) && run.state !== "blocked",
+    (run) =>
+      !runFinished(run) && run.state !== "blocked" && !waiting.has(run.id),
   ).length;
   const nextRun = state.agents
     .map((agent) => agent.nextRunAt)
