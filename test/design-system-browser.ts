@@ -59,7 +59,7 @@ try {
     ["agent", `#agent/${agent.id}`],
     ["runs", "#runs"],
     ["run", `#run/${run.id}`, ".run-outcome-heading"],
-    ["findings", "#findings", ".finding-list-row"],
+    ["findings", "#findings", ".finding-list:not(.pending) .finding-list-row"],
     ["finding", `#finding/${finding.id}`],
     ["reviews", "#reviews"],
     ["usage", "#usage"],
