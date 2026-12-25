@@ -217,6 +217,7 @@ test("a release needs a self-hosted server that starts", async () => {
       at((step) => step.with?.name === "queue-receipt-${{ inputs.candidate }}"),
     "The receipt that allows the release comes after this check",
   );
+});
 
 // On the Mac mini the shards of a job share one store, which refuses to save a
 // name twice. On GitHub each shard has its own, so only this check notices.
