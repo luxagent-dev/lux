@@ -347,6 +347,7 @@ jobs:
           path: worker-image.json
           if-no-files-found: error
           retention-days: 3
+      - run: cp scripts/bench-ci-images.mjs scripts/ci-images.mjs
       - run: node scripts/local.ts test-integration
       - run: bun run local:stop
         if: always()
