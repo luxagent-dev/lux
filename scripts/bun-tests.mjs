@@ -1,0 +1,96 @@
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+// These files check how Node itself behaves, so they stay on Node:
+// - module hooks that Bun does not have (unknown-api-address);
+// - what fetch does when a server drops a reused connection (worker-lifecycle);
+// - V8's wording of a JSON error (autonomous-findings);
+// - the Node version that a production build records (verify-parallel).
+export const nodeTestFiles = [
+  "test/autonomous-findings.test.ts",
+  "test/unknown-api-address.test.ts",
+  "test/verify-parallel.test.ts",
+  "test/worker-lifecycle.test.ts",
+];
+
+// Runs unit test files with `bun test`. Every file gets fresh modules, globals
+// and environment, and runs its tests in a seeded random order.
+/** @param {{files: string[], concurrency: number, seed: number, env: NodeJS.ProcessEnv, signal: AbortSignal, report: string, onFailure: (failure: {file: string | null, name: string}) => void}} options */
+export async function runBunTests({
+  files,
+  concurrency,
+  seed,
+  env,
+  signal,
+  report,
+  onFailure,
+}) {
+  const child = spawn(
+    "bun",
+    [
+      "test",
+      "--no-orphans",
+      `--parallel=${concurrency}`,
+      "--randomize",
+      `--seed=${seed}`,
+      "--timeout=60000",
+      `--preload=${join(import.meta.dirname, "bun-test-preload.mjs")}`,
+      "--reporter=junit",
+      `--reporter-outfile=${report}`,
+      ...files.map((file) => `./${file}`),
+    ],
+    {
+      env: { ...env, LUX_TEST_NODE: process.execPath },
+      signal,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let file = null;
+  let failures = 0;
+  // A failure is recorded as it happens, so it survives a later job timeout.
+  const read = async (stream, output) => {
+    for await (const line of createInterface({ input: stream })) {
+      output.write(`${line}\n`);
+      file =
+        /^(?:::group::)?(test\/[\w-]+\.test\.ts):$/.exec(line)?.[1] ?? file;
+      // The closing summary repeats every failure without its file.
+      if (/^\d+ tests? failed:$/.test(line)) file = null;
+      const name = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/.exec(line)?.[1];
+      if (name && (file || files.includes(name))) {
+        failures++;
+        onFailure({ file: file ?? name, name });
+      }
+    }
+  };
+  const [code] = await Promise.all([
+    new Promise((done, fail) => {
+      child.once("error", fail);
+      child.once("close", (status) => done(status ?? 1));
+    }),
+    read(child.stdout, process.stdout),
+    read(child.stderr, process.stderr),
+  ]);
+  if (code && !failures)
+    onFailure({ file: null, name: `bun test stopped with code ${code}` });
+  return code;
+}
+
+// How long each file took, and proof that every file ran.
+export function bunTestDurations(report, files) {
+  const suites = [
+    ...readFileSync(report, "utf8").matchAll(
+      /<testsuite name="(test\/[\w-]+\.test\.ts)"[^>]*? failures="(\d+)"[^>]*? time="([\d.]+)"/g,
+    ),
+  ].map(([, file, failures, seconds]) => ({
+    file,
+    elapsedMs: Number(seconds) * 1000,
+    passed: failures === "0",
+  }));
+  const ran = new Set(suites.map(({ file }) => file));
+  const missing = files.filter((file) => !ran.has(file));
+  if (missing.length || ran.size !== suites.length)
+    throw new Error(`These test files did not run once: ${missing.join(", ")}`);
+  return suites;
+}
