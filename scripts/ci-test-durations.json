@@ -94,6 +94,7 @@
     "test/mcp-query-values-http.ts": 3200,
     "test/finding-list-filters-browser.ts": 120000,
     "test/next-address-browser.ts": 45000,
+    "test/sign-in-page-browser.ts": 40000,
     "test/operational-health-http.ts": 3034,
     "test/preview-checks-browser.ts": 42158,
     "test/request-alerts-http.ts": 2270,

@@ -50,6 +50,7 @@ import {
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
 import { useWorkspaceNavigation } from "./workspace-navigation.ts";
+import { useKeptPage } from "./kept-page.ts";
 import {
   FindingCheck,
   FindingContent,
@@ -532,6 +533,7 @@ export function Dashboard({
   const detailRef = useRef(detail);
   detailRef.current = detail;
   const [queueFinding, setQueueFinding] = useState<FindingQueueDetail>();
+  useKeptPage();
   const [route, setRoute] = useState<Route>({ name: "findings" });
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -2511,6 +2513,7 @@ function BootPage({
 
 /** The workspace frame while the server is still loading workspace data. */
 export function WorkspaceLoading() {
+  useKeptPage();
   const [route, setRoute] = useState<Route>({ name: "findings" });
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
