@@ -354,12 +354,14 @@ export async function verifyApiTokenJourney({
     });
     await page.locator("#save-editor").click();
     await page.locator("#editor").waitFor({ state: "hidden" });
-    const closeConnections = page.getByRole("button", {
-      name: "Close Connections",
-      exact: true,
-    });
-    await closeConnections.click();
-    await closeConnections.waitFor({ state: "hidden" });
+    // The loading dialog has the same close button and is replaced mid-click.
+    await page
+      .locator("#connections-dialog")
+      .getByRole("button", { name: "Close Connections", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Connections", exact: true })
+      .waitFor({ state: "hidden" });
     const agent = (await store.list("agent"))[0]!;
     assert.deepEqual(agent.apiCredentials, [name]);
     assert.deepEqual(agent.software?.clis, [
