@@ -201,9 +201,13 @@ test("configuration and control cannot bypass existing validation", async () => 
       ) as T;
     },
   };
-  await executeDiscordCommand(
+  const configured = await executeDiscordCommand(
     api,
     parseDiscordCommand(`configure ${agentId} {"maxMinutes":2}`),
+    "command-id-123456789",
+  );
+  assert.equal(
+    configured.card?.kind === "chat-preview" && configured.card.messageId,
     "command-id-123456789",
   );
   assert.deepEqual(requests.findLast((r) => r.method === "PUT")!.body, {

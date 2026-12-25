@@ -794,6 +794,9 @@ export async function answerDiscordInteraction(
       async () => {
         const { api, connectionId } = await scoped();
         const result = await executeDiscordCommand(api, parsed, requestId);
+        // The Start button needs this press's own ID, not the shared request ID.
+        if (result.card?.kind === "chat-preview")
+          result.card.messageId = interaction.id;
         if (parsed.name === "save-form" || parsed.name === "runs-search")
           await saveCommand(connectionId, requestId, command);
         return { result, receipt: `out-${interaction.id}` };

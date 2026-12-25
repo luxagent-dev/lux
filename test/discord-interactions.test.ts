@@ -8,6 +8,7 @@
 // 6. A saved run search cannot find its query on the next page.
 // 7. A credential typed into Discord is sent to Lux.
 // 8. An answer goes to the wrong readers.
+// 9. A saved change is reported as an action that did not finish.
 // Real PostgreSQL; the Discord API and provider model lookups are offline.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -24,6 +25,7 @@ import { database, PostgresStore } from "../src/postgres.ts";
 import { saveConnectedWebhook } from "../src/outgoing-webhook.ts";
 import { saveOpenAIKey } from "../src/account-openai.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
+import { agentForm, formVersion } from "../src/discord-forms.ts";
 import {
   answerDiscordInteraction,
   verifyDiscordInteraction,
@@ -357,6 +359,90 @@ test(
       assert.deepEqual(menu.response, { type: 5, data: { flags: 64 } });
       assert.equal(menu.followUps.length, 1);
       assert.equal(menu.followUps[0]!.method, "PATCH");
+
+      // 9. A saved change shows the agent, with buttons Discord accepts.
+      const showsAgent = (
+        answer: Awaited<ReturnType<typeof send>>,
+        name: string,
+      ) => {
+        assert.equal(answer.followUps.length, 1);
+        const card = JSON.stringify(answer.followUps[0]!.body);
+        assert(card.includes(name), card);
+        assert.match(card, new RegExp(`lux:chat-start:\\d+:${agentId}:`));
+      };
+      showsAgent(
+        await send(
+          slash("command", [
+            {
+              name: "text",
+              type: 3,
+              value: `configure ${agentId} {"name":"Weekly"}`,
+            },
+          ]),
+        ),
+        "Weekly",
+      );
+      const agentNow = () => store.get("agent", agentId);
+      assert.equal((await agentNow()).name, "Weekly");
+      const field = (custom_id: string, value: string) => ({
+        type: 18,
+        component: { type: 4, custom_id, value },
+      });
+      showsAgent(
+        await send(
+          interaction({
+            type: 5,
+            data: {
+              custom_id: agentForm("basics", await agentNow()).toJSON()
+                .custom_id,
+              components: [
+                field("name", "Nightly"),
+                field("role", "Tester"),
+                field("task0", "Find reproducible bugs."),
+                field("task1", ""),
+                field("task2", ""),
+              ],
+            },
+          }),
+        ),
+        "Nightly",
+      );
+      assert.equal((await agentNow()).name, "Nightly");
+      const review = await send(
+        slash("command", [
+          {
+            name: "text",
+            type: 3,
+            value: `save-form ${agentId} ${JSON.stringify({
+              section: "timing",
+              version: formVersion(await agentNow(), "timing"),
+              index: 0,
+              values: {
+                cronExpression: "0 9 * * 1",
+                scheduleTimeZone: "UTC",
+                scheduleStartAt: null,
+                scheduleEndAt: null,
+                maxScheduledRuns: null,
+              },
+            })}`,
+          },
+        ]),
+      );
+      const enable = /lux:confirm-schedule:[^"]+/.exec(
+        JSON.stringify(review.followUps[0]!.body),
+      )?.[0];
+      assert(enable, JSON.stringify(review.followUps));
+      showsAgent(
+        await send(
+          interaction({
+            type: 3,
+            message: { id: snowflake(800), author: { id: application } },
+            data: { custom_id: enable, component_type: 2 },
+          }),
+        ),
+        "Nightly",
+      );
+      assert.equal((await agentNow()).cronExpression, "0 9 * * 1");
 
       Object.assign(receipt, {
         passed: true,

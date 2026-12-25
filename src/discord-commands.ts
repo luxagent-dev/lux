@@ -898,7 +898,7 @@ export async function executeDiscordCommand(
       card: {
         kind: "chat-preview",
         agent: chatAgentOption(configured, project),
-        messageId: id,
+        messageId: requestId,
         editable: true,
       },
       text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,
