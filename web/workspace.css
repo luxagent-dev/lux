@@ -11752,6 +11752,16 @@ textarea.arc-input:disabled {
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
+/* As wide as the menus that replace them, so the labels stay where they are. */
+.finding-triage-pending > .finding-value {
+  column-gap: var(--space-3);
+}
+.finding-triage-pending > .finding-value:nth-child(1) {
+  min-width: 126px;
+}
+.finding-triage-pending > .finding-value:nth-child(2) {
+  min-width: 165px;
+}
 /* What wraps in a narrow column holds room for its second line there. */
 .finding-placeholder-narrow {
   display: none;
