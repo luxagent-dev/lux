@@ -523,7 +523,7 @@ export const customerGuide = {
       "POST",
       "/quickstart/approve",
       "write",
-      "Save a reviewed quickstart draft: {project, agent, credentials}. Credentials need the credentials permission. Starts no run.",
+      "Save a reviewed quickstart draft: {project, agent, credentials}. Saving credentials requires the credentials permission and must be allowed by the company workspace credential policy. Starts no run.",
     ],
     [
       "GET",
