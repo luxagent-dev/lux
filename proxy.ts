@@ -1,11 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import {
-  NextResponse,
-  type NextFetchEvent,
-  type NextRequest,
-} from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { authUrl } from "./app/auth-redirect.ts";
-import { markdownRoute, prefersMarkdown } from "./app/markdown-paths.ts";
 import { identityKind } from "./src/identity.ts";
 
 // Accept only session tokens issued to this site. Clerk skips the check when
@@ -49,31 +44,7 @@ const clerkProxy = clerkMiddleware(
   },
 );
 
-const local = identityKind() === "local";
-
-// A request that prefers Markdown gets the page's Markdown version at the same
-// address. Only its Accept header decides, never who seems to be asking. The
-// two versions are separate files, so no cache here can swap them.
-function markdownPage(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const route = markdownRoute(pathname);
-  if (
-    !route ||
-    !["GET", "HEAD"].includes(request.method) ||
-    !prefersMarkdown(request.headers.get("accept")) ||
-    // A server with its own accounts has no public homepage.
-    (local && pathname === "/")
-  )
-    return undefined;
-  return NextResponse.rewrite(new URL(route, request.url));
-}
-
-export default function proxy(request: NextRequest, event: NextFetchEvent) {
-  return (
-    markdownPage(request) ??
-    (local ? localProxy(request) : clerkProxy(request, event))
-  );
-}
+export default identityKind() === "local" ? localProxy : clerkProxy;
 
 // Workers and cron use their own scoped credentials, not browser sessions.
 // Name each such route exactly: any other address reaches the catch-all route,
@@ -81,13 +52,6 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
 export const config = {
   matcher: [
     "/",
-    // Public pages come here only when a request mentions Markdown. Next.js
-    // needs this list written out; a test compares it with the pages.
-    {
-      source:
-        "/(home|bugs|accuracy|pricing|privacy|terms|support|guides/[^/.]+)",
-      has: [{ type: "header", key: "accept", value: ".*text/markdown.*" }],
-    },
     "/signed-out",
     "/api",
     "/admin(.*)",
