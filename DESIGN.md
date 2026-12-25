@@ -184,12 +184,11 @@ Monospace is only for code and commands.
 
 ## Dashboard
 
-**D1.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. The light theme stays.
-
-**D2.** Colors, sizes, spacing and corners must come from the tokens in [web/style.css](web/style.css), and controls from `web/ui.tsx` or Kumo. `bun run lint` checks this.
+**D1.** Colors, sizes, spacing and corners must come from the tokens in [web/style.css](web/style.css), and controls from `web/ui.tsx` or Kumo. `bun run lint` checks this.
 
 These are **provisional** until #1419 merges:
 
+- **D2.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. The light theme stays.
 - **D3.** The dashboard is inbox first. It must open on Findings, a full-width list with nothing open. A finding must open as its own page.
 - **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. The main content must sit in a rounded panel on a darker frame.
 - **D5.** Search will be its own page, with type filters across the top.
