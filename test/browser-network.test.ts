@@ -51,7 +51,7 @@ test("live pages work while browser traffic stays within the project's limits", 
         <p id="escape">Waiting</p>
         <script>
           fetch("/poll").then(r => r.text()).then(t => { poll.textContent = t; });
-          new EventSource("/events").onmessage = e => { stream.textContent = e.data; };
+          new EventSource("/event-start").onmessage = e => { stream.textContent = e.data; };
           const live = new WebSocket("ws://" + location.host + "/socket");
           live.onopen = () => live.send("ready");
           live.onmessage = e => { socket.textContent = e.data; };
@@ -71,6 +71,10 @@ test("live pages work while browser traffic stays within the project's limits", 
     if (req.url === "/poll") {
       const timer = setTimeout(() => res.end("Poll answered"), 20000);
       return res.on("close", () => clearTimeout(timer));
+    }
+    if (req.url === "/event-start") {
+      res.writeHead(302, { location: "/events" });
+      return res.end();
     }
     if (req.url === "/events") {
       res.writeHead(200, {
@@ -185,6 +189,83 @@ test("live pages work while browser traffic stays within the project's limits", 
     other.closeAllConnections();
     site.close();
     other.close();
+  }
+});
+
+test("background redirect destinations follow saved path and cookie rules", async () => {
+  const received: (string | undefined)[] = [];
+  const site = createServer((req, res) => {
+    switch (req.url ?? "") {
+      case "/":
+        res.setHeader("content-type", "text/html");
+        res.setHeader("set-cookie", "session=fixture; Path=/; HttpOnly");
+        return res.end("<!doctype html><title>Browser scope</title>");
+      case "/start":
+        res.writeHead(302, { location: "/middle" });
+        return res.end();
+      case "/middle":
+        res.writeHead(307, { location: "/dependency" });
+        return res.end();
+      case "/dependency":
+        received.push(req.headers.cookie);
+        res.setHeader("set-cookie", "dependency=fixture; Path=/");
+        return res.end("public");
+      default:
+        res.writeHead(404);
+        return res.end();
+    }
+  });
+  await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const directory = await mkdtemp(join(tmpdir(), "lux-browser-redirects-"));
+  const store = new Store(directory);
+  const runner = new Runner(store);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin, allowLocal: true }),
+    );
+    for (const strictBrowserScope of [true, false]) {
+      const agent = store.insert(
+        "agent",
+        agentSchema.parse({
+          mode: "first",
+          projectId: project.id,
+          name: strictBrowserScope ? "Strict reads" : "Public dependencies",
+          task: "Load the page.",
+          strictBrowserScope,
+          rules: ["/", "/start", "/middle"].map((path) => ({
+            path,
+            methods: ["GET"],
+          })),
+        }),
+      );
+      const run = await runner.startRun(agent.id);
+      store.update("run", run.id, { state: "running" });
+      run.state = "running";
+      const { page } = await runner.executor.page(run, "browser");
+      await page.goto(origin);
+      assert.equal(
+        await page.evaluate(() =>
+          fetch("/start").then(
+            (r) => r.text(),
+            () => "blocked",
+          ),
+        ),
+        strictBrowserScope ? "blocked" : "public",
+      );
+      assert.deepEqual(received, strictBrowserScope ? [] : [undefined]);
+      assert.deepEqual(
+        (await page.context().cookies()).map((cookie) => cookie.name),
+        ["session"],
+      );
+      await runner.executor.closeRun(run.id);
+    }
+  } finally {
+    await runner.executor.close();
+    site.closeAllConnections();
+    site.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
