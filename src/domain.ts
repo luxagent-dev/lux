@@ -966,6 +966,13 @@ export function evidenceSummary(e: Evidence): Evidence {
       typeof e.observation.artifactId === "string"
         ? { artifactId: e.observation.artifactId }
         : {}),
+      // Lux reads these to save each check of a fix once, however often it retries.
+      ...(e.kind === "repair_check"
+        ? {
+            nativeRepairArtifactId: e.observation.nativeRepairArtifactId,
+            nativeRepairCheckIndex: e.observation.nativeRepairCheckIndex,
+          }
+        : {}),
       ...(e.observation.recording || e.observation.hasRecording
         ? { hasRecording: true }
         : {}),

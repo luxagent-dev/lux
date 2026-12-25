@@ -9,14 +9,17 @@ import type { FeatureCell, Heading, LinkTo, SectionId } from "./types.ts";
  * Every line has to be true of Lux as it is today, so check the code before you change one.
  */
 
-/** The main line and the sentence under it. The page title and description use them too. */
+/** The main line and the sentence under it. Link previews use them too. */
 const HEADLINE = ["Fix everything wrong with", "your app before you ship"];
 const PITCH = `${NAME} sends an AI agent through your app to hunt down bugs, broken layouts, and dead ends.`;
 
 export const site = {
   brand: NAME,
-  title: `${NAME}: ${HEADLINE.join(" ")}`,
-  description: PITCH,
+  /** What a search result shows. It says what Lux is, because the main line does not. */
+  title: `${NAME}: AI testing agent for web apps and APIs`,
+  description: `${NAME} is an AI agent that tests web apps and APIs. It finds bugs, broken layouts, and dead ends, then shows the evidence and the steps to reproduce each one.`,
+  /** What a link preview shows, next to a picture of the main line. */
+  preview: { title: `${NAME}: ${HEADLINE.join(" ")}`, description: PITCH },
 };
 
 /**
@@ -216,6 +219,17 @@ export const footer = {
         { label: "Bugs found", href: "/bugs" },
         { label: "Website", href: "/" },
         { label: "For agents", href: "/llms.txt" },
+      ],
+    },
+    {
+      title: "Guides",
+      links: [
+        { label: "Test an MCP server", href: "/guides/test-mcp-server" },
+        { label: "Test pull requests", href: "/guides/preview-deployments" },
+        {
+          label: "Claude Code and Codex",
+          href: "/guides/claude-code-and-codex",
+        },
       ],
     },
     {

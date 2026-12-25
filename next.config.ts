@@ -13,7 +13,13 @@ const config: NextConfig = {
     },
   },
   deploymentId: process.env.LUX_DEPLOYMENT_ID,
-  typescript: { tsconfigPath: "tsconfig.production.json" },
+  // `bun run build` checks the same files, and the route types this build
+  // writes, right after it. Next's own checker needs over 1 GB of memory, and
+  // took minutes on the CI machine when memory was short.
+  typescript: {
+    tsconfigPath: "tsconfig.production.json",
+    ignoreBuildErrors: true,
+  },
   outputFileTracingIncludes: {
     "/*": ["./dist/native-browser.cjs"],
     "/api/release/migrate": ["./migrations/*.sql"],
@@ -28,12 +34,16 @@ const config: NextConfig = {
       "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
-  // Agents can read each evidence page and guide as Markdown.
   async rewrites() {
-    return Object.keys(contentPages).map((path) => ({
-      source: `/${path}.md`,
-      destination: `/markdown/${path}`,
-    }));
+    return [
+      // Crawlers and feed readers ask for this address without reading the page.
+      { source: "/favicon.ico", destination: "/brand/lux-icon.png" },
+      // Agents can read each evidence page and guide as Markdown.
+      ...Object.keys(contentPages).map((path) => ({
+        source: `/${path}.md`,
+        destination: `/markdown/${path}`,
+      })),
+    ];
   },
   async headers() {
     return [
