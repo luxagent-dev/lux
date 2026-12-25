@@ -160,8 +160,10 @@ test(
     let reviewPages = false;
     globalThis.fetch = async (input, init) => {
       const target = String(input);
-      if (target.startsWith("https://api.openai.com/"))
-        return originalFetch(input, init);
+      // Starting a run looks up the model. The suite answers that offline, but
+      // alone this file would send its made-up key to OpenAI, which refuses it.
+      if (target.startsWith("https://api.openai.com/v1/models/"))
+        return Response.json({ id: target.split("/").at(-1), object: "model" });
       if (target.endsWith("/login/oauth/access_token")) {
         refreshCount++;
         assert.equal(

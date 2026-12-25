@@ -671,7 +671,16 @@ jobs:
       - id: admit
         run: bash scripts/ci-shared-machine.sh
   gate:
-    needs: [admit, prepare, deployable, unit, checks, images, services, server]
+    needs:
+      - admit
+      - prepare
+      - deployable
+      - remove-sealed
+      - unit
+      - checks
+      - images
+      - services
+      - server
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -703,10 +712,10 @@ jobs:
             }
           JS
       - run: bun scripts/ci-partitions.mjs verify
-      - name: Require the deployable build
-        if: always() && needs.prepare.outputs.sealed-sha256 != '' && needs.deployable.result != 'success'
+      - name: Require the deployable build and the removal of its encrypted copy
+        if: always() && needs.prepare.outputs.sealed-sha256 != '' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
         run: |
-          echo 'The deployable build did not reach the CI artifact store. See the deployable job.' >&2
+          echo 'See the deployable and remove-sealed jobs.' >&2
           exit 1
       # Recorded like a failed test, so the release asks for a fix, not a retry.
       - name: Require the self-hosted server check

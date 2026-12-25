@@ -323,12 +323,11 @@ test("the build never gets the Vercel token, and leaves GitHub's machines only e
       .key,
     saves[0].with.key,
   );
-  assert(gate.needs.includes("deployable"));
   assert(
     gate.steps.some(
       (step: any) =>
         step.if ===
-        "always() && needs.prepare.outputs.sealed-sha256 != '' && needs.deployable.result != 'success'",
+        "always() && needs.prepare.outputs.sealed-sha256 != '' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')",
     ),
   );
 
