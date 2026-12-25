@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       CANDIDATE: ${{ github.sha }}
-      VERCEL_TOKEN: stand-in-token-0123456789
+      VERCEL_TOKEN: standintoken0123456789
       VERCEL_ORG_ID: team_bench
       VERCEL_PROJECT_ID: prj_bench
       LUX_CI_SHARED_BROWSER_BUILD: "true"
