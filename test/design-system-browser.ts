@@ -90,6 +90,9 @@ try {
           { mode: colorScheme, canvas: canvas[colorScheme] },
           `${name} follows the ${colorScheme} system scheme`,
         );
+        // Tall enough that the bar with a finding's actions covers none of it.
+        if (name === "finding")
+          await page.setViewportSize({ width, height: 2400 });
         const report = await checkPage(page, policy);
         const contrastProof = await reviewUnmeasuredContrast(
           page,
@@ -101,6 +104,7 @@ try {
           `${file}.json`,
           JSON.stringify({ ...report, contrastProof }, null, 2),
         );
+        await page.setViewportSize({ width, height: 960 });
         await page.screenshot({ path: `${file}.png`, fullPage: true });
         receipts.push({
           page: name,

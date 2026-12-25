@@ -3,6 +3,7 @@ import { Button } from "./arc/button.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { CHECKING_FIX, FindingStateMark } from "./finding-state-mark.tsx";
 import { CheckIcon, EditIcon, MoreIcon, UserPlusIcon } from "./icons.tsx";
+import { ControlTooltip } from "./ui.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import { findingHref } from "./finding-address.ts";
 import { failureSurface } from "../src/finding-reading.ts";
@@ -156,18 +157,24 @@ export function FindingList({
             </time>
             {actions && !selection ? (
               <Menu>
-                <Menu.Trigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      shape="square"
-                      className="finding-list-more"
-                      aria-label={`Actions for ${item.title}`}
-                      disabled={actions.disabled}
-                      icon={<MoreIcon />}
-                    />
-                  }
-                />
+                <ControlTooltip
+                  label="Finding actions"
+                  portal
+                  placement="below"
+                >
+                  <Menu.Trigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        shape="square"
+                        className="finding-list-more"
+                        aria-label={`Actions for ${item.title}`}
+                        disabled={actions.disabled}
+                        icon={<MoreIcon />}
+                      />
+                    }
+                  />
+                </ControlTooltip>
                 <RowMenu item={item} closed={closed} actions={actions} />
               </Menu>
             ) : null}

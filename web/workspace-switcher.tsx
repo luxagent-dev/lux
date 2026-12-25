@@ -170,7 +170,7 @@ export function WorkspaceMenu({
             </Menu.Group>
             <Menu.Separator />
             <Menu.Item
-              icon={<PlusIcon />}
+              icon={<PlusIcon className="workspace-add-icon" />}
               onClick={() => navigate("new-workspace")}
             >
               Create company workspace

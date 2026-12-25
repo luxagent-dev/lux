@@ -9295,6 +9295,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 .workspace-settings-more > .arc-button {
   justify-content: flex-start;
+  border: 0;
   padding: 0 var(--space-2);
 }
 .workspace-settings-picker {
@@ -10814,6 +10815,9 @@ input[type="search"]::-webkit-search-cancel-button {
 .palette .arc-item > svg {
   width: calc(var(--u) * 1.0625);
 }
+.arc-item > .workspace-add-icon {
+  width: calc(var(--u) * 1.25);
+}
 .arc-item > svg {
   flex: none;
   color: var(--console-icon);
@@ -11326,27 +11330,31 @@ input[type="search"]::-webkit-search-cancel-button {
   outline-offset: -2px;
 }
 /* The row's own actions wait over its age until the row is reached. */
-.arc-button.finding-list-more {
+.finding-list-row > .control-tooltip {
   position: absolute;
   top: 50%;
   right: calc(var(--u) * 0.5);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.finding-list-row:is(:hover, :focus-within) > .control-tooltip {
+  pointer-events: auto;
+}
+.arc-button.finding-list-more {
   width: calc(var(--u) * 2);
   height: calc(var(--u) * 1.75);
   min-height: 0;
   border: 0;
-  translate: 0 -50%;
   background: var(--console-selected);
   opacity: 0;
 }
-.finding-list-row:hover > .finding-list-more,
+.finding-list-row:hover .finding-list-more,
 .finding-list-more:is(:focus-visible, [data-popup-open]) {
   opacity: 1;
 }
-.finding-list-row:has(
-    > .finding-list-more:is(:focus-visible, [data-popup-open])
-  )
+.finding-list-row:has(.finding-list-more:is(:focus-visible, [data-popup-open]))
   > .finding-list-age,
-.finding-list-row:hover:has(> .finding-list-more) > .finding-list-age {
+.finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
   visibility: hidden;
 }
 /* Nothing hovers on touch: a finding's page and Select hold the same actions. */
@@ -11354,7 +11362,7 @@ input[type="search"]::-webkit-search-cancel-button {
   .arc-button.finding-list-more {
     display: none;
   }
-  .finding-list-row:hover:has(> .finding-list-more) > .finding-list-age {
+  .finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
     visibility: visible;
   }
 }

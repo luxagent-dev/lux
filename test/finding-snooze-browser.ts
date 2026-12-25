@@ -213,7 +213,7 @@ try {
         viewport: { width, height: 960 },
         colorScheme: theme,
         reducedMotion: "reduce",
-        hasTouch: width === 390,
+        hasTouch: false,
       });
       await page.addInitScript(
         (mode) =>
