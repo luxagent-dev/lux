@@ -12,10 +12,7 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 import { Store } from "./sqlite-store.ts";
-import {
-  browserRoutesRedirects,
-  startBrowserProxy,
-} from "../src/browser-network.ts";
+import { startBrowserProxy } from "../src/browser-network.ts";
 import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -291,13 +288,12 @@ test("another site's streams and long polls reach the page without the project's
     const cookies = Object.fromEntries(
       seen.map(({ url, cookie }) => [url.split("?")[0], cookie]),
     );
-    if (!browserRoutesRedirects()) delete cookies["/unlisted"];
     assert.deepEqual(cookies, {
       "/": undefined,
       "/events": undefined,
       "/poll": undefined,
       "/return": undefined,
-      ...(browserRoutesRedirects() ? { "/unlisted": undefined } : {}),
+      "/unlisted": undefined,
     });
   } finally {
     await runner.executor.close();
@@ -306,6 +302,119 @@ test("another site's streams and long polls reach the page without the project's
       else process.env[key] = environment[key];
     for (const socket of tunnels) socket.destroy();
     for (const server of [other, site, proxy]) {
+      server.closeAllConnections();
+      server.close();
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a stream or long poll that Lux stops names the address to approve", async (t) => {
+  // Shortens only the 60 seconds that a page's request may take.
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms: number) =>
+    timeout(ms === 60000 ? 1000 : ms),
+  );
+  const app = createServer((req, res) => {
+    if (req.url !== "/") return;
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><p id="stream"></p><p id="poll"></p>
+      <script>
+        const live = new EventSource("http://203.0.113.5:8080/events");
+        live.onerror = () => { stream.textContent = "Stream stopped"; };
+        new EventSource("/private-events");
+        fetch("http://203.0.113.5:8080/poll").catch(() => { poll.textContent = "Poll stopped"; });
+      </script>`);
+  });
+  // The same host on another port. It accepts requests and never answers.
+  const silent = createServer(() => {});
+  const proxy = createServer();
+  const tunnels = new Set<Socket>();
+  proxy.on("connect", (req, client: Socket, head: Buffer) => {
+    const target = req.url!.endsWith(":8080") ? silent : app;
+    const upstream = connect((target.address() as AddressInfo).port);
+    for (const socket of [client, upstream]) {
+      tunnels.add(socket);
+      socket.on("error", () => socket.destroy());
+    }
+    client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    upstream.write(head);
+    upstream.pipe(client).pipe(upstream);
+  });
+  for (const server of [app, silent, proxy]) {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  }
+  const directory = await mkdtemp(join(tmpdir(), "lux-browser-stopped-"));
+  const store = new Store(directory);
+  const runner = new Runner(store);
+  const names = ["HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"] as const;
+  const environment = names.map((name) => process.env[name]);
+  for (const name of names)
+    process.env[name] = name.toLowerCase().startsWith("http")
+      ? `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+      : "";
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin: "http://203.0.113.5" }),
+    );
+    const agent = store.insert(
+      "agent",
+      agentSchema.parse({
+        mode: "first",
+        projectId: project.id,
+        name: "Stopped requests",
+        task: "Read the page.",
+        rules: [{ path: "/", methods: ["GET"] }],
+      }),
+    );
+    const run = await runner.startRun(agent.id);
+    store.update("run", run.id, { state: "running" });
+    run.state = "running";
+    const browser = async (action: string, args: object) => {
+      const { observation } = await runner.executor.browserAction(run, {
+        identity: "browser",
+        action,
+        ...args,
+      });
+      return observation.blocked ?? [];
+    };
+    const blocked = [
+      ...(await browser("navigate", { url: "http://203.0.113.5/" })),
+      ...(await browser("wait", {
+        selector: "#stream:text('Stream stopped')",
+      })),
+      ...(await browser("wait", { selector: "#poll:text('Poll stopped')" })),
+    ].join("\n");
+    const approve =
+      "To test it, add http://203.0.113.5:8080 to the agent's other approved sites.";
+    assert(
+      blocked.includes(
+        `Lux stopped this live stream; the site did not fail. ${approve}`,
+      ),
+      blocked,
+    );
+    assert.match(blocked, /add \/private-events to the agent's allowed paths/);
+    // The page does not keep reconnecting, which would mark every later action.
+    const { page } = await runner.executor.page(run, "browser");
+    await page.waitForTimeout(4000);
+    const log = JSON.stringify(store.forRun("event", run.id));
+    assert.equal(log.split("stopped this live stream").length - 1, 2);
+    assert(
+      log.includes(
+        `Lux stopped this request after 60 seconds; the site did not fail. ${approve}`,
+      ),
+      log,
+    );
+  } finally {
+    await runner.executor.close();
+    names.forEach((name, index) => {
+      if (environment[index] === undefined) delete process.env[name];
+      else process.env[name] = environment[index];
+    });
+    for (const socket of tunnels) socket.destroy();
+    for (const server of [app, silent, proxy]) {
       server.closeAllConnections();
       server.close();
     }
@@ -364,86 +473,82 @@ test("the bundled browser server recognizes the patched Playwright", async () =>
   }
 });
 
-test(
-  "background redirect destinations follow saved path and cookie rules",
-  { skip: !browserRoutesRedirects() },
-  async () => {
-    const received: (string | undefined)[] = [];
-    const site = createServer((req, res) => {
-      switch (req.url ?? "") {
-        case "/":
-          res.setHeader("content-type", "text/html");
-          res.setHeader("set-cookie", "session=fixture; Path=/; HttpOnly");
-          return res.end("<!doctype html><title>Browser scope</title>");
-        case "/start":
-          res.writeHead(302, { location: "/middle" });
-          return res.end();
-        case "/middle":
-          res.writeHead(307, { location: "/dependency" });
-          return res.end();
-        case "/dependency":
-          received.push(req.headers.cookie);
-          res.setHeader("set-cookie", "dependency=fixture; Path=/");
-          return res.end("public");
-        default:
-          res.writeHead(404);
-          return res.end();
-      }
-    });
-    await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
-    const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
-    const directory = await mkdtemp(join(tmpdir(), "lux-browser-redirects-"));
-    const store = new Store(directory);
-    const runner = new Runner(store);
-    try {
-      const project = store.insert(
-        "project",
-        projectSchema.parse({ origin, allowLocal: true }),
-      );
-      for (const strictBrowserScope of [true, false]) {
-        const agent = store.insert(
-          "agent",
-          agentSchema.parse({
-            mode: "first",
-            projectId: project.id,
-            name: strictBrowserScope ? "Strict reads" : "Public dependencies",
-            task: "Load the page.",
-            strictBrowserScope,
-            rules: ["/", "/start", "/middle"].map((path) => ({
-              path,
-              methods: ["GET"],
-            })),
-          }),
-        );
-        const run = await runner.startRun(agent.id);
-        store.update("run", run.id, { state: "running" });
-        run.state = "running";
-        const { page } = await runner.executor.page(run, "browser");
-        await page.goto(origin);
-        assert.equal(
-          await page.evaluate(() =>
-            fetch("/start").then(
-              (r) => r.text(),
-              () => "blocked",
-            ),
-          ),
-          strictBrowserScope ? "blocked" : "public",
-        );
-        assert.deepEqual(received, strictBrowserScope ? [] : [undefined]);
-        assert.deepEqual(
-          (await page.context().cookies()).map((cookie) => cookie.name),
-          ["session"],
-        );
-        await runner.executor.closeRun(run.id);
-      }
-    } finally {
-      await runner.executor.close();
-      site.closeAllConnections();
-      site.close();
-      await rm(directory, { recursive: true, force: true });
+test("background redirect destinations follow saved path and cookie rules", async () => {
+  const received: (string | undefined)[] = [];
+  const site = createServer((req, res) => {
+    switch (req.url ?? "") {
+      case "/":
+        res.setHeader("content-type", "text/html");
+        res.setHeader("set-cookie", "session=fixture; Path=/; HttpOnly");
+        return res.end("<!doctype html><title>Browser scope</title>");
+      case "/start":
+        res.writeHead(302, { location: "/middle" });
+        return res.end();
+      case "/middle":
+        res.writeHead(307, { location: "/dependency" });
+        return res.end();
+      case "/dependency":
+        received.push(req.headers.cookie);
+        res.setHeader("set-cookie", "dependency=fixture; Path=/");
+        return res.end("public");
+      default:
+        res.writeHead(404);
+        return res.end();
     }
-  },
-);
+  });
+  await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+  const directory = await mkdtemp(join(tmpdir(), "lux-browser-redirects-"));
+  const store = new Store(directory);
+  const runner = new Runner(store);
+  try {
+    const project = store.insert(
+      "project",
+      projectSchema.parse({ origin, allowLocal: true }),
+    );
+    for (const strictBrowserScope of [true, false]) {
+      const agent = store.insert(
+        "agent",
+        agentSchema.parse({
+          mode: "first",
+          projectId: project.id,
+          name: strictBrowserScope ? "Strict reads" : "Public dependencies",
+          task: "Load the page.",
+          strictBrowserScope,
+          rules: ["/", "/start", "/middle"].map((path) => ({
+            path,
+            methods: ["GET"],
+          })),
+        }),
+      );
+      const run = await runner.startRun(agent.id);
+      store.update("run", run.id, { state: "running" });
+      run.state = "running";
+      const { page } = await runner.executor.page(run, "browser");
+      await page.goto(origin);
+      assert.equal(
+        await page.evaluate(() =>
+          fetch("/start").then(
+            (r) => r.text(),
+            () => "blocked",
+          ),
+        ),
+        strictBrowserScope ? "blocked" : "public",
+      );
+      assert.deepEqual(received, strictBrowserScope ? [] : [undefined]);
+      assert.deepEqual(
+        (await page.context().cookies()).map((cookie) => cookie.name),
+        ["session"],
+      );
+      await runner.executor.closeRun(run.id);
+    }
+  } finally {
+    await runner.executor.close();
+    site.closeAllConnections();
+    site.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("the files of a page share connections", async () => {
   const served = new Map<Socket, number>();

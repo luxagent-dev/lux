@@ -1025,6 +1025,31 @@ export class Executor {
             stripDependencyCredentials(headers);
             return await route.continue({ headers });
           }
+          // Lux reads the whole answer from here on, so a stream never reaches
+          // the page. Say so, or the page looks broken.
+          const stopped = (what: string) => {
+            const { origin, pathname } = new URL(request.url());
+            return `Lux stopped this ${what}; the site did not fail. To test it, add ${origins.includes(origin) ? `${pathname} to the agent's allowed paths` : `${origin} to the agent's other approved sites`}.`;
+          };
+          if (
+            background &&
+            !scoped &&
+            request.headers().accept?.includes("text/event-stream")
+          ) {
+            const reason = stopped("live stream");
+            await failed(new Error(reason));
+            // A failed request makes the page reconnect every few seconds. An
+            // error answer it can read ends the stream.
+            return await route.fulfill({
+              status: 403,
+              contentType: "text/plain",
+              headers: {
+                "access-control-allow-origin": request.headers().origin ?? "*",
+                "access-control-allow-credentials": "true",
+              },
+              body: reason,
+            });
+          }
           // One request on the way to the page's response. A redirect repeats
           // it, so every step passes the same scope and credential checks.
           const send = async (
@@ -1083,6 +1108,14 @@ export class Executor {
               connections: identity.connections,
             }).catch(async (error) => {
               if (!external) await this.uncertain(run, method);
+              if (
+                background &&
+                !asset &&
+                !scoped &&
+                error instanceof Error &&
+                error.name === "TimeoutError"
+              )
+                throw new Error(stopped("request after 60 seconds"));
               throw error;
             });
             network.bytes += response.bytes.length;
