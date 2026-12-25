@@ -7240,6 +7240,9 @@ Escape {
   .finding-inbox-active {
     padding-inline: 0;
   }
+  .finding-inbox-toolbar {
+    gap: var(--space-2);
+  }
   .finding-workspace-trigger,
   .finding-inbox-active button {
     min-height: 44px;
@@ -8870,9 +8873,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   text-align: left;
 }
 @media (max-width: 640px) {
-  .finding-inbox-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
   .finding-saved-view button {
     min-height: 44px;
   }
@@ -10786,10 +10786,11 @@ body:has(.agent-list-resizer[data-dragging]) {
   border-color: var(--color-border-strong);
 }
 @media (max-width: 900px) {
-  /* A tap has no hover. Assign and Mark fixed are in the opened finding and
-     in Manage, so a row on a phone keeps one button. */
+  /* A tap has no hover, so Mark fixed and Manage always show. Assign is
+     also in Manage. */
   .finding-list-row {
-    padding: var(--space-3) var(--space-12) var(--space-3) var(--space-1);
+    padding: var(--space-3) calc(var(--space-12) * 2) var(--space-3)
+      var(--space-1);
     border-bottom: 1px solid var(--color-border);
     border-radius: 0;
   }
@@ -10801,7 +10802,7 @@ body:has(.agent-list-resizer[data-dragging]) {
     opacity: 1;
     pointer-events: auto;
   }
-  .finding-list-actions > :not(:last-child) {
+  .finding-list-actions > :has([aria-label^="Assign"]) {
     display: none;
   }
   .finding-list-actions button {
