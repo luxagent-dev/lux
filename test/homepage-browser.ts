@@ -153,12 +153,12 @@ try {
         [path],
         label,
       );
-    // The navigation moves to the pricing section; the footer opens the page.
+    // The navigation and the footer both move to the pricing section.
     assert.deepEqual(
       await page
         .getByRole("link", { name: "Pricing", exact: true })
         .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-      ["#pricing", "/pricing"],
+      ["#pricing", "#pricing"],
     );
     const links = await page
       .locator("a")

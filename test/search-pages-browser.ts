@@ -349,7 +349,7 @@ async function looks(name: string, options: BrowserContextOptions) {
 
 // Going from the homepage to a guide and back must feel like one site.
 async function oneSite(name: string, options: BrowserContextOptions) {
-  const { context, page, errors } = await open("home", options);
+  const { context, page, errors } = await open("", options);
   let fonts = 0;
   let loads = 0;
   page.on("request", (request) => {
@@ -389,7 +389,7 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   await page.waitForTimeout(800);
   assert.equal(await page.evaluate(() => scrollY), 0);
   await page.getByRole("link", { name: "Lux home" }).click();
-  await page.waitForURL("**/home");
+  await page.waitForURL(`${app.origin}/`);
   await page.getByRole("region", { name: "Product" }).waitFor();
   await page.waitForTimeout(800);
   const { bars, shift } = await page.evaluate(() => ({
@@ -401,22 +401,12 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");
 
-  // Pricing leads to its section on the homepage, and to its page from others.
   const bar = page.getByRole("navigation", { name: "Primary" });
-  const pricing = bar.getByRole("link", { name: "Pricing" });
-  assert.equal(await pricing.getAttribute("href"), "#pricing");
   await page.goto(`${app.origin}/guides/test-mcp-server`);
-  await pricing.click();
-  await page.waitForURL("**/pricing");
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.nav-bar [aria-current="page"]')?.textContent ===
-      "Pricing",
-  );
-
-  // The bar's other links lead to the homepage's sections from any page.
+  assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
+  // From any page, the bar's links lead to the homepage's sections.
   await bar.getByRole("link", { name: "Features" }).click();
-  await page.waitForURL("**/home#features");
+  await page.waitForURL(`${app.origin}/#features`);
   await page.waitForFunction(
     () =>
       Math.abs(
@@ -426,6 +416,85 @@ async function oneSite(name: string, options: BrowserContextOptions) {
   assert.deepEqual(errors, []);
   await context.close();
   checks.push(`${name}: the top bar stays in place from page to page`);
+}
+
+// "/" is the dashboard for someone who is signed in, so the other public pages
+// offer that, and no links to the homepage. The page itself is the same.
+async function signedIn(name: string, options: BrowserContextOptions) {
+  const context = await browser.newContext(options);
+  await context.addCookies([
+    { name: "__client_uat", value: "1766600000", url: app.origin },
+  ]);
+  const page = await context.newPage();
+  await page.route(`${app.origin}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Dashboard</h1>" }),
+  );
+  // What the bar shows at each paint, from the first one.
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const bar = document.querySelector(".nav-bar");
+      if (bar && document.readyState !== "loading")
+        seen.add(
+          [...bar.querySelectorAll("a")]
+            .filter((link) => link.getClientRects().length)
+            .map((link) => {
+              const { x, width } = link.getBoundingClientRect();
+              return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
+            })
+            .join("; "),
+        );
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  await page.waitForTimeout(600);
+  const seen = await page.evaluate(() => [
+    ...((window as any).seen as Set<string>),
+  ]);
+  for (const bar of seen)
+    assert.match(
+      bar,
+      /^Lux \d+ \d+; Dashboard \d+ \d+$/,
+      "Another link flashed.",
+    );
+  // The first text is in a stand-in for the font, up to a pixel wider.
+  const places = seen.map((bar) => bar.match(/\d+/g)!.map(Number));
+  for (const place of places)
+    place.forEach((x, at) =>
+      assert.ok(Math.abs(x - places[0]![at]!) <= 2, seen.join("\n")),
+    );
+  const home = await page
+    .locator("footer a:visible")
+    .evaluateAll((links) =>
+      links
+        .map((link) => link.getAttribute("href")!)
+        .filter((href) => href.startsWith("/#") || href === "/sign-in"),
+    );
+  assert.deepEqual(home, []);
+  await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${output}/signed in ${name}.png` });
+  // The dashboard is another app, so it loads as a new page.
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  await context.close();
+  checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+// The homepage has one address.
+async function oneAddress() {
+  const moved = await fetch(`${app.origin}/home`, { redirect: "manual" });
+  assert.equal(moved.status, 308);
+  assert.equal(
+    new URL(moved.headers.get("location")!, app.origin).pathname,
+    "/",
+  );
+  for (const path of ["", ...paths, ...textPages])
+    assert.doesNotMatch(await read(`/${path}`), /href="\/home["#]/, path);
+  checks.push("The homepage is only at /, and /home leads there");
 }
 
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
@@ -442,6 +511,9 @@ try {
     copying(),
     oneSite("phone", phone),
     oneSite("desktop", desktop),
+    signedIn("phone", phone),
+    signedIn("desktop", desktop),
+    oneAddress(),
   ]);
   // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)

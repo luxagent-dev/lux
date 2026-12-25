@@ -11,7 +11,7 @@ import { HowItWorks } from "./how-it-works.tsx";
 import { Pricing } from "./pricing.tsx";
 import { Replay } from "./replay.tsx";
 
-// "/" and "/home" show the same page, so both point search engines at "/".
+// The server shows this page at "/", so that is the address for search engines.
 export const homepageMetadata: Metadata = {
   title: site.title,
   description: site.description,

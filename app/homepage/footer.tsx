@@ -4,6 +4,10 @@ import { PhotoScene } from "./photo-scene.tsx";
 import { grain, southStack } from "./south-stack.ts";
 import { Container, LogoMark } from "./ui.tsx";
 
+/** Links that lead to the homepage, or to signing in, say nothing to someone who is signed in. */
+const forVisitors = ({ href }: { href: string }) =>
+  href.startsWith("#") || href === "/" || href === "/sign-in";
+
 /** The words sit over the dark upper part of the photograph, which opens up below them. */
 export function Footer() {
   return (
@@ -32,14 +36,17 @@ export function Footer() {
                   key={title}
                   aria-label={title}
                   // The guides have the longest names, so on a phone they get a row.
-                  className={title === "Guides" ? "max-sm:col-span-2" : ""}
+                  className={`${title === "Guides" ? "max-sm:col-span-2" : ""} ${links.every(forVisitors) ? "for-visitors" : ""}`}
                 >
                   <h3 className="text-[1rem] font-medium leading-6 text-[#a0a09e]">
                     {title}
                   </h3>
                   <ul className="mt-1">
                     {links.map((l) => (
-                      <li key={l.label}>
+                      <li
+                        key={l.label}
+                        className={forVisitors(l) ? "for-visitors" : ""}
+                      >
                         <ActionLink
                           to={l}
                           className="inline-block whitespace-nowrap text-[1.125rem] font-medium leading-10 text-[#dededc] transition-colors hover:text-white active:text-white/70 lg:leading-9"

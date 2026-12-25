@@ -67,6 +67,21 @@ html[data-smooth]:has(.landing) {
   }
 }
 
+/* What signed-in.ts marks. */
+html[data-signed-in] .landing .for-visitors,
+html:not([data-signed-in]) .landing .for-members {
+  display: none;
+}
+
+html[data-signed-in] .landing .nav .for-members {
+  display: flex;
+}
+
+/* Without the links in the middle, two pills have one gap to close. */
+html[data-signed-in] .landing .nav:has(.nav-links.for-visitors) {
+  --shift: calc(var(--gap) / 2);
+}
+
 .landing {
   /* The tokens this page's own rules and drawings read as variables. */
   --font-sans:
@@ -291,6 +306,8 @@ html[data-smooth]:has(.landing) {
    */
   .nav {
     --gap: 0.5rem;
+    /* how far the outer pills move to join */
+    --shift: var(--gap);
     --move: 0.42s cubic-bezier(0.32, 0.72, 0.2, 1);
     position: fixed;
     inset: 1rem 0 auto;
@@ -313,7 +330,7 @@ html[data-smooth]:has(.landing) {
 
   .nav-plate {
     position: absolute;
-    inset: 0 var(--gap);
+    inset: 0 var(--shift);
     border-radius: 0.625rem;
     background: #151515;
     box-shadow:
@@ -438,11 +455,11 @@ html[data-smooth]:has(.landing) {
   }
 
   .nav[data-docked] .nav-logo {
-    transform: translateX(var(--gap));
+    transform: translateX(var(--shift));
   }
 
   .nav[data-docked] .nav-account {
-    transform: translateX(calc(var(--gap) * -1));
+    transform: translateX(calc(var(--shift) * -1));
   }
 
   /* leaves only once the bar is in, so the page never shows through */

@@ -6,7 +6,7 @@ import { hrefFrom, PublicLink, useAtHome } from "./action-link.tsx";
 import { useGlide } from "./motion.tsx";
 import { LogoMark } from "./ui.tsx";
 
-type Section = { id: string; nav?: string; page?: string };
+type Section = { id: string; nav?: string };
 type Action = { label: string; href: string };
 
 /** Where the pills join on the way down and part on the way up. Far apart, so a small wobble never flips them. */
@@ -20,6 +20,7 @@ export function Nav({
   pages,
   signIn,
   start,
+  dashboard,
 }: {
   brand: string;
   sections: Section[];
@@ -28,6 +29,8 @@ export function Nav({
   signIn: Action;
   /** Only where there is room for it. */
   start: Action;
+  /** Instead of the two before, for someone who is signed in. */
+  dashboard: Action;
 }) {
   const path = usePathname();
   const atHome = useAtHome();
@@ -37,7 +40,7 @@ export function Nav({
       .map((s) => ({
         id: s.id,
         label: s.nav!,
-        href: (!atHome && s.page) || `#${s.id}`,
+        href: `#${s.id}`,
       })),
     ...pages.map((page) => ({ ...page, id: page.href.slice(1) })),
   ];
@@ -176,7 +179,9 @@ export function Nav({
             <span className="serif wordmark">{brand}</span>
           </span>
         </PublicLink>
-        <div className="nav-pill nav-links">
+        <div
+          className={`nav-pill nav-links ${pages.length ? "" : "for-visitors"}`}
+        >
           <div
             ref={links}
             className="nav-track"
@@ -206,7 +211,7 @@ export function Nav({
                 onClick={
                   atHome && href.startsWith("#") ? () => choose(id) : undefined
                 }
-                className="nav-link"
+                className={`nav-link ${href.startsWith("#") ? "for-visitors" : ""}`}
               >
                 {label}
               </PublicLink>
@@ -214,11 +219,14 @@ export function Nav({
           </div>
         </div>
         <div className="nav-pill nav-account">
-          <a href={signIn.href} className="nav-link">
+          <a href={signIn.href} className="nav-link for-visitors">
             {signIn.label}
           </a>
-          <a href={start.href} className="nav-start">
+          <a href={start.href} className="nav-start for-visitors">
             {start.label}
+          </a>
+          <a href={dashboard.href} className="nav-start for-members">
+            {dashboard.label}
           </a>
         </div>
       </nav>
