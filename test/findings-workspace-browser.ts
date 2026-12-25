@@ -1,4 +1,4 @@
-// Failure cases: opening a finding on a wide screen hides the list or loses its
+// Failure cases: opening a finding on a wide screen moves the list or loses its
 // filters, page or scroll position, also after a reload; Back walks through
 // every finding that was open; the first finding is marked read before anyone
 // opens it; the arrow keys, Enter or Escape stop working; a project in the
@@ -129,7 +129,9 @@ const row = (page: Page, id: string) =>
   page.locator(`.finding-list-row[data-finding-id="${id}"]`);
 const heading = (page: Page, name: string) =>
   page.locator(".finding-page").getByRole("heading", { name, level: 1 });
-const scrolled = (page: Page) => page.evaluate(() => window.scrollY);
+// On a wide screen the list scrolls beside the finding, on its own.
+const scrolled = (page: Page) =>
+  page.locator(".finding-inbox-list").evaluate((list) => list.scrollTop);
 const rows = (page: Page, count: number) =>
   page.waitForFunction(
     (expected) =>
@@ -186,7 +188,7 @@ try {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(new URL("#findings", page.url()).toString());
-    // The list fills the page. Nothing opens, or becomes read, by itself.
+    // Nothing opens, or becomes read, by itself.
     await rows(page, 50);
     await page.waitForLoadState("networkidle");
     assert.equal(await page.locator(".finding-page").count(), 0);
@@ -202,7 +204,7 @@ try {
       workspace ? "Northwind" : "Personal",
     );
     assert.equal(await page.locator("#home-nav").count(), 0, "No Home page");
-    const { edge } = await checkRowEdges(page, undefined, false);
+    const { edge } = await checkRowEdges(page);
 
     // The sidebar's top row and the page header share one center.
     const middles = await page.evaluate(() =>
@@ -248,21 +250,31 @@ try {
       row(page, target).getByRole("link").click(),
     ]);
     await heading(page, data.titles[56]!).waitFor();
-    assert.equal(await page.locator(".finding-list-row").count(), 0);
-    assert.equal(await scrolled(page), 0, "A finding opens at its top");
+    await rows(page, 30);
+    assert.equal(await scrolled(page), top, "The list stays where it was");
+    assert.equal(
+      await page.evaluate(() => window.scrollY),
+      0,
+      "A finding opens at its top",
+    );
     assert.equal(await page.title(), `${data.titles[56]} · Lux`);
     assert.equal(await place(page), `${at + 1} of 30`);
+    // A row under the pointer shows its menu instead of its age.
+    await page.mouse.move(0, 0);
     assert.deepEqual((await app.audit(page, `${label}-finding`)).findings, []);
     await page.goBack();
     await page.waitForURL(listAddress);
     await rows(page, 30);
     await page.waitForFunction(
-      (expected) => Math.abs(window.scrollY - expected) <= 1,
+      (expected) =>
+        Math.abs(
+          document.querySelector(".finding-inbox-list")!.scrollTop - expected,
+        ) <= 1,
       top,
     );
     assert.equal(await focusedRow(page), target);
     assert.equal(await row(page, target).getAttribute("data-read"), "true");
-    await checkRowEdges(page, edge, false);
+    await checkRowEdges(page, edge);
 
     // The address opens the same finding, also after a reload.
     await row(page, target).getByRole("link").click();
@@ -274,8 +286,9 @@ try {
     const shared = await context.newPage();
     await shared.goto(address);
     await heading(shared, data.titles[56]!).waitFor();
-    // Without a list there is nothing to step through.
-    assert.equal(await shared.locator(".finding-steps").count(), 0);
+    // The link brings its list along.
+    await row(shared, target).locator('[aria-current="true"]').waitFor();
+    assert.match(await place(shared), / of 60$/);
     // A finding that is not there says so in one place, at the top.
     await shared.goto("about:blank");
     await shared.goto(new URL(`/#finding/${randomUUID()}`, address).href);
@@ -284,17 +297,19 @@ try {
     assert((await missing.boundingBox())!.height < 320, "It is not stretched");
     await shared.close();
 
-    // Next, previous, J and K follow the list. Back is still the list.
+    // Next and previous follow the list. Back is still the list.
     await page
       .getByRole("button", { name: "Next finding", exact: true })
       .click();
     await heading(page, order[at + 1]!).waitFor();
     assert.equal(await place(page), `${at + 2} of 30`);
-    await page.keyboard.press("k");
+    const previous = page.getByRole("button", {
+      name: "Previous finding",
+      exact: true,
+    });
+    await previous.click();
     await heading(page, order[at]!).waitFor();
-    await page
-      .getByRole("button", { name: "Previous finding", exact: true })
-      .click();
+    await previous.click();
     await heading(page, order[at - 1]!).waitFor();
     await page.goBack();
     await page.waitForURL(listAddress);
@@ -366,12 +381,14 @@ try {
       () =>
         document.querySelector(".finding-place")?.textContent === "50 of 60",
     );
-    await page.keyboard.press("j");
+    await page
+      .getByRole("button", { name: "Next finding", exact: true })
+      .click();
     await page.waitForFunction(
       () =>
         document.querySelector(".finding-place")?.textContent === "51 of 60",
     );
-    // Back shows the page that finding is on.
+    // The list goes along to the page that finding is on.
     await page.keyboard.press("Escape");
     await rows(page, 10);
 
@@ -394,7 +411,7 @@ try {
       new URL("#findings?search=Finding+1", phone.page.url()).toString(),
     );
     await rows(phone.page, 10);
-    await checkRowEdges(phone.page, undefined, true);
+    await checkRowEdges(phone.page);
     assert.deepEqual(
       (await app.audit(phone.page, `${label}-phone-list`)).findings,
       [],
@@ -419,6 +436,22 @@ try {
       .getByRole("navigation", { name: "Breadcrumb" })
       .getByRole("link", { name: "Findings", exact: true })
       .tap();
+    await rows(phone.page, 10);
+    // With no list beside it, J and K step from finding to finding.
+    await row(phone.page, data.ids[17]!).getByRole("link").tap();
+    await heading(phone.page, data.titles[17]!).waitFor();
+    const from = await place(phone.page);
+    await phone.page.keyboard.press("j");
+    await phone.page.waitForFunction(
+      (from) =>
+        ![from, undefined].includes(
+          document.querySelector(".finding-place")?.textContent ?? undefined,
+        ),
+      from,
+    );
+    await phone.page.keyboard.press("k");
+    await heading(phone.page, data.titles[17]!).waitFor();
+    await phone.page.goBack();
     await rows(phone.page, 10);
     await phone.page
       .getByRole("button", { name: "Clear search: Finding 1", exact: true })

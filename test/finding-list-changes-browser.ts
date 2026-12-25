@@ -288,15 +288,15 @@ try {
 
         await check(`${at}: the sidebar counts at once`, async () => {
           await list(page);
-          const open = page.locator("#findings-nav");
-          await page.waitForFunction(
-            (n) =>
-              document
-                .querySelector("#findings-nav")
-                ?.textContent?.includes(String(n)),
-            count,
-          );
-          await pickInRowMenu(page, row(10), "Manage…");
+          const counts = (unread: number) =>
+            page.waitForFunction(
+              (text) =>
+                document.querySelector("#findings-nav")?.textContent === text,
+              `Findings${unread}`,
+              { timeout: 5000 },
+            );
+          await counts(2);
+          await pickInRowMenu(page, row(0), "Manage…");
           const dialog = page.getByRole("dialog");
           await dialog
             .getByRole("combobox", { name: "State", exact: true })
@@ -311,20 +311,12 @@ try {
           await dialog
             .getByRole("button", { name: "Save changes", exact: true })
             .click();
-          await page.waitForFunction(
-            (n) =>
-              document
-                .querySelector("#findings-nav")
-                ?.textContent?.includes(String(n)),
-            count - 1,
-            { timeout: 5000 },
-          );
-          assert(await open.isVisible());
+          await counts(1);
         });
         // Put it back for the checks that count rows.
         await f.pool.query(
           "UPDATE lux_records SET data=data-'snoozedUntil' WHERE kind='finding' AND id=$1",
-          [ids[10]],
+          [ids[0]],
         );
       }
 
@@ -334,7 +326,11 @@ try {
         await list(page);
         await row(40).scrollIntoViewIfNeeded();
         await page.waitForTimeout(200);
-        const top = await page.evaluate(() => window.scrollY);
+        // Beside a finding the list scrolls on its own.
+        const scroller = width === 1440 ? ".finding-inbox-list" : "html";
+        const top = await page
+          .locator(scroller)
+          .evaluate((element) => element.scrollTop);
         assert(top > 200, `The list was scrolled to ${top}`);
         await row(40).getByRole("link").click();
         await page
@@ -348,8 +344,9 @@ try {
         await page.goBack();
         await row(40).waitFor();
         await page.waitForFunction(
-          (top) => Math.abs(window.scrollY - top) <= 1,
-          top,
+          ([scroller, top]) =>
+            Math.abs(document.querySelector(scroller)!.scrollTop - top) <= 1,
+          [scroller, top] as const,
           { timeout: 5000 },
         );
       });

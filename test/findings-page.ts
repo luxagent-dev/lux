@@ -66,10 +66,10 @@ export const rowEdges = (page: Page) =>
       return {
         unread: row.hasAttribute("data-unread"),
         gap: (() => {
-          const dot = row.querySelector(".finding-list-lead > .unread-dot");
-          const mark = row.querySelector(".finding-list-lead svg");
-          return dot && mark
-            ? mark.getBoundingClientRect().left -
+          const dot = row.querySelector(".finding-list-dot > .unread-dot");
+          const title = row.querySelector(".finding-list-title a");
+          return dot && title
+            ? title.getBoundingClientRect().left -
                 dot.getBoundingClientRect().right
             : undefined;
         })(),
@@ -80,19 +80,18 @@ export const rowEdges = (page: Page) =>
   );
 
 /** Unread, read, selected or not, every title starts on one line. */
-export async function checkRowEdges(
-  page: Page,
-  expected: number | undefined,
-  stacked: boolean,
-) {
+export async function checkRowEdges(page: Page, expected?: number) {
   const rows = await rowEdges(page);
   assert(rows.length > 1);
   const edge = expected ?? rows[0]!.title;
   for (const row of rows) {
     assert.equal(row.title, edge, "Every title starts on the same line");
-    assert(row.gap === undefined || row.gap >= 6, `Unread dot: ${row.gap}px`);
-    if (stacked)
-      assert.equal(row.facts, edge, "The second line starts under the title");
+    // Next to its title: apart from it, and nowhere else.
+    assert(
+      row.gap === undefined || (row.gap >= 6 && row.gap <= 12),
+      `Unread dot: ${row.gap}px`,
+    );
+    assert.equal(row.facts, edge, "The second line starts under the title");
   }
   return { edge, unread: rows.map((row) => row.unread) };
 }

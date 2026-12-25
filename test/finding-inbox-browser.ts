@@ -244,7 +244,7 @@ try {
     false,
   );
   // Read, unread and picked rows all start their titles on one line.
-  const { edge, unread } = await checkRowEdges(page, undefined, false);
+  const { edge, unread } = await checkRowEdges(page);
   assert(unread.every(Boolean), "Every finding starts unread");
   await pickInFindingsMenu(page, "More filters");
   assert.equal(
@@ -290,7 +290,7 @@ try {
     findings[0]!.id,
   );
   assert((await store.get("finding", findings[0]!.id)).readBy?.[reader]);
-  assert.deepEqual((await checkRowEdges(page, edge, false)).unread.toSorted(), [
+  assert.deepEqual((await checkRowEdges(page, edge)).unread.toSorted(), [
     false,
     true,
     true,
@@ -316,9 +316,11 @@ try {
   await page.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
   await page.locator(".queue-detail-card").waitFor();
   await page.goBack();
-  await page.waitForFunction(
-    () => document.querySelectorAll(".finding-list-row").length === 1,
-  );
+  // It stays, read, in the list it was opened from.
+  await page
+    .locator(`[data-finding-id="${findings[1]!.id}"][data-read="true"]`)
+    .waitFor();
+  assert.equal(await page.locator(".finding-list-row").count(), 2);
   await page
     .getByRole("button", { name: "Remove unread filter", exact: true })
     .click();
@@ -380,7 +382,7 @@ try {
 
   await pickInFindingsMenu(page, "Select findings");
   await page.getByLabel(`Select ${titles[0]}`, { exact: true }).waitFor();
-  await checkRowEdges(page, edge, false);
+  await checkRowEdges(page, edge);
   await page.getByLabel(`Select ${titles[0]}`, { exact: true }).check();
   await page.getByLabel(`Select ${titles[1]}`, { exact: true }).check();
   failAssignment = findings[1]!.id;
@@ -508,7 +510,7 @@ try {
   await phone
     .locator(".mobile-topbar .workspace-switcher")
     .waitFor({ state: "visible" });
-  const phoneEdges = await checkRowEdges(phone, undefined, true);
+  const phoneEdges = await checkRowEdges(phone);
   assert.deepEqual(phoneEdges.unread.toSorted(), [false, false, false]);
   const menu = await openFindingsMenu(phone);
   for (const name of ["Select findings", "Export CSV", "Notifications"])
