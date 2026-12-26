@@ -182,7 +182,7 @@ try {
         }
         return timer(fn, delay, ...args);
       }) as typeof window.setTimeout;
-      document.querySelectorAll = ((s: string) => {
+      document.querySelectorAll = (s: string) => {
         const result = query(s);
         if (s === "body, body *" && release) {
           console.log(
@@ -200,7 +200,7 @@ try {
           queueMicrotask(start);
         }
         return result;
-      }) as typeof document.querySelectorAll;
+      };
       Element.prototype.getAttribute = function (name) {
         const result = attribute.call(this, name);
         if (name === "aria-controls" && !this.isConnected && result)
