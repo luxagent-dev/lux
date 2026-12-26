@@ -12,6 +12,7 @@ import * as z from "zod";
 import { isPersonRemoved } from "./account-status.ts";
 import { FormFieldError } from "./user-error.ts";
 import { ensure, UserError } from "./domain.ts";
+import { emailAvailable, sendEmail } from "./email.ts";
 import {
   FINDING_INVITER_ACTIVE,
   INVITATION_ENDED,
@@ -19,6 +20,7 @@ import {
 } from "./invitation-access.ts";
 import {
   identityKind,
+  memberId,
   personId,
   personOwner,
   requirePersonId,
@@ -27,7 +29,13 @@ import {
 } from "./identity.ts";
 import { log } from "./operational-logs.ts";
 import { database, PostgresStore } from "./postgres.ts";
-import { enforceRate } from "./request-rates.ts";
+import {
+  DAY_MS,
+  enforceRate,
+  RateLimitError,
+  returnRate,
+  type RateRule,
+} from "./request-rates.ts";
 import { digest as tokenDigest } from "./secrets.ts";
 import { SsoError, ssoSettings, type SsoIdentity } from "./local-sso.ts";
 
@@ -46,8 +54,29 @@ export const SESSION_COOKIE = "lux_session";
 export const MINIMUM_PASSWORD_LENGTH = 12;
 const SESSION_DAYS = 30;
 const RESET_HOURS = 24;
-// Password guesses allowed per minute across the whole server.
-const SIGN_IN_ATTEMPTS_PER_MINUTE = 30;
+const ACTIVATION_MINUTES = 15;
+// Passwords checked per minute: for one address, and for all sign-ins together.
+const PASSWORD_ATTEMPTS = { address: 10, server: 60 };
+// Addresses without an account share these. The number of counters is fixed.
+const ADDRESS_COUNTERS = 16384;
+// Every other limit on getting into an account, per minute unless it says day.
+// `each` is one link, account or address. `source` is one inviter or company.
+// `server` is everyone together. `unusable` is for attempts that can't succeed.
+// The server owner's own invitations have only the limit for `each`.
+const ACCOUNT_LIMITS = {
+  "invited-account": { each: 10, source: 20, server: 60, unusable: 30 },
+  "password-reset": { each: 10, source: 0, server: 30, unusable: 30 },
+  "sso-sign-in": { each: 10, source: 0, server: 30, unusable: 30 },
+  code: {
+    each: 2,
+    eachDay: 10,
+    source: 20,
+    sourceDay: 500,
+    server: 60,
+    serverDay: 2000,
+    unusable: 30,
+  },
+} as const;
 
 export const localOwner = (id: string) => personOwner(id, "local");
 export const isServerOwner = (owner: string) =>
@@ -202,19 +231,20 @@ async function findPerson(id: string) {
 }
 
 async function findPersonByEmail(email: string) {
-  if (email === ownerSettings().email) return ownerPerson();
+  // Every address does the same work.
   const row = (
     await database().query(
       "SELECT * FROM lux_local_people WHERE email=$1 AND removed_at IS NULL",
       [email],
     )
   ).rows[0];
+  if (email === ownerSettings().email) return ownerPerson();
   return row ? personRow(row) : undefined;
 }
 
-// The owner's address comes from the operator. Everyone else's came from an
-// invitation link given to that address or from the identity provider, so
-// all count as verified.
+// The owner's address comes from the operator. Everyone else's was confirmed by
+// an emailed code, the owner's own invitation or the identity provider. People
+// who joined before that keep their access; email_verified marks them.
 const account = (person: LocalPerson): Account => ({
   label: person.email,
   primaryEmail: person.email,
@@ -259,13 +289,52 @@ export async function readSession(value: string | undefined, now = Date.now()) {
   return { personId: person.id, sessionId: sessionId(person) };
 }
 
-async function limitSignInAttempts() {
-  await enforceRate(database, {
-    key: "password-sign-in",
+// Counts one password for this address, whether or not it has an account.
+async function limitAddress(address: string, person?: LocalPerson) {
+  // Spreads addresses over the counters.
+  const counter =
+    person?.id ??
+    Buffer.from(
+      mac(`password attempts ${address}`),
+      "base64url",
+    ).readUInt32BE() % ADDRESS_COUNTERS;
+  await limitPasswords(
+    `password-sign-in:${counter}`,
+    PASSWORD_ATTEMPTS.address,
+  );
+}
+
+const limitPasswords = (key: string, attempts: number) =>
+  enforceRate(database, {
+    key,
     bucket: "write",
-    limit: SIGN_IN_ATTEMPTS_PER_MINUTE,
+    limit: attempts,
     storage: "refuse",
   });
+
+// The limits for invitations, reset links and single sign-on. Unusable links
+// have a separate one.
+// `holder` is the link or account used, and `sources` are who shares a limit for
+// it. `alone` counts only the holder.
+async function limitAttempts(
+  kind: Exclude<keyof typeof ACCOUNT_LIMITS, "code">,
+  usable: boolean,
+  holder: string,
+  { sources = [], alone = false }: { sources?: string[]; alone?: boolean } = {},
+) {
+  const limit = (key: string, attempts: number) =>
+    enforceRate(database, {
+      key,
+      bucket: "write",
+      limit: attempts,
+      storage: "refuse",
+    });
+  const limits = ACCOUNT_LIMITS[kind];
+  if (!usable) return limit(`${kind}-invalid`, limits.unusable);
+  await limit(`${kind}:${tokenDigest(holder)}`, limits.each);
+  if (alone) return;
+  for (const source of sources) await limit(`${kind}:${source}`, limits.source);
+  await limit(kind, limits.server);
 }
 
 // With LUX_REQUIRE_SSO, only the server owner may use a password: the
@@ -285,18 +354,28 @@ function requirePasswords(refusal: string) {
 }
 
 export async function signIn(email: string, password: string) {
-  await limitSignInAttempts();
   const address = emailInput.safeParse(email);
-  const sso = passwordsOff();
-  if (sso && address.data !== ownerSettings().email)
-    throw new UserError(`Continue with ${sso.name} to sign in.`, 401);
   const person = address.success
     ? await findPersonByEmail(address.data)
     : undefined;
-  const matches =
-    person?.id === OWNER_ID
-      ? timingSafeEqual(sha256(password), sha256(ownerSettings().password))
-      : await passwordMatches(password, person?.passwordHash ?? null);
+  await limitAddress(address.data ?? "", person);
+  const ownerMatches =
+    timingSafeEqual(sha256(password), sha256(ownerSettings().password)) &&
+    person?.id === OWNER_ID;
+  try {
+    await limitPasswords("password-sign-in", PASSWORD_ATTEMPTS.server);
+  } catch (error) {
+    // The owner's password was checked above.
+    if (ownerMatches && error instanceof RateLimitError)
+      return startSession(person);
+    throw error;
+  }
+  const sso = passwordsOff();
+  if (sso && address.data !== ownerSettings().email)
+    throw new UserError(`Continue with ${sso.name} to sign in.`, 401);
+  // Every sign-in does the same work.
+  const saved = await passwordMatches(password, person?.passwordHash ?? null);
+  const matches = person?.id === OWNER_ID ? ownerMatches : saved;
   if (!person || !matches)
     throw new UserError("That email and password don't match.", 401);
   return startSession(person);
@@ -305,13 +384,13 @@ export async function signIn(email: string, password: string) {
 // --- Joining through an invitation ---------------------------------------------
 
 // The two kinds of invitation link, by their query parameter. Each names the
-// address it was sent to; either can be used to make an account.
+// invited address. The link alone doesn't confirm the address.
 export const INVITATION_LINKS = {
-  workspaceInvite: `SELECT i.email,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
+  workspaceInvite: `SELECT i.email,i.owner,i.created_by,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
      WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
-       AND i.expires_at>now() AND w.deleted_at IS NULL AND ${WORKSPACE_INVITER_ACTIVE}`,
-  findingInvite: `SELECT i.email,'a shared findings queue' AS name FROM lux_finding_team_invites i
-     WHERE i.token_hash=$1 AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now()
+       AND i.expires_at>statement_timestamp() AND w.deleted_at IS NULL AND ${WORKSPACE_INVITER_ACTIVE}`,
+  findingInvite: `SELECT i.email,i.owner,i.created_by,'a shared findings queue' AS name FROM lux_finding_team_invites i
+     WHERE i.token_hash=$1 AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>statement_timestamp()
        AND ${FINDING_INVITER_ACTIVE}`,
 } as const;
 export type InvitationLink = keyof typeof INVITATION_LINKS;
@@ -325,6 +404,39 @@ export function invitationInPath(path: string) {
   }
 }
 
+// How an invited person shows that the address is theirs. Without email, the
+// server owner's own invitation is enough: the owner already controls every
+// account on the server. Findings queue invitations store the inviter's bare ID.
+const invitedByOwner = (invitedBy: string) =>
+  invitedBy === OWNER_ID || isServerOwner(invitedBy);
+
+const addressProof = (invitedBy: string) =>
+  emailAvailable() ? "code" : invitedByOwner(invitedBy) ? "owner" : undefined;
+
+// Whether this person's invitations only work for people who have an account.
+export const inviteesNeedAccount = (inviter: string) =>
+  !ssoSettings() && !addressProof(inviter);
+
+export const ownerMustInvite =
+  "Only the server owner can invite people who don't have an account yet. Ask them for an invitation.";
+
+// A service account acts for the person who made it, directly or through
+// another service account.
+async function personBehind(actor: string) {
+  const { rows } = await database().query(
+    `WITH RECURSIVE makers(actor,depth) AS (
+       SELECT $1::text,0
+       UNION ALL
+       SELECT s.created_by,m.depth+1 FROM makers m
+       JOIN lux_workspace_service_accounts s
+         ON s.id=CASE WHEN m.actor ~ '^service:[0-9a-f-]{36}$' THEN substr(m.actor,9)::uuid END
+       WHERE m.depth<100
+     ) SELECT actor FROM makers ORDER BY depth DESC LIMIT 1`,
+    [actor],
+  );
+  return rows[0]!.actor as string;
+}
+
 // The invitation behind a link, while someone can still use it to join.
 export async function pendingInvitation(link: InvitationLink, token: string) {
   if (!linkToken.test(token)) return;
@@ -332,7 +444,18 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
     await database().query(INVITATION_LINKS[link], [tokenDigest(token)])
   ).rows[0];
   return row
-    ? { email: row.email as string, joining: row.name as string }
+    ? {
+        email: row.email as string,
+        joining: row.name as string,
+        proof: addressProof(row.created_by as string),
+        // The server owner's own invitations share no limit.
+        alone: invitedByOwner(row.created_by as string),
+        // Who shares a limit for this invitation: the inviter and the company.
+        sources: [
+          `by:${memberId(await personBehind(row.created_by as string))}`,
+          `for:${row.owner}`,
+        ],
+      }
     : undefined;
 }
 
@@ -340,40 +463,173 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
 const ALREADY_JOINED =
   "This email has an account. Sign in, then reopen the invitation.";
 
+// Counts one code, from the narrowest limit to the widest and the day before the
+// minute that everyone shares. A code that is refused counts only toward its
+// address for this minute. Returns what to do when the email fails.
+async function limitCodes({
+  email,
+  sources,
+  alone,
+}: {
+  email: string;
+  sources: string[];
+  alone: boolean;
+}) {
+  const now = new Date();
+  const limits = ACCOUNT_LIMITS.code;
+  const everyone = "local-activation-email";
+  const own = `${everyone}:${tokenDigest(email)}`;
+  const shared = alone ? [] : sources.map((source) => `${everyone}:${source}`);
+  const rule = (key: string, limit: number): RateRule => ({
+    key,
+    bucket: "write",
+    limit,
+    storage: "refuse",
+  });
+  const day = (key: string, limit: number): RateRule => ({
+    ...rule(`${key}:day`, limit),
+    windowMs: DAY_MS,
+  });
+  await enforceRate(database, rule(own, limits.each), now);
+  const counted: RateRule[] = [];
+  const takeBack = async () => {
+    for (const item of counted.splice(0)) await returnRate(database, item, now);
+  };
+  for (const item of [
+    day(own, limits.eachDay),
+    ...shared.map((key) => rule(key, limits.source)),
+    ...shared.map((key) => day(key, limits.sourceDay)),
+    ...(alone
+      ? []
+      : [day(everyone, limits.serverDay), rule(everyone, limits.server)]),
+  ]) {
+    counted.push(item);
+    try {
+      await enforceRate(database, item, now);
+    } catch (error) {
+      if (!(error instanceof RateLimitError)) throw error;
+      await takeBack();
+      if (!item.windowMs) throw error;
+      const hours = Math.ceil(error.retryAfter / 3600);
+      throw new UserError(
+        `No more codes can be sent for now. Try again in ${hours === 1 ? "1 hour" : `${hours} hours`}.`,
+        429,
+      );
+    }
+  }
+  // An email that failed still counts for its inviter and company this minute.
+  return async () => {
+    for (const item of counted.splice(0))
+      if (item.windowMs || item.key === everyone)
+        await returnRate(database, item, now);
+  };
+}
+
+// Emails the invited address a code. Only someone who can read that mailbox
+// can then make the account.
+export async function sendActivationCode(link: InvitationLink, token: string) {
+  requirePasswords("Passwords are off.");
+  const invitation = await pendingInvitation(link, token);
+  if (!invitation) {
+    await enforceRate(database, {
+      key: "local-activation-invalid",
+      bucket: "write",
+      limit: ACCOUNT_LIMITS.code.unusable,
+      storage: "refuse",
+    });
+    throw new UserError(INVITATION_ENDED, 404);
+  }
+  ensure(!(await findPersonByEmail(invitation.email)), ALREADY_JOINED, 409);
+  const returnCode = await limitCodes(invitation);
+  const code = randomBytes(24).toString("hex");
+  const db = database();
+  await db.query("DELETE FROM lux_local_activations WHERE expires_at<=now()");
+  await db.query(
+    `INSERT INTO lux_local_activations(token_hash,invitation_hash,email,expires_at)
+     VALUES($1,$2,$3,now()+make_interval(mins=>$4))`,
+    [
+      tokenDigest(code),
+      tokenDigest(token),
+      invitation.email,
+      ACTIVATION_MINUTES,
+    ],
+  );
+  try {
+    await sendEmail({
+      to: invitation.email,
+      subject: "Your Lux verification code",
+      text: `Enter this code to create your Lux account: ${code}\n\nIt works for ${ACTIVATION_MINUTES} minutes. If you didn't ask for it, ignore this email.`,
+    });
+  } catch (error) {
+    log.error("The account verification code was not emailed.", error);
+    await returnCode();
+    throw new UserError(
+      "Lux couldn't email the code. Try again, or ask the server owner to check the email settings.",
+      502,
+    );
+  }
+}
+
 // Makes an account for the invited address. The person then joins through
 // the usual invitation flow, signed in.
 export async function createAccountFromInvitation(
   link: InvitationLink,
   token: string,
   password: string,
+  code = "",
 ) {
-  await limitSignInAttempts();
-  requirePasswords("Passwords are off.");
   const invitation = await pendingInvitation(link, token);
+  await limitAttempts(
+    "invited-account",
+    Boolean(invitation),
+    token,
+    invitation,
+  );
+  requirePasswords("Passwords are off.");
   ensure(invitation, INVITATION_ENDED, 404);
+  const { email, proof } = invitation;
   const chosen = chosenPassword(password);
-  if (await findPersonByEmail(invitation.email))
+  if (await findPersonByEmail(email))
     throw new FormFieldError("email", ALREADY_JOINED, 409);
+  ensure(proof, ownerMustInvite, 403);
   const person: LocalPerson = {
     id: randomUUID(),
-    email: invitation.email,
+    email,
     revision: randomUUID(),
     passwordHash: await hashPassword(chosen),
   };
+  const store = new PostgresStore("__local_accounts__");
   try {
-    // The invitation may have ended since it was read.
-    const created = await database().query(
-      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision)
-       SELECT $2::uuid,$3,$4,$5::uuid FROM (${INVITATION_LINKS[link]}) invitation`,
-      [
-        tokenDigest(token),
-        person.id,
-        person.email,
-        person.passwordHash,
-        person.revision,
-      ],
-    );
-    ensure(created.rowCount, INVITATION_ENDED, 404);
+    await store.transaction(async () => {
+      if (proof === "code") {
+        const used = await store.query(
+          `DELETE FROM lux_local_activations
+           WHERE token_hash=$1 AND invitation_hash=$2 AND email=$3 AND expires_at>statement_timestamp()`,
+          [tokenDigest(code.trim().toLowerCase()), tokenDigest(token), email],
+        );
+        if (!used.rowCount)
+          throw new FormFieldError(
+            "code",
+            "That code doesn't work. Check it, or send a new one.",
+          );
+      }
+      // The invitation may have ended since it was read.
+      const created = await store.query(
+        `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,email_verified)
+         SELECT $2::uuid,$3,$4,$5::uuid,true FROM (${INVITATION_LINKS[link]}) invitation`,
+        [
+          tokenDigest(token),
+          person.id,
+          person.email,
+          person.passwordHash,
+          person.revision,
+        ],
+      );
+      ensure(created.rowCount, INVITATION_ENDED, 404);
+      await store.query("DELETE FROM lux_local_activations WHERE email=$1", [
+        email,
+      ]);
+    });
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
@@ -393,18 +649,27 @@ const ssoLink = (identity: SsoIdentity) => [identity.issuer, identity.subject];
 // invitation link sent to that address, a new person. Anyone else needs an
 // invitation first.
 export async function signInWithSso(identity: SsoIdentity) {
-  await limitSignInAttempts();
   const linked = (
     await database().query(
       "SELECT * FROM lux_local_people WHERE sso_issuer=$1 AND sso_subject=$2 AND removed_at IS NULL",
       ssoLink(identity),
     )
   ).rows[0];
-  if (linked) return startSession(personRow(linked));
-  if (identity.email === ownerSettings().email)
-    return startSession(ownerPerson());
-
+  const owner = identity.email === ownerSettings().email;
   const existing = await findPersonByEmail(identity.email);
+  const link = invitationInPath(identity.returnPath);
+  const invitation = link && (await pendingInvitation(link.link, link.token));
+  await limitAttempts(
+    "sso-sign-in",
+    Boolean(linked) ||
+      owner ||
+      (existing
+        ? !existing.sso
+        : invitation?.email.toLowerCase() === identity.email),
+    ssoLink(identity).join(" "),
+  );
+  if (linked) return startSession(personRow(linked));
+  if (owner) return startSession(ownerPerson());
   if (existing) {
     if (existing.sso) throw new SsoError("other-account");
     const updated = await database()
@@ -421,8 +686,6 @@ export async function signInWithSso(identity: SsoIdentity) {
     return startSession(existing);
   }
 
-  const link = invitationInPath(identity.returnPath);
-  const invitation = link && (await pendingInvitation(link.link, link.token));
   if (!invitation) throw new SsoError("no-account");
   if (invitation.email.toLowerCase() !== identity.email)
     throw new SsoError("other-address");
@@ -436,8 +699,8 @@ export async function signInWithSso(identity: SsoIdentity) {
   try {
     // The invitation may have ended since it was read.
     const created = await database().query(
-      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject)
-       SELECT $2::uuid,$3,NULL,$4::uuid,$5,$6 FROM (${INVITATION_LINKS[link.link]}) invitation`,
+      `INSERT INTO lux_local_people(id,email,password_hash,sign_in_revision,sso_issuer,sso_subject,email_verified)
+       SELECT $2::uuid,$3,NULL,$4::uuid,$5,$6,true FROM (${INVITATION_LINKS[link.link]}) invitation`,
       [
         tokenDigest(link.token),
         person.id,
@@ -476,9 +739,9 @@ export async function changePassword(
 ) {
   ensure(id !== OWNER_ID, ownerPasswordNote, 409);
   requirePasswords("There's no Lux password to change.");
-  await limitSignInAttempts();
   const person = await findPerson(id);
   ensure(person, "Account not found.", 404);
+  await limitAddress(person.email, person);
   if (!(await passwordMatches(current, person.passwordHash)))
     throw new FormFieldError(
       "current_password",
@@ -542,9 +805,14 @@ export async function pendingReset(token: string) {
   return row ? { email: row.email as string } : undefined;
 }
 
+const resetEnded =
+  "This reset link has expired or was already used. Ask the server owner for a new one.";
+
 export async function resetPassword(token: string, password: string) {
-  await limitSignInAttempts();
+  const pending = await pendingReset(token);
+  await limitAttempts("password-reset", Boolean(pending), token);
   requirePasswords("Reset links are off.");
+  ensure(pending, resetEnded, 404);
   const chosen = chosenPassword(password);
   const hash = await hashPassword(chosen);
   const store = new PostgresStore("__local_accounts__");
@@ -556,14 +824,10 @@ export async function resetPassword(token: string, password: string) {
         `SELECT r.id,r.person_id FROM lux_local_password_resets r JOIN lux_local_people p ON p.id=r.person_id
          WHERE r.token_hash=$1 AND r.used_at IS NULL AND r.expires_at>now() AND p.removed_at IS NULL
          FOR UPDATE OF r,p`,
-        [tokenDigest(linkToken.test(token) ? token : "")],
+        [tokenDigest(token)],
       )
     ).rows[0];
-    ensure(
-      reset,
-      "This reset link has expired or was already used. Ask the server owner for a new one.",
-      404,
-    );
+    ensure(reset, resetEnded, 404);
     await store.query(
       "UPDATE lux_local_password_resets SET used_at=now() WHERE id=$1",
       [reset.id],
