@@ -3,8 +3,9 @@
 // arrives; keeping it breaks Back to the dashboard's first page; another page
 // shows for a moment when the dashboard takes the place of its loading frame;
 // the refresh builds the dashboard again, and typed text or the scroll is lost;
-// the page area is empty while the dashboard starts, or for good when some of
-// its code never arrives; a page that isn't open is announced as the current one;
+// the page area is empty while the dashboard starts, for good when some of its
+// code never arrives, or again when other placeholders or the page take over;
+// a page that isn't open is announced as the current one;
 // while the dashboard starts, one row of the menu is paler than the others.
 // Uses the production Next server and PostgreSQL. Clerk's own form needs Clerk,
 // so the test takes the same steps through Next's router that its library takes.
@@ -194,7 +195,7 @@ try {
       [owner, kind, record.id, JSON.stringify(record)],
     );
   type Look = { address: string; page: string; mark: string };
-  type Shown = Window & { shown: Look[]; frames: string[] };
+  type Shown = Window & { shown: Look[]; frames: string[]; drawn: boolean };
   /** Notes every page and navigation mark that is visible, at each change. */
   const watch = () => {
     const shown: Look[] = [];
@@ -227,9 +228,15 @@ try {
       if (last?.address !== address || last.page !== page || last.mark !== mark)
         shown.push({ address, page, mark });
     };
-    // Each frame the browser draws has a page or placeholders in it.
+    // Once the browser has drawn a page or placeholders, each frame has one of
+    // them in it. The frames before are the HTML arriving, whose placeholders
+    // come last; the test holds the server to see that they are there.
     const frames: string[] = [];
-    Object.assign(window, { frames });
+    Object.assign(window, { frames, drawn: false });
+    const opaque = (element: Element | null): boolean =>
+      !element ||
+      (getComputedStyle(element).opacity !== "0" &&
+        opaque(element.parentElement));
     const frame = () => {
       requestAnimationFrame(frame);
       // A colour can still change after the last change to the page.
@@ -237,17 +244,27 @@ try {
       if (!document.querySelector(".lux-workspace")) return;
       const drawn = [
         ...document.querySelectorAll(
-          '.app-main :is(h1, h2, p, a, button, [class*="placeholder"])',
+          'body :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
+        // Everything but the navigation around the page.
+        if (
+          element.closest(
+            ".lux-sidebar, .mobile-topbar, .mobile-menu-shell, .mobile-menu-bar",
+          )
+        )
+          return false;
         const { width, height } = element.getBoundingClientRect();
         return (
           width &&
           height &&
-          element.checkVisibility({ visibilityProperty: true })
+          element.checkVisibility({ visibilityProperty: true }) &&
+          opaque(element)
         );
       });
-      if (!drawn) frames.push("empty");
+      const page = window as unknown as Shown;
+      page.drawn ||= drawn;
+      if (!drawn && page.drawn) frames.push("empty");
       const announced = document.querySelector<HTMLElement>(
         '.starting :is(.lux-sidebar, .mobile-menu-bar) [aria-current="page"]',
       );
@@ -272,6 +289,12 @@ try {
       mark: "Reviews",
     },
     { name: "Usage", address: "/#usage", page: /^Usage/, mark: "" },
+    {
+      name: "Settings",
+      address: "/#workspace/general",
+      page: /^General$/,
+      mark: "",
+    },
     {
       name: "a project's findings",
       address: `/#findings?projectId=${project.id}&snooze=active&feedStatus=needs_review`,
@@ -374,7 +397,8 @@ try {
     const enter = async () => {
       const context = await browser.newContext({
         viewport: { width, height: 844 },
-        reducedMotion: "reduce",
+        // Placeholders fade in, and must not do so again.
+        reducedMotion: "no-preference",
       });
       await context.route(`${clerk.issuer}/**`, (route) => route.abort());
       await context.addInitScript(watch);
@@ -398,6 +422,16 @@ try {
         );
       return { context, page, signIn };
     };
+    /** The server has not answered yet, and something is there already. */
+    const waitsWithPlaceholders = (page: Page, what: string) =>
+      page
+        .waitForFunction(() => (window as unknown as Shown).drawn, undefined, {
+          timeout: 10_000,
+        })
+        .catch(() => {
+          wrong.push(`${what} at ${width}: empty while the server is slow`);
+          console.log(`FAIL ${wrong.at(-1)}`);
+        });
     const slowly = async (act: () => Promise<unknown>, time = 400) => {
       const held = await pool.connect();
       await held.query("BEGIN");
@@ -457,7 +491,10 @@ try {
 
       await page.goto("about:blank");
       await slowly(
-        () => page.goto(origin + place.address, { waitUntil: "commit" }),
+        async () => {
+          await page.goto(origin + place.address, { waitUntil: "commit" });
+          await waitsWithPlaceholders(page, place.name);
+        },
         // Long enough for the loading frame's own code to start.
         ["Agents", "a project's findings"].includes(place.name)
           ? 5000
@@ -494,11 +531,12 @@ try {
           await blocked.route(`**${file}*`, (route) => route.abort());
           await blocked.goto(`${origin}/#agents`);
           await blocked.waitForTimeout(2000);
-          const frames = await blocked.evaluate(
-            () => (window as unknown as Shown).frames,
-          );
-          if (frames.includes("empty")) {
-            const what = `${width}: ${frames.length} empty frames without ${file}`;
+          const { frames, drawn } = await blocked.evaluate(() => {
+            const { frames, drawn } = window as unknown as Shown;
+            return { frames, drawn };
+          });
+          if (!drawn || frames.includes("empty")) {
+            const what = `${width}: ${drawn ? `${frames.length} empty frames` : "nothing drawn"} without ${file}`;
             wrong.push(what);
             console.log(`FAIL ${what}`);
           }
