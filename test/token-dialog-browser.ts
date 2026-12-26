@@ -397,6 +397,22 @@ try {
           .evaluate((el) => el === document.activeElement),
         true,
       );
+      // The name is kept. With the keyboard, a second Enter must not create the
+      // token.
+      await page.keyboard.press("Enter");
+      await page
+        .getByRole("heading", { name: "New token", exact: true })
+        .waitFor();
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      assert.equal(posts, 0, "A second Enter must not create the token.");
+      await activate(page.getByRole("button", { name: "Cancel", exact: true }));
       await activate(
         page.getByRole("button", { name: "New token", exact: true }),
       );
