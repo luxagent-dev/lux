@@ -22,6 +22,7 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { sessionEndedUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Button as ArcButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
@@ -515,6 +516,12 @@ export function useInertBackground(frame: HTMLElement | null) {
   }, [frame]);
 }
 
+let lastInputWasKey = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", () => (lastInputWasKey = true), true);
+  window.addEventListener("pointerdown", () => (lastInputWasKey = false), true);
+}
+
 export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
   if (
     event.key !== "Tab" ||
@@ -535,7 +542,10 @@ export function containTabFocus(event: KeyboardEvent<HTMLElement>) {
       element.checkVisibility(),
   );
   const edge = event.shiftKey ? controls[0] : controls.at(-1);
-  if (edge && document.activeElement === edge) {
+  const active = document.activeElement;
+  // Before the first Tab, focus is on the window itself.
+  const before = event.shiftKey && active === event.currentTarget;
+  if (edge && (active === edge || before)) {
     event.preventDefault();
     (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
   }
@@ -607,6 +617,9 @@ export function DialogFrame({
   container?: HTMLElement | null;
 }) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  // A dialog focuses its first tab stop when it opens. Without a keyboard that
+  // is the window itself, so the close button opens with no outline or help.
+  const [holdsFocus, setHoldsFocus] = useState(() => !lastInputWasKey);
   useInertBackground(frame);
   return (
     <Dialog
@@ -618,6 +631,8 @@ export function DialogFrame({
         ref={setFrame}
         id={id}
         className="dialog-frame"
+        tabIndex={holdsFocus ? 0 : -1}
+        onFocus={() => setHoldsFocus(false)}
         onKeyDown={containTabFocus}
       >
         <div className="dialog-heading">
@@ -645,10 +660,10 @@ export function DialogFrame({
             </Button>
           ) : (
             <ControlTooltip label="Close" portal>
-              <Button
-                type="button"
+              <ArcButton
                 variant="ghost"
                 shape="square"
+                className="dialog-close"
                 icon={<XIcon />}
                 aria-label={`Close ${title}`}
                 disabled={closeDisabled}
