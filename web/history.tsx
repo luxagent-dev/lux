@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import type { RequestFn } from "./model.ts";
 import { RefreshIcon } from "./icons.tsx";
+import { PlaceholderRows } from "./loading.tsx";
 import { ControlTooltip } from "./ui.tsx";
 
 export type Page<T> = {
@@ -226,6 +227,10 @@ export function PagedHistory<T>({
         ) : (
           empty
         )
+      ) : (kind === "agent" || kind === "run") && !query.agentId ? (
+        <PlaceholderRows
+          label={kind === "agent" ? "Loading agents" : "Loading runs"}
+        />
       ) : (
         <div role="status">Loading…</div>
       )}
