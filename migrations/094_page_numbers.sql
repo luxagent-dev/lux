@@ -79,5 +79,5 @@ CREATE OR REPLACE TRIGGER lux_record_page_deleted AFTER DELETE ON lux_records
 CREATE OR REPLACE TRIGGER lux_check_page AFTER INSERT OR DELETE ON lux_preview_checks
   FOR EACH ROW EXECUTE FUNCTION lux_number_page();
 
-INSERT INTO lux_migrations(version) VALUES(93) ON CONFLICT DO NOTHING;
+INSERT INTO lux_migrations(version) VALUES(94) ON CONFLICT DO NOTHING;
 COMMIT;
