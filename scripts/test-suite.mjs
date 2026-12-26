@@ -223,11 +223,13 @@ if (kind === "unit") {
 environment.NODE_COMPILE_CACHE ??= resolve(".cache/node-compile");
 
 // An explicit suite command takes precedence over environment defaults.
-const requestedConcurrency = Number(
-  concurrencyOptions[0]?.slice("--concurrency=".length) ??
-    process.env.LUX_TEST_CONCURRENCY ??
-    Math.min(2, availableParallelism()),
-);
+const requestedConcurrency = ["hosted", "browser"].includes(kind)
+  ? 8
+  : Number(
+      concurrencyOptions[0]?.slice("--concurrency=".length) ??
+        process.env.LUX_TEST_CONCURRENCY ??
+        Math.min(2, availableParallelism()),
+    );
 assert(
   Number.isInteger(requestedConcurrency) &&
     requestedConcurrency >= 1 &&
@@ -244,6 +246,7 @@ const concurrency =
     : delegated.length || kind === "browser-unit"
       ? Math.min(2, requestedConcurrency)
       : requestedConcurrency;
+console.log("Pressure slots", concurrency, orderedFiles.length);
 const namespace = `lux_test_ci_${randomBytes(8).toString("hex")}_`;
 assert(
   kind !== "hosted" || environment.LUX_TEST_DATABASE_URL,
