@@ -2288,6 +2288,9 @@ label[for="contract-file"] {
   min-height: 36px;
   border-bottom: 1px solid var(--color-kumo-line);
 }
+.load-failure p {
+  margin: 0;
+}
 .load-failure {
   display: grid;
   justify-items: start;

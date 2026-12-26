@@ -2592,7 +2592,10 @@ function BootPage({
       </main>
     );
   return (
-    <main className={mainClassFor(route)} aria-busy="true">
+    <main
+      className={loading ? mainClassFor(route) : "app-main"}
+      aria-busy="true"
+    >
       <FindingPane shown={route.name === "finding"}>
         {route.name === "finding" ? (
           <div className="finding-bar" />

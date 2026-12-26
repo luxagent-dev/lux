@@ -65,6 +65,25 @@ try {
       await page.goto(origin);
       const retry = page.getByRole("button", { name: "Try again" });
       await retry.waitFor();
+      const spacing = await page.evaluate(() => {
+        const failure = document.querySelector(".load-failure")!;
+        const panel = failure.closest("main")!.getBoundingClientRect();
+        const banner = failure.firstElementChild!.getBoundingClientRect();
+        const text = failure.querySelector("p")!.getBoundingClientRect();
+        const button = failure.querySelector("button")!.getBoundingClientRect();
+        return {
+          left: banner.left - panel.left,
+          right: panel.right - banner.right,
+          button: button.left - panel.left,
+          above: text.top - banner.top,
+          below: banner.bottom - text.bottom,
+        };
+      });
+      const inset = width === 390 ? 16 : 36;
+      assert.equal(spacing.left, inset, name);
+      assert.equal(spacing.right, inset, name);
+      assert.equal(spacing.button, inset, name);
+      assert(spacing.above > 0 && spacing.above === spacing.below, name);
       const personal = page.getByRole("button", {
         name: "Open personal workspace",
       });
@@ -81,6 +100,7 @@ try {
         assert.equal(await personal.count(), 0, name);
       }
       assert.deepEqual(errors, [], name);
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   assert.deepEqual(
