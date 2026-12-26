@@ -7,7 +7,7 @@ import { identityKind } from "../src/identity.ts";
 import type { LocalSession } from "../src/local-accounts.ts";
 import { log } from "../src/operational-logs.ts";
 import { adminOwner } from "./admin/access.ts";
-import { safeAuthRedirect } from "./auth-redirect.ts";
+import { authUrl, safeAuthRedirect } from "./auth-redirect.ts";
 import { sessionCookie } from "./local-cookies.ts";
 import { requireIdentity } from "./identity.ts";
 import type { ServerPerson } from "../web/admin-people.tsx";
@@ -19,6 +19,8 @@ export interface FormResult {
   error?: string;
   done?: boolean;
   destination?: string;
+  // What to put back in the form, by field name. A form empties when it is sent.
+  kept?: Record<string, string>;
 }
 
 async function accounts() {
@@ -76,6 +78,32 @@ export async function signInWithEmail(
   return openDashboard(form, field(form, "redirect_url"));
 }
 
+const sendCode = (destination: string) =>
+  attempt(async () => {
+    const { sendActivationCode, invitationInPath } = await accounts();
+    const invitation = invitationInPath(destination);
+    if (!invitation)
+      throw new UserError("Open your invitation link to create an account.");
+    await sendActivationCode(invitation.link, invitation.token);
+  }, "Sending an account verification code failed.");
+
+export async function sendInvitedAccountCode(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  const destination = safeAuthRedirect(field(form, "redirect_url"));
+  const result = await sendCode(destination);
+  if (result.error) return result;
+  redirect(`${authUrl("/sign-up", destination)}&verify=1`);
+}
+
+export async function sendAnotherInvitedAccountCode(
+  _previous: FormResult,
+  form: FormData,
+): Promise<FormResult> {
+  return sendCode(safeAuthRedirect(field(form, "redirect_url")));
+}
+
 // Creates the invited person's account, then returns to the invitation link,
 // where they accept it signed in.
 export async function createInvitedAccount(
@@ -93,10 +121,11 @@ export async function createInvitedAccount(
         invitation.link,
         invitation.token,
         field(form, "password"),
+        field(form, "code"),
       ),
     );
   }, "Account creation failed.");
-  if (result.error) return result;
+  if (result.error) return { ...result, kept: { code: field(form, "code") } };
   return openDashboard(form, destination);
 }
 

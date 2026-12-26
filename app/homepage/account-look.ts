@@ -41,6 +41,7 @@ export const look = {
   passwordShell: "relative [&>input]:pr-11",
   reveal:
     "absolute right-1 top-1/2 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:text-white lg:size-9",
+  clerkFooterSpace: "mt-5 h-5",
   footer: `mt-6 ${small} text-[#a4a4a2] ${links}`,
   /** A button on its own, under text. */
   action: "mt-8 [form+&]:mt-3",
