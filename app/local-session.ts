@@ -1,7 +1,7 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { FormFieldError, UserError } from "../src/user-error.ts";
 import { identityKind } from "../src/identity.ts";
 import type { LocalSession } from "../src/local-accounts.ts";
@@ -45,6 +45,8 @@ async function attempt(
     await work();
     return { done: true };
   } catch (error) {
+    // Next handles the redirect when a session ends during a submission.
+    unstable_rethrow(error);
     if (error instanceof FormFieldError)
       return { error: error.message, field: error.field };
     if (error instanceof UserError) return { error: error.message };
@@ -109,8 +111,8 @@ export async function changeOwnPassword(
   _previous: FormResult,
   form: FormData,
 ): Promise<FormResult> {
-  const { personId } = await requireIdentity("/account/password");
   return attempt(async () => {
+    const { personId } = await requireIdentity("/account/password");
     const { changePassword } = await accounts();
     await keepSession(
       await changePassword(

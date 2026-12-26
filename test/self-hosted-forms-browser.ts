@@ -296,23 +296,47 @@ try {
   // And once the scripts have loaded.
   const context = await browser.newContext();
   const page = await context.newPage();
+  // The address changes before AccountHistory reloads the document. Clearing
+  // cookies during that reload would expire the session before the form opens.
+  const loaded = (url: string) =>
+    page.waitForFunction(
+      (target) =>
+        performance.getEntriesByType("navigation")[0]?.name === target &&
+        document.readyState === "complete",
+      url,
+    );
+  const signInAgain = async () => {
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(third);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await loaded(password);
+  };
   await page.goto(signIn);
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(third);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(password);
+  await signInAgain();
   // A full navigation can hide a swallowed redirect by checking the session
   // again. Submit the hydrated form after this browser loses its cookie.
   await context.clearCookies();
   await page.getByLabel("Current password").fill(third);
   await page.getByLabel("New password").fill(first);
   await page.getByRole("button", { name: "Change password" }).click();
-  await page.waitForURL(signIn);
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(third);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(password);
+  await loaded(signIn);
+  await signInAgain();
   checks.push("An expired session returns to Change password after sign-in");
+
+  // Lose the account lookup for one submission, then retry on the same form.
+  await page.getByLabel("Current password").fill(third);
+  await page.getByLabel("New password").fill(first);
+  await pool.query("ALTER TABLE lux_local_people RENAME TO unavailable_people");
+  try {
+    await page.getByRole("button", { name: "Change password" }).click();
+    await page.getByText("That didn't work. Try again in a minute.").waitFor();
+    assert(await page.getByLabel("Current password").isVisible());
+  } finally {
+    await pool.query(
+      "ALTER TABLE unavailable_people RENAME TO lux_local_people",
+    );
+  }
+  checks.push("A failed account lookup keeps the password form open");
   for (const [current, next, field] of [
     ["wrong", first, "current_password"],
     [third, "short", "password"],
