@@ -112,6 +112,48 @@ const cases: Case[] = [
     },
   })),
   {
+    name: "agent-history",
+    hold: "**/api/history/search",
+    path: `/#agent/${agent.id}`,
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), bounded: true },
+        });
+      });
+    },
+    check: async (page) => {
+      const edit = page.getByRole("button", { name: "Edit agent settings" });
+      await edit.waitFor();
+      await page.getByText("Loading latest result…").waitFor();
+      if (page.viewportSize()!.width === 390) {
+        const box = await edit.boundingBox();
+        assert(box && box.width === box.height && box.width >= 44);
+        assert(box.x >= 0);
+        const pencil = await edit.locator("svg path").first().boundingBox();
+        const title = await page
+          .getByRole("heading", { name: "Open bugs", exact: true })
+          .boundingBox();
+        assert(pencil && title && Math.abs(pencil.x - title.x) <= 1);
+      }
+      await page.getByRole("button", { name: "Run now", exact: true }).focus();
+      await page.keyboard.press("Shift+Tab");
+      assert(
+        await edit.evaluate((button) => button === document.activeElement),
+      );
+    },
+    anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
+    loaded: async (page) => {
+      await page
+        .getByText("Loading latest result…")
+        .waitFor({ state: "detached" });
+      await page.locator(".agent-run-history a").first().waitFor();
+    },
+  },
+
+  {
     name: "workspace",
     hold: "**/api/state",
     // Findings has a fixed title; Home's title waits for its counts.
@@ -280,6 +322,7 @@ try {
               "create",
               "join",
               "invalid-project",
+              "agent-history",
               "findings-code",
               "section",
               "dialog",
