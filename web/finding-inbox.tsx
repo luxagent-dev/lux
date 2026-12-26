@@ -296,6 +296,8 @@ export function FindingInbox({
     panelTrigger = useRef<HTMLElement | null>(null);
   const inbox = useRef<HTMLElement | null>(null);
   const busy = mutation.state === "running";
+  const savingOrRetrying =
+    busy || (mutation.state === "settled" && mutation.failed > 0);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -566,7 +568,7 @@ export function FindingInbox({
           ? page
           : Math.min(page, last);
     if (next !== page) {
-      setSelected([]);
+      if (!savingOrRetrying) setSelected([]);
       setPage(next);
       return;
     }
@@ -604,6 +606,7 @@ export function FindingInbox({
     openId,
     openFinding,
     arrivedWith,
+    savingOrRetrying,
     queue,
     viewHash,
     page,
@@ -852,19 +855,6 @@ export function FindingInbox({
     ids: items.map(({ id }) => id),
     total: (queue?.total ?? 0) + items.length - (queue?.items.length ?? 0),
   };
-  // A refresh can remove a checked row without changing the page. Drop it
-  // before another bulk action can use the old selection or an open draft.
-  const visible = selected.filter((id) => shown.current.ids.includes(id));
-  if (visible.length !== selected.length) setSelected(visible);
-  if (
-    !busy &&
-    panel &&
-    "ids" in panel &&
-    panel.kind !== "manage" &&
-    panel.ids.some((id) => !shown.current.ids.includes(id))
-  )
-    setPanel(null);
-
   // The keys work from anywhere on the page, not only from a focused row.
   useEffect(() => {
     const step = (event: globalThis.KeyboardEvent) => {
@@ -1530,6 +1520,8 @@ export function FindingInbox({
               ? { totalCount: queue.total }
               : { hasNextPage: false })}
             setPage={(v) => {
+              // A manual choice takes precedence over a pending detail.
+              followed.current = openId;
               setPage(v);
               setSelected([]);
               if (split) rows.current?.scrollTo({ top: 0 });
