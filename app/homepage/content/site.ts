@@ -40,8 +40,13 @@ export const hero: { title: string[]; text: string; cta: LinkTo } = {
   cta: { label: "Get started", href: "/sign-up" },
 };
 
+/** Pages in the top bar, after the sections of the homepage. */
+export const pageLinks: LinkTo[] = [];
+
 /** At the end of the top bar, before the button it shares with the hero. */
 export const signIn: LinkTo = { label: "Sign in", href: "/sign-in" };
+/** Takes the place of both for someone who is signed in. */
+export const dashboard: LinkTo = { label: "Dashboard", href: "/" };
 
 /*
  * The page is a ladder: a section may lean only on what the ones above it explained. Each block also
@@ -209,7 +214,7 @@ export const footer = {
       links: [
         { label: "How it works", href: "#how-it-works" },
         { label: "Features", href: "#features" },
-        { label: "Pricing", href: "/pricing" },
+        { label: "Pricing", href: "#pricing" },
       ],
     },
     {

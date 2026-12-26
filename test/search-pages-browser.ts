@@ -6,7 +6,9 @@
 // motion is reduced; a picture is missing; a report can't be reached by
 // keyboard; the log-line demo disagrees with the server's rule; the push demo or
 // the guide promises limits the product doesn't have; Copy says it worked when
-// it didn't; or a page breaks the UI policy, logs an error, or scrolls sideways.
+// it didn't; the top bar moves, reloads or loses its links between the homepage
+// and a guide; or a page breaks the UI policy, logs an error, or scrolls
+// sideways.
 //
 //   bun run build && node test/search-pages-browser.ts
 import assert from "node:assert/strict";
@@ -25,8 +27,47 @@ const app = await startProductionApp();
 const browser = await chromium.launch(
   process.platform === "darwin" ? { channel: "chrome" } : {},
 );
-const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
+const shared = JSON.parse(await readFile("ui-policy.json", "utf8"));
+// These pages use the homepage's fonts and sizes, from DESIGN.md. The sizes
+// follow the window, so they have no fixed list here.
+const policy = {
+  ...shared,
+  fonts: ["sans", "ui", "display", "ui-monospace"],
+  colorSchemes: ["dark"],
+  typeRules: [],
+  exceptions: [
+    ...shared.exceptions,
+    {
+      selector: ".landing, .landing *",
+      rules: ["font-size"],
+      reason: "Sizes are in rem, and the root size follows the window.",
+    },
+    {
+      selector: ".landing > .nav *, .landing > footer *",
+      rules: ["text-contrast"],
+      reason:
+        "The bar floats over the page and the footer over a photograph, so the checker cannot measure what is behind their text.",
+    },
+    {
+      selector: ".nav-skip",
+      rules: ["viewport-bounds"],
+      reason: "The skip link waits above the screen until it has focus.",
+    },
+    {
+      selector: "[data-glide]",
+      rules: ["control-gap"],
+      reason:
+        "The choices of a segmented control touch, so the pointer never leaves it on the way from one to the next.",
+    },
+    {
+      selector: ".sr-only",
+      rules: ["content-clipping"],
+      reason: "Words for screen readers only.",
+    },
+  ],
+};
 const paths = Object.keys(contentPages);
+const textPages = ["pricing", "privacy", "terms", "support"];
 const checks: string[] = [];
 const read = async (path: string) => (await fetch(app.origin + path)).text();
 const file = (path: string) => readFile(`content/${path}.md`, "utf8");
@@ -58,7 +99,8 @@ async function agentsAndSearch() {
     assert.ok(llms.includes(`/${path}.md`), `${path} is not in llms.txt`);
     assert.ok(sitemap.includes(`/${path}<`), `${path} is not in the sitemap`);
     const html = await read(`/${path}`);
-    assert.ok(html.includes(`<h1>${title}</h1>`), `${path} has no title`);
+    const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(html)?.[1];
+    assert.equal(heading, title, `${path} has no title`);
     assert.ok(html.includes(description.slice(0, 40)), path);
     assert.match(html, new RegExp(`rel="canonical" href="[^"]*/${path}"`));
     // Every picture and every link to this site works.
@@ -145,7 +187,7 @@ async function replays() {
   const { context, page, errors } = await open("bugs", {
     reducedMotion: "reduce",
   });
-  const bugs = page.locator("article, section").filter({
+  const bugs = page.locator("section").filter({
     has: page.getByRole("button", { name: /^(Play|Play the fix|Play again):/ }),
   });
   const names = await page
@@ -277,13 +319,18 @@ const sideways = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 async function looks(name: string, options: BrowserContextOptions) {
   const problems: string[] = [];
-  for (const path of paths) {
+  for (const path of [...paths, ...textPages]) {
     const { context, page, errors } = await open(path, {
       ...options,
       reducedMotion: "reduce",
     });
     const file = `${output}/${path.replaceAll("/", " ")} ${name}`;
     await page.screenshot({ path: `${file}.png`, fullPage: true });
+    // A zoomed bug picture reaches past its frame, which clips it. The checker
+    // counts the hidden part as behind the text, so measure it at its own size.
+    await page.addStyleTag({
+      content: `.landing [style*="scale("] { transform: none !important }`,
+    });
     const report = await checkPage(page, policy);
     await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
     problems.push(
@@ -300,6 +347,156 @@ async function looks(name: string, options: BrowserContextOptions) {
   checks.push(`Every page follows the UI policy: ${name}`);
 }
 
+// Going from the homepage to a guide and back must feel like one site.
+async function oneSite(name: string, options: BrowserContextOptions) {
+  const { context, page, errors } = await open("", options);
+  let fonts = 0;
+  let loads = 0;
+  page.on("request", (request) => {
+    if (request.resourceType() === "font") fonts++;
+    if (request.isNavigationRequest()) loads++;
+  });
+  // Where every part of the top bar is, on every frame.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen, shift: 0 });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries())
+        (window as any).shift += (entry as any).value;
+    }).observe({ type: "layout-shift" });
+    const look = () => {
+      seen.add(
+        [...document.querySelectorAll(".nav-bar, .nav-bar a")]
+          .map((part) => {
+            const { x, y, width, height } = part.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round).join(" ");
+          })
+          .join("; "),
+      );
+      requestAnimationFrame(look);
+    };
+    Object.assign(window, { look });
+  });
+  const footer = page.getByRole("contentinfo");
+  await footer.scrollIntoViewIfNeeded();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => (window as any).look());
+  await footer.getByRole("link", { name: "Test an MCP server" }).click();
+  await page
+    .getByRole("heading", { level: 1, name: "How to test an MCP server" })
+    .waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.waitForURL(`${app.origin}/`);
+  await page.getByRole("region", { name: "Product" }).waitFor();
+  await page.waitForTimeout(800);
+  const { bars, shift } = await page.evaluate(() => ({
+    bars: [...((window as any).seen as Set<string>)],
+    shift: (window as any).shift as number,
+  }));
+  assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
+  assert.ok(shift < 0.01, `The page jumped by ${shift}.`);
+  assert.equal(loads, 0, "A link between public pages reloaded the site.");
+  assert.equal(fonts, 0, "The fonts loaded again.");
+
+  const bar = page.getByRole("navigation", { name: "Primary" });
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
+  // From any page, the bar's links lead to the homepage's sections.
+  await bar.getByRole("link", { name: "Features" }).click();
+  await page.waitForURL(`${app.origin}/#features`);
+  await page.waitForFunction(
+    () =>
+      Math.abs(
+        document.getElementById("features")!.getBoundingClientRect().top,
+      ) < 150,
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+  checks.push(`${name}: the top bar stays in place from page to page`);
+}
+
+// "/" is the dashboard for someone who is signed in, so the other public pages
+// offer that, and no links to the homepage. The page itself is the same.
+async function signedIn(name: string, options: BrowserContextOptions) {
+  const context = await browser.newContext(options);
+  await context.addCookies([
+    { name: "__client_uat", value: "1766600000", url: app.origin },
+  ]);
+  const page = await context.newPage();
+  await page.route(`${app.origin}/`, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Dashboard</h1>" }),
+  );
+  // What the bar shows at each paint, from the first one.
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const bar = document.querySelector(".nav-bar");
+      if (bar && document.readyState !== "loading")
+        seen.add(
+          [...bar.querySelectorAll("a")]
+            .filter((link) => link.getClientRects().length)
+            .map((link) => {
+              const { x, width } = link.getBoundingClientRect();
+              return `${link.textContent} ${Math.round(x)} ${Math.round(width)}`;
+            })
+            .join("; "),
+        );
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto(`${app.origin}/guides/test-mcp-server`);
+  await page.waitForTimeout(600);
+  const seen = await page.evaluate(() => [
+    ...((window as any).seen as Set<string>),
+  ]);
+  for (const bar of seen)
+    assert.match(
+      bar,
+      /^Lux \d+ \d+; Dashboard \d+ \d+$/,
+      "Another link flashed.",
+    );
+  // The first text is in a stand-in for the font, up to a pixel wider.
+  const places = seen.map((bar) => bar.match(/\d+/g)!.map(Number));
+  for (const place of places)
+    place.forEach((x, at) =>
+      assert.ok(Math.abs(x - places[0]![at]!) <= 2, seen.join("\n")),
+    );
+  const home = await page
+    .locator("footer a:visible")
+    .evaluateAll((links) =>
+      links
+        .map((link) => link.getAttribute("href")!)
+        .filter((href) => href.startsWith("/#") || href === "/sign-in"),
+    );
+  assert.deepEqual(home, []);
+  await page.evaluate(() => scrollTo({ top: 900, behavior: "instant" }));
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${output}/signed in ${name}.png` });
+  // The dashboard is another app, so it loads as a new page.
+  await page.getByRole("link", { name: "Lux home" }).click();
+  await page.getByRole("heading", { name: "Dashboard" }).waitFor();
+  await context.close();
+  checks.push(`${name}: someone who is signed in gets one Dashboard button`);
+}
+
+// The homepage has one address.
+async function oneAddress() {
+  const moved = await fetch(`${app.origin}/home`, { redirect: "manual" });
+  assert.equal(moved.status, 308);
+  assert.equal(
+    new URL(moved.headers.get("location")!, app.origin).pathname,
+    "/",
+  );
+  for (const path of ["", ...paths, ...textPages])
+    assert.doesNotMatch(await read(`/${path}`), /href="\/home["#]/, path);
+  checks.push("The homepage is only at /, and /home leads there");
+}
+
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
 const desktop = { viewport: { width: 1440, height: 900 } };
 try {
@@ -312,7 +509,13 @@ try {
     logLine(),
     pushes(),
     copying(),
+    oneSite("phone", phone),
+    oneSite("desktop", desktop),
+    signedIn("phone", phone),
+    signedIn("desktop", desktop),
+    oneAddress(),
   ]);
+  // The pages are dark whatever the visitor prefers.
   for (const colorScheme of ["light", "dark"] as const)
     results.push(
       ...(await Promise.allSettled([

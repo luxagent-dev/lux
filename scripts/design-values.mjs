@@ -1,0 +1,348 @@
+// The values DESIGN.md approves, checked in source. scripts/check-design.mjs
+// runs this inside `bun run lint`.
+//
+// scripts/old-styles.json lists every older use of another value, by file and
+// count. A new use fails. So does an entry that is no longer needed, so the
+// list only gets shorter:
+//   node scripts/check-design.mjs --shrink
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
+// How many old uses are left. Lower it with the list. Never raise it.
+const OLD_USES = 267;
+
+const LIST = "scripts/old-styles.json";
+const HOMEPAGE = /^app\/homepage\//;
+// Pictures made of code. Their colors belong to the drawing.
+const DRAWINGS = new Set([
+  "app/homepage/light-sweep.tsx",
+  "app/homepage/photo-scene.tsx",
+  "app/homepage/marks.tsx",
+]);
+// The only files that style their own page headings. Others use SectionHeading,
+// or HEADING from reading/prose.tsx on a page people read.
+const HEADINGS = new Set([
+  "app/homepage/hero.tsx",
+  "app/homepage/ui.tsx",
+  "app/homepage/reading/pricing-page.tsx",
+  "app/homepage/reading/prose.tsx",
+  "app/homepage/reading/reading-page.tsx",
+]);
+
+// The values in DESIGN.md. Change the guide and this list together.
+const APPROVED = {
+  color: [
+    "#040404",
+    "#0a0a0a",
+    "#111",
+    "#141414",
+    "#171717",
+    "#262626",
+    "#1b1b1b",
+    "#1d1d1d",
+    "#1f1f1f",
+    "#fff",
+    "#f3efe6",
+    "#f4f4f2",
+    "#ededeb",
+    "#c4c4c2",
+    "#a4a4a2",
+    "#949494",
+    "#858585",
+    "#4cb862",
+    "#f0565f",
+    "#ab7df8",
+    "#e08f35",
+    "#5fb4e3",
+    "#edc26b",
+  ],
+  size: [
+    "2.625rem",
+    "3.75rem",
+    "2.375rem",
+    "3rem",
+    "3.5rem",
+    "2rem",
+    "2.25rem",
+    "2.5rem",
+    "1.875rem",
+    "1.625rem",
+    "1.25rem",
+    "1.125rem",
+    "1.0625rem",
+    "1rem",
+    "0.9375rem",
+    "max(0.9375rem,12px)",
+    "max(0.9375rem,13px)",
+    "max(0.875rem,12px)",
+    "max(0.8125rem,12px)",
+    "max(0.8125rem,13px)",
+    "max(0.75rem,12px)",
+    "16px",
+    "1em",
+    "0.95em",
+    "inherit",
+  ],
+  radius: [
+    "1.25rem",
+    "0.75rem",
+    "0.625rem",
+    "0.5rem",
+    "0.4375rem",
+    "0.375rem",
+    "0.25rem",
+    "50%",
+    "0",
+    "inherit",
+  ],
+  shadow: [
+    "0_0.75rem_2rem_rgb(0_0_0/0.45)",
+    "0_1.5rem_4rem_rgb(0_0_0/0.6)",
+    "0_0_2.5rem_rgb(243_239_230/0.18)",
+    "0 2.5rem 5rem -1rem rgb(0 0 0/0.75)",
+  ],
+  weight: ["650"],
+  font: ["InstrumentSans.woff2", "Inter.woff2", "LuxDisplay.woff2"],
+};
+
+const HELP = {
+  color:
+    "C2, C3, C4: use a color from DESIGN.md, such as text-ink, text-[#858585], bg-card, or text-danger.",
+  font: "T1: use serif, font-sans, or font-ui.",
+  size: "T2: use a size from the table in DESIGN.md. Anything under 0.9375rem needs a floor, such as text-[max(0.875rem,12px)].",
+  weight: "T3: use font-normal, font-medium, or font-[650].",
+  radius:
+    "S1: use a corner from the table in DESIGN.md, such as rounded-[1.25rem] for a card.",
+  shadow:
+    "S2: use a 1px edge, border-line-strong. Shadows are for menus and dialogs.",
+  palette:
+    "C2: a page must not have its own colors. Use the .landing classes on a public page, or the tokens in web/style.css in the dashboard.",
+  frame:
+    "L1: build public pages from Section, SectionHeading, and Container in app/homepage/ui.tsx, not a separate stylesheet or the old page frame.",
+  heading:
+    "P1: use SectionHeading from app/homepage/ui.tsx, or Prose on a page people read.",
+};
+
+const HUES =
+  "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
+// Colors such as rgb(0 0 0 / calc(var(--light) * 0.5)), brackets and all.
+const NESTED = "(?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*";
+const FUNCTIONS = `(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(${NESTED}\\)`;
+
+/** One spelling for each value: lower case, six digits, no spaces to compare. */
+const spell = (value) =>
+  value
+    .toLowerCase()
+    .replace(/_/g, " ")
+    .replace(/\s*([,/])\s*/g, "$1")
+    .trim()
+    .replace(/#([0-9a-f])([0-9a-f])([0-9a-f])(?![0-9a-f])/g, "#$1$1$2$2$3$3");
+
+function* matches(source, pattern, kind) {
+  for (const match of source.matchAll(pattern))
+    yield { kind, value: spell(match[1] ?? match[0]), index: match.index };
+}
+
+/** Styles written as classes or inline in a homepage component. */
+function* classes(source) {
+  // A color in a class, a prop, or a style. "Pull request #131" is not one.
+  yield* matches(source, /\[[^\]\s]*?(#[0-9a-f]{3,8})\b/gi, "color");
+  for (const found of matches(source, /["'`](#[0-9a-f]{3,8})["'`]/gi, "color"))
+    if (
+      !/^#\d{4,5}$/.test(found.value) &&
+      !/["'`]#\d{3}["'`]/.test(source.slice(found.index, found.index + 6))
+    )
+      yield found;
+  yield* matches(
+    source.replace(/shadow-\[[^\]]+\]/g, (shadow) => " ".repeat(shadow.length)),
+    new RegExp(FUNCTIONS, "g"),
+    "color",
+  );
+  yield* matches(
+    source,
+    new RegExp(`(?<![\\w-])[a-z]+-(?:${HUES})-\\d{2,3}\\b`, "g"),
+    "color",
+  );
+  yield* matches(
+    source,
+    /(?<![\w-])text-\[((?![^\]]*#)[^\]]*\d(?:rem|px|em|vw|vh|%)[^\]]*)\]/g,
+    "size",
+  );
+  yield* matches(
+    source,
+    /(?<![\w-])text-(?:xs|sm|base|lg|[2-9]?xl)\b/g,
+    "size",
+  );
+  yield* matches(source, /\bfontSize:\s*([^,}\n]+)/g, "size");
+  yield* matches(
+    source,
+    /(?<![\w-])rounded(?:-[trblse]{1,2})?-\[([^\]]+)\]/g,
+    "radius",
+  );
+  yield* matches(
+    source,
+    /(?<![\w-])rounded(?:-[trblse]{1,2})?-(?:xs|sm|md|lg|[2-4]?xl)\b/g,
+    "radius",
+  );
+  yield* matches(source, /\bborderRadius:\s*([^,}\n]+)/g, "radius");
+  yield* matches(source, /(?<![\w-])shadow-\[([^\]]+)\]/g, "shadow");
+  yield* matches(
+    source,
+    /(?<![\w-])shadow-(?:2xs|xs|sm|md|lg|xl|2xl)\b/g,
+    "shadow",
+  );
+  yield* matches(source, /\bboxShadow:\s*([^}\n]+)/g, "shadow");
+  yield* matches(source, /(?<![\w-])font-\[((?!\d)[^\]]+)\]/g, "font");
+  yield* matches(source, /\bfontFamily:\s*([^,}\n]+)/g, "font");
+  yield* matches(source, /next\/font\/google/g, "font");
+  yield* matches(
+    source,
+    /(?<![\w-])font-(?:thin|extralight|light|semibold|bold|extrabold|black)\b/g,
+    "weight",
+  );
+  yield* matches(source, /(?<![\w-])font-\[(\d+)\]/g, "weight");
+}
+
+/** Declarations in a homepage stylesheet, its tokens included. */
+function* declarations(source) {
+  for (const match of source.matchAll(/([\w-]+)\s*:\s*([^;{}]+);/g)) {
+    const [, property, value] = match;
+    const at = (kind, found) => ({
+      kind,
+      value: spell(found.replace(/\s+/g, " ")),
+      index: match.index,
+    });
+    if (property === "font-size") yield at("size", value);
+    else if (/^border-.*radius$/.test(property)) yield at("radius", value);
+    else if (property === "box-shadow") yield at("shadow", value);
+    else
+      for (const [color] of value.matchAll(
+        new RegExp(`#[0-9a-f]{3,8}\\b|${FUNCTIONS}`, "gi"),
+      ))
+        yield at("color", color);
+  }
+}
+
+const blankComments = (source) =>
+  source.replace(/\/\*[\s\S]*?\*\/|(?<![:"'`\w])\/\/.*$/gm, (comment) =>
+    comment.replace(/[^\n]/g, " "),
+  );
+
+function* usesIn(file, text) {
+  const source = blankComments(text);
+  if (/\.(woff2?|ttf|otf)$/.test(file))
+    yield {
+      kind: "font",
+      value: file.split("/").at(-1).toLowerCase(),
+      index: 0,
+    };
+  else if (HOMEPAGE.test(file)) {
+    if (file.endsWith(".css")) return yield* declarations(source);
+    if (!DRAWINGS.has(file)) yield* classes(source);
+    if (!HEADINGS.has(file))
+      yield* matches(
+        source,
+        /<h[12](?=[\s>])(?![^>]*className=\{HEADING\})/g,
+        "heading",
+      );
+    for (const found of matches(
+      source,
+      /from\s+"[^"]*\/([\w.-]+\.css|site-frame(?:\.tsx)?)"|import\s+"[^"]+\.css"/g,
+      "frame",
+    ))
+      if (!found.value.includes("landing.css")) yield found;
+  } else if (file.endsWith(".module.css")) {
+    const first = source.slice(0, source.indexOf("}"));
+    yield* matches(
+      first,
+      new RegExp(`#[0-9a-f]{3,8}\\b|${FUNCTIONS}`, "gi"),
+      "palette",
+    );
+  } else if (file.endsWith(".tsx"))
+    yield* matches(
+      source,
+      /from\s+"[^"]*\/([\w-]+\.module\.css|site-frame)(?:\.tsx)?"/g,
+      "frame",
+    );
+}
+
+const total = (list) =>
+  Object.values(list)
+    .flatMap((uses) => Object.values(uses))
+    .reduce((sum, count) => sum + count, 0);
+
+/** Every use of a value that DESIGN.md doesn't approve, by file and value. */
+function unapproved(root) {
+  const allowed = new Set(
+    Object.entries(APPROVED).flatMap(([kind, values]) =>
+      values.map((value) => `${kind} ${spell(value)}`),
+    ),
+  );
+  const files = readdirSync(join(root, "app"), {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter(
+      (entry) =>
+        entry.isFile() && /\.(tsx|css|woff2?|ttf|otf)$/.test(entry.name),
+    )
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+    .sort();
+  return files.flatMap((file) => {
+    const source = readFileSync(join(root, file), "utf8");
+    const uses = new Map();
+    for (const use of usesIn(file, source)) {
+      const key = `${use.kind} ${use.value}`;
+      if (!allowed.has(key)) uses.set(key, [...(uses.get(key) ?? []), use]);
+    }
+    return [...uses]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, found]) => ({ file, key, found, source }));
+  });
+}
+
+export function checkValues(root, shrink = false) {
+  const old = JSON.parse(readFileSync(join(root, LIST), "utf8"));
+  const uses = unapproved(root);
+  // Uses that left a file. The same value may move to another file, so
+  // splitting a component is not a new style.
+  const freed = {};
+  for (const [file, values] of Object.entries(old))
+    for (const [key, count] of Object.entries(values)) {
+      const now = uses.find((use) => use.file === file && use.key === key);
+      const gone = count - (now?.found.length ?? 0);
+      if (gone > 0) freed[key] = (freed[key] ?? 0) + gone;
+    }
+  const problems = [];
+  const kept = {};
+  for (const { file, key, found, source } of uses) {
+    const before = old[file]?.[key] ?? 0;
+    const added = Math.max(0, found.length - before);
+    const moved = Math.min(added, freed[key] ?? 0);
+    if (moved) freed[key] -= moved;
+    if (found.length - added + moved)
+      (kept[file] ??= {})[key] = found.length - added + moved;
+    if (added === moved) continue;
+    const { index, kind, value } = found.at(-1);
+    const line = source.slice(0, index).split("\n").length;
+    problems.push(
+      `${file}:${line} "${value}" is not an approved ${kind}. ${HELP[kind]}`,
+    );
+  }
+  const left = total(kept);
+  if (shrink)
+    writeFileSync(join(root, LIST), `${JSON.stringify(kept, null, 2)}\n`);
+  else if (JSON.stringify(old) !== JSON.stringify(kept))
+    problems.push(
+      `${LIST} is out of date, because an old style moved or is gone. Run: node scripts/check-design.mjs --shrink`,
+    );
+  if (left > OLD_USES)
+    problems.push(
+      `${LIST} allows ${left} old styles, and the most is ${OLD_USES}. The list only gets shorter. Use an approved value.`,
+    );
+  if (left < OLD_USES)
+    problems.push(
+      `Set OLD_USES in scripts/design-values.mjs to ${left}, so the list can't grow back.`,
+    );
+  return problems;
+}

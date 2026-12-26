@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { hrefFrom, PublicLink, useAtHome } from "./action-link.tsx";
 import { useGlide } from "./motion.tsx";
 import { LogoMark } from "./ui.tsx";
 
@@ -15,16 +17,35 @@ const PART = 24;
 export function Nav({
   brand,
   sections,
+  pages,
   signIn,
   start,
+  dashboard,
 }: {
   brand: string;
   sections: Section[];
+  /** Other pages, after the sections. */
+  pages: Action[];
   signIn: Action;
   /** Only where there is room for it. */
   start: Action;
+  /** Instead of the two before, for someone who is signed in. */
+  dashboard: Action;
 }) {
-  const items = sections.filter((s) => s.nav);
+  const path = usePathname();
+  const atHome = useAtHome();
+  const items = [
+    ...sections
+      .filter((s) => s.nav)
+      .map((s) => ({
+        id: s.id,
+        label: s.nav!,
+        href: `#${s.id}`,
+      })),
+    ...pages.map((page) => ({ ...page, id: page.href.slice(1) })),
+  ];
+  /** The page in the bar that this is. */
+  const open = items.find(({ href }) => path === href)?.id ?? null;
   const [docked, setDocked] = useState(false);
   /** Nothing is lit until one of the sections is what the visitor is looking at. */
   const [current, setCurrent] = useState<string | null>(null);
@@ -34,7 +55,21 @@ export function Nav({
   const travelling = useRef(0);
   const here = useRef(current);
 
-  useGlide(links, preview ?? current);
+  const lit = atHome ? current : open;
+  useGlide(links, preview ?? lit);
+
+  // Following a link must not move the bar. It stays joined at the top of the next page
+  // until the visitor scrolls, and then follows the page again.
+  const arrived = useRef(path);
+  const held = useRef(false);
+  useLayoutEffect(() => {
+    if (arrived.current === path) return;
+    arrived.current = path;
+    held.current = true;
+    here.current = null;
+    setCurrent(null);
+    setPreview(null);
+  }, [path]);
 
   // Smooth scrolling starts only once the page has settled. During a reload it would carry the page off
   // to the address's #section, over the place the browser had just put back.
@@ -57,7 +92,8 @@ export function Nav({
     const read = () => {
       raf = 0;
       const y = window.scrollY;
-      setDocked((d) => (d ? y > PART : y > JOIN));
+      if (y > JOIN) held.current = false;
+      setDocked((d) => (d ? held.current || y > PART : y > JOIN));
     };
     const onScroll = () => {
       raf ||= requestAnimationFrame(read);
@@ -101,18 +137,18 @@ export function Nav({
       window.removeEventListener("scrollend", arrive);
       io.disconnect();
     };
-  }, [sections]);
+  }, [sections, path]);
 
   // If there are more links than fit, keep the active one in view.
   useEffect(() => {
     const box = links.current;
-    const el = box?.querySelector<HTMLElement>(`[data-glide="${current}"]`);
+    const el = box?.querySelector<HTMLElement>(`[data-glide="${lit}"]`);
     if (!box || !el || box.scrollWidth <= box.clientWidth) return;
     box.scrollTo({
       left: el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2,
       behavior: "smooth",
     });
-  }, [current]);
+  }, [lit]);
 
   const choose = (id: string | null) => {
     setPreview(null);
@@ -132,18 +168,20 @@ export function Nav({
       </a>
       <nav aria-label="Primary" className="nav-bar">
         <span className="nav-plate" aria-hidden="true" />
-        <a
-          href="#top"
-          aria-label={`${brand}, back to top`}
-          onClick={() => choose(null)}
+        <PublicLink
+          href={hrefFrom(atHome, "#top")}
+          aria-label={atHome ? `${brand}, back to top` : `${brand} home`}
+          onClick={atHome ? () => choose(null) : undefined}
           className="nav-pill nav-logo"
         >
           <LogoMark size={28} />
           <span className="nav-word" aria-hidden="true">
             <span className="serif wordmark">{brand}</span>
           </span>
-        </a>
-        <div className="nav-pill nav-links">
+        </PublicLink>
+        <div
+          className={`nav-pill nav-links ${pages.length ? "" : "for-visitors"}`}
+        >
           <div
             ref={links}
             className="nav-track"
@@ -154,34 +192,41 @@ export function Nav({
               className="glide rounded-[0.4375rem] bg-[#232323]"
               aria-hidden="true"
             />
-            {items.map(({ id, nav }) => (
-              <a
+            {items.map(({ id, label, href }) => (
+              <PublicLink
                 key={id}
-                href={`#${id}`}
+                href={hrefFrom(atHome, href)}
                 data-glide={id}
                 data-section={id}
-                data-lit={(preview ?? current) === id || undefined}
-                aria-current={current === id ? "true" : undefined}
+                data-lit={(preview ?? lit) === id || undefined}
+                aria-current={
+                  lit !== id ? undefined : id === open ? "page" : "true"
+                }
                 onPointerEnter={(e) =>
                   e.pointerType === "mouse" && setPreview(id)
                 }
                 onFocus={(e) =>
                   e.currentTarget.matches(":focus-visible") && setPreview(id)
                 }
-                onClick={() => choose(id)}
-                className="nav-link"
+                onClick={
+                  atHome && href.startsWith("#") ? () => choose(id) : undefined
+                }
+                className={`nav-link ${href.startsWith("#") ? "for-visitors" : ""}`}
               >
-                {nav}
-              </a>
+                {label}
+              </PublicLink>
             ))}
           </div>
         </div>
         <div className="nav-pill nav-account">
-          <a href={signIn.href} className="nav-link">
+          <a href={signIn.href} className="nav-link for-visitors">
             {signIn.label}
           </a>
-          <a href={start.href} className="nav-start">
+          <a href={start.href} className="nav-start for-visitors">
             {start.label}
+          </a>
+          <a href={dashboard.href} className="nav-start for-members">
+            {dashboard.label}
           </a>
         </div>
       </nav>

@@ -1,7 +1,7 @@
 import { pageMetadata, readPage, section, split } from "../../../content";
-import { GuidePage } from "../../../guide-page";
-import { Prose } from "../../../prose";
-import { PushDemo } from "../../../push-demo";
+import { GuidePage } from "../../../homepage/reading/guide-page";
+import { Prose } from "../../../homepage/reading/prose";
+import { PushDemo } from "../../../homepage/reading/push-demo";
 
 export const metadata = pageMetadata("guides/preview-deployments");
 
@@ -18,6 +18,7 @@ export default function PreviewDeploymentsPage() {
   const title = "See what a push does";
   return (
     <GuidePage
+      path="guides/preview-deployments"
       page={page}
       demos={{
         [title]: (

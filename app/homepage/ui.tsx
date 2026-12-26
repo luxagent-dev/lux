@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PublicLink } from "./action-link.tsx";
 import type { Heading } from "./content/types.ts";
 import { Icon } from "./icons.tsx";
 
@@ -139,7 +140,7 @@ export function PillButton({
     ),
   };
   return href ? (
-    <a href={href} {...props} />
+    <PublicLink href={href} {...props} />
   ) : (
     <button type="button" {...props} />
   );
