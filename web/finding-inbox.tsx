@@ -859,7 +859,8 @@ export function FindingInbox({
   const hidden = bulk ? bulk.ids.filter((id) => !visible(id)).length : 0;
   if (bulk && hidden && !savingOrRetrying) {
     const ids = bulk.ids.filter(visible);
-    setPanel(ids.length ? { ...bulk, ids } : null);
+    if (ids.length) setPanel({ ...bulk, ids });
+    else closePanel();
   }
 
   // The keys work from anywhere on the page, not only from a focused row.
