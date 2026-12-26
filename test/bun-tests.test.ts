@@ -130,6 +130,7 @@ ${body}\n`,
         'import test from "node:test";test("ok",()=>{});test.skip("missing",()=>{});',
       );
     const nested = {
+      "skip-caught": 'test("caught skip", t => { try { t.skip() } catch {} });',
       "skip-group":
         'describe("missing group", {skip:true}, () => test("inside",()=>{}));',
       "skip-inner":
@@ -154,6 +155,7 @@ ${body}\n`,
     const release = await run(names);
     assert.equal(release.status, 1, release.output);
     for (const message of [
+      "test/skip-caught.test.ts: caught skip",
       "test/skip-group.test.ts: missing group",
       "test/skip-inner.test.ts: missing child",
       "test/skip-runtime.test.ts: parent > runtime child",
