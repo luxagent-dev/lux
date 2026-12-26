@@ -71,6 +71,69 @@ async function homepage(options: BrowserContextOptions, path = "/") {
 }
 
 try {
+  // A tiny transition on every element still shows the previous frame after
+  // a resize. Read the new geometry in the same task that changed it.
+  for (const path of ["/demo", "/sign-in", "/"]) {
+    const context = await browser.newContext({ reducedMotion: "reduce" });
+    try {
+      await context.route(/\/npm\/@clerk\//, (route) => route.abort());
+      const page = await context.newPage();
+      await page.goto(app.origin + path, { waitUntil: "domcontentloaded" });
+      const root = page
+        .locator(path === "/demo" ? ".lux-workspace" : ".landing")
+        .first();
+      const frame = await root.evaluate((container) => {
+        const probe = document.createElement("div");
+        container.append(probe);
+        probe.style.cssText = "position:fixed;top:0;padding:0;color:black";
+        const style = getComputedStyle(probe);
+        const before = style.top;
+        probe.style.cssText = "position:fixed;top:20px;padding:12px;color:red";
+        const result = [
+          before,
+          style.top,
+          style.paddingLeft,
+          style.color,
+          probe.getAnimations().length,
+        ];
+        probe.remove();
+        return result;
+      });
+      assert.deepEqual(
+        frame,
+        ["0px", "20px", "12px", "rgb(255, 0, 0)", 0],
+        path,
+      );
+      // Agent options and the homepage replay reposition content on transitionend.
+      if (path !== "/sign-in") {
+        const property = path === "/demo" ? "height" : "translate";
+        const ended = await root.evaluate(async (container, property) => {
+          const probe = document.createElement("div");
+          probe.className =
+            property === "height" ? "options-panel" : "transition-transform";
+          probe.style.cssText =
+            "height:1px;translate:0px;transition-duration:1s";
+          const panel = document.createElement("div");
+          panel.dataset.agentOptions = "";
+          panel.append(probe);
+          container.append(panel);
+          const end = new Promise<string>((resolve) => {
+            probe.ontransitionend = (event) => resolve(event.propertyName);
+            setTimeout(() => resolve("no event"), 1000);
+          });
+          probe.getBoundingClientRect();
+          probe.style.setProperty(property, "10px");
+          const result = await end;
+          panel.remove();
+          return result;
+        }, property);
+        assert.equal(ended, property);
+      }
+    } finally {
+      await context.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }
   for (const [name, options] of Object.entries({ desktop, phone })) {
     const { context, page, errors } = await homepage(options);
     await page.getByRole("heading", { level: 1, name: HEADLINE }).waitFor();
