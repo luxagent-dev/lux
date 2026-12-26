@@ -1086,7 +1086,7 @@ function ReviewSession({
                   {Math.max(0, index + 1)} of {bugs.length}
                 </p>
               </div>
-              <ControlTooltip label="Close queue">
+              <ControlTooltip label="Close queue" portal>
                 <CloseButton
                   aria-label="Close queue"
                   onClick={() => {

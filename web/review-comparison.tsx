@@ -570,7 +570,7 @@ export function ComparisonViewer({
           >
             <div className="sheet-heading">
               <h2>Description</h2>
-              <ControlTooltip label="Close description">
+              <ControlTooltip label="Close description" portal>
                 <CloseButton
                   aria-label="Close description"
                   onClick={closeDescription}
