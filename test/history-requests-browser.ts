@@ -158,6 +158,55 @@ try {
       assert.deepEqual(report.findings, []);
       await page.close();
     }
+  // A workspace change during a retry needs one more read after it settles.
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+  });
+  await page.clock.install();
+  await page.goto(`${app.origin}/#agents`);
+  const rows = page.locator(".agent-list-row .name");
+  await rows.filter({ hasText: "Checkout" }).first().waitFor();
+  const gate = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
+  const first = gate();
+  const retry = gate();
+  const captured = gate();
+  let reads = 0;
+  await page.route("**/api/history/search", async (route) => {
+    const read = ++reads;
+    if (read > 2) return route.continue();
+    const response = await route.fetch();
+    if (read === 2) captured.resolve();
+    await (read === 1 ? first : retry).promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.getByRole("button", { name: "Refresh agents" }).click();
+    await page.clock.runFor(8500);
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await captured.promise;
+    app.store.update("agent", agent.id, { name: "Updated checkout" });
+    app.store.update("project", project.id, { name: "Updated shop" });
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await page.locator(".sidebar-projects").getByText("Updated shop").waitFor();
+    retry.resolve();
+    await rows
+      .filter({ hasText: "Updated checkout" })
+      .waitFor({ timeout: 5000 });
+    assert.equal(reads, 3);
+  } finally {
+    first.resolve();
+    retry.resolve();
+    await page.unrouteAll({ behavior: "wait" });
+    await page.close();
+  }
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts)
     if (receipt.case === "typing")
