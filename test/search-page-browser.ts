@@ -165,6 +165,35 @@ const rows = (page: Page, count: number) =>
       document.querySelectorAll("[data-search-row]").length === n,
     count,
   );
+async function checkEdges(page: Page, width: number, filtered = false) {
+  const viewport = page.viewportSize()!;
+  for (const size of [width, width === 390 ? 320 : 1024]) {
+    await page.setViewportSize({ ...viewport, width: size });
+    const title = await page
+      .locator(".search-page .finding-list-title a")
+      .first()
+      .boundingBox();
+    assert(title);
+    const edges = await page
+      .locator(
+        ".search-group h2, .search-page-filters .lux-filter-pills > button:first-child, .search-page .finding-chip:first-child",
+      )
+      .evaluateAll((elements) =>
+        elements.map((element) => ({
+          name: element.textContent,
+          x: element.getBoundingClientRect().left,
+        })),
+      );
+    assert.equal(edges.length, filtered ? 3 : 4);
+    for (const edge of edges)
+      assert(
+        Math.abs(edge.x - title.x) <= 1,
+        `${size}px: ${edge.name} starts at ${edge.x}, titles at ${title.x}`,
+      );
+  }
+  await page.setViewportSize(viewport);
+}
+
 const pressed = (page: Page, name: string) =>
   page
     .locator(".search-page-top")
@@ -265,6 +294,7 @@ try {
       for (const type of ["Agents", "Runs", "Projects"])
         await group(page, type).locator("mark").first().waitFor();
       assert.equal(await group(page, "Findings").count(), 0);
+      await checkEdges(page, width);
       assert.deepEqual((await app.audit(page, `${name}-all`)).findings, []);
 
       // Down goes from the field to the results, Up returns.
@@ -347,6 +377,7 @@ try {
         exact: true,
       });
       await low.waitFor();
+      await checkEdges(page, width, true);
       assert.deepEqual((await app.audit(page, `${name}-filter`)).findings, []);
       await page.reload();
       await rows(page, 1);
