@@ -18,11 +18,14 @@ export default async function Page({
   if (identityKind() !== "local") notFound();
   const { token } = await searchParams;
   const { pendingReset } = await import("../../src/local-accounts.ts");
-  const reset = typeof token === "string" ? await pendingReset(token) : null;
-  const sso = reset && (await pageSso());
+  const sso = await pageSso();
+  const reset =
+    !sso?.required && typeof token === "string"
+      ? await pendingReset(token)
+      : null;
   return (
     <AuthPage>
-      {reset && !sso?.required && typeof token === "string" ? (
+      {reset && typeof token === "string" ? (
         <LocalAuthForm
           title="Choose a new password"
           action={resetPasswordWithLink}

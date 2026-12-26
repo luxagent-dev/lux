@@ -218,14 +218,17 @@ try {
   });
   try {
     const page = await browser.newPage();
-    await page.goto(`${required.origin}/reset-password?token=${reset}`);
-    assert.equal(await page.getByLabel("New password").count(), 0);
-    assert.equal(
-      await page.getByRole("link", { name: "Sign in" }).getAttribute("href"),
-      "/sign-in",
-    );
+    for (const token of [reset, randomUUID()]) {
+      await page.goto(`${required.origin}/reset-password?token=${token}`);
+      assert.equal(await page.getByLabel("New password").count(), 0);
+      assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
+      assert.equal(
+        await page.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+        "/sign-in",
+      );
+    }
     await page.close();
-    checks.push("A valid reset link offers sign-in when passwords are off");
+    checks.push("Reset links offer sign-in when passwords are off");
   } finally {
     required.close();
   }
