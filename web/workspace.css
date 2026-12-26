@@ -7538,7 +7538,7 @@ body:has(.agent-list-resizer[data-dragging]) {
   .agent-list-action {
     grid-area: action;
   }
-  .agent-list-row > :last-child {
+  .agent-list-row > .control-tooltip {
     grid-area: menu;
   }
   .agent-list-history {

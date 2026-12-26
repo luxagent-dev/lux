@@ -346,6 +346,33 @@ try {
     await page.getByRole("tab", { name: "Both", exact: true }).click();
     assert.equal(await page.locator(".image-surface img").count(), 2);
     await capture("image-review");
+    await action("Fullscreen");
+    await page.waitForFunction(() => document.fullscreenElement !== null);
+    const closeQueue = page.getByRole("button", {
+      name: "Close queue",
+      exact: true,
+    });
+    const queueHelp = page.getByRole("tooltip", {
+      name: "Close queue",
+      exact: true,
+    });
+    await closeQueue.hover();
+    await queueHelp.waitFor();
+    assert.equal(
+      await queueHelp.evaluate((help) =>
+        document.fullscreenElement?.contains(help),
+      ),
+      true,
+    );
+    await action("Exit fullscreen");
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    await closeQueue.hover();
+    await queueHelp.waitFor();
+    assert.equal(
+      await queueHelp.evaluate((help) => help.parentElement === document.body),
+      true,
+    );
+    await page.mouse.move(0, 0);
     // With classic scrollbars, the header menu's tooltip must not push the
     // page into overflow and flicker it.
     const scrollbars = await launchWithScrollbars();
