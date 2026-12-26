@@ -512,6 +512,11 @@ test(
             "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$2||'@example.test',$3)",
             [owner, id, role],
           );
+        const markRemoved = (id: string) =>
+          f.pool.query(
+            "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+            [id],
+          );
         const shareQueue = async (person: { id: string; cookie: string }) => {
           const own = new PostgresStore(`local:${person.id}`, f.pool);
           const ownFinding = await finding(own);
@@ -614,6 +619,50 @@ test(
         assert.deepEqual(await access(back, queue, ownItem), open);
         assert.equal(await joined(back.id), 2);
         assert.deepEqual(await alerted(queue), ["fay@example.test"]);
+
+        // The regular job closes the queues of people removed earlier, also when
+        // one of them fails.
+        const uma = await join("uma@example.test");
+        const umas = await shareQueue(uma);
+        const vic = await join("vic@example.test");
+        const vics = await shareQueue(vic);
+        const wes = await join("wes@example.test");
+        const wess = await shareQueue(wes);
+        const company = new PostgresStore(`workspace:${randomUUID()}`, f.pool);
+        await alerts(company, "guest@example.test");
+        await f.pool.query(
+          `CREATE TRIGGER refuse_removal BEFORE DELETE ON lux_finding_team_members
+           FOR EACH ROW WHEN (OLD.owner='${umas.own.owner}') EXECUTE FUNCTION refuse_removal()`,
+        );
+        await assert.rejects(removePerson(uma.id), /This queue fails/);
+        // The other steps of the removal are finished.
+        assert.equal(await joined(uma.id), 0);
+        await markRemoved(vic.id);
+        // The hosted service has no people of its own.
+        delete process.env.LUX_IDENTITY;
+        await dispatch(undefined, undefined, false);
+        process.env.LUX_IDENTITY = "local";
+        assert.deepEqual(await remains(vics.own), untouched);
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(vics.own), closed);
+        // The removal had already cancelled the invitation.
+        assert.deepEqual(await remains(umas.own), [2, 0, 2, 2, 1, 1]);
+        assert.deepEqual(await access(back, vics.own, vics.id), refused);
+        await vics.own.get("finding", vics.id);
+        await f.pool.query(
+          "DROP TRIGGER refuse_removal ON lux_finding_team_members",
+        );
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(umas.own), closed);
+        // Everybody else's queue stays open.
+        assert.deepEqual(await remains(wess.own), untouched);
+        assert.deepEqual(await access(back, queue, ownItem), open);
+        assert.deepEqual(await alerted(queue), ["fay@example.test"]);
+        assert.deepEqual(await alerted(company), ["guest@example.test"]);
+        // An invitation or an alert address that was added late goes too.
+        await alerts(vics.own, "guest@example.test");
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(vics.own), closed);
       } finally {
         for (const name of Object.keys(settings)) delete process.env[name];
       }

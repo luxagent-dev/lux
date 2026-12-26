@@ -651,6 +651,27 @@ async function finishEach<T>(
   if (failure) throw failure;
 }
 
+// Closes the queues of people who were removed from this server. Company queues
+// and the server owner's queue don't belong to anyone in lux_local_people.
+export async function closeFormerQueues() {
+  if (identityKind() !== "local") return;
+  const open = await database().query<{ id: string }>(
+    `SELECT p.id FROM lux_local_people p WHERE p.removed_at IS NOT NULL AND (
+       EXISTS(SELECT 1 FROM lux_finding_team_members m WHERE m.owner='local:'||p.id)
+       OR EXISTS(SELECT 1 FROM lux_finding_team_invites i
+         WHERE i.owner='local:'||p.id AND i.accepted_at IS NULL AND i.cancelled_at IS NULL)
+       OR EXISTS(SELECT 1 FROM lux_alert_recipients r
+         WHERE r.owner='local:'||p.id AND r.removed_at IS NULL))
+     ORDER BY random() LIMIT 100`,
+  );
+  const { closeFindingQueue } = await import("./finding-queue.ts");
+  await finishEach(
+    open.rows,
+    ({ id }) => closeFindingQueue(new PostgresStore(localOwner(id)), "lux"),
+    Date.now() + 3000,
+  );
+}
+
 // Keeps findings queue members in step with the people on this server.
 export async function removeFormerQueueMembers() {
   if (identityKind() !== "local") return;
