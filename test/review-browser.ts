@@ -488,6 +488,29 @@ try {
     await focusIsOn(page, "Toggle review queue");
     if (queueWasOpen) await action("Toggle review queue");
     // On a phone the X looks small and answers to a finger's width.
+    const tablet = await browser!.newPage({
+      viewport: { width: 820, height: 980 },
+      hasTouch: true,
+      reducedMotion: "reduce",
+    });
+    await tablet.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
+    await tablet.locator('[data-recording-ready="true"]').waitFor();
+    for (const label of [
+      "Toggle review queue",
+      "More review actions",
+      "Previous review",
+      "Next review",
+      "Request changes",
+      "Merge to main",
+      "Choose repository: " + headingRepository,
+    ]) {
+      const control = tablet.getByRole("button", { name: label, exact: true });
+      const box = await control.boundingBox();
+      assert(box && box.width >= 44 && box.height >= 44, label);
+    }
+    const close = await closeArea(tablet, "Close queue");
+    assert(close.width >= 44 && close.height >= 44);
+    await tablet.close();
     const small = await browser!.newPage({
       viewport: { width: 390, height: 844 },
       hasTouch: true,

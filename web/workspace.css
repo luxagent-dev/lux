@@ -3926,6 +3926,20 @@ ol.reproduction-steps li {
   min-width: 0;
   max-width: 50%;
 }
+@media (pointer: coarse) {
+  .review-workspace .review-source-trigger,
+  .review-workspace .review-header button[aria-label="Toggle review queue"],
+  .review-workspace .review-header button[aria-label="More review actions"],
+  .review-workspace .review-navigation button,
+  .review-workspace .primary-actions button,
+  .review-more-menu [role="menuitem"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .review-workspace .primary-actions {
+    flex-wrap: wrap;
+  }
+}
 .review-source-label {
   overflow: hidden;
   text-overflow: ellipsis;
