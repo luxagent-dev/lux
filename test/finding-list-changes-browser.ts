@@ -218,6 +218,46 @@ try {
         },
       );
 
+      if (width === 1440)
+        await check(
+          `${at}: the workspace menu stays when a scrolled page gets shorter`,
+          async () => {
+            await list(page);
+            const top = await page.evaluate(() => {
+              const spacer = document
+                .querySelector(".app-main")!
+                .appendChild(document.createElement("div"));
+              spacer.id = "extra-rows";
+              spacer.style.height = "3000px";
+              window.scrollTo(0, 900);
+              return window.scrollY;
+            });
+            assert(top > 0, "The page scrolled");
+            await page.locator(".lux-sidebar .workspace-switcher").click();
+            const item = page
+              .locator(".workspace-switcher-menu[data-open] [role=menuitem]")
+              .first();
+            await onScreen(page, item, "The workspace menu");
+            const moved = await item.evaluate((row) => {
+              const before = row.getBoundingClientRect();
+              // Hit-test before the menu has a frame to reposition itself.
+              document.getElementById("extra-rows")!.remove();
+              const hit = document.elementFromPoint(
+                before.x + before.width / 2,
+                before.y + before.height / 2,
+              );
+              return {
+                by: row.getBoundingClientRect().top - before.top,
+                scrolled: window.scrollY,
+                landed: row.contains(hit),
+              };
+            });
+            assert.equal(moved.scrolled, 0);
+            assert(Math.abs(moved.by) <= 1, `The menu moved by ${moved.by}px`);
+            assert(moved.landed, "The click still lands on the same item");
+            await page.keyboard.press("Escape");
+          },
+        );
       await check(`${at}: every menu stays when the page changes`, async () => {
         await list(page);
         await staysOnScreen(page, "Filter", async () => {

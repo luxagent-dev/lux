@@ -1200,6 +1200,8 @@ try {
   throw error;
 } finally {
   releaseSDK();
+  for (const context of browser.contexts())
+    await context.unrouteAll({ behavior: "ignoreErrors" });
   await browser.close();
   child.kill("SIGTERM");
   const forceStop = setTimeout(() => child.kill("SIGKILL"), 5000);

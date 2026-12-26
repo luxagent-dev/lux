@@ -482,7 +482,16 @@ try {
       ["Close Pull request details", () => openDetails(small)],
       [
         "Close repository menu",
-        () => small.getByRole("button", { name: /^Choose repository/ }).click(),
+        async () => {
+          await small
+            .getByRole("button", { name: /^Choose repository/ })
+            .click();
+          // The menu scales up from 90%, including the X's touch area.
+          await small.waitForFunction(() => {
+            const menu = document.querySelector(".review-source-menu");
+            return menu && getComputedStyle(menu).scale === "none";
+          });
+        },
       ],
     ] as const) {
       await open();

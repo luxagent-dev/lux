@@ -28,7 +28,7 @@ function PlainFailure() {
 export default function PageError({ error }: { error: Error }) {
   useEffect(() => reportBrowserError(error, "render"), [error]);
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<PlainFailure />}>
       <ViewFailure />
     </Suspense>
   );

@@ -486,7 +486,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
 
 // Failure cases: the unit job's receipt never arrives, says its tests failed,
 // comes from another run, or lists fewer tests, and the release still passes.
-test("the gate needs a passing receipt from every unit shard of this run", async () => {
+test("the gate needs every unit, service and image receipt from this run", async () => {
   const f = await fixture();
   try {
     const sha = execFileSync("git", ["rev-parse", "HEAD"], {
@@ -494,7 +494,12 @@ test("the gate needs a passing receipt from every unit shard of this run", async
       encoding: "utf8",
     }).trim();
     const identity = { sourceSha: sha, runId: "42", runAttempt: "1" };
-    const counts = { unit: 2, browser: 1, hosted: 1 };
+    const manifest = join(f.root, "package.json");
+    const pkg = JSON.parse(await readFile(manifest, "utf8"));
+    pkg.scripts["test:hosted-browser"] += " test/hosted-browser.ts";
+    await writeFile(manifest, JSON.stringify(pkg));
+    await writeFile(join(f.root, "test/hosted-browser.ts"), "export {};");
+    const counts = { unit: 2, browser: 1, hosted: 3 };
     const receipts: any[] = partitionPlan(
       await fullInventory({ root: f.root, env: {} }),
       counts,
@@ -534,11 +539,34 @@ test("the gate needs a passing receipt from every unit shard of this run", async
       assert.equal(name, `receipt-${shard}`);
       return value;
     };
-    const rest = await output(
-      receipts.filter(({ suite }) => suite !== "unit"),
-      1,
+    const group = (name: string) =>
+      receipts.filter(({ suite }) => suite === name);
+    const [firstService, secondService, thirdService] = group("hosted");
+    const checks = receipts.filter(
+      ({ suite }) =>
+        !["unit", "images", "local", "hosted", "worker"].includes(suite),
     );
-    const verify = async (units: any[]) => {
+    const jobsByName = {
+      CHECKS: JSON.stringify({ "receipt-1": await output(checks, 1) }),
+      IMAGES: JSON.stringify({
+        "receipt-1": await output(group("images"), 1),
+        worker: "{}",
+      }),
+      WORKER_SERVICES: JSON.stringify({
+        "receipt-1": await output(
+          [firstService, ...group("worker"), ...group("local")],
+          1,
+        ),
+      }),
+      SERVICES: JSON.stringify({
+        "receipt-2": await output(secondService, 2),
+        "receipt-3": await output(thirdService, 3),
+      }),
+    };
+    const verify = async (
+      units: any[],
+      overrides: Record<string, string> = {},
+    ) => {
       await rm(join(f.root, "receipt.json"), { force: true });
       for (const name of await readdir(join(f.root, ".cache/ci-results")))
         if (name.startsWith("job-output-"))
@@ -556,10 +584,8 @@ test("the gate needs a passing receipt from every unit shard of this run", async
           PATH: process.env.PATH,
           NODE_ENV: "test",
           UNIT: JSON.stringify(outputs),
-          // The other jobs' receipts arrive together, as one job writes them.
-          CHECKS: JSON.stringify({ "receipt-1": rest }),
-          SERVICES: "{}",
-          IMAGES: JSON.stringify({ "receipt-1": "", worker: "{}" }),
+          ...jobsByName,
+          ...overrides,
         },
       });
       const { status } = spawnSync(
@@ -584,6 +610,16 @@ test("the gate needs a passing receipt from every unit shard of this run", async
       return receipt;
     };
     assert.equal((await verify(unit)).partitions.length, receipts.length);
+    for (const key of ["IMAGES", "WORKER_SERVICES", "SERVICES"])
+      assert.equal(await verify(unit, { [key]: "{}" }), null);
+    for (const shard of [2, 3]) {
+      const services = JSON.parse(jobsByName.SERVICES);
+      delete services[`receipt-${shard}`];
+      assert.equal(
+        await verify(unit, { SERVICES: JSON.stringify(services) }),
+        null,
+      );
+    }
     const [first, second] = unit;
     for (const units of [
       [],

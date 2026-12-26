@@ -692,14 +692,6 @@ async function goingBack(
         await page.goto(`${app.origin}/`);
         await home.waitFor();
       }
-      // The last place on the homepage that was on screen.
-      await page.evaluate(() => {
-        const seen = window as { left?: number };
-        seen.left = scrollY;
-        addEventListener("scroll", () => {
-          if (document.querySelector("#product")) seen.left = scrollY;
-        });
-      });
       if (start === "end") await scrollTop(1e6);
       else if (start === "middle") await scrollTop(2500);
       else {
@@ -708,10 +700,23 @@ async function goingBack(
       }
       if (start === "section") await scrollEnd();
       else await page.waitForTimeout(start === "still scrolling" ? 250 : 400);
+      // The click can beat the first scroll event. Read the position at the
+      // click, then follow any remaining motion until the homepage goes away.
+      const lastPosition = await page.evaluateHandle(() => {
+        let top = scrollY;
+        const record = () => {
+          if (document.querySelector("#product")) top = scrollY;
+        };
+        addEventListener("click", record, { capture: true, once: true });
+        addEventListener("scroll", record);
+        return () => {
+          removeEventListener("scroll", record);
+          return top;
+        };
+      });
       await leaveBy(link);
-      const left = await page.evaluate(
-        () => (window as { left?: number }).left!,
-      );
+      const left = await lastPosition.evaluate((read) => read());
+      await lastPosition.dispose();
       await page.waitForTimeout(round % 2 ? 400 : 100);
       const what = `${name}, ${link} from ${start}, round ${round + 1}`;
       near(await place(), 0, `${what}, the top of the page`);

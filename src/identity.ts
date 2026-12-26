@@ -93,7 +93,7 @@ export interface IdentityDirectory {
   requireActiveAccount(owner: string): Promise<Account>;
   // Fails with 403 unless the browser session is live and belongs to owner.
   requireActiveSession(owner: string, sessionId: string): Promise<void>;
-  // Every address of the account, or none when there is no account.
+  // Every verified address of the account, or none when there is no account.
   addresses(owner: string): Promise<string[]>;
 }
 

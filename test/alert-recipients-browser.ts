@@ -452,6 +452,7 @@ try {
         .getByRole("button", { name: "Add person" })
         .scrollIntoViewIfNeeded();
       await audit(view.page, `all-states-end-${width}-${theme}`);
+      await view.context.unrouteAll({ behavior: "ignoreErrors" });
       await view.context.close();
     }
   for (const state of ["pending", "unsubscribed"] as const) {
@@ -464,6 +465,7 @@ try {
           ),
     );
     await auditEmailPage(phone.page, `link-${state}`);
+    await phone.context.unrouteAll({ behavior: "ignoreErrors" });
     await phone.context.close();
   }
   const again = await openEmail(page);
@@ -651,6 +653,7 @@ try {
           .getByText(`Confirmation sent to ${docsInbox}.`)
           .waitFor();
       }
+      await view.context.unrouteAll({ behavior: "ignoreErrors" });
       await view.context.close();
     }
   for (const email of [luxInbox, docsInbox, everyInbox])
@@ -722,6 +725,7 @@ try {
   await approver.page.getByText("Storefront").waitFor();
   await approver.page.getByRole("button", { name: "Approve" }).click();
   await approver.page.getByRole("status").waitFor();
+  await approver.context.unrouteAll({ behavior: "ignoreErrors" });
   await approver.context.close();
   assert.equal((await agentAdd()).status, 201);
   assert.equal(sentTo(agentTarget).length, 1);
@@ -807,6 +811,7 @@ try {
     const panel = await openEmail(adminView.page);
     await panel.getByText(ivan).waitFor();
     await audit(adminView.page, `company-admin-${width}`);
+    await adminView.context.unrouteAll({ behavior: "ignoreErrors" });
     await adminView.context.close();
     const memberView = await open(member, width, "light", workspace);
     await memberView.page.goto(origin);
@@ -823,6 +828,7 @@ try {
     await memberView.page.screenshot({
       path: `${output}/company-member-${width}.png`,
     });
+    await memberView.context.unrouteAll({ behavior: "ignoreErrors" });
     await memberView.context.close();
   }
   checks.push(
@@ -844,7 +850,9 @@ try {
     errors.filter((message) => !message.includes("failed_to_load_clerk_js")),
     [],
   );
+  await visitor.context.unrouteAll({ behavior: "ignoreErrors" });
   await visitor.context.close();
+  await context.unrouteAll({ behavior: "ignoreErrors" });
   await context.close();
   await writeFile(
     `${output}/receipt.json`,
