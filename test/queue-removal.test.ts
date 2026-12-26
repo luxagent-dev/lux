@@ -680,8 +680,8 @@ test(
         assert.deepEqual(await remains(vics.own), untouched);
         await dispatch(undefined, undefined, false);
         assert.deepEqual(await remains(vics.own), closed);
-        // The removal had already cancelled the invitation.
-        assert.deepEqual(await remains(umas.own), [2, 0, 2, 2, 1, 1]);
+        // Other steps had already cancelled the invitation and stopped the alerts.
+        assert.deepEqual(await remains(umas.own), [2, 0, 2, 0, 1, 1]);
         assert.deepEqual(await access(back, vics.own, vics.id), refused);
         await vics.own.get("finding", vics.id);
         await f.pool.query(

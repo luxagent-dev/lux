@@ -1,0 +1,296 @@
+// A person removed from a self-hosted server leaves nothing running in their own
+// workspace: no scheduled run, automatic check or fix, waiting start or alert.
+// Findings and history stay. Real PostgreSQL and the real dispatcher.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { dispatch } from "../src/dispatch.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
+import { createFindingTeamInvite } from "../src/finding-queue.ts";
+import {
+  createAccountFromInvitation,
+  readSession,
+  removePerson,
+} from "../src/local-accounts.ts";
+import { PostgresStore } from "../src/postgres.ts";
+import {
+  removedPersonWorkspaces,
+  stopRemovedPersonWork,
+} from "../src/removed-person-work.ts";
+import { seal } from "../src/secrets.ts";
+
+const HOUR = 3600000;
+
+test(
+  "work in a removed person's own workspace",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const f = await enterpriseFixture("removed-person-work");
+    t.after(() => f.close());
+    Object.assign(process.env, {
+      LUX_IDENTITY: "local",
+      LUX_OWNER_EMAIL: "owner@example.test",
+      LUX_OWNER_PASSWORD: "a long enough password",
+    });
+    t.after(() => {
+      delete process.env.LUX_IDENTITY;
+    });
+    const requests: string[] = [];
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const { url } = new Request(input, init);
+        requests.push(url);
+        const model = { id: "gpt-6.2-sol", object: "model" };
+        return Response.json(
+          url.endsWith("/models") ? { object: "list", data: [model] } : model,
+        );
+      },
+    );
+
+    const person = async (name: string) => {
+      const id = randomUUID();
+      await f.pool.query(
+        "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
+        [id, `${name}@example.test`, randomUUID()],
+      );
+      return id;
+    };
+    // A workspace with everything that starts runs or sends messages.
+    const workspace = async (owner: string, due = -1000) => {
+      const store = new PostgresStore(owner, f.pool);
+      await store.query(
+        "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
+        [owner, seal("sk-offline-test-key", `${owner}:openai`)],
+      );
+      const project = await store.insert("project", {
+        ...projectSchema.parse({ origin: "https://shop.example.test" }),
+        verificationSettings: {
+          enabled: true,
+          maxCostCents: 25,
+          totalBudgetCents: 100,
+        },
+        verificationEnabledAt: new Date().toISOString(),
+        repairSettings: { enabled: true, repository: "acme/shop" },
+        repairEnabledAt: new Date().toISOString(),
+      } as never);
+      const add = (schedule: object, nextRunAt?: number) =>
+        store.insert("agent", {
+          ...agentSchema.parse({
+            projectId: project.id,
+            mode: "vanilla",
+            maxCostCents: 100,
+            ...schedule,
+          }),
+          ...(nextRunAt ? { nextRunAt } : {}),
+        });
+      const hourly = await add({ intervalMinutes: 60 }, Date.now() + due);
+      await add({ cronExpression: "0 9 * * *" }, Date.now() + HOUR);
+      const waiting = await add({});
+      await store.query(
+        `INSERT INTO lux_run_admissions(id,owner,agent_id,request,authority,agent_revision,reason,next_attempt_at)
+         VALUES($1,$2,$3,'{}',$4,'legacy','{"kind":"retry"}',now()+make_interval(secs=>$5))`,
+        [
+          randomUUID(),
+          owner,
+          waiting.id,
+          { actor: owner, delegatedScopes: ["run"] },
+          due / 1000,
+        ],
+      );
+      await store.update("agent", waiting.id, {
+        queuedStart: { id: randomUUID(), requestedAt: "now" },
+      });
+      const installation = Math.floor(Math.random() * 1e9);
+      await store.query(
+        "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,$2,'acme',1,'unused')",
+        [owner, installation],
+      );
+      const rule = randomUUID();
+      await store.query(
+        "INSERT INTO lux_deployment_rules(id,owner,installation_id,repository_id,repository_name,agent_id) VALUES($1,$2,$3,7,'acme/shop',$4)",
+        [rule, owner, installation, hourly.id],
+      );
+      await store.query(
+        `INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin,next_attempt_at)
+         VALUES($1,$2,$3,'acme/shop',1,'abc','https://preview.example.test',now()+interval '1 hour')`,
+        [randomUUID(), owner, rule],
+      );
+      const run = (state: string) =>
+        store.insert("run", {
+          execution: "openai_hosted",
+          agentId: waiting.id,
+          snapshot: { project, agent: waiting },
+          state,
+          phase: "explore",
+          verifierSessionIds: [],
+          actions: 0,
+          deadline: Date.now() + HOUR,
+          cleanPasses: 0,
+          discoveryVersion: 1,
+          uncertainWrite: false,
+          ...(state === "completed"
+            ? { completedAt: new Date().toISOString() }
+            : {}),
+        } as never);
+      const done = await run("completed");
+      const active = await run("paused");
+      const finding = randomUUID();
+      await store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+        [
+          owner,
+          finding,
+          JSON.stringify({
+            id: finding,
+            projectId: project.id,
+            runId: done.id,
+            title: "Cart total is wrong",
+            surface: "Cart",
+            expected: "One price",
+            actual: "Two prices",
+            severity: "high",
+            status: "confirmed",
+            evidenceIds: [],
+            createdAt: new Date(Date.now() - HOUR).toISOString(),
+          }),
+        ],
+      );
+      // An email, and addresses for Slack and Discord that were pasted by hand.
+      for (const [kind, target] of [
+        ["email", "mailto:bob@example.test"],
+        ["slack", "https://hooks.slack.com/services/T0/B0/x"],
+        ["discord", "https://discord.com/api/webhooks/1/x"],
+      ] as const) {
+        const id = randomUUID();
+        await store.query(
+          "INSERT INTO lux_webhooks(id,owner,kind,target_box,secret_box) VALUES($1,$2,$3,$4,$5)",
+          [
+            id,
+            owner,
+            kind,
+            seal(target, `${owner}:webhook:${id}:target`),
+            seal("secret", `${owner}:webhook:${id}:secret`),
+          ],
+        );
+        await store.query(
+          "INSERT INTO lux_webhook_deliveries(id,owner,webhook_id,finding_id,next_attempt_at) VALUES($1,$2,$3,$4,now()+make_interval(secs=>$5))",
+          [randomUUID(), owner, id, finding, due / 1000],
+        );
+      }
+      return { store, hourly, waiting, active, finding };
+    };
+    type Workspace = Awaited<ReturnType<typeof workspace>>;
+    // Schedules, waiting starts, automatic checks and fixes, deployment rules,
+    // preview checks, alert destinations, waiting alerts and runs in progress.
+    const remains = async ({ store }: Workspace) =>
+      (
+        await f.pool.query(
+          `SELECT ARRAY[
+            (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='agent' AND (data ? 'nextRunAt' OR data ? 'cronExpression' OR (data->>'intervalMinutes')::int>0)),
+            (SELECT count(*) FROM lux_run_admissions WHERE owner=$1),
+            (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='agent' AND data ? 'queuedStart'),
+            (SELECT count(*) FROM lux_records WHERE owner=$1 AND data#>>'{verificationSettings,enabled}'='true'),
+            (SELECT count(*) FROM lux_records WHERE owner=$1 AND data#>>'{repairSettings,enabled}'='true'),
+            (SELECT count(*) FROM lux_deployment_rules WHERE owner=$1 AND enabled),
+            (SELECT count(*) FROM lux_preview_checks WHERE owner=$1 AND state='waiting'),
+            (SELECT count(*) FROM lux_webhooks WHERE owner=$1),
+            (SELECT count(*) FROM lux_webhook_deliveries WHERE owner=$1),
+            (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'state' NOT IN ('completed','stopped','stopping'))
+          ]::int[] AS n`,
+          [store.owner],
+        )
+      ).rows[0].n as number[];
+    const everything = [2, 1, 1, 1, 1, 1, 1, 3, 3, 1];
+    const nothing = everything.map(() => 0);
+    // Projects, agents, runs and findings.
+    const history = async ({ store, finding }: Workspace) => [
+      (await store.list("project")).length,
+      (await store.list("agent")).length,
+      (await store.list("run")).length,
+      (await store.get("finding", finding)).title,
+    ];
+    const kept = [1, 3, 2, "Cart total is wrong"];
+
+    // Everyone else: the server owner, another person, a company and an account
+    // of the hosted service.
+    const others: Workspace[] = [];
+    for (const owner of [
+      "local:owner",
+      `local:${await person("carol")}`,
+      `workspace:${randomUUID()}`,
+      `clerk:user_${randomUUID().replaceAll("-", "")}`,
+    ])
+      others.push(await workspace(owner, HOUR));
+    const untouched = async () => {
+      // Only a removed person's work can be stopped.
+      for (const other of others) await stopRemovedPersonWork(other.store);
+      for (const other of others)
+        assert.deepEqual(await remains(other), everything);
+    };
+
+    // On removal.
+    const bob = await person("bob");
+    const bobs = await workspace(`local:${bob}`);
+    assert.deepEqual(await remains(bobs), everything);
+    await removePerson(bob);
+    assert.deepEqual(await remains(bobs), nothing);
+    assert.deepEqual(await history(bobs), kept);
+    assert.equal(
+      (await bobs.store.get("run", bobs.active.id)).stopReason,
+      "Account removed",
+    );
+    await dispatch();
+    assert.deepEqual(await history(bobs), kept);
+    assert.equal(
+      (await bobs.store.get("run", bobs.active.id)).state,
+      "stopped",
+    );
+    assert.deepEqual(requests, []);
+    assert.deepEqual(await removedPersonWorkspaces(), []);
+    await untouched();
+
+    // A blocked run whose worker is gone has nothing left to stop.
+    const fay = await person("fay");
+    const fays = await workspace(`local:${fay}`, HOUR);
+    await fays.store.update("run", fays.active.id, {
+      state: "blocked",
+      execution: "local_worker",
+    });
+    await f.pool.query(
+      "INSERT INTO lux_jobs(run_id,owner,token_hash,token_box,attempt_id,expires_at,state) VALUES($1,$2,'','',$3,now(),'retired')",
+      [fays.active.id, fays.store.owner, randomUUID()],
+    );
+    await removePerson(fay);
+    assert.equal(
+      (await fays.store.get("run", fays.active.id)).state,
+      "blocked",
+    );
+    assert.deepEqual(await removedPersonWorkspaces(), []);
+
+    // A person who is invited again starts with an empty workspace.
+    const invitation = await createFindingTeamInvite(
+      new PostgresStore("local:owner", f.pool),
+      "owner",
+      { email: "bob@example.test" },
+      "https://lux.example.test",
+    );
+    const { value } = await createAccountFromInvitation(
+      "findingInvite",
+      new URL(invitation.inviteUrl).searchParams.get("token")!,
+      "another long password",
+    );
+    const back = new PostgresStore(
+      `local:${(await readSession(value))!.personId}`,
+      f.pool,
+    );
+    assert.notEqual(back.owner, bobs.store.owner);
+    assert.deepEqual(await back.list("agent"), []);
+    await dispatch();
+    assert.deepEqual(await remains(bobs), nothing);
+    assert.deepEqual(await history(bobs), kept);
+    assert.deepEqual(requests, []);
+  },
+);

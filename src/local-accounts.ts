@@ -607,8 +607,9 @@ export class UnfinishedRemovalError extends UserError {
 
 // Removes a person from the server: their sessions end, they leave every
 // workspace and findings queue, and their API tokens, agent connections, and
-// chat bindings stop working. Their own findings queue closes for its members,
-// and its findings stay stored. Company workspace records stay with the
+// chat bindings stop working. Everything in their own workspace that starts runs
+// or sends messages stops, and their own findings queue closes for its members.
+// Their findings and history stay stored. Company workspace records stay with the
 // workspace. The address can be invited again.
 // Removing someone already removed finishes any step that failed before.
 export async function removePerson(id: string) {
@@ -626,12 +627,14 @@ export async function removePerson(id: string) {
   const person = found.rows[0] as { email: string } | undefined;
   ensure(person, "Account not found.", 404);
   const { revokeActorWorkspaces } = await import("./workspaces.ts");
+  const { stopRemovedPersonWork } = await import("./removed-person-work.ts");
   const { closeFindingQueue, leaveFindingQueues } =
     await import("./finding-queue.ts");
   // The regular job repeats each of these steps until it succeeds.
   const steps = [
     () => endCredentials(owner),
     () => revokeActorWorkspaces(owner, localOwner(OWNER_ID)),
+    () => stopRemovedPersonWork(store),
     () => closeFindingQueue(store, "lux"),
     () => leaveFindingQueues(store, id, "lux"),
   ];
