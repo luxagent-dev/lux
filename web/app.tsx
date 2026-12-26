@@ -2733,6 +2733,7 @@ function SidebarProjects({
   open: openProject,
   add,
 }: SidebarProjectsProps) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const [shown, setShown] = useRemembered("lux-projects-open");
   if (!items.length && !add) return null;
   return (
@@ -2768,7 +2769,10 @@ function SidebarProjects({
                   active={selected === project.id}
                   aria-current={selected === project.id ? "page" : undefined}
                   href={href(project.id)}
-                  onClick={follow(() => openProject(project.id))}
+                  onClick={follow(() => {
+                    openProject(project.id);
+                    if (isMobile) setOpenMobile(false);
+                  })}
                 >
                   <span className="project-name" data-tooltip-label="">
                     {project.name}

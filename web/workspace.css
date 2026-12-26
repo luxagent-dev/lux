@@ -3204,8 +3204,11 @@ textarea,
   gap: var(--space-4);
   padding-top: var(--space-2);
 }
+/* Keep the drawer above its backdrop and leave room to tap outside. */
 .lux-sidebar[data-mobile="true"] {
   position: fixed;
+  z-index: 50;
+  --sidebar-width: min(280px, calc(100vw - 44px));
 }
 .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
   .connection-card {
@@ -11258,10 +11261,6 @@ input[type="search"]::-webkit-search-cancel-button {
   white-space: nowrap;
 }
 @media (pointer: coarse) {
-  /* The drawer belongs above its backdrop. */
-  .lux-sidebar[data-mobile="true"] {
-    z-index: 50;
-  }
   .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
     :is(.sidebar-projects, .sidebar-locked) {
     display: none;

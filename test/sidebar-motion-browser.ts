@@ -112,6 +112,40 @@ try {
     }),
   );
   const clipped = longName + " for returning customers and guest orders";
+  // The drawer must receive the click above its backdrop, then close.
+  for (const width of [820, 390]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      hasTouch: true,
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.keyboard.press("[");
+    const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
+    const link = drawer.getByRole("link", { name: longName, exact: true });
+    await link.waitFor();
+    assert.equal(
+      (await drawer.boundingBox())?.width,
+      Math.min(280, width - 44),
+    );
+    await link.tap();
+    await page.waitForURL((url) => url.href.includes(storefront.id));
+    await page
+      .locator('.lux-sidebar[aria-hidden="true"]')
+      .waitFor({ state: "attached", timeout: 2000 });
+    await page.close();
+  }
+  {
+    const page = await browser.newPage({
+      viewport: { width: 820, height: 900 },
+    });
+    await page.goto(`${app.origin}/#runs`);
+    await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+    await page.keyboard.press("[");
+    await page.locator(".lux-sidebar #agents-nav").click({ timeout: 3000 });
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    await page.close();
+  }
   const extras: string[] = [];
   for (const count of [1, 12]) {
     for (let i = 1; i < count; i++) {
