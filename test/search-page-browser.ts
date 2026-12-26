@@ -444,22 +444,51 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll("[data-search-row]").length === 25,
       );
-      await field(page).focus();
-      for (let step = 0; step < 22; step++)
-        await page.keyboard.press("ArrowDown");
-      for (let step = 0; step < 15; step++) {
-        await page.keyboard.press("ArrowUp");
-        const focused = page.locator("[data-search-row]:focus");
-        assert(
-          await focused.evaluate((link) => {
-            const row = link.closest("li")!.getBoundingClientRect();
-            const bar = document
-              .querySelector(".search-page-top")!
-              .getBoundingClientRect();
-            return row.top >= bar.bottom - 1 && row.bottom <= innerHeight + 1;
-          }),
-          "The focused row stays below the search field",
-        );
+      const viewport = page.viewportSize()!;
+      for (const size of width === 390 ? [320, 820, 390] : [width]) {
+        await page.setViewportSize({ ...viewport, width: size });
+        await field(page).focus();
+        for (let step = 0; step < 22; step++)
+          await page.keyboard.press("ArrowDown");
+        if (width === 390) {
+          const top = await page.locator(".mobile-topbar").boundingBox();
+          const search = await page.locator(".search-page-top").boundingBox();
+          const menu = await page.locator(".mobile-menu").boundingBox();
+          const focused = await page
+            .locator("li:has([data-search-row]:focus)")
+            .boundingBox();
+          assert(
+            menu && focused && focused.y + focused.height <= menu.y + 1,
+            `${size}px: the focused row stays above the bottom menu`,
+          );
+          assert(
+            top && search && Math.abs(search.y - top.y - top.height) <= 1,
+            `${size}px: the search field stays below the mobile header`,
+          );
+        }
+        for (let step = 0; step < 15; step++) {
+          await page.keyboard.press("ArrowUp");
+          const focused = page.locator("[data-search-row]:focus");
+          assert(
+            await focused.evaluate((link) => {
+              const row = link.closest("li")!.getBoundingClientRect();
+              const bar = document
+                .querySelector(".search-page-top")!
+                .getBoundingClientRect();
+              return row.top >= bar.bottom - 1 && row.bottom <= innerHeight + 1;
+            }),
+            "The focused row stays below the search field",
+          );
+        }
+        const filter = page.getByRole("button", {
+          name: "Filter",
+          exact: true,
+        });
+        if (width === 390) await filter.tap();
+        else await filter.click();
+        await page.getByRole("menuitem", { name: /^Project/ }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").first().waitFor({ state: "detached" });
       }
       await page
         .getByRole("button", { name: "Show more", exact: true })
@@ -477,6 +506,43 @@ try {
       await findingLinks.last().click();
       await page.getByRole("heading", { name: "Slow help page" }).waitFor();
       await page.goBack();
+      await rows(page, 29);
+      assert.deepEqual(await loaded(), beforeOpen);
+      assert(
+        await findingLinks
+          .last()
+          .evaluate((link) => link === document.activeElement),
+      );
+      await page.goForward();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      await page.goBack();
+      await rows(page, 29);
+      assert.deepEqual(await loaded(), beforeOpen);
+      assert(
+        await findingLinks
+          .last()
+          .evaluate((link) => link === document.activeElement),
+      );
+
+      // A failed second page on Back keeps the first one and its retry.
+      await findingLinks.last().click();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      const searchPath = "**/api/findings/search";
+      await page.route(searchPath, (route) =>
+        route.request().postDataJSON().page === 2
+          ? route.fulfill({
+              status: 503,
+              json: { error: "Temporarily unavailable." },
+            })
+          : route.fallback(),
+      );
+      await page.goBack();
+      await page
+        .getByText("Findings could not be searched. Temporarily unavailable.")
+        .waitFor();
+      assert.deepEqual(await loaded(), beforeOpen.slice(0, 25));
+      await page.unroute(searchPath);
+      await page.getByRole("button", { name: "Try again" }).click();
       await rows(page, 29);
       assert.deepEqual(await loaded(), beforeOpen);
       assert(

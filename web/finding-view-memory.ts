@@ -218,7 +218,8 @@ export function openFindingsRoute(
     if (!query.has("workspaceOwner") || query.get("workspaceOwner") === owner) {
       query.delete("workspaceOwner");
       // With no date filter a valid zone never changes the list.
-      const zone = query.get("timeZone");
+      // The link reader uses the last value when a key occurs twice.
+      const zone = query.getAll("timeZone").at(-1);
       if (zone && validTimeZone(zone)) query.delete("timeZone");
       if (
         query.toString() ===
