@@ -26,7 +26,7 @@ import {
 } from "./identity.ts";
 import { log } from "./operational-logs.ts";
 import { database, PostgresStore } from "./postgres.ts";
-import { enforceRate } from "./request-rates.ts";
+import { enforceRate, RateLimitError } from "./request-rates.ts";
 import { digest as tokenDigest } from "./secrets.ts";
 import { SsoError, ssoSettings, type SsoIdentity } from "./local-sso.ts";
 
@@ -45,8 +45,10 @@ export const SESSION_COOKIE = "lux_session";
 export const MINIMUM_PASSWORD_LENGTH = 12;
 const SESSION_DAYS = 30;
 const RESET_HOURS = 24;
-// Password guesses allowed per minute across the whole server.
-const SIGN_IN_ATTEMPTS_PER_MINUTE = 30;
+// Passwords checked per minute: for one address, and for all sign-ins together.
+const PASSWORD_ATTEMPTS = { address: 10, server: 60 };
+// Addresses without an account share these. The number of counters is fixed.
+const ADDRESS_COUNTERS = 16384;
 
 export const localOwner = (id: string) => personOwner(id, "local");
 export const isServerOwner = (owner: string) =>
@@ -200,13 +202,14 @@ async function findPerson(id: string) {
 }
 
 async function findPersonByEmail(email: string) {
-  if (email === ownerSettings().email) return ownerPerson();
+  // Every address does the same work.
   const row = (
     await database().query(
       "SELECT * FROM lux_local_people WHERE email=$1 AND removed_at IS NULL",
       [email],
     )
   ).rows[0];
+  if (email === ownerSettings().email) return ownerPerson();
   return row ? personRow(row) : undefined;
 }
 
@@ -257,13 +260,47 @@ export async function readSession(value: string | undefined, now = Date.now()) {
   return { personId: person.id, sessionId: sessionId(person) };
 }
 
-async function limitSignInAttempts() {
-  await enforceRate(database, {
-    key: "password-sign-in",
+// Counts one password for this address, whether or not it has an account.
+async function limitAddress(address: string, person?: LocalPerson) {
+  // Spreads addresses over the counters.
+  const counter =
+    person?.id ??
+    Buffer.from(
+      mac(`password attempts ${address}`),
+      "base64url",
+    ).readUInt32BE() % ADDRESS_COUNTERS;
+  await limitPasswords(
+    `password-sign-in:${counter}`,
+    PASSWORD_ATTEMPTS.address,
+  );
+}
+
+const limitPasswords = (key: string, attempts: number) =>
+  enforceRate(database, {
+    key,
     bucket: "write",
-    limit: SIGN_IN_ATTEMPTS_PER_MINUTE,
+    limit: attempts,
     storage: "refuse",
   });
+
+// The limits for invitations, reset links and single sign-on. Unusable links
+// have a separate one.
+// `holder` is the link or account used.
+async function limitAttempts(
+  kind: "invited-account" | "password-reset" | "sso-sign-in",
+  usable: boolean,
+  holder: string,
+) {
+  const limit = (key: string, attempts: number) =>
+    enforceRate(database, {
+      key,
+      bucket: "write",
+      limit: attempts,
+      storage: "refuse",
+    });
+  if (!usable) return limit(`${kind}-invalid`, 30);
+  await limit(`${kind}:${tokenDigest(holder)}`, 10);
+  await limit(kind, 30);
 }
 
 // With LUX_REQUIRE_SSO, only the server owner may use a password: the
@@ -283,18 +320,28 @@ function requirePasswords(refusal: string) {
 }
 
 export async function signIn(email: string, password: string) {
-  await limitSignInAttempts();
   const address = emailInput.safeParse(email);
-  const sso = passwordsOff();
-  if (sso && address.data !== ownerSettings().email)
-    throw new UserError(`Continue with ${sso.name} to sign in.`, 401);
   const person = address.success
     ? await findPersonByEmail(address.data)
     : undefined;
-  const matches =
-    person?.id === OWNER_ID
-      ? timingSafeEqual(sha256(password), sha256(ownerSettings().password))
-      : await passwordMatches(password, person?.passwordHash ?? null);
+  await limitAddress(address.data ?? "", person);
+  const ownerMatches =
+    timingSafeEqual(sha256(password), sha256(ownerSettings().password)) &&
+    person?.id === OWNER_ID;
+  try {
+    await limitPasswords("password-sign-in", PASSWORD_ATTEMPTS.server);
+  } catch (error) {
+    // The owner's password was checked above.
+    if (ownerMatches && error instanceof RateLimitError)
+      return startSession(person);
+    throw error;
+  }
+  const sso = passwordsOff();
+  if (sso && address.data !== ownerSettings().email)
+    throw new UserError(`Continue with ${sso.name} to sign in.`, 401);
+  // Every sign-in does the same work.
+  const saved = await passwordMatches(password, person?.passwordHash ?? null);
+  const matches = person?.id === OWNER_ID ? ownerMatches : saved;
   if (!person || !matches)
     throw new UserError("That email and password don't match.", 401);
   return startSession(person);
@@ -345,7 +392,8 @@ export async function createAccountFromInvitation(
   token: string,
   password: string,
 ) {
-  await limitSignInAttempts();
+  const usable = Boolean(await pendingInvitation(link, token));
+  await limitAttempts("invited-account", usable, token);
   requirePasswords("Passwords are off.");
   const invitation = await pendingInvitation(link, token);
   ensure(invitation, INVITATION_ENDED, 404);
@@ -390,18 +438,27 @@ const ssoLink = (identity: SsoIdentity) => [identity.issuer, identity.subject];
 // invitation link sent to that address, a new person. Anyone else needs an
 // invitation first.
 export async function signInWithSso(identity: SsoIdentity) {
-  await limitSignInAttempts();
   const linked = (
     await database().query(
       "SELECT * FROM lux_local_people WHERE sso_issuer=$1 AND sso_subject=$2 AND removed_at IS NULL",
       ssoLink(identity),
     )
   ).rows[0];
-  if (linked) return startSession(personRow(linked));
-  if (identity.email === ownerSettings().email)
-    return startSession(ownerPerson());
-
+  const owner = identity.email === ownerSettings().email;
   const existing = await findPersonByEmail(identity.email);
+  const link = invitationInPath(identity.returnPath);
+  const invitation = link && (await pendingInvitation(link.link, link.token));
+  await limitAttempts(
+    "sso-sign-in",
+    Boolean(linked) ||
+      owner ||
+      (existing
+        ? !existing.sso
+        : invitation?.email.toLowerCase() === identity.email),
+    ssoLink(identity).join(" "),
+  );
+  if (linked) return startSession(personRow(linked));
+  if (owner) return startSession(ownerPerson());
   if (existing) {
     if (existing.sso) throw new SsoError("other-account");
     const updated = await database()
@@ -418,8 +475,6 @@ export async function signInWithSso(identity: SsoIdentity) {
     return startSession(existing);
   }
 
-  const link = invitationInPath(identity.returnPath);
-  const invitation = link && (await pendingInvitation(link.link, link.token));
   if (!invitation) throw new SsoError("no-account");
   if (invitation.email.toLowerCase() !== identity.email)
     throw new SsoError("other-address");
@@ -473,9 +528,9 @@ export async function changePassword(
 ) {
   ensure(id !== OWNER_ID, ownerPasswordNote, 409);
   requirePasswords("There's no Lux password to change.");
-  await limitSignInAttempts();
   const person = await findPerson(id);
   ensure(person, "Account not found.", 404);
+  await limitAddress(person.email, person);
   ensure(
     await passwordMatches(current, person.passwordHash),
     "Your current password is incorrect.",
@@ -538,9 +593,14 @@ export async function pendingReset(token: string) {
   return row ? { email: row.email as string } : undefined;
 }
 
+const resetEnded =
+  "This reset link has expired or was already used. Ask the server owner for a new one.";
+
 export async function resetPassword(token: string, password: string) {
-  await limitSignInAttempts();
+  const pending = await pendingReset(token);
+  await limitAttempts("password-reset", Boolean(pending), token);
   requirePasswords("Reset links are off.");
+  ensure(pending, resetEnded, 404);
   const chosen = chosenPassword(password);
   const hash = await hashPassword(chosen);
   const store = new PostgresStore("__local_accounts__");
@@ -552,14 +612,10 @@ export async function resetPassword(token: string, password: string) {
         `SELECT r.id,r.person_id FROM lux_local_password_resets r JOIN lux_local_people p ON p.id=r.person_id
          WHERE r.token_hash=$1 AND r.used_at IS NULL AND r.expires_at>now() AND p.removed_at IS NULL
          FOR UPDATE OF r,p`,
-        [tokenDigest(linkToken.test(token) ? token : "")],
+        [tokenDigest(token)],
       )
     ).rows[0];
-    ensure(
-      reset,
-      "This reset link has expired or was already used. Ask the server owner for a new one.",
-      404,
-    );
+    ensure(reset, resetEnded, 404);
     await store.query(
       "UPDATE lux_local_password_resets SET used_at=now() WHERE id=$1",
       [reset.id],

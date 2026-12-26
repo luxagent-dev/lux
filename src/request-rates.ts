@@ -71,11 +71,11 @@ export async function enforceRate(
         [rule.key, rule.bucket, window],
       );
       const count = Number(result.rows[0]?.count) || 0;
-      // The first request in a window removes this key's expired windows.
+      // The first request in a window removes this budget's expired windows.
       if (count === 1)
         await pool.query(
-          "DELETE FROM lux_request_rates WHERE owner=$1 AND window_start < $2",
-          [rule.key, new Date(window.getTime() - 3600000)],
+          "DELETE FROM lux_request_rates WHERE owner=$1 AND bucket=$2 AND window_start < $3",
+          [rule.key, rule.bucket, new Date(window.getTime() - 3600000)],
         );
       return count;
     });
@@ -87,4 +87,26 @@ export async function enforceRate(
     throw new RateLimitError(
       Math.max(1, Math.ceil((window.getTime() + 60000 - now.getTime()) / 1000)),
     );
+}
+
+// Every count is kept for two days.
+const KEEP_COUNTS_MS = 2 * 86400000;
+
+// Removes counts that nothing uses again. A budget that is used again removes
+// its own old counts above. Each step is small, and one call takes 20 at most.
+export async function removeOldRequestCounts(
+  pool: Pool,
+  now = new Date(),
+  limit = 5000,
+) {
+  for (let step = 0; step < 20; step++) {
+    const { rowCount } = await asBookkeeping(() =>
+      pool.query(
+        `DELETE FROM lux_request_rates WHERE ctid=ANY(ARRAY(
+           SELECT ctid FROM lux_request_rates WHERE window_start<$1 LIMIT $2))`,
+        [new Date(now.getTime() - KEEP_COUNTS_MS), limit],
+      ),
+    );
+    if ((rowCount ?? 0) < limit) return;
+  }
 }
