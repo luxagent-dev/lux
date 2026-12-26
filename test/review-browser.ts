@@ -438,6 +438,11 @@ try {
         .getByRole("menuitem", { name: "Pull request details", exact: true })
         .click();
       await on.locator(".review-details-panel").waitFor();
+      // The page is inert, and answers to no finger, until the menu is gone.
+      await on.waitForFunction(
+        () =>
+          !document.querySelector(".review-details-panel")!.closest("[inert]"),
+      );
     };
     await openDetails(page);
     assert.ok(
