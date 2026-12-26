@@ -869,7 +869,8 @@ span.frame-action {
 .setup-section > legend {
   font-weight: var(--font-weight-medium);
 }
-:is(.model-choice, #verification-settings form > label) :is(input, select) {
+:is(.model-choice, #verification-settings form > label)
+  :is(input, select) {
   font-weight: var(--font-weight-normal);
 }
 .cost-summary {
@@ -2370,9 +2371,11 @@ span.frame-action {
   top: max(24px, 12dvh);
   translate: -50% 0;
 }
+.lux-dialog:focus {
+  outline: none;
+}
 .dialog-frame {
   display: flex;
-  outline: none;
   max-height: calc(100dvh - 48px);
   flex-direction: column;
 }
@@ -2394,12 +2397,13 @@ span.frame-action {
   right: 0;
   left: auto;
 }
+/* A title or description can name a long address. */
 .dialog-heading > div:first-child {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .dialog-heading h2 {
   margin: 0;
-  overflow-wrap: anywhere;
 }
 .dialog-heading p {
   max-width: 620px;
@@ -8142,7 +8146,7 @@ body:has(.agent-list-resizer[data-dragging]) {
   #token-editor .token-footer-note {
     flex-basis: 100%;
   }
-  #token-editor button {
+  #token-editor button:not(.dialog-close) {
     min-height: 44px;
   }
   #token-editor [data-kumo-part="item-label"] {
@@ -8193,7 +8197,7 @@ body:has(.agent-list-resizer[data-dragging]) {
   #finding-github-issue .dialog-footer {
     padding: var(--space-4);
   }
-  #finding-github-issue button,
+  #finding-github-issue button:not(.dialog-close),
   #finding-github-issue a {
     min-height: 44px;
   }
@@ -11051,8 +11055,8 @@ input[type="search"]::-webkit-search-cancel-button {
     --close: calc(var(--u) * 2.125);
   }
 }
-@media (max-width: 900px), (pointer: coarse) {
-  /* A finger gets 44px. Only the small square is drawn. */
+@media (max-width: 1023px), (pointer: coarse) {
+  /* There is room for a finger. Only the small square is drawn. */
   .dialog-close::after {
     position: absolute;
     inset: calc((100% - 44px) / 2);
