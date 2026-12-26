@@ -13,7 +13,8 @@ concurrency:
   group: lux-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  # LUX_FEEDBACK_RUNNER selects the machine for pull request checks.
+  # With lux-mini-feedback selected, GitHub takes checks while the mini has a
+  # queue, is stuck or is testing a release. Other selections run as given.
   route:
     if: github.server_url == 'https://github.com' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
