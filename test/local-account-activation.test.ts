@@ -492,12 +492,28 @@ test(
         assert.deepEqual(await verified(address), [{ email_verified: true }]);
       });
 
-      for (const step of ["code", "invitation"])
+      for (const step of ["code", "invitation", "queue"])
         await t.test(`a password account waits for its ${step}`, async () => {
           email(true);
           const address = `waiting-${step}@example.test`;
-          const invitation = await invite(address, localOwner(member));
-          await sendActivationCode("workspaceInvite", invitation);
+          const link = step === "queue" ? "findingInvite" : "workspaceInvite";
+          const invitation =
+            step === "queue"
+              ? token()
+              : await invite(address, localOwner(member));
+          if (step === "queue")
+            await pool.query(
+              `INSERT INTO lux_finding_team_invites(owner,id,email,role,token_hash,created_by,expires_at)
+               VALUES($1,$2,$3,'member',$4,$5,now()+interval '1 day')`,
+              [
+                localOwner(member),
+                randomUUID(),
+                address,
+                digest(invitation),
+                member,
+              ],
+            );
+          await sendActivationCode(link, invitation);
           const code = messages.pop()!.text.match(/\b[0-9a-f]{48}\b/)![0];
           const lock = await pool.connect();
           try {
@@ -505,19 +521,21 @@ test(
             await lock.query(
               "SELECT pg_advisory_xact_lock(hashtextextended('__local_accounts__',0))",
             );
-            const result = Promise.allSettled([join(invitation, code)]);
+            const result = Promise.allSettled([join(invitation, code, link)]);
             for (let tries = 0; ; tries++) {
               const waiting = await lock.query(
-                "SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+                "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
               );
               if (waiting.rowCount) break;
-              assert(tries < 200, "The account did not wait.");
+              assert(tries < 200, `The account did not wait for ${step}.`);
               await new Promise((resolve) => setTimeout(resolve, 20));
             }
             await lock.query(
               step === "code"
                 ? "UPDATE lux_local_activations SET expires_at=statement_timestamp() WHERE email=$1"
-                : "UPDATE lux_workspace_invitations SET expires_at=statement_timestamp() WHERE email=$1",
+                : step === "queue"
+                  ? "UPDATE lux_finding_team_invites SET expires_at=statement_timestamp() WHERE email=$1"
+                  : "UPDATE lux_workspace_invitations SET expires_at=statement_timestamp() WHERE email=$1",
               [address],
             );
             await lock.query("COMMIT");
@@ -528,13 +546,15 @@ test(
             lock.release(true);
           }
           assert.deepEqual(await verified(address), []);
-          if (step === "invitation") {
+          if (step !== "code") {
             // The same code works when the invitation is extended.
             await pool.query(
-              "UPDATE lux_workspace_invitations SET expires_at=now()+interval '1 day' WHERE email=$1",
+              step === "queue"
+                ? "UPDATE lux_finding_team_invites SET expires_at=now()+interval '1 day' WHERE email=$1"
+                : "UPDATE lux_workspace_invitations SET expires_at=now()+interval '1 day' WHERE email=$1",
               [address],
             );
-            await join(invitation, code);
+            await join(invitation, code, link);
             assert.deepEqual(await verified(address), [
               { email_verified: true },
             ]);
