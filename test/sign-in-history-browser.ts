@@ -268,18 +268,27 @@ try {
       };
       try {
         delivered = "";
-        await page.goto(
+        const signUp =
           local.origin +
-            "/sign-up?redirect_url=" +
-            encodeURIComponent(destination),
-        );
+          "/sign-up?redirect_url=" +
+          encodeURIComponent(destination);
+        await page.goto(signUp);
         await page.getByRole("button", { name: "Email me a code" }).click();
         await code.waitFor();
         assert.ok(delivered);
         if (outcome === "retry") {
           await create("incorrect");
           await page.getByText(/That code doesn't work/).waitFor();
-          assert.ok((await code.inputValue()) === "incorrect");
+          const invalid = page.locator('input[aria-invalid="true"]:focus');
+          await invalid.and(code).waitFor();
+          assert.equal(await code.inputValue(), "incorrect");
+          const secret = page.getByLabel("Password", { exact: true });
+          assert.equal(await secret.getAttribute("aria-invalid"), null);
+          await secret.fill("short");
+          await submit.click();
+          await invalid.and(secret).waitFor();
+          assert.equal(await code.getAttribute("aria-invalid"), null);
+          assert.equal(await code.inputValue(), "incorrect");
           await page.goto(signIn);
           await form(page).waitFor();
         } else {
@@ -309,6 +318,16 @@ try {
           ).rowCount,
           1,
         );
+        if (outcome === "created") {
+          // The invitation is still open, but the address now has an account.
+          await page.context().clearCookies();
+          await page.goto(signUp);
+          await page.getByRole("button", { name: "Email me a code" }).click();
+          await page.getByText(/This email has an account/).waitFor();
+          await form(page)
+            .and(page.locator('input[aria-invalid="true"]:focus'))
+            .waitFor();
+        }
         console.log("ok   Back after account", outcome);
       } catch (error) {
         const url = new URL(page.url());
