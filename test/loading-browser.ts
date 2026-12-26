@@ -70,6 +70,33 @@ const heading = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
 
 const cases: Case[] = [
+  ...["agents", "runs"].map((list): Case => ({
+    name: list,
+    path: "/#" + list,
+    hold: "**/api/history/search",
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), bounded: true },
+        });
+      });
+    },
+    check: async (page) => {
+      await status(page, "Loading " + list).waitFor();
+      assert(!(await page.locator(".slow-notice").isVisible()));
+    },
+    loaded: async (page) => {
+      await page
+        .locator(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+        .first()
+        .waitFor();
+      assert.equal(await page.locator(".slow-notice").count(), 0);
+    },
+  })),
   {
     name: "invalid-project",
     hold: "**/api/findings/search",
@@ -303,8 +330,12 @@ try {
           route.fulfill({ json: [] }),
         );
         await item.setup?.(page);
+        const history = item.name === "agents" || item.name === "runs";
+        let requests = 0;
         await page.route(item.hold, async (route) => {
+          if (history && ++requests > 1) return route.continue();
           await held;
+          if (history) return route.fulfill({ json: { items: [] } });
           await route.continue();
         });
         try {
@@ -370,10 +401,19 @@ try {
               );
             }
           }
+          if (history) {
+            // Retry must read again while the first request is still stuck.
+            await page
+              .getByRole("button", { name: "Try again", exact: true })
+              .click();
+            await item.loaded!(page);
+            assert.equal(requests, 2);
+          }
           release();
           await item.loaded?.(page);
           await page.clock.runFor(1000);
           await page.waitForTimeout(300);
+          if (history) await item.loaded!(page);
           if (before && item.anchor) {
             const after = await item.anchor(page).boundingBox();
             assert(after, `${name}: anchor is gone after loading`);
