@@ -1,6 +1,6 @@
-import { ClerkFailed, ClerkLoading, SignUp } from "@clerk/nextjs";
+import { SignUp } from "@clerk/nextjs";
 import { identityKind } from "../../../src/identity.ts";
-import { AuthCardFailed, AuthCardPending } from "../../auth-card";
+import { AuthCard } from "../../auth-card";
 import AuthPage, { authAppearance } from "../../auth-page";
 import { look } from "../../homepage/account-look.ts";
 import { authUrl, safeAuthRedirect } from "../../auth-redirect";
@@ -102,17 +102,13 @@ export default async function Page({
     );
   return (
     <AuthPage>
-      <ClerkLoading>
-        <AuthCardPending flow="sign-up" switchUrl={switchUrl} />
-      </ClerkLoading>
-      <ClerkFailed>
-        <AuthCardFailed flow="sign-up" switchUrl={switchUrl} />
-      </ClerkFailed>
-      <SignUp
-        appearance={authAppearance}
-        forceRedirectUrl={redirectUrl}
-        signInUrl={switchUrl}
-      />
+      <AuthCard flow="sign-up" switchUrl={switchUrl}>
+        <SignUp
+          appearance={authAppearance}
+          forceRedirectUrl={redirectUrl}
+          signInUrl={switchUrl}
+        />
+      </AuthCard>
     </AuthPage>
   );
 }
