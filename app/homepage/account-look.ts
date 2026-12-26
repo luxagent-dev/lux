@@ -25,6 +25,7 @@ export const spinner =
   "spin size-4 rounded-full border-2 border-solid border-current border-r-transparent";
 
 export const look = {
+  scripted: "[@media(scripting:none)]:hidden",
   title: "serif text-[2.25rem] leading-[1.1] text-ink lg:text-[2.5rem]",
   subtitle: `mt-3 ${small} text-[#a4a4a2]`,
   /** Space under the heading that is always there, so an error moves nothing. */
