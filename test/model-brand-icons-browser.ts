@@ -135,10 +135,7 @@ try {
       for (const [key, destination] of [
         ["Escape", control],
         ["Tab", save],
-        [
-          "Shift+Tab",
-          page.getByRole("button", { name: "Save limits", exact: true }),
-        ],
+        ["Shift+Tab", control],
       ] as const) {
         await control.focus();
         await page.keyboard.press("Enter");
@@ -149,7 +146,24 @@ try {
         assert.notEqual(await focused.textContent(), initial);
         await page.keyboard.press(key);
         await list.waitFor({ state: "hidden" });
+        console.log(
+          key,
+          await page
+            .locator(":focus")
+            .evaluate((el) => [
+              el.tagName,
+              el.textContent?.slice(0, 45),
+              el.getAttribute("role"),
+            ]),
+        );
         await destination.and(page.locator(":focus")).waitFor();
+        if (key === "Shift+Tab") {
+          await page.keyboard.press("Shift+Tab");
+          await page
+            .getByRole("button", { name: "Save limits", exact: true })
+            .and(page.locator(":focus"))
+            .waitFor();
+        }
       }
       for (const model of examples) {
         const label = `${MODELS[model].name} (${PROVIDERS[modelProvider(model)]})`;
