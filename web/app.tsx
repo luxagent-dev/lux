@@ -5182,6 +5182,8 @@ function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
   );
   return (
     <SearchPage
+      key={props.workspaceOwner}
+      unreadMarks={props.state.permissions?.includes("write") ?? true}
       request={props.request}
       owner={props.workspaceOwner}
       describeRun={(run) => {

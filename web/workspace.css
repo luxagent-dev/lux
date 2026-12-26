@@ -11549,17 +11549,20 @@ input[type="search"]::-webkit-search-cancel-button {
   letter-spacing: 0;
 }
 /* The whole row opens the result, through its one link. */
-.search-page .finding-list-title a::after {
+.search-page
+  .finding-list-row:not([data-finding-id])
+  .finding-list-title
+  a::after {
   position: absolute;
   inset: 0;
   content: "";
 }
-.search-page .finding-list-lead > :is(.lux-icon, svg) {
+.search-page .finding-list-state > :is(.lux-icon, svg) {
   width: calc(var(--u) * 0.9375);
   height: calc(var(--u) * 0.9375);
   color: var(--console-icon);
 }
-.search-page .finding-list-lead > .run-mark {
+.search-page .finding-list-state > .run-mark {
   justify-self: center;
 }
 .search-page mark {
@@ -11583,15 +11586,6 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .search-failed > p {
   margin: 0;
-}
-@container findings (min-width: 760px) {
-  .search-detail {
-    display: inline;
-    margin-left: calc(var(--em) * 0.75);
-  }
-  .search-page .finding-list-facts > .finding-list-area:only-child {
-    grid-column: 1 / -1;
-  }
 }
 .finding-inbox nav[aria-label="Pagination"],
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {

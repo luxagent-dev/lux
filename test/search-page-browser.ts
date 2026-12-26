@@ -269,6 +269,14 @@ try {
       // A type alone shows more of it, page by page, and keeps its address.
       await settled(page, "slow");
       assert.equal(await page.locator("[data-search-row]").count(), 5);
+      assert.equal(
+        await page.locator("[data-finding-id] .finding-list-state").count(),
+        5,
+      );
+      assert.equal(
+        await page.locator("[data-finding-id] .unread-dot").count(),
+        workspace ? 0 : 5,
+      );
       await page
         .getByRole("button", { name: "Show all findings", exact: true })
         .click();
@@ -322,6 +330,11 @@ try {
       await rows(page, 1);
       await low.waitFor();
       await page.locator("[data-search-row]").click();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      await page.goBack();
+      await rows(page, 1);
+      await low.waitFor();
+      await page.goForward();
       await page.getByRole("heading", { name: "Slow help page" }).waitFor();
       await page.goBack();
       await rows(page, 1);

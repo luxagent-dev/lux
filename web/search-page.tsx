@@ -16,8 +16,8 @@ import { FilterChips } from "./filter-chips.tsx";
 import { FilterTabs } from "./filter-tabs.tsx";
 import { findingHref } from "./finding-address.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
-import { findingAge, findingArea, findingState } from "./finding-list.tsx";
-import { FindingStateMark } from "./finding-state-mark.tsx";
+import { findingAge, FindingList } from "./finding-list.tsx";
+
 import { openFindingsRoute } from "./finding-view-memory.ts";
 import type { Page } from "./history.tsx";
 import { AgentIcon, FolderIcon, SearchIcon, WarningIcon } from "./icons.tsx";
@@ -45,7 +45,7 @@ import {
   useFilterNames,
 } from "./search-filters.tsx";
 import { matches, matchParts, matchSnippet } from "./search-match.ts";
-import { SeverityMark } from "./severity-mark.tsx";
+
 import { useTypingDelay } from "./typing-delay.ts";
 
 type Kind = Exclude<SearchType, "all">;
@@ -89,11 +89,13 @@ type Results = Search & {
 export function SearchPage({
   request,
   owner,
+  unreadMarks,
   describeRun,
 }: {
   request: RequestFn;
   /** The open workspace. */
   owner?: string;
+  unreadMarks: boolean;
   describeRun: (run: RunSummary) => { outcome: RunOutcome; text: string };
 }) {
   const [search, setSearch] = useState(() => readSearch(window.location.hash));
@@ -452,17 +454,40 @@ export function SearchPage({
                 ) : null}
               </header>
               {found.rows.length ? (
-                <ul className="finding-list">
-                  {found.rows.map((row) => (
-                    <FoundRow
-                      key={row.id}
-                      row={row}
-                      query={results.query}
-                      workflow={found.workflow ?? []}
-                      describeRun={describeRun}
-                    />
-                  ))}
-                </ul>
+                kind === "finding" ? (
+                  <FindingList
+                    items={found.rows.flatMap((row) =>
+                      row.kind === "finding" ? [row.item] : [],
+                    )}
+                    workflow={found.workflow ?? []}
+                    unreadMarks={unreadMarks}
+                    match={{
+                      mark: (text) => (
+                        <Marked text={text} query={results.query} />
+                      ),
+                      detail: (item, area) => (
+                        <FindingMatch
+                          item={item}
+                          area={area}
+                          query={results.query}
+                        />
+                      ),
+                    }}
+                  />
+                ) : (
+                  <ul className="finding-list">
+                    {found.rows.map((row) =>
+                      row.kind === "finding" ? null : (
+                        <FoundRow
+                          key={row.id}
+                          row={row}
+                          query={results.query}
+                          describeRun={describeRun}
+                        />
+                      ),
+                    )}
+                  </ul>
+                )
               ) : null}
               {found.error ? (
                 <div className="inbox-feedback search-failed" role="alert">
@@ -498,59 +523,45 @@ function Marked({ text, query }: { text: string; query: string }) {
   );
 }
 
+function FindingMatch({
+  item,
+  area,
+  query,
+}: {
+  item: FindingQueueItem;
+  area: string;
+  query: string;
+}) {
+  const tag = item.tags?.find((value) => matches(value, query));
+  // Where the words are, when the title and page on the row don't have them.
+  const elsewhere =
+    matches(item.title, query) || matches(area, query)
+      ? undefined
+      : matches(item.code, query)
+        ? item.code
+        : (tag ??
+          (matches(item.surface, query)
+            ? matchSnippet(item.surface, query)
+            : matchSnippet(item.actual, query)));
+  return elsewhere ? (
+    <span className="search-detail">
+      <Marked text={elsewhere} query={query} />
+    </span>
+  ) : null;
+}
+
 /** One result in the look of its own list, with what matched in it. */
 function FoundRow({
   row,
   query,
-  workflow,
   describeRun,
 }: {
-  row: Row;
+  row: Exclude<Row, { kind: "finding" }>;
   query: string;
-  workflow: FindingQueue["workflow"];
+
   describeRun: (run: RunSummary) => { outcome: RunOutcome; text: string };
 }) {
   const shared = { href: row.href, query };
-  if (row.kind === "finding") {
-    const { item } = row;
-    const state = findingState(item, workflow);
-    const area = findingArea(item.surface);
-    const tag = item.tags?.find((value) => matches(value, query));
-    // Where the words are, when the title and page on the row don't have them.
-    const elsewhere =
-      matches(item.title, query) || matches(area, query)
-        ? undefined
-        : matches(item.code, query)
-          ? item.code
-          : (tag ??
-            (matches(item.surface, query)
-              ? matchSnippet(item.surface, query)
-              : matchSnippet(item.actual, query)));
-    return (
-      <ResultRow
-        {...shared}
-        findingId={item.id}
-        unread={!item.readAt}
-        closed={!!state && state.category !== "open"}
-        lead={
-          <span role="img" aria-label={state?.name} title={state?.name}>
-            <FindingStateMark state={state} workflow={workflow} />
-          </span>
-        }
-        title={item.title}
-        detail={elsewhere}
-        facts={
-          <>
-            <SeverityMark level={item.severity} />
-            <span className="finding-list-area" title={item.surface}>
-              <Marked text={area} query={query} />
-            </span>
-          </>
-        }
-        at={item.createdAt}
-      />
-    );
-  }
   if (row.kind === "agent") {
     const { item } = row;
     return (
@@ -615,8 +626,6 @@ function ResultRow({
   detail,
   facts,
   at,
-  findingId,
-  unread,
   closed,
 }: {
   href: string;
@@ -626,23 +635,11 @@ function ResultRow({
   detail?: string;
   facts?: ReactNode;
   at?: string;
-  findingId?: string;
-  unread?: boolean;
   closed?: boolean;
 }) {
   return (
-    <li
-      className="finding-list-row"
-      data-finding-id={findingId}
-      data-unread={unread || undefined}
-      data-closed={closed || undefined}
-    >
-      <span className="finding-list-lead">
-        {unread ? (
-          <span className="unread-dot" role="img" aria-label="Unread" />
-        ) : null}
-        {lead}
-      </span>
+    <li className="finding-list-row" data-closed={closed || undefined}>
+      <span className="finding-list-dot" />
       <span className="finding-list-title">
         <a data-search-row href={href} title={title}>
           <Marked text={title} query={query} />
@@ -653,6 +650,7 @@ function ResultRow({
           ) : null}
         </a>
       </span>
+      <span className="finding-list-state">{lead}</span>
       {facts ? <span className="finding-list-facts">{facts}</span> : null}
       {at ? (
         <time className="finding-list-age" dateTime={at} title={date(at)}>
