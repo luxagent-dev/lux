@@ -1,7 +1,7 @@
 name: Repeat four tests
 on:
   push:
-    branches: [ci/bench-stuck]
+    branches: [ci/bench-final]
 permissions:
   contents: read
 jobs:
@@ -35,6 +35,7 @@ jobs:
             timeout 700 node scripts/test-suite.mjs hosted --concurrency=6 test/enterprise-audit-browser.ts test/enterprise-security-policies-browser.ts test/enterprise-workspaces-browser.ts test/finding-tags-browser.ts test/findings-workspace-browser.ts test/finding-fix-request-browser.ts test/alert-recipients-browser.ts test/next-address-browser.ts test/finding-list-filters-browser.ts test/sign-in-page-browser.ts > out.log 2>&1 || true
             grep -E "^. test/.*ms" out.log | sort -u | sed "s/^/RESULT $i /"
             echo "RESULT $i STEPS filters ok $(grep -cE '^ok +(personal|company viewer)' out.log) bad $(grep -cE '^FAIL (personal|company viewer)' out.log); other tests ok $(grep -cE '^ok ' out.log | cat) bad $(grep -cE '^FAIL' out.log | cat)"
+            grep DIAGSIGN out.log | sed "s/^/LOG $i /"
             grep -E '^FAIL ' out.log | sed 's/^/LOG /'
             grep -vE '^\{"_time"' out.log | grep -A14 -E '^(locator|page|browserContext)\.|AssertionError|^[A-Za-z]*Error' | sed 's/^/LOG /' | head -60
           done

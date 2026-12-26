@@ -409,6 +409,11 @@ try {
       ].map((row) => row.innerText.split("\n")[0]),
     );
     const what = `${how} ${place.name} at ${width}`;
+    if (current.join() !== last?.mark) {
+      const now = () => page.evaluate(() => ({ t: Math.round(performance.now()), starting: !!document.querySelector(".starting"), current: [...document.querySelectorAll('.lux-sidebar [aria-current="page"], .mobile-menu-bar [aria-current="page"]')].length, ready: document.readyState, loadEnd: Math.round((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).loadEventEnd), scripts: performance.getEntriesByType("resource").filter((e) => e.name.endsWith(".js") && (e as PerformanceResourceTiming).responseEnd === 0).length }));
+      const first = await now(); const later = await page.waitForFunction(() => !document.querySelector(".starting") && document.querySelector('.lux-sidebar [aria-current="page"], .mobile-menu-bar [aria-current="page"]'), null, { timeout: 10000 }).then(() => "came", () => "never came");
+      console.log("DIAGSIGN", what, JSON.stringify({ first, later, then: await now() }));
+    }
     if (process.env.SHOW) console.log(JSON.stringify(shown));
     if (
       start < 0 ||
