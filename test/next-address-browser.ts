@@ -384,6 +384,25 @@ try {
       await page.waitForTimeout(500);
       assert.equal(page.url(), urlFor("findings"), at);
 
+      // Back and Forward must keep the list free of default filters.
+      for (const route of ["runs", "findings", "runs"]) {
+        await go(route);
+        await page.waitForURL(urlFor(route));
+        await list.waitFor({
+          state: route === "runs" ? "detached" : "visible",
+        });
+      }
+      await page.goBack();
+      await row.waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(page.url(), urlFor("findings"), at);
+      await page.goBack();
+      await list.waitFor({ state: "detached" });
+      await page.goForward();
+      await row.waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(page.url(), urlFor("findings"), at);
+
       // The filter writes synchronously. A later Next render must not
       // replay it over the next click, or over Back during that click.
       await page.getByRole("button", { name: /^Filter and view/ }).click();
