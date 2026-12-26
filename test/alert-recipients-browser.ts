@@ -467,12 +467,22 @@ try {
     await phone.context.close();
   }
   const again = await openEmail(page);
+  // By keyboard, the focus goes on to the empty address field. A second Enter
+  // there sends nothing and leaves the window open.
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
-    .click();
+    .focus();
+  await page.keyboard.press("Enter");
+  assert.ok(
+    await again
+      .getByLabel("Email address", { exact: true })
+      .evaluate((field) => field === document.activeElement),
+  );
+  await page.keyboard.press("Enter");
   await again
     .getByRole("button", { name: `Remove ${erin}`, exact: true })
     .waitFor({ state: "detached" });
+  assert.ok(await again.isVisible());
   await visitor.page.goto(newLink);
   await visitor.page
     .getByRole("heading", { name: "This link no longer works" })

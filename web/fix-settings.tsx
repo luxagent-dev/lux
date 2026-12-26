@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -8,6 +9,7 @@ import { REPAIR_WORKSPACE_DEFAULTS as DEFAULTS } from "../src/repair-defaults.ts
 import {
   ControlTooltip,
   DialogFrame,
+  focusAfterKey,
   NativeSelect,
   SettingsList,
   SettingsRow,
@@ -91,7 +93,16 @@ function NameList({
                 icon={<CloseIcon />}
                 aria-label={removeLabel}
                 disabled={items.length <= min}
-                onClick={() => onChange(items.filter((_, at) => at !== index))}
+                onClick={(event) => {
+                  const list = event.currentTarget.closest(".settings-list");
+                  // From a full list, the row that adds one comes back first.
+                  flushSync(() =>
+                    onChange(items.filter((_, at) => at !== index)),
+                  );
+                  focusAfterKey(
+                    list?.querySelector<HTMLElement>(".fix-add-row"),
+                  );
+                }}
               />
             </ControlTooltip>
           </div>

@@ -194,6 +194,29 @@ async function openingFocus(page: Page) {
     await opened(keyboard);
     await close();
   }
+  // Shift alone is not the keyboard. Command and Tab, to leave the browser,
+  // also sends only its first key.
+  await page.mouse.click(2, 2);
+  await page.keyboard.press("Shift");
+  await open.evaluate((button: HTMLElement) => button.click());
+  await opened(false);
+  await close();
+  // An example goes away when it is chosen. A second Enter must not close the
+  // window or lose the text.
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await opened(true);
+  const example = frame.getByRole("group", { name: "Examples" });
+  const chosen = await example.getByRole("button").first().innerText();
+  await example.getByRole("button").first().focus();
+  await page.keyboard.press("Enter");
+  await example.waitFor({ state: "detached" });
+  await page.keyboard.press("Enter");
+  const prompt = frame.getByLabel("What should Lux test?");
+  assert.equal((await prompt.inputValue()).trim(), chosen);
+  assert.ok(await prompt.evaluate((el) => el === document.activeElement));
+  await prompt.fill("");
+  await close();
 }
 
 try {

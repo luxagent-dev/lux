@@ -219,6 +219,24 @@ try {
       await dialog.getByRole("button", { name: "Add check" }).click();
       await dialog.getByRole("textbox", { name: "Check 2" }).fill("typecheck");
       await audit("build-and-checks");
+      // Removing a row by keyboard goes on to the row that adds one. A second
+      // Enter must not remove another row or close the window.
+      await dialog.getByRole("button", { name: "Add check" }).click();
+      await dialog.getByRole("button", { name: "Remove check 3" }).focus();
+      await page.keyboard.press("Enter");
+      const checks = dialog.getByRole("group", { name: "Check", exact: true });
+      assert.equal(await checks.getByRole("textbox").count(), 2);
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.textContent),
+        "Add check",
+      );
+      await page.keyboard.press("Enter");
+      assert.equal(await checks.getByRole("textbox").count(), 3);
+      assert.equal(
+        await dialog.getByRole("textbox", { name: "Check 2" }).inputValue(),
+        "typecheck",
+      );
+      await dialog.getByRole("button", { name: "Remove check 3" }).click();
       await dialog.getByRole("button", { name: "Back", exact: true }).click();
       assert.match(await buildRow.innerText(), /Custom/);
       // 10 min down to 5 min, and $1.00 down to $0.50.
