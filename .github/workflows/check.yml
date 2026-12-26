@@ -30,7 +30,7 @@ jobs:
       - id: route
         run: node scripts/ci-route.mjs
         env:
-          FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
+          FEEDBACK_RUNNER: ubuntu-24.04
           GH_TOKEN: ${{ github.token }}
   test:
     needs: route
