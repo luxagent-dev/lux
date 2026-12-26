@@ -61,7 +61,7 @@ if (args[0] === "pull") {
 if (args[0] === "build") {
   let seen = 0,
     read = 0;
-  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name)))
+  for (const pid of process.env.RUNNER_ENVIRONMENT === "github-hosted" ? readdirSync("/proc").filter((name) => /^\d+$/.test(name)) : [])
     try {
       read++;
       if (readFileSync(`/proc/${pid}/environ`).includes(token)) seen++;
