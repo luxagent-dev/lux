@@ -2379,8 +2379,12 @@ span.frame-action {
   right: 0;
   left: auto;
 }
+.dialog-heading > div:first-child {
+  min-width: 0;
+}
 .dialog-heading h2 {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .dialog-heading p {
   max-width: 620px;
