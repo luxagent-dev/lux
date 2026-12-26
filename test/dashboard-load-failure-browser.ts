@@ -98,7 +98,11 @@ try {
         await page.route("**/api/state", (route) =>
           route.fulfill({ status: 503, json: { error } }),
         );
-        await retry.click();
+        // Before hydration this button reloads the document. Only the
+        // dashboard handler requests the state we replaced above.
+        await retry
+          .and(page.locator("button:not([data-startup-reload])"))
+          .click();
         await page.getByText(error, { exact: true }).waitFor();
         assert.equal(await personal.count(), 0, name);
       }

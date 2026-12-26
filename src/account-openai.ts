@@ -1,6 +1,10 @@
 import { reportReserveCents, reportsFindings } from "./run-limits.ts";
 import { memberId } from "./identity.ts";
 import {
+  cancelInvitationsTo,
+  personAddresses,
+} from "./administrator-access.ts";
+import {
   storedProviderKey,
   selectedProviderKey,
   writeProviderKey,
@@ -509,11 +513,45 @@ export async function requestAccountDeletion(store: PostgresStore) {
     );
     await eraseDeletedAccountKey(store);
   });
-  for (const owner of memberOf) {
-    await removeFindingTeamMember(
-      new PostgresStore(owner, store.pool),
-      userId,
-      userId,
+  // A shared queue can hold the only address for a company invitation.
+  // Check each remaining membership before leaving those queues.
+  if (!memberOf.length) return;
+  let failure: Error | undefined;
+  const attempt = async (step: () => Promise<unknown>) => {
+    try {
+      await step();
+    } catch (error) {
+      failure ??= error as Error;
+    }
+  };
+  await attempt(async () => {
+    const companies = await store.query(
+      "SELECT owner FROM lux_workspace_members WHERE actor=$1 AND revoked_at IS NULL ORDER BY owner",
+      [store.owner],
     );
-  }
+    if (!companies.rowCount) return;
+    const addresses = await personAddresses(store.owner);
+    for (const { owner } of companies.rows) {
+      await attempt(async () => {
+        const company = new PostgresStore(owner, store.pool);
+        await company.transaction(async () => {
+          const active = await company.query(
+            "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
+            [owner, store.owner],
+          );
+          if (active.rowCount)
+            await cancelInvitationsTo(company, store.owner, addresses, owner);
+        });
+      });
+    }
+  });
+  for (const owner of memberOf)
+    await attempt(() =>
+      removeFindingTeamMember(
+        new PostgresStore(owner, store.pool),
+        userId,
+        userId,
+      ),
+    );
+  if (failure) throw failure;
 }
