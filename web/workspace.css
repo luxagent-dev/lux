@@ -11533,6 +11533,10 @@ input[type="search"]::-webkit-search-cancel-button {
     padding: 0 calc(var(--u) * 0.3125);
   }
 }
+/* When a group disappears, the rows taking its place cannot wait to show. */
+.search-page[data-refreshing] > .pending {
+  animation: none;
+}
 .search-group {
   display: flex;
   min-height: calc(var(--u) * 2.75);

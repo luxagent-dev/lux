@@ -17,7 +17,6 @@ import { FilterTabs } from "./filter-tabs.tsx";
 import { findingHref } from "./finding-address.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { findingAge, FindingList } from "./finding-list.tsx";
-
 import { openFindingsRoute } from "./finding-view-memory.ts";
 import type { Page } from "./history.tsx";
 import { AgentIcon, FolderIcon, SearchIcon, WarningIcon } from "./icons.tsx";
@@ -37,7 +36,6 @@ import {
   SEARCH_LENGTH,
   searchHref,
   type Search,
-  type SearchType,
 } from "./search-address.ts";
 import {
   SearchFilterMenu,
@@ -45,21 +43,10 @@ import {
   useFilterNames,
 } from "./search-filters.tsx";
 import { matches, matchParts, matchSnippet } from "./search-match.ts";
-
 import { useTypingDelay } from "./typing-delay.ts";
+import { KINDS, NAMES, TYPES, type Kind } from "./search-types.ts";
+import { SlowNotice, useSlow } from "./loading.tsx";
 
-type Kind = Exclude<SearchType, "all">;
-const KINDS = ["finding", "agent", "run", "project"] as const;
-const NAMES: Record<Kind, string> = {
-  finding: "Findings",
-  agent: "Agents",
-  run: "Runs",
-  project: "Projects",
-};
-const TYPES = [
-  ["all", "All"],
-  ...KINDS.map((kind) => [kind, NAMES[kind]] as const),
-] as const;
 // How many of each type fit beside the others, and how many when it is alone.
 const FEW = 5;
 const MANY = 25;
@@ -125,6 +112,7 @@ export function SearchPage({
   const { names, failed: unnamed, load } = useFilterNames(request, filters);
   const delay = useTypingDelay(query, 200);
   const settled = results?.href === href;
+  const slow = useSlow(!!query && !settled);
 
   useEffect(() => field.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
@@ -350,6 +338,7 @@ export function SearchPage({
       ref={page}
       className="finding-inbox search-page"
       aria-labelledby="search-title"
+      data-refreshing={(!!results && !settled) || undefined}
       data-inbox-ready={!query || settled ? true : undefined}
       onKeyDown={move}
       onKeyUp={(event) => {
@@ -407,6 +396,9 @@ export function SearchPage({
           ? `${count} ${count === 1 ? "result" : "results"} shown`
           : ""}
       </p>
+      {slow ? (
+        <SlowNotice retry={() => setAttempt((value) => value + 1)} />
+      ) : null}
       {!query ? null : !results ? (
         <FindingRowsPlaceholder label="Searching" />
       ) : failed ? (
@@ -443,7 +435,11 @@ export function SearchPage({
       ) : !groups.length ? (
         <FindingRowsPlaceholder label="Searching" />
       ) : (
-        <div className="finding-inbox-list" aria-busy={!settled || undefined}>
+        <div
+          className="finding-inbox-list"
+          inert={!settled}
+          aria-busy={!settled || undefined}
+        >
           {groups.map(({ kind, found }) => (
             <section key={kind} aria-labelledby={`search-${kind}`}>
               <header className="search-group">

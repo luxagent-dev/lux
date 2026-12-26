@@ -413,6 +413,19 @@ try {
         await new Promise((resolve) => setTimeout(resolve, slow));
         await route.fallback();
       });
+      // A group with no previous rows takes over without a blank frame.
+      await settled(page, "checkout");
+      await page
+        .locator(".search-page-top")
+        .getByRole("button", { name: "Findings", exact: true })
+        .click();
+      const pending = page.locator(".search-page .pending");
+      assert.equal(
+        await pending.evaluate((element) => getComputedStyle(element).opacity),
+        "1",
+      );
+      await page.getByText("Nothing matches “checkout”").waitFor();
+      await page.getByRole("button", { name: "All", exact: true }).click();
       // The open menu stays put when the rows under it go away.
       await settled(page, "slow");
       await page
@@ -425,6 +438,11 @@ try {
       const menu = page.getByRole("menu");
       const before = (await menu.boundingBox())!;
       assert.equal(await page.locator("[data-search-row]").count(), 25);
+      assert(
+        await page
+          .locator(".finding-inbox-list")
+          .evaluate((element) => (element as HTMLElement).inert),
+      );
       await rows(page, 1);
       assert(Math.abs((await menu.boundingBox())!.y - before.y) <= 1);
       await page.keyboard.press("Escape");

@@ -66,7 +66,12 @@ import {
   FindingLog,
   findingEvidenceItem,
 } from "./finding-evidence.tsx";
-import { FindingListPlaceholder } from "./finding-list-placeholder.tsx";
+import { TYPES as searchOptions } from "./search-types.ts";
+import { FilterIcon } from "./icons.tsx";
+import {
+  FindingListPlaceholder,
+  FindingRowsPlaceholder,
+} from "./finding-list-placeholder.tsx";
 import {
   FindingPlaceholder,
   ScreenshotPlaceholder,
@@ -3382,14 +3387,36 @@ function RoutePlaceholder({ route }: { route: Route }) {
 
 // The search page's field, before its code is here to type in.
 function SearchPlaceholder() {
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  const query = params.get("q")?.trim();
+  const type =
+    searchOptions.find(([key]) => key === params.get("type"))?.[0] ?? "all";
+  const element = useRef<HTMLDivElement>(null);
+  useHandover(element);
   return (
-    <div className="finding-inbox search-page">
+    <div className="finding-inbox search-page" ref={element}>
       <h1 className="sr-only">Search</h1>
       <div className="search-page-top" role="status" aria-label="Loading">
         <div className="arc-search">
           <SearchIcon />
+          <span className="finding-list-area">
+            {query || "Search this workspace"}
+          </span>
+        </div>
+        <div className="search-page-filters" inert>
+          <FilterTabs
+            label="Show"
+            variant="pills"
+            value={type}
+            options={searchOptions}
+            onChange={() => {}}
+          />
+          <span className="frame-action" aria-hidden="true">
+            <FilterIcon size={17} />
+          </span>
         </div>
       </div>
+      {query ? <FindingRowsPlaceholder label="Searching" /> : null}
     </div>
   );
 }
