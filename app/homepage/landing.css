@@ -848,6 +848,20 @@ html[data-smooth]:has(.landing) {
     outline-offset: -1px;
   }
 
+  /* Clerk sets a one-line height inline and stacks feedback with absolute
+     positioning. Share one grid cell so a second line pushes the button down. */
+  .cl-formField div:has(> .cl-formFieldErrorText) {
+    display: grid;
+    min-height: min-content;
+    padding-bottom: 0.25rem;
+
+    > p {
+      position: static;
+      grid-area: 1 / 1;
+      line-height: max(1.25rem, 1.25em);
+    }
+  }
+
   /* Browsers paint a saved address blue. */
   .account-field:autofill {
     -webkit-text-fill-color: #f4f4f2;
