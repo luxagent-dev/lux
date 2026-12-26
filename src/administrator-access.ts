@@ -51,6 +51,17 @@ export async function personAddresses(actor: string) {
   }
 }
 
+// The address a person has verified, while their account can be read. Call this
+// before taking a workspace lock too.
+export async function verifiedAddress(actor: string) {
+  try {
+    return (await (await identityDirectory()).requireActiveAccount(actor))
+      .verifiedEmail;
+  } catch {
+    return undefined;
+  }
+}
+
 // Cancels the open invitations sent to a person who was removed.
 export async function cancelInvitationsTo(
   store: PostgresStore,
