@@ -111,11 +111,17 @@ function CopyLink({ url, email }: { url: string; email: string }) {
   );
 }
 
+export const accountNeeded =
+  "Only people with an account on this server can join. The server owner can invite anyone else.";
+
 /** What happened to new invitations, with each link to copy if needed. */
 export function InvitationLinks({
   invitations,
+  needsAccount,
 }: {
   invitations: CreatedInvitation[];
+  /** Whether people without an account can't use these links. */
+  needsAccount: boolean;
 }) {
   const sent = invitations.filter((invitation) => invitation.emailed).length;
   return (
@@ -126,6 +132,7 @@ export function InvitationLinks({
           : sent
             ? "Lux couldn’t email everyone. Send those people their link."
             : "Send each person their link. They sign in with that email address to join."}
+        {needsAccount ? ` ${accountNeeded}` : null}
       </p>
       <ul className="invitation-links" aria-label="Invitation links">
         {invitations.map((invitation) => (
@@ -154,6 +161,7 @@ export function InviteForm({
   request,
   workspaceName,
   emails,
+  needsAccount,
   onCreated,
   onPartial,
   secondary,
@@ -162,6 +170,8 @@ export function InviteForm({
   workspaceName: string;
   /** Whether Lux can email invitations. */
   emails: boolean;
+  /** Whether people without an account can't use these links. */
+  needsAccount: boolean;
   onCreated: (invitations: CreatedInvitation[]) => void;
   onPartial?: () => void;
   secondary?: ReactNode;
@@ -223,7 +233,10 @@ export function InviteForm({
     >
       {completed.length ? (
         <div>
-          <InvitationLinks invitations={completed} />
+          <InvitationLinks
+            invitations={completed}
+            needsAccount={needsAccount}
+          />
         </div>
       ) : null}
       {error ? (
@@ -293,6 +306,7 @@ export function InviteForm({
           ? `Lux emails each person a link to join ${workspaceName}.`
           : `Lux gives you a link for each person to join ${workspaceName}.`}{" "}
         Links work for 7 days.
+        {needsAccount ? ` ${accountNeeded}` : null}
       </p>
       <div className="invite-actions">
         {secondary}
@@ -318,12 +332,14 @@ function InviteDialog({
   request,
   workspaceName,
   emails,
+  needsAccount,
   close,
   changed,
 }: {
   request: RequestFn;
   workspaceName: string;
   emails: boolean;
+  needsAccount: boolean;
   close: () => void;
   changed: () => void;
 }) {
@@ -348,13 +364,14 @@ function InviteDialog({
         }
       >
         {created.length ? (
-          <InvitationLinks invitations={created} />
+          <InvitationLinks invitations={created} needsAccount={needsAccount} />
         ) : (
           <InviteForm
             request={request}
             workspaceName={workspaceName}
             emails={emails}
             onPartial={changed}
+            needsAccount={needsAccount}
             onCreated={(next) => {
               setCreated(next);
               changed();
@@ -589,7 +606,10 @@ export function WorkspaceMembers({
                 New invitation for {renewed.email}. The old link no longer
                 works.
               </p>
-              <InvitationLinks invitations={[renewed]} />
+              <InvitationLinks
+                invitations={[renewed]}
+                needsAccount={details.inviteesNeedAccount}
+              />
             </div>
           ) : null}
           <ul className="member-list" aria-label="Pending invitations">
@@ -674,6 +694,7 @@ export function WorkspaceMembers({
           request={request}
           workspaceName={details.name}
           emails={details.emailsInvitations}
+          needsAccount={details.inviteesNeedAccount}
           close={() => setInviting(false)}
           changed={() => void load()}
         />

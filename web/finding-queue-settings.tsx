@@ -7,6 +7,7 @@ import { Input } from "./arc/field.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "./arc/select.tsx";
 import { DialogFrame } from "./ui.tsx";
+import { accountNeeded } from "./workspace-members.tsx";
 import type { FindingWorkspace, RequestFn } from "./model.ts";
 
 type State = {
@@ -43,7 +44,11 @@ export function FindingQueueSettingsDialog({
   const [states, setStates] = useState<State[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
-  const [link, setLink] = useState<{ id: string; inviteUrl: string }>();
+  const [invitation, setInvitation] = useState<{
+    id: string;
+    inviteUrl: string;
+    needsAccount: boolean;
+  }>();
   const [newState, setNewState] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,7 +62,7 @@ export function FindingQueueSettingsDialog({
       request<{ states: State[] }>(`/api/findings/workflow${query}`),
     ]);
     setTeam(nextTeam);
-    setLink((current) =>
+    setInvitation((current) =>
       nextTeam.invitations.some((invite) => invite.id === current?.id)
         ? current
         : undefined,
@@ -93,12 +98,12 @@ export function FindingQueueSettingsDialog({
   const invite = async (event: FormEvent) => {
     event.preventDefault();
     await perform(async () => {
-      const result = await request<{ id: string; inviteUrl: string }>(
+      const result = await request<NonNullable<typeof invitation>>(
         `/api/findings/team/invites${query}`,
         "POST",
         { email, role },
       );
-      setLink(result);
+      setInvitation(result);
       setEmail("");
     });
   };
@@ -208,7 +213,7 @@ export function FindingQueueSettingsDialog({
                           `/api/findings/team/invites/${invite.id}${query}`,
                           "DELETE",
                         );
-                        setLink((current) =>
+                        setInvitation((current) =>
                           current?.id === invite.id ? undefined : current,
                         );
                       })
@@ -262,18 +267,18 @@ export function FindingQueueSettingsDialog({
                 Leave this queue
               </Button>
             ) : null}
-            {link ? (
+            {invitation ? (
               <div className="queue-invite-link">
                 <Input
                   label="Invitation link"
-                  value={link.inviteUrl}
+                  value={invitation.inviteUrl}
                   readOnly
                 />
                 <Button
                   variant="secondary"
                   disabled={busy}
                   onClick={() =>
-                    void navigator.clipboard.writeText(link.inviteUrl)
+                    void navigator.clipboard.writeText(invitation.inviteUrl)
                   }
                 >
                   Copy link
@@ -281,6 +286,7 @@ export function FindingQueueSettingsDialog({
                 <p>
                   The recipient must sign in with the invited email. This link
                   expires after seven days.
+                  {invitation.needsAccount ? ` ${accountNeeded}` : null}
                 </p>
               </div>
             ) : null}
