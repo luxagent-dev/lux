@@ -241,6 +241,7 @@ try {
     const frames: string[] = [];
     Object.assign(window, { frames, drawn: false });
     let waiting = false;
+    let list = "";
     const opaque = (element: Element | null): boolean =>
       !element ||
       (getComputedStyle(element).opacity !== "0" &&
@@ -249,12 +250,21 @@ try {
       requestAnimationFrame(frame);
       // A colour can still change after the last change to the page.
       look();
-      if (!document.querySelector(".lux-workspace")) return;
+      // A route error can replace the whole dashboard with a Reload button.
+      if (!document.querySelector(".lux-workspace, button")) return;
       const drawn = [
         ...document.querySelectorAll(
           'body :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
+        if (
+          !element.closest(".lux-workspace") &&
+          !(
+            element.matches("button") &&
+            element.textContent?.trim() === "Reload"
+          )
+        )
+          return false;
         // Everything but the navigation around the page.
         if (
           element.closest(
@@ -292,6 +302,18 @@ try {
       )
         waiting = false;
       else if (waiting) frames.push("list blinked");
+      const route = location.hash.match(/^#(agents|runs)$/)?.[1] ?? "";
+      if (route !== list) list = "";
+      if (route && visible(".placeholder-rows .placeholder-line > span"))
+        list = route;
+      if (
+        list &&
+        !visible(".placeholder-rows .placeholder-line > span") &&
+        !visible(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+      )
+        frames.push(list + " rows blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
       if (!drawn && page.drawn) frames.push("empty");
