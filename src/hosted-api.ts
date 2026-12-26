@@ -9,6 +9,7 @@ import {
   memberId,
   personOwner,
   identityKind,
+  personIdPattern,
   requireClerkOrganizations,
 } from "./identity.ts";
 import { centsText } from "./pricing.ts";
@@ -1428,9 +1429,13 @@ async function handleHostedAPI(
     return send(await cancelFindingTeamInvite(workspace, inviteDelete));
   }
   const memberDelete = path.match(
-    /^\/api\/findings\/team\/members\/(user_[A-Za-z0-9_-]+)$/,
+    /^\/api\/findings\/team\/members\/([A-Za-z0-9_-]+)$/,
   )?.[1];
-  if (memberDelete && method === "DELETE") {
+  if (
+    memberDelete &&
+    personIdPattern().test(memberDelete) &&
+    method === "DELETE"
+  ) {
     const workspace = await requireFindingWorkspace(
       store,
       owner,

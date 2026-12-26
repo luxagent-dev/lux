@@ -891,6 +891,32 @@ export async function removeFindingTeamMember(
   return { removed: true };
 }
 
+// Takes a person out of every queue they joined.
+export async function leaveFindingQueues(
+  store: PostgresStore,
+  userId: string,
+  actor: string,
+) {
+  const queues = await store.query(
+    "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 ORDER BY owner",
+    [userId],
+  );
+  let failure: Error | undefined;
+  for (const { owner } of queues.rows)
+    try {
+      await removeFindingTeamMember(
+        new PostgresStore(owner, store.pool),
+        userId,
+        actor,
+      );
+    } catch (error) {
+      // Someone else removed them first.
+      if (!notFound(error)) failure ??= error as Error;
+    }
+  // The other queues are finished before a failure is reported.
+  if (failure) throw failure;
+}
+
 export async function cancelFindingTeamInvite(
   store: PostgresStore,
   inviteId: string,

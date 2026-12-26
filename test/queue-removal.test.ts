@@ -1,0 +1,406 @@
+// Checks who can remove a member from a findings queue, and what changes for that
+// member, on both kinds of server.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
+import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
+import { authenticateCustomer, createToken } from "../src/customer-access.ts";
+import { callCustomerTool } from "../src/customer-mcp.ts";
+import { dispatch } from "../src/dispatch.ts";
+import { projectSchema } from "../src/domain.ts";
+import {
+  createAccountFromInvitation,
+  readSession,
+  removePerson,
+  signIn,
+} from "../src/local-accounts.ts";
+import { PostgresStore } from "../src/postgres.ts";
+
+const PASSWORD = "a long enough password";
+const settings = {
+  LUX_IDENTITY: "local",
+  LUX_OWNER_EMAIL: "owner@example.test",
+  LUX_OWNER_PASSWORD: PASSWORD,
+};
+
+test(
+  "removing a member from findings queues",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const f = await enterpriseFixture("queue-removal");
+    t.after(() => f.close());
+    const finding = async (store: PostgresStore) => {
+      const project = await store.insert(
+        "project",
+        projectSchema.parse({ origin: "https://shop.example.test" }),
+      );
+      const id = randomUUID();
+      await store.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'finding',$2,$3)",
+        [
+          store.owner,
+          id,
+          JSON.stringify({
+            id,
+            projectId: project.id,
+            runId: randomUUID(),
+            title: "Cart total is wrong",
+            surface: "Cart",
+            expected: "One price",
+            actual: "Two prices",
+            severity: "high",
+            status: "confirmed",
+            evidenceIds: [],
+            createdAt: new Date().toISOString(),
+          }),
+        ],
+      );
+      return id;
+    };
+
+    await t.test("a self-hosted server", async () => {
+      Object.assign(process.env, settings);
+      try {
+        const queue = new PostgresStore("local:owner", f.pool);
+        const item = `/findings/${await finding(queue)}/queue`;
+        const request = (
+          actor: string,
+          path: string,
+          method: string,
+          body: unknown,
+          token?: string,
+        ) =>
+          new Request(
+            `${process.env.APP_ORIGIN}/api${token ? "/v1" : ""}${path}`,
+            {
+              method,
+              headers: {
+                origin: process.env.APP_ORIGIN!,
+                "content-type": "application/json",
+                "x-lux-csrf": csrf(actor),
+                ...(method === "POST"
+                  ? { "idempotency-key": randomUUID() }
+                  : {}),
+                ...(token ? { authorization: `Bearer ${token}` } : {}),
+              },
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            },
+          );
+        const answer = async (work: () => Promise<Response>) => {
+          const response = await work().catch(failure);
+          return { status: response.status, data: await response.json() };
+        };
+        // A browser request, with the person its cookie names now.
+        const browse = async (
+          cookie: string,
+          path: string,
+          method = "GET",
+          body?: unknown,
+        ) => {
+          const person = await readSession(cookie);
+          if (!person) return { status: 401, data: undefined };
+          const actor = `local:${person.personId}`;
+          const email = (
+            await f.pool.query(
+              "SELECT email FROM lux_local_people WHERE id::text=$1",
+              [person.personId],
+            )
+          ).rows[0]?.email;
+          return answer(() =>
+            sessionRequest(
+              request(actor, path, method, body),
+              actor,
+              (buffered, store) =>
+                hostedAPI(buffered, actor, undefined, store, {
+                  userId: person.personId,
+                  email: email ?? settings.LUX_OWNER_EMAIL,
+                }),
+              person.sessionId,
+            ),
+          );
+        };
+        const withToken = (
+          token: string,
+          path: string,
+          method = "GET",
+          body?: unknown,
+        ) =>
+          answer(async () => {
+            const sent = request("local:owner", path, method, body, token);
+            const access = await authenticateCustomer(sent);
+            return customerRequest(sent, access, (buffered, store) =>
+              hostedAPI(buffered, access.owner, access, store),
+            );
+          });
+        const token = async (id: string, ...scopes: string[]) =>
+          (
+            await createToken(new PostgresStore(`local:${id}`, f.pool), {
+              name: "CI",
+              scopes,
+              expiresInDays: 1,
+            })
+          ).token as string;
+        const owner = (await signIn(settings.LUX_OWNER_EMAIL, PASSWORD)).value;
+        const invite = (email: string, role = "member") =>
+          browse(owner, "/findings/team/invites", "POST", { email, role });
+        // Somebody who joins through the queue's link, and is assigned a finding.
+        const join = async (email: string, role?: string) => {
+          const made = await invite(email, role);
+          assert.equal(made.status, 201, JSON.stringify(made.data));
+          const link = new URL(made.data.inviteUrl).searchParams.get("token")!;
+          const { value: cookie } = await createAccountFromInvitation(
+            "findingInvite",
+            link,
+            PASSWORD,
+          );
+          const id = (await readSession(cookie))!.personId;
+          const accepted = await browse(
+            cookie,
+            "/findings/team/invites/accept",
+            "POST",
+            { token: link },
+          );
+          assert.equal(accepted.status, 200);
+          const assigned = await browse(owner, item, "PUT", { assigneeId: id });
+          assert.equal(assigned.status, 200);
+          return { id, cookie, token: await token(id, "read", "write") };
+        };
+        const reads = async (
+          call: (
+            path: string,
+            method?: string,
+            body?: unknown,
+          ) => Promise<{ status: number; data: any }>,
+        ) => {
+          const queues = await call("/findings/workspaces");
+          const inbox = await call("/findings/notifications");
+          return [
+            queues.data?.some?.(
+              (entry: { owner: string }) => entry.owner === queue.owner,
+            ),
+            inbox.data?.length,
+            (await call("/findings/team?workspaceOwner=local:owner")).status,
+            (await call(item)).status,
+            (await call(item, "PUT", { note: randomUUID() })).status,
+          ];
+        };
+        const views = async (person: { cookie: string; token: string }) => [
+          await reads((...values) => browse(person.cookie, ...values)),
+          await reads((...values) => withToken(person.token, ...values)),
+        ];
+        const member = [true, 1, 200, 200, 200];
+        const nobody = [false, 0, 403, 404, 404];
+        const signedOut = [undefined, undefined, 401, 401, 401];
+        // Nothing in the queue points to this person any more.
+        const gone = async (id: string) => {
+          await browse(owner, item, "PUT", { priority: "urgent" });
+          await browse(owner, item, "PUT", { priority: "low" });
+          const team = await browse(owner, "/findings/team");
+          assert(!JSON.stringify(team.data).includes(id));
+          const { rows } = await f.pool.query(
+            `SELECT (SELECT count(*)::int FROM lux_finding_notifications WHERE recipient_user_id=$1) AS notifications,
+              (SELECT count(*)::int FROM lux_records WHERE kind='finding' AND data->>'assigneeId'=$1) AS assigned`,
+            [id],
+          );
+          assert.deepEqual(rows[0], { notifications: 0, assigned: 0 });
+          const again = await browse(owner, item, "PUT", { assigneeId: id });
+          assert.equal(again.status, 400);
+        };
+
+        const bob = await join("bob@example.test");
+        assert.deepEqual(await views(bob), [member, member]);
+        const path = (id: string) => `/findings/team/members/${id}`;
+        const other = await join("other@example.test");
+        // Only an administrator of the queue removes people, and a token needs
+        // the cleanup permission.
+        const shared = "?workspaceOwner=local:owner";
+        for (const [call, status] of [
+          [browse(bob.cookie, path(other.id) + shared, "DELETE"), 403],
+          [browse(bob.cookie, path(other.id), "DELETE"), 404],
+          [browse(owner, path("owner"), "DELETE"), 409],
+          [browse(owner, path(randomUUID()), "DELETE"), 404],
+          [browse(owner, path("user_1"), "DELETE"), 404],
+          [
+            withToken(
+              await token("owner", "read", "write"),
+              path(bob.id),
+              "DELETE",
+            ),
+            403,
+          ],
+        ] as const)
+          assert.equal((await call).status, status);
+        assert.equal((await views(bob))[0]![0], true);
+
+        // The Remove button, while Bob is signed in.
+        const removed = await browse(owner, path(bob.id), "DELETE");
+        assert.deepEqual(removed, { status: 200, data: { removed: true } });
+        assert.deepEqual(await views(bob), [nobody, nobody]);
+        await gone(bob.id);
+
+        // The same with a token, and by another administrator of the queue.
+        const cleanup = await token("owner", "read", "cleanup");
+        assert.equal(
+          (await withToken(cleanup, path(other.id), "DELETE")).status,
+          200,
+        );
+        assert.deepEqual(await views(other), [nobody, nobody]);
+        await gone(other.id);
+        const fay = await join("fay@example.test");
+        const agent = await callCustomerTool(
+          "lux_delete_findings_team_members_by_user_id",
+          { userId: fay.id },
+          await authenticateCustomer(
+            request("local:owner", "", "GET", undefined, cleanup),
+          ),
+        );
+        assert.match(JSON.stringify(agent.content), /removed/);
+        assert.deepEqual(await views(fay), [nobody, nobody]);
+        const admin = await join("admin@example.test", "admin");
+        const cat = await join("cat@example.test");
+        assert.equal(
+          (await browse(admin.cookie, path(cat.id) + shared, "DELETE")).status,
+          200,
+        );
+        assert.deepEqual(await views(cat), [nobody, nobody]);
+
+        // Removed from the server, as a member of two queues.
+        const dan = await join("dan@example.test");
+        const second = new PostgresStore(`local:${admin.id}`, f.pool);
+        await f.pool.query(
+          "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,'dan@example.test','member')",
+          [second.owner, dan.id],
+        );
+        await removePerson(dan.id);
+        assert.deepEqual(await views(dan), [signedOut, signedOut]);
+        await gone(dan.id);
+        const joined = async (id: string) =>
+          (
+            await f.pool.query(
+              "SELECT 1 FROM lux_finding_team_members WHERE user_id=$1",
+              [id],
+            )
+          ).rowCount;
+        assert.equal(await joined(dan.id), 0);
+        const history = await f.pool.query(
+          "SELECT DISTINCT actor_user_id AS actor FROM lux_finding_activity WHERE from_value=to_jsonb($1::text) AND to_value='null'::jsonb AND reason IS NOT NULL",
+          [dan.id],
+        );
+        assert.deepEqual(history.rows, [{ actor: "lux" }]);
+        await removePerson(dan.id);
+
+        // Their address gets a new invitation and a new account.
+        const back = await join("dan@example.test");
+        assert.notEqual(back.id, dan.id);
+        assert.deepEqual(await views(back), [member, member]);
+
+        // The regular job covers removed people too.
+        const eve = await join("eve@example.test");
+        await f.pool.query(
+          "UPDATE lux_local_people SET removed_at=now(),password_hash=NULL WHERE id=$1",
+          [eve.id],
+        );
+        assert.equal((await invite("eve@example.test")).status, 409);
+        await dispatch(undefined, undefined, false);
+        await gone(eve.id);
+        assert.equal(await joined(eve.id), 0);
+        assert.equal(await joined(back.id), 1);
+        assert.equal(await joined(admin.id), 1);
+        await join("eve@example.test");
+
+        // One queue that fails does not keep the others from being finished.
+        const people: string[] = [];
+        for (const name of ["gil", "hal", "ida"])
+          people.push((await join(`${name}@example.test`)).id);
+        const failing = "local:00000000-0000-4000-8000-000000000000";
+        await f.pool.query(
+          `CREATE FUNCTION refuse_removal() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'This queue fails.'; END $$`,
+        );
+        await f.pool.query(
+          `CREATE TRIGGER refuse_removal BEFORE DELETE ON lux_finding_team_members
+           FOR EACH ROW WHEN (OLD.owner='${failing}') EXECUTE FUNCTION refuse_removal()`,
+        );
+        for (const id of people)
+          await f.pool.query(
+            "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$2,'member')",
+            [failing, id],
+          );
+        const left = async () =>
+          (
+            await f.pool.query(
+              "SELECT owner FROM lux_finding_team_members WHERE user_id=ANY($1)",
+              [people],
+            )
+          ).rows.map((row) => row.owner);
+        await assert.rejects(removePerson(people[0]!), /This queue fails/);
+        assert.equal((await left()).filter((o) => o === queue.owner).length, 2);
+        await f.pool.query(
+          "UPDATE lux_local_people SET removed_at=now() WHERE id::text=ANY($1)",
+          [people],
+        );
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await left(), [failing, failing, failing]);
+        // Every queue gets a turn, also beside one with many failing members.
+        await f.pool.query(
+          `WITH people AS (
+             INSERT INTO lux_local_people(id,email,sign_in_revision,removed_at)
+             SELECT gen_random_uuid(),'many-'||n||'@example.test',gen_random_uuid(),now()
+             FROM generate_series(1,1003) n RETURNING id,email)
+           INSERT INTO lux_finding_team_members(owner,user_id,email,role)
+           SELECT CASE WHEN n<=1000 THEN $1 ELSE 'local:00000000-0000-4000-8000-00000000000'||(n-1000) END,id,email,'member'
+           FROM (SELECT *,row_number() OVER () AS n FROM people) p`,
+          [failing],
+        );
+        await dispatch(undefined, undefined, false);
+        const many = await f.pool.query(
+          "SELECT owner,count(*)::int AS members FROM lux_finding_team_members WHERE email LIKE 'many-%' GROUP BY owner",
+        );
+        assert.deepEqual(many.rows, [{ owner: failing, members: 1000 }]);
+        await f.pool.query(
+          "DROP TRIGGER refuse_removal ON lux_finding_team_members",
+        );
+        await f.pool.query(
+          "DELETE FROM lux_finding_team_members WHERE email LIKE 'many-%'",
+        );
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await left(), []);
+      } finally {
+        for (const name of Object.keys(settings)) delete process.env[name];
+      }
+    });
+
+    await t.test("the hosted service", async () => {
+      const person = () => `user_${randomUUID().replaceAll("-", "")}`;
+      const [alice, bob] = [person(), person()];
+      const queue = new PostgresStore(`clerk:${alice}`, f.pool);
+      const item = `/findings/${await finding(queue)}/queue`;
+      const made = await f.call(alice, "/findings/team/invites", "POST", {
+        email: `${bob}@example.test`,
+      });
+      const link = new URL(made.data.inviteUrl).searchParams.get("token");
+      await f.call(bob, "/findings/team/invites/accept", "POST", {
+        token: link,
+      });
+      assert.equal((await f.call(bob, item)).status, 200);
+      const remove = (by: string, id: string) =>
+        f.call(
+          by,
+          `/findings/team/members/${id}?workspaceOwner=${queue.owner}`,
+          "DELETE",
+        );
+      assert.equal((await remove(bob, alice)).status, 403);
+      assert.equal((await remove(alice, alice)).status, 409);
+      assert.equal((await remove(alice, person())).status, 404);
+      assert.deepEqual((await remove(alice, randomUUID())).data, {
+        error: "Route not found.",
+      });
+      await dispatch(undefined, undefined, false);
+      assert.equal((await f.call(bob, item)).status, 200);
+      assert.equal((await remove(alice, bob)).status, 200);
+      assert.equal((await f.call(bob, item)).status, 404);
+    });
+  },
+);
