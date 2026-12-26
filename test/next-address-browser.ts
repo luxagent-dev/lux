@@ -281,9 +281,17 @@ try {
         await page.locator("#reviews-nav").click();
         await page.waitForURL("**/reviews");
         await list.waitFor({ state: "detached" });
+        const loadsAgain = await page.evaluate(
+          () => !!history.state && !history.state.__NA,
+        );
         await page.goBack();
         await row.waitFor();
-        await page.goForward();
+        // Next loads a page again on the way to it when it was opened from an
+        // address Next hadn't written. That load would stop the next one.
+        await Promise.all([
+          loadsAgain ? page.waitForEvent("load") : undefined,
+          page.goForward(),
+        ]);
         await page.waitForURL("**/reviews");
 
         // Pages Next renders itself, and Back to the list with its filters.
