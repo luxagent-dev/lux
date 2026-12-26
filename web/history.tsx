@@ -14,7 +14,6 @@ import { createPortal } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 import type { RequestFn } from "./model.ts";
 import { RefreshIcon } from "./icons.tsx";
-import { PlaceholderRows } from "./loading.tsx";
 import { ControlTooltip } from "./ui.tsx";
 
 export type Page<T> = {
@@ -86,6 +85,7 @@ export function PagedHistory<T>({
   query = {},
   children,
   empty,
+  placeholder = <div role="status">Loading…</div>,
   revision,
   compactControls = false,
   resetOnRevision = false,
@@ -102,6 +102,7 @@ export function PagedHistory<T>({
   query?: Record<string, unknown>;
   children: (items: T[], page: Page<T>) => ReactNode;
   empty?: ReactNode;
+  placeholder?: ReactNode;
 }) {
   const { pages: cache } = useContext(HistoryContext);
   const requestPage = useHistoryRequest(request, revision);
@@ -221,19 +222,13 @@ export function PagedHistory<T>({
           </Button>
         </div>
       ) : null}
-      {result ? (
-        result.items.length ? (
-          children(result.items, result)
-        ) : (
-          empty
-        )
-      ) : (kind === "agent" || kind === "run") && !query.agentId ? (
-        <PlaceholderRows
-          label={kind === "agent" ? "Loading agents" : "Loading runs"}
-        />
-      ) : (
-        <div role="status">Loading…</div>
-      )}
+      {result
+        ? result.items.length
+          ? children(result.items, result)
+          : empty
+        : error
+          ? null
+          : placeholder}
       {result && (paged || !refreshInToolbar) ? (
         <div
           className={`actions history-controls${compactControls ? " compact-history-controls" : ""}`}
