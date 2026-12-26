@@ -33163,7 +33163,7 @@
       "number": 1571,
       "head": "edf4a7e864257c67ced2fafd03ed1a0dc6e3db61",
       "devSha": "edf4a7e864257c67ced2fafd03ed1a0dc6e3db61",
-      "phase": "testing",
+      "phase": "merging",
       "queuedAt": "2026-12-26T22:50:18.010Z",
       "requestedAt": "2026-12-26T22:50:03.000Z",
       "separateRelease": true,
@@ -33175,7 +33175,9 @@
         "base": "54e6839b5cc46750ccb67a8e2a10a9460fa80a2c",
         "head": "edf4a7e864257c67ced2fafd03ed1a0dc6e3db61",
         "branch": "lux-queue/candidate/1571-edf4a7e86425-54e6839b5cc4"
-      }
+      },
+      "integrationRunId": 52020680019,
+      "integrationConclusion": "success"
     }
   ],
   "release": null,
