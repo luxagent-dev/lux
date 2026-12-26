@@ -3227,7 +3227,15 @@ function WorkspaceView(props: {
   workspaceOwner?: string;
 }) {
   if (props.route.name === "reviews")
-    return <Reviews request={props.request} location={props.route} />;
+    return (
+      <Reviews
+        request={props.request}
+        location={props.route}
+        canDecide={
+          !props.state.permissions || props.state.permissions.includes("admin")
+        }
+      />
+    );
   const canEdit =
     !props.state.permissions || props.state.permissions.includes("run");
   if (props.route.name === "checks")

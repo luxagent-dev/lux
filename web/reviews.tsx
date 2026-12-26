@@ -84,11 +84,13 @@ function connectionTransition(
 }
 type Repository = { id: number; full_name: string };
 export function Reviews({
+  canDecide,
   request,
   location,
 }: {
   request: RequestFn;
   location: ReviewLocation;
+  canDecide: boolean;
 }) {
   const [connectionState, connectionEvent] = useReducer(connectionTransition, {
     phase: "loading",
@@ -390,6 +392,7 @@ export function Reviews({
       )}
       {repository && installation > 0 && (
         <ReviewSession
+          canDecide={canDecide}
           key={`${installation}:${repository}`}
           installationId={installation}
           repository={repository}
@@ -401,6 +404,7 @@ export function Reviews({
   );
 }
 function ReviewSession({
+  canDecide,
   installationId,
   repository,
   number,
@@ -409,6 +413,7 @@ function ReviewSession({
   installationId: number;
   repository: string;
   number?: string;
+  canDecide: boolean;
   request: RequestFn;
 }) {
   const [feed, setFeed] = useState<ReviewFeed>(),
@@ -758,6 +763,8 @@ function ReviewSession({
       </ControlTooltip>
     );
   }
+  const showDialog =
+    dialog && (canDecide || dialog === "history" || dialog === "details");
   const unavailable = !bug || loading || !!error;
   const leading = null;
   const trailing = (
@@ -784,26 +791,28 @@ function ReviewSession({
           "ArrowRight",
         )}
       </div>
-      <div className="primary-actions">
-        <ControlTooltip label="Request changes">
-          <Button
-            variant="secondary"
-            disabled={unavailable}
-            onClick={() => open("changes")}
-          >
-            Request changes
-          </Button>
-        </ControlTooltip>
-        <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
-          <Button
-            className="primary-action"
-            disabled={unavailable || !bug?.evidence || bug.draft}
-            onClick={() => open("merge")}
-          >
-            Merge to {feed?.targetBranch || "branch"}
-          </Button>
-        </ControlTooltip>
-      </div>
+      {canDecide && (
+        <div className="primary-actions">
+          <ControlTooltip label="Request changes">
+            <Button
+              variant="secondary"
+              disabled={unavailable}
+              onClick={() => open("changes")}
+            >
+              Request changes
+            </Button>
+          </ControlTooltip>
+          <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+            <Button
+              className="primary-action"
+              disabled={unavailable || !bug?.evidence || bug.draft}
+              onClick={() => open("merge")}
+            >
+              Merge to {feed?.targetBranch || "branch"}
+            </Button>
+          </ControlTooltip>
+        </div>
+      )}
     </>
   );
   const queue = (
@@ -938,13 +947,15 @@ function ReviewSession({
               >
                 Move to back
               </DropdownMenu.Item>
-              <DropdownMenu.Item
-                icon={<ClosePullRequestIcon />}
-                disabled={unavailable}
-                onClick={() => open("deny")}
-              >
-                Close PR
-              </DropdownMenu.Item>
+              {canDecide && (
+                <DropdownMenu.Item
+                  icon={<ClosePullRequestIcon />}
+                  disabled={unavailable}
+                  onClick={() => open("deny")}
+                >
+                  Close PR
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Separator />
               <DropdownMenu.Item
                 icon={<Info />}
@@ -1128,7 +1139,7 @@ function ReviewSession({
           </DialogFrame>
         </Dialog.Root>
       )}
-      {dialog && (
+      {showDialog && (
         <Dialog.Root
           open
           disablePointerDismissal={busy}
