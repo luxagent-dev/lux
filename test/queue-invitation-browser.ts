@@ -1,5 +1,6 @@
 // A slow acceptance must identify the queue action. A temporary failure
 // keeps the original invitation available for a retry without a reload.
+import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
