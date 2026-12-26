@@ -38,6 +38,23 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - S3 stores immutable JSON evidence bodies. PostgreSQL stores metadata and SHA-256 hashes. Reads check ownership and content integrity. Downloads require a user session. Findings remain after evidence expires.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b931e8426e1e9954e37d53bdfb1d92fe7c292d61b4b803a0dc724f6a0d871c0e -->
+
+## Mac mini maintenance runner
+
+Before enabling database backups or dispatching credential sealing, have a GitHub organization administrator create the `lux-maintenance` runner group. Allow only `luxagent-dev/lux` (a public repository) and restrict the group to these two workflow refs:
+
+- `luxagent-dev/lux/.github/workflows/database-backup.yml@refs/heads/main`
+- `luxagent-dev/lux/.github/workflows/queue-secrets.yml@refs/heads/main`
+
+Keep `main` protected. Run `python3 scripts/ci-mini-setup.py` on the Mac mini with organization runner administration access as well as the existing repository and Lima access. Setup checks the group policy before registering the dedicated runner. Both jobs now run from `main` on that group; `LUX_CI_RUNNER` no longer selects their worker. The backup restore server uses a private Unix socket inside the maintenance runner's temporary directory and publishes no TCP port.
+
+If the previous shared runners processed PR code and maintenance jobs, pause maintenance until you have checked the host and rebuilt any suspect runner state. Remove old backup containers and temporary dumps, and rotate previously exposed backup and release credentials before resuming. After setup, verify that both maintenance workflows select `lux-mini-maintenance` and that PR feedback still runs on its usual workers.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## Repository checks
 
 ```sh

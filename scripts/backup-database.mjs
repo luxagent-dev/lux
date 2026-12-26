@@ -85,6 +85,21 @@ const failure = (step, error) =>
       .replace(/postgres(ql)?:\/\/\S+/g, "<database>")}`,
   );
 
+// Other Unix accounts can read process arguments on the runner. Give the
+// PostgreSQL tools passwords through their private process environment instead.
+function toolConnection(connectionString) {
+  const url = new URL(connectionString);
+  const password =
+    url.searchParams.getAll("password").at(-1) ||
+    decodeURIComponent(url.password);
+  url.password = "";
+  if (url.searchParams.has("password")) url.searchParams.delete("password");
+  return {
+    argument: `--dbname=${url}`,
+    env: { ...process.env, ...(password && { PGPASSWORD: password }) },
+  };
+}
+
 export async function backupDatabase(env = process.env) {
   const sourceUrl = env.LUX_BACKUP_DATABASE_URL;
   const checkServer = env.LUX_BACKUP_CHECK_SERVER_URL;
@@ -111,6 +126,7 @@ export async function backupDatabase(env = process.env) {
     const expected = await rowCounts(source);
     const contentSha256 = await contentDigests(source);
     const version = await schemaVersion(source);
+    const dump = toolConnection(sourceUrl);
     await run(
       "pg_dump",
       [
@@ -119,9 +135,9 @@ export async function backupDatabase(env = process.env) {
         "--no-privileges",
         `--snapshot=${snapshot}`,
         `--file=${file}`,
-        `--dbname=${sourceUrl}`,
+        dump.argument,
       ],
-      { maxBuffer: 1024 ** 2 },
+      { maxBuffer: 1024 ** 2, env: dump.env },
     ).catch((error) => {
       throw failure("pg_dump", error);
     });
@@ -132,16 +148,17 @@ export async function backupDatabase(env = process.env) {
     await control.connect();
     await control.query(`CREATE DATABASE ${checkName}`);
     created = true;
+    const restore = toolConnection(checkUrl);
     await run(
       "pg_restore",
       [
         "--exit-on-error",
         "--no-owner",
         "--no-privileges",
-        `--dbname=${checkUrl}`,
+        restore.argument,
         file,
       ],
-      { maxBuffer: 1024 ** 2 },
+      { maxBuffer: 1024 ** 2, env: restore.env },
     ).catch((error) => {
       throw failure("pg_restore", error);
     });
