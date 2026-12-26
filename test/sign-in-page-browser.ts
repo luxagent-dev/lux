@@ -628,20 +628,25 @@ try {
         await page.goto(origin + "/#agents", { waitUntil: "commit" });
         await page.locator(".lux-workspace").waitFor();
         assert(await page.locator(".slow-notice").first().isHidden());
-        await page
-          .getByText("This is taking longer than usual.", { exact: true })
-          .waitFor({ timeout: 10000 });
-        const insets = await page
-          .locator(".startup-notice")
-          .evaluate((notice) => {
+        const sample = await page.waitForFunction(
+          () => {
+            const notice = document.querySelector(".startup-notice");
+            if (!notice?.checkVisibility({ visibilityProperty: true })) return;
+            const message = notice.querySelector("span")!;
             const box = notice.getBoundingClientRect();
-            const message = notice
-              .querySelector("span")!
-              .getBoundingClientRect();
             const reload = notice.querySelector("a")!.getBoundingClientRect();
-            return [message.left - box.left, box.right - reload.right] as const;
-          });
-        assert.equal(insets[0], insets[1], `Notice spacing at ${width}`);
+            return {
+              text: message.textContent,
+              left: message.getBoundingClientRect().left - box.left,
+              right: box.right - reload.right,
+            };
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+        const insets = (await sample.jsonValue())!;
+        assert.equal(insets.text, "This is taking longer than usual.");
+        assert.equal(insets.left, insets.right, `Notice spacing at ${width}`);
         // React can intercept clicks while it waits for this document.
         await Promise.all([
           page.waitForRequest((request) => request.isNavigationRequest()),
@@ -692,12 +697,16 @@ try {
             .waitFor({ state: "attached" });
         }, 0);
         await page.locator(".lux-workspace:not(.starting)").waitFor();
-        const rows = page.locator(
-          "main:not([aria-busy]) .finding-list.pending",
-        );
-        await rows.waitFor({ state: "attached" });
+        // React can replace the list between resolving a locator and reading
+        // its style. Take the first sample while the list is still attached.
+        const sample = await page.waitForFunction(() => {
+          const rows = document.querySelector(
+            "main:not([aria-busy]) .finding-list.pending",
+          );
+          if (rows) return { delay: getComputedStyle(rows).animationDelay };
+        });
         assert.equal(
-          await rows.evaluate((el) => getComputedStyle(el).animationDelay),
+          (await sample.jsonValue())!.delay,
           "0.15s",
           "The first rows should still wait before appearing",
         );
