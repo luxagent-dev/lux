@@ -40,7 +40,9 @@ import { runCost } from "./costs.ts";
 import { evidenceExpired } from "./evidence-retention.ts";
 import {
   accountLimits,
+  AllowanceError,
   recordReservation,
+  reserveMonthlyAllowance,
   settleReservation,
 } from "./account-allowances.ts";
 import { randomUUID } from "node:crypto";
@@ -51,7 +53,6 @@ import {
   ensure,
   MODEL,
   redact,
-  UserError,
   continuationSchema,
   scopeOverlap,
   agentSchema,
@@ -80,12 +81,6 @@ import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { queueLocalWorker } from "./local-worker.ts";
 import { reconcileSoon } from "./vanilla.ts";
-
-class AllowanceError extends UserError {
-  constructor(message: string) {
-    super(message, 429);
-  }
-}
 
 export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
   const limits = await accountLimits(store);
@@ -385,29 +380,14 @@ async function reserveAllowance(
   );
   const limits = await accountLimits(store);
   await requireWorkspaceCapacity(store, limits.concurrent_runs);
-  const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-  ensure(
-    Number.isInteger(globalLimit) && globalLimit > 0,
-    "Invalid global spending limit.",
-    503,
-  );
-  const globalUsage = await store.query(
-    `INSERT INTO lux_usage(owner,month,cents) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$2 RETURNING cents`,
-    [reservedCents, globalLimit],
-  );
-  if (reservedCents > globalLimit || globalUsage.rowCount !== 1)
-    throw new AllowanceError(
-      "The platform has reached its monthly spending limit.",
-    );
-  const usage = await store.query(
-    `INSERT INTO lux_usage(owner,month,cents) VALUES($1,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$2) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$3 RETURNING cents`,
-    [store.owner, reservedCents, limits.monthly_cents],
-  );
-  if (reservedCents > limits.monthly_cents || usage.rowCount !== 1)
-    throw new AllowanceError(
-      "This run's cost limit is more than the rest of your monthly spending limit.",
-    );
-  return { limits, usage, globalUsage, globalLimit };
+  return {
+    limits,
+    ...(await reserveMonthlyAllowance(
+      store,
+      reservedCents,
+      limits.monthly_cents,
+    )),
+  };
 }
 
 export async function enqueue(

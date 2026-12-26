@@ -4,7 +4,7 @@ import { DEFAULT_ACCOUNT_LIMITS } from "./pricing.ts";
 import { modelProvider } from "./models.ts";
 import { runFinished } from "./run-transitions.ts";
 import type { Run } from "./domain.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { runCost, workerEstimate, LOCAL_WORKER_PRICE } from "./costs.ts";
 
@@ -51,6 +51,74 @@ export async function accountLimits(store: PostgresStore) {
     allowed_concurrent_runs: number;
     allowed_monthly_cents: number;
   };
+}
+
+export class AllowanceError extends UserError {
+  constructor(message: string) {
+    super(message, 429);
+  }
+}
+
+// Call under the account and hosted admission locks. An increase stays in
+// the original reservation month so settlement adjusts those same ledger rows.
+export async function reserveMonthlyAllowance(
+  store: PostgresStore,
+  cents: number,
+  accountLimit: number,
+  reservationMonth?: string,
+) {
+  const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
+  ensure(
+    Number.isInteger(globalLimit) && globalLimit > 0,
+    "Invalid global spending limit.",
+    503,
+  );
+  async function reserve(owner: string, limit: number, message: string) {
+    if (cents > limit) throw new AllowanceError(message);
+    const result = reservationMonth
+      ? await store.query(
+          "UPDATE lux_usage SET cents=cents+$2 WHERE owner=$1 AND month=$4::date AND cents+$2<=$3 RETURNING cents",
+          [owner, cents, limit, reservationMonth],
+        )
+      : await store.query(
+          "INSERT INTO lux_usage(owner,month,cents) VALUES($1,date_trunc('month',now() AT TIME ZONE 'UTC')::date,$2) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$3 RETURNING cents",
+          [owner, cents, limit],
+        );
+    if (result.rowCount !== 1) throw new AllowanceError(message);
+    return result;
+  }
+  const globalUsage = await reserve(
+    "__platform__",
+    globalLimit,
+    "The platform has reached its monthly spending limit.",
+  );
+  const usage = await reserve(
+    store.owner,
+    accountLimit,
+    "This run's cost limit is more than the rest of your monthly spending limit.",
+  );
+  return { usage, globalUsage, globalLimit };
+}
+
+// A continuation reserves only what remains of the total after earlier
+// attempts were settled. Count those charges when checking total coverage.
+export async function runBudgetReservation(store: PostgresStore, run: Run) {
+  const {
+    rows: [row],
+  } = await store.query(
+    `SELECT r.month::text AS month, r.reserved_cents,
+      (SELECT COALESCE(sum(p.charged_cents),0)::int FROM lux_reservations p
+       WHERE p.owner=r.owner AND p.run_id=r.run_id AND p.settled_at IS NOT NULL) AS charged_cents
+    FROM lux_reservations r
+    WHERE r.owner=$1 AND r.run_id=$2 AND r.attempt_id=$3 AND r.settled_at IS NULL`,
+    [store.owner, run.id, run.sessionAttempt],
+  );
+  return row
+    ? {
+        month: row.month as string,
+        coveredCents: Number(row.reserved_cents) + Number(row.charged_cents),
+      }
+    : undefined;
 }
 
 export async function changeAllowance(

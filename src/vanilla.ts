@@ -75,7 +75,10 @@ import {
 import type { Run } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { withSessionCheck } from "./ended-session.ts";
-import { settleReservation } from "./account-allowances.ts";
+import {
+  runBudgetReservation,
+  settleReservation,
+} from "./account-allowances.ts";
 
 const BROWSER_STARTUP_EXPIRED = "Browser startup exceeded three minutes";
 
@@ -900,6 +903,15 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
     return store.transaction(async () => {
       const current = await store.get("run", run.id);
       if (!current.budgetResume || !budgetSessionAvailable(current)) return;
+      // Requests queued before budget increases were reserved need fresh admission.
+      const reservation = await runBudgetReservation(store, current);
+      if (!reservation || reservation.coveredCents < runCostLimit(current)) {
+        await store.update("run", run.id, {
+          budgetResume: undefined,
+          error: "This budget was not reserved. Request continuation again.",
+        });
+        return;
+      }
       // Hold back money for the report again, unless the raise is too small to
       // test further. Then the whole raise goes to the report.
       const limit = providerLimitCents(current);

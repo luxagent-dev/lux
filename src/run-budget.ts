@@ -1,3 +1,9 @@
+import {
+  accountLimits,
+  reserveMonthlyAllowance,
+  runBudgetReservation,
+} from "./account-allowances.ts";
+import { requireProjectAllowance } from "./project-allowances.ts";
 import { requireRunNotDeleting } from "./workspace-data.ts";
 import { requireWorkspaceRunPolicy } from "./workspace-policy.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
@@ -102,9 +108,33 @@ export async function changeRunBudget(
       "Set a total budget above recorded spending. Wait if usage is unavailable.",
       409,
     );
-    if (data.resume) {
-      await lockHostedAdmission(store);
-      await requireHostedCapacity(store);
+    const reservation = await runBudgetReservation(store, run);
+    ensure(
+      reservation,
+      "This session has no open spending reservation. Start a new run.",
+      409,
+    );
+    const increase = data.maxCostCents - reservation.coveredCents;
+    if (data.resume || increase > 0) await lockHostedAdmission(store);
+    if (data.resume) await requireHostedCapacity(store);
+    if (increase > 0) {
+      await requireProjectAllowance(
+        store,
+        run.snapshot.project.id,
+        increase,
+        reservation.month,
+      );
+      const limits = await accountLimits(store);
+      await reserveMonthlyAllowance(
+        store,
+        increase,
+        limits.monthly_cents,
+        reservation.month,
+      );
+      await store.query(
+        "UPDATE lux_reservations SET reserved_cents=reserved_cents+$4 WHERE owner=$1 AND run_id=$2 AND attempt_id=$3 AND settled_at IS NULL",
+        [store.owner, run.id, run.sessionAttempt, increase],
+      );
     }
     const changed = await store.update("run", runId, {
       budgetCents: data.maxCostCents,
