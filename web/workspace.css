@@ -11133,6 +11133,22 @@ input[type="search"]::-webkit-search-cancel-button {
 .sidebar-projects {
   margin-top: calc(var(--u) * 0.75);
 }
+.sidebar-projects [data-sidebar="menu-item"] > .control-tooltip {
+  display: flex;
+}
+.sidebar-projects .project-name {
+  overflow: hidden;
+  white-space: nowrap;
+}
+@media (hover: none), (pointer: coarse) {
+  .sidebar-projects [data-sidebar="menu-button"] {
+    height: auto;
+  }
+  .sidebar-projects .project-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .sidebar-projects-heading {
   display: flex;
   align-items: center;

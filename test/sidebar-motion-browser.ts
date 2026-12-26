@@ -103,6 +103,14 @@ const settle = (page: Page) =>
   });
 
 try {
+  const longName = "Checkout and order confirmation on the mobile storefront";
+  app.store.insert(
+    "project",
+    projectSchema.parse({
+      name: longName,
+      origin: "https://checkout.example.test",
+    }),
+  );
   const project = app.store.insert(
     "project",
     projectSchema.parse({ name: "Shop", origin: "https://example.com" }),
@@ -115,6 +123,27 @@ try {
       projectId: project.id,
     }),
   );
+  const touch = await browser.newPage({
+    viewport: { width: 1024, height: 900 },
+    hasTouch: true,
+  });
+  await touch.goto(`${app.origin}/#agents`);
+  const touchLink = touch
+    .locator(".sidebar-projects")
+    .getByRole("link", { name: longName, exact: true });
+  await touchLink.waitFor();
+  assert(
+    await touchLink
+      .getByText(longName, { exact: true })
+      .evaluate(
+        (name) =>
+          name.scrollWidth <= name.clientWidth &&
+          name.scrollHeight <= name.clientHeight,
+      ),
+    "Touch shows the full name without a hover",
+  );
+  await touch.close();
+
   // The workspace switcher appears only on hosted Lux, in place of the logo. These variants serve
   // a company workspace to the real app by answering its two requests.
   const company = "Northwind Logistics International";
@@ -161,6 +190,31 @@ try {
         .getByRole("heading", { name: "Agents", exact: true })
         .waitFor();
       await page.locator(".lux-sidebar .workspace-switcher").waitFor();
+
+      const projects = page.locator(".sidebar-projects");
+      const long = projects.getByRole("link", { name: longName, exact: true });
+      const short = projects.getByRole("link", { name: "Shop", exact: true });
+      const tooltip = page.getByRole("tooltip", {
+        name: longName,
+        exact: true,
+      });
+      await short.hover();
+      assert.equal(
+        await page.getByRole("tooltip", { name: "Shop", exact: true }).count(),
+        0,
+      );
+      await long.hover();
+      await tooltip.waitFor();
+      await page.keyboard.press("Escape");
+      await tooltip.waitFor({ state: "hidden" });
+      await page.mouse.move(0, 0);
+      await long.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await tooltip.waitFor();
+      await page.keyboard.press("Escape");
+      await tooltip.waitFor({ state: "hidden" });
+      await long.blur();
 
       // One column: the workspace mark, page icons and project icons share a
       // center line, and every row is as tall as the next.

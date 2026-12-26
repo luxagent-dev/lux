@@ -255,6 +255,7 @@ export function ControlTooltip({
   children,
   portal = false,
   placement = "side",
+  onlyWhenClipped = false,
 }: {
   label: string;
   children: ReactElement<{
@@ -262,6 +263,7 @@ export function ControlTooltip({
     "aria-describedby"?: string;
   }>;
   portal?: boolean;
+  onlyWhenClipped?: boolean;
   /** Portal only. "below" keeps the help off the controls beside this one. */
   placement?: "side" | "below";
 }) {
@@ -287,6 +289,13 @@ export function ControlTooltip({
           anchor.current.querySelector(
             `[data-ui-tooltip="${CSS.escape(id)}"]`,
           ) || anchor.current;
+        if (onlyWhenClipped) {
+          const text = control.querySelector("[data-tooltip-label]");
+          const clipped =
+            text && text.clientWidth > 0 && text.scrollWidth > text.clientWidth;
+          element.style.display = clipped ? "block" : "none";
+          if (!clipped) return;
+        }
         const rect = control.getBoundingClientRect();
         const width = element.offsetWidth;
         const height = element.offsetHeight;
@@ -352,7 +361,7 @@ export function ControlTooltip({
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown", dismiss);
     };
-  }, [visible, label, portal, placement, mounted, id]);
+  }, [visible, label, portal, placement, mounted, id, onlyWhenClipped]);
   const content = (
     <span
       ref={tooltip}
@@ -389,7 +398,7 @@ export function ControlTooltip({
     >
       {cloneElement(children, {
         "data-ui-tooltip": id,
-        ...(portal ? { "aria-describedby": id } : {}),
+        ...(portal && !onlyWhenClipped ? { "aria-describedby": id } : {}),
       })}
       {portal && mounted ? createPortal(content, document.body) : content}
     </span>

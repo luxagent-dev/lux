@@ -2776,17 +2776,21 @@ function SidebarProjects({
       {shown ? (
         <Sidebar.Menu>
           {items.map((project) => (
-            <Sidebar.MenuButton
-              key={project.id}
-              icon={FolderIcon}
-              active={selected === project.id}
-              aria-current={selected === project.id ? "page" : undefined}
-              tooltip={project.name}
-              href={href(project.id)}
-              onClick={follow(() => openProject(project.id))}
-            >
-              {project.name}
-            </Sidebar.MenuButton>
+            <Sidebar.MenuItem key={project.id}>
+              <ControlTooltip label={project.name} portal onlyWhenClipped>
+                <Sidebar.MenuButton
+                  icon={FolderIcon}
+                  active={selected === project.id}
+                  aria-current={selected === project.id ? "page" : undefined}
+                  href={href(project.id)}
+                  onClick={follow(() => openProject(project.id))}
+                >
+                  <span className="project-name" data-tooltip-label="">
+                    {project.name}
+                  </span>
+                </Sidebar.MenuButton>
+              </ControlTooltip>
+            </Sidebar.MenuItem>
           ))}
         </Sidebar.Menu>
       ) : null}
