@@ -233,6 +233,40 @@ test("validation waits for its artifacts without starving builds or omitting rec
   assert(!commands.some((run: string) => run.includes("scripts/local.ts")));
 });
 
+test("the gate refuses a failed service or a missing worker image before publishing", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const steps = jobs.gate.steps;
+  const required = steps.findIndex(
+    (step: any) =>
+      step.name === "Require all service jobs and the worker image",
+  );
+  const publish = steps.findIndex(
+    (step: any) => step.with?.name === "queue-receipt-${{ inputs.candidate }}",
+  );
+  assert(required >= 0 && required < publish);
+  const step = steps[required];
+  assert.deepEqual(step.if.split(" || ").sort(), [
+    "!needs.images.outputs.worker",
+    "needs.images.result != 'success'",
+    "needs.services.result != 'success'",
+    "needs.worker_services.result != 'success'",
+  ]);
+  assert.equal(step.run, "exit 1");
+  assert.equal(step["continue-on-error"], undefined);
+});
+
+test("the runner uses the hosted reservation when it selects a shard", async () => {
+  const runner = await readFile("scripts/test-suite.mjs", "utf8");
+  // Without the suite name the runner gives each lane an equal share,
+  // while the gate expects fewer cases on the worker lane.
+  assert.match(
+    runner,
+    /balancedTestShards\([^;]*?taskDurations,\s*count,\s*kind,?\s*\)/,
+  );
+});
+
 // The image built in every release, yet its server could not start.
 test("a release needs a self-hosted server that starts", async () => {
   const { jobs } = parse(
