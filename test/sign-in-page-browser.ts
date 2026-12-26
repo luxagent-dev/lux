@@ -4,7 +4,8 @@
 // shows for a moment when the dashboard takes the place of its loading frame;
 // the refresh builds the dashboard again, and typed text or the scroll is lost;
 // the page area is empty while the dashboard starts, or for good when some of
-// its code never arrives; a page that isn't open is announced as the current one.
+// its code never arrives; a page that isn't open is announced as the current one;
+// while the dashboard starts, one row of the menu is paler than the others.
 // Uses the production Next server and PostgreSQL. Clerk's own form needs Clerk,
 // so the test takes the same steps through Next's router that its library takes.
 import assert from "node:assert/strict";
@@ -535,6 +536,66 @@ try {
     await context.close();
     assert.deepEqual(errors, [], `${width}: hydration`);
     console.log(`ok   a refresh keeps the page at ${width}`);
+  }
+
+  // Before the page's code runs, every row of the menu is drawn as strongly.
+  for (const colorScheme of ["light", "dark"] as const) {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 844 },
+      colorScheme,
+      reducedMotion: "reduce",
+    });
+    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route("**/_next/static/**/*.js*", (route) => route.abort());
+    await context.addCookies(
+      [
+        { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
+        { name: "__session", value: token(user) },
+      ].map((cookie) => ({ ...cookie, url: origin })),
+    );
+    const page = await context.newPage();
+    const blank = await context.newPage();
+    // The address names another page, so no row is marked yet.
+    await page.goto(`${origin}/#agents`);
+    const strengths: Record<string, number> = {};
+    for (const name of ["Findings", "Agents", "Reviews", "Runs"]) {
+      const picture = await page
+        .locator(".lux-sidebar")
+        .getByRole("link", { name, exact: true })
+        .screenshot();
+      // The largest difference from the row's own background.
+      strengths[name] = await blank.evaluate(
+        async (source) => {
+          const image = new Image();
+          image.src = source;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          const { data } = context.getImageData(
+            0,
+            0,
+            image.width,
+            image.height,
+          );
+          const middle = (image.height >> 1) * image.width * 4 + 8;
+          let most = 0;
+          for (let at = 0; at < data.length; at += 4)
+            most = Math.max(most, Math.abs(data[at]! - data[middle]!));
+          return most;
+        },
+        `data:image/png;base64,${picture.toString("base64")}`,
+      );
+    }
+    const all = Object.values(strengths);
+    assert(
+      Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
+      `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
+    );
+    await context.close();
+    console.log(`ok   the menu while the page starts, ${colorScheme}`);
   }
   assert.deepEqual(wrong, [], wrong.join("\n"));
 } finally {

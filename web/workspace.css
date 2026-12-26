@@ -326,7 +326,11 @@ span.frame-action {
 .lux-sidebar [data-sidebar="group"] {
   padding: 0;
 }
+/* The menu fades at an end that has more to show. Until its script measures
+   that, nothing is hidden, so the first row is not paler than the rest. */
 .lux-sidebar [data-sidebar="viewport"] {
+  --scroll-area-overflow-y-start: 0px;
+  --scroll-area-overflow-y-end: 0px;
   padding: 0 calc(var(--u) * 0.75);
 }
 .lux-sidebar [data-sidebar="menu"] {
