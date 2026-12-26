@@ -90,7 +90,12 @@ const cases: Case[] = [
       if (page.viewportSize()!.width === 390) {
         const box = await edit.boundingBox();
         assert(box && box.width === box.height && box.width >= 44);
-        assert(await edit.locator("svg").isVisible());
+        assert(box.x >= 0);
+        const pencil = await edit.locator("svg path").first().boundingBox();
+        const title = await page
+          .getByRole("heading", { name: "Open bugs", exact: true })
+          .boundingBox();
+        assert(pencil && title && Math.abs(pencil.x - title.x) <= 1);
       }
       await page.getByRole("button", { name: "Run now", exact: true }).focus();
       await page.keyboard.press("Shift+Tab");

@@ -7127,6 +7127,7 @@ g[data-partial][data-dim] > .overview-bar {
   }
   .agent-primary-controls > .control-tooltip:has(.icon-label-button) {
     flex: none;
+    margin-inline-start: calc(var(--space-4) * -1);
   }
   .agent-primary-controls .icon-label-button {
     width: 44px;
