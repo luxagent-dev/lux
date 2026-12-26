@@ -1,3 +1,4 @@
+import { replaceAddress } from "./address.ts";
 import {
   useCallback,
   useEffect,
@@ -382,8 +383,7 @@ export function WorkspaceMembers({
         cause instanceof Error ? cause.message : "Could not load members.",
       ),
     );
-    if (location.hash.endsWith("?invite"))
-      history.replaceState(null, "", "#workspace/members");
+    if (location.hash.endsWith("?invite")) replaceAddress("#workspace/members");
   }, [load]);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;

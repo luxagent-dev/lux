@@ -13,7 +13,7 @@ export type NativeBrowserAccess = {
   token: string;
   apiTokens?: NativeApiToken[];
 };
-export const NATIVE_PLAYWRIGHT_VERSION = "1.63.0";
+export const NATIVE_PLAYWRIGHT_VERSION = "1.66.1";
 export const nativeBrowserLauncher = [
   "#!/bin/sh",
   "set -eu",

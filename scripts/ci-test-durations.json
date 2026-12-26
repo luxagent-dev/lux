@@ -108,6 +108,7 @@
     "test/run-logs-api.ts": 5989,
     "test/run-logs-browser.ts": 34592,
     "test/session-origin-http.ts": 5934,
+    "test/sign-in-history-browser.ts": 25000,
     "test/sign-in-page-browser.ts": 169163,
     "test/signed-out-browser-errors-http.ts": 6193,
     "test/synthetics-report-http.ts": 47503,

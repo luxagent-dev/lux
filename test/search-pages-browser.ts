@@ -703,22 +703,38 @@ async function goingBack(
       // The click can beat the first scroll event. Read the position at the
       // click, then follow any remaining motion until the homepage goes away.
       const lastPosition = await page.evaluateHandle(() => {
-        let top = scrollY;
+        const before = scrollY;
+        let clicked: number | undefined;
+        let top = before;
         const record = () => {
           if (document.querySelector("#product")) top = scrollY;
         };
-        addEventListener("click", record, { capture: true, once: true });
+        addEventListener(
+          "click",
+          () => {
+            clicked = scrollY;
+            record();
+          },
+          { capture: true, once: true },
+        );
         addEventListener("scroll", record);
         return () => {
           removeEventListener("scroll", record);
-          return top;
+          return { before, clicked, left: top };
         };
       });
       await leaveBy(link);
-      const left = await lastPosition.evaluate((read) => read());
+      const { before, clicked, left } = await lastPosition.evaluate((read) =>
+        read(),
+      );
       await lastPosition.dispose();
       await page.waitForTimeout(round % 2 ? 400 : 100);
       const what = `${name}, ${link} from ${start}, round ${round + 1}`;
+      assert.ok(clicked !== undefined, `${what}, no click recorded`);
+      if (start !== "still scrolling") {
+        near(clicked, before, `${what}, at the click`);
+        near(left, clicked, `${what}, before leaving`);
+      }
       near(await place(), 0, `${what}, the top of the page`);
       await page.goBack();
       await home.waitFor();
@@ -773,6 +789,21 @@ async function goingBack(
   await page.waitForURL(`${app.origin}/privacy`);
   await page.waitForTimeout(900);
   near(await place(), 700, `${name}, forward`);
+
+  // Sign-in has its own history listener and opens outside the public layout.
+  await page.goto(`${app.origin}/`);
+  await home.waitFor();
+  await scrollTop(2500);
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Sign in", exact: true })
+    .click();
+  await page.waitForURL(`${app.origin}/sign-in`);
+  await page.getByRole("heading", { name: "Sign in to Lux" }).waitFor();
+  await page.goBack();
+  await home.waitFor();
+  await page.waitForFunction(() => Math.abs(scrollY - 2500) < 4);
+  near(await place(), 2500, `${name}, back from sign-in`);
 
   // A link followed while Back is still loading opens its page at the top.
   await page.goto(`${app.origin}/`);

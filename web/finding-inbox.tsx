@@ -1,3 +1,4 @@
+import { replaceAddress } from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
@@ -29,13 +30,12 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
+import { BugIcon, FilterIcon, SearchIcon, WarningIcon } from "./icons.tsx";
 import {
-  BugIcon,
-  CloseIcon as RemoveIcon,
-  FilterIcon,
-  SearchIcon,
-  WarningIcon,
-} from "./icons.tsx";
+  FilterChips,
+  severityLabels,
+  type FilterChip,
+} from "./filter-chips.tsx";
 import { FindingList } from "./finding-list.tsx";
 import { FINDINGS_PAGE } from "./finding-list-page.ts";
 import { findingHref, isFindingAddress } from "./finding-address.ts";
@@ -43,6 +43,7 @@ import { pageKey } from "./page-keys.ts";
 import {
   historyPage,
   listShownAt,
+  listPageAt,
   rememberListAt,
   savedFindingView,
   savedListPage,
@@ -174,14 +175,6 @@ const statusLabels: Record<Status, string> = {
   snoozed: "Snoozed",
   all: "All findings",
 };
-const severityLabels = {
-  "": "Any severity",
-  critical: "Critical",
-  high: "High",
-  medium: "Medium",
-  low: "Low",
-};
-
 const roleLabel: Record<FindingWorkspace["role"], string> = {
   owner: "Owner",
   admin: "Admin",
@@ -294,6 +287,8 @@ export function FindingInbox({
     panelTrigger = useRef<HTMLElement | null>(null);
   const inbox = useRef<HTMLElement | null>(null);
   const busy = mutation.state === "running";
+  const savingOrRetrying =
+    busy || (mutation.state === "settled" && mutation.failed > 0);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -361,21 +356,19 @@ export function FindingInbox({
           // Back from a finding whose list changed beside it.
           if (left?.hash && left.page === listPage.current) {
             hash = left.hash;
-            window.history.replaceState(null, "", hash);
+            replaceAddress(hash);
             listPage.current = historyPage();
           }
           // What another page left is of no use from here on.
           saveListPage({ page: listPage.current });
           listAddress.current = hash;
           const entry = listPage.current + hash;
+          shownEntry.current = entry;
           // As this page last showed it: here before, or before a reload.
           hash =
             listShownAt(entry) ?? (saved?.entry === entry ? saved.hash : hash);
           // Already on screen.
-          if (event && hash && hash === shownHash.current) {
-            shownEntry.current = entry;
-            return;
-          }
+          if (event && hash && hash === shownHash.current) return;
         } else if (event) {
           if (!isFindingAddress(event.oldURL))
             saveListPage({ page: listPage.current });
@@ -403,6 +396,7 @@ export function FindingInbox({
         applyView(view.query);
         applied.current = true;
         if (restore.current) setPage(restore.current.page);
+        else if (shownEntry.current) setPage(listPageAt(shownEntry.current));
       } catch (cause) {
         setLocationError(
           cause instanceof Error ? cause.message : "Could not open this view.",
@@ -454,7 +448,7 @@ export function FindingInbox({
     if (listAddress.current)
       shownEntry.current = listPage.current + listAddress.current;
     if (!edited.current) {
-      rememberListAt(shownEntry.current, viewHash);
+      rememberListAt(shownEntry.current, viewHash, page);
       return;
     }
     edited.current = false;
@@ -463,16 +457,16 @@ export function FindingInbox({
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
-      rememberListAt(shownEntry.current, viewHash);
+      rememberListAt(shownEntry.current, viewHash, page);
       return;
     }
     // Any other address belongs to a page someone just chose.
     if (!onFindings() || window.location.hash !== listAddress.current) return;
-    window.history.replaceState(null, "", viewHash);
+    replaceAddress(viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
     shownEntry.current = listPage.current + viewHash;
-    rememberListAt(shownEntry.current, viewHash);
+    rememberListAt(shownEntry.current, viewHash, page);
   });
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.
@@ -543,24 +537,38 @@ export function FindingInbox({
     beside?.finding?.id === openId ? beside?.finding : undefined;
   useEffect(() => {
     if (!split || !openId) followed.current = undefined;
-    if (!split || !openId || !queue || followed.current === openId) return;
-    let index = shown.current.ids.indexOf(openId);
+    if (!queue || queue.page !== page) return;
+
+    // Reading the last unread finding can empty its page on the server.
+    // Count the row kept beside the detail, even while that detail loads.
+    const following = split && openId && followed.current !== openId;
+    let index = openId ? shown.current.ids.indexOf(openId) : -1;
+    const saved =
+      following && index < 0
+        ? [savedFindingView(), arrivedWith].find(
+            (view) => view?.hash === viewHash && view.ids.includes(openId),
+          )
+        : undefined;
+    const at =
+      saved && openId ? saved.start + saved.ids.indexOf(openId) : undefined;
+    const last = Math.max(1, Math.ceil(queue.total / queue.pageSize));
+    const next =
+      at !== undefined
+        ? Math.floor(at / FINDINGS_PAGE) + 1
+        : shown.current.ids.length
+          ? page
+          : Math.min(page, last);
+    if (next !== page) {
+      if (!savingOrRetrying) setSelected([]);
+      setPage(next);
+      return;
+    }
+    if (!following || !openId) return;
     if (index < 0) {
-      const saved = [savedFindingView(), arrivedWith].find(
-        (view) => view?.hash === viewHash && view.ids.includes(openId),
-      );
-      if (!saved) {
+      if (at === undefined) {
         followed.current = openId;
         return;
       }
-      const at = saved.start + saved.ids.indexOf(openId);
-      const next = Math.floor(at / FINDINGS_PAGE) + 1;
-      if (next !== page) {
-        setPage(next);
-        setSelected([]);
-        return;
-      }
-      // Read, then reloaded: a list of unread findings came back without it.
       if (!openFinding) return;
       index = at - (page - 1) * FINDINGS_PAGE;
     }
@@ -589,6 +597,7 @@ export function FindingInbox({
     openId,
     openFinding,
     arrivedWith,
+    savingOrRetrying,
     queue,
     viewHash,
     page,
@@ -893,83 +902,81 @@ export function FindingInbox({
     filters.createdPeriod === "custom"
       ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
       : datePeriodLabels[filters.createdPeriod];
-  // Everything that makes this list differ from the open findings. Each chip
-  // says one thing and takes it away again.
-  const chips: { key: string; text: string; name: string; off: () => void }[] =
-    [
-      ...(status !== "needs_review"
-        ? [
-            {
-              key: "status",
-              text: statusLabels[status],
-              name: `Stop showing ${statusLabels[status].toLowerCase()}`,
-              off: () => showStatus("needs_review"),
+  // Everything that makes this list differ from the open findings.
+  const chips: FilterChip[] = [
+    ...(status !== "needs_review"
+      ? [
+          {
+            key: "status",
+            text: statusLabels[status],
+            name: `Stop showing ${statusLabels[status].toLowerCase()}`,
+            off: () => showStatus("needs_review"),
+          },
+        ]
+      : []),
+    ...(search
+      ? [
+          {
+            key: "search",
+            text: `“${search}”`,
+            name: `Clear search: ${search}`,
+            off: () => setSearch(""),
+          },
+        ]
+      : []),
+    ...(projectId
+      ? [
+          {
+            key: "project",
+            text: projectName,
+            name: `Remove project filter: ${projectName}`,
+            off: () => {
+              setProjectId("");
+              setPage(1);
             },
-          ]
-        : []),
-      ...(search
-        ? [
-            {
-              key: "search",
-              text: `“${search}”`,
-              name: `Clear search: ${search}`,
-              off: () => setSearch(""),
-            },
-          ]
-        : []),
-      ...(projectId
-        ? [
-            {
-              key: "project",
-              text: projectName,
-              name: `Remove project filter: ${projectName}`,
-              off: () => {
-                setProjectId("");
-                setPage(1);
-              },
-            },
-          ]
-        : []),
-      ...(hasDate
-        ? [
-            {
-              key: "created",
-              text: `Created: ${created}`,
-              name: `Remove Created: ${created} filter`,
-              off: () =>
-                changeFilters({
-                  ...filters,
-                  createdPeriod: "all",
-                  createdFrom: undefined,
-                  createdTo: undefined,
-                }),
-            },
-          ]
-        : []),
-      ...active.map(([key, value]) => ({
-        key,
-        text: filterLabel(key, value),
-        name:
-          typeof value === "boolean"
-            ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
-            : `Remove ${key} filter: ${filterLabel(key, value)}`,
-        off: () =>
-          changeFilters({
-            ...filters,
-            [key]: typeof value === "boolean" ? false : "",
-          }),
-      })),
-      ...(sort !== "default"
-        ? [
-            {
-              key: "sort",
-              text: sortLabels[sort],
-              name: `Remove sort: ${sortLabels[sort]}`,
-              off: () => changeSort("default"),
-            },
-          ]
-        : []),
-    ];
+          },
+        ]
+      : []),
+    ...(hasDate
+      ? [
+          {
+            key: "created",
+            text: `Created: ${created}`,
+            name: `Remove Created: ${created} filter`,
+            off: () =>
+              changeFilters({
+                ...filters,
+                createdPeriod: "all",
+                createdFrom: undefined,
+                createdTo: undefined,
+              }),
+          },
+        ]
+      : []),
+    ...active.map(([key, value]) => ({
+      key,
+      text: filterLabel(key, value),
+      name:
+        typeof value === "boolean"
+          ? `Remove ${filterLabel(key, value).toLowerCase()} filter`
+          : `Remove ${key} filter: ${filterLabel(key, value)}`,
+      off: () =>
+        changeFilters({
+          ...filters,
+          [key]: typeof value === "boolean" ? false : "",
+        }),
+    })),
+    ...(sort !== "default"
+      ? [
+          {
+            key: "sort",
+            text: sortLabels[sort],
+            name: `Remove sort: ${sortLabels[sort]}`,
+            off: () => changeSort("default"),
+          },
+        ]
+      : []),
+  ];
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -1335,28 +1342,7 @@ export function FindingInbox({
           setMutation({ state: "settled", message, failed: Number(!!failed) })
         }
       />
-      {chips.length ? (
-        <div className="finding-chips" role="group" aria-label="Active filters">
-          {chips.map((chip) => (
-            <Button
-              key={chip.key}
-              variant="ghost"
-              size="sm"
-              className="finding-chip"
-              aria-label={chip.name}
-              onClick={chip.off}
-            >
-              <span>{chip.text}</span>
-              <RemoveIcon size={14} />
-            </Button>
-          ))}
-          {chips.length > 1 ? (
-            <Button variant="ghost" size="sm" onClick={clear}>
-              Clear all
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <FilterChips chips={chips} clear={clear} />
       <div
         className="finding-inbox-list"
         aria-busy={loading || undefined}
@@ -1492,12 +1478,18 @@ export function FindingInbox({
             )}
           </div>
         ) : null}
-        {queue && queue.total > queue.pageSize ? (
+        {queue && (page > 1 || queue.total > queue.pageSize) ? (
           <Pagination
             page={page}
             perPage={queue.pageSize}
-            totalCount={queue.total}
+            // A read row kept on this page no longer counts toward the
+            // unread range. Keep Previous available without inventing a total.
+            {...(queue.total > (page - 1) * queue.pageSize
+              ? { totalCount: queue.total }
+              : { hasNextPage: false })}
             setPage={(v) => {
+              // A manual choice takes precedence over a pending detail.
+              followed.current = openId;
               setPage(v);
               setSelected([]);
               if (split) rows.current?.scrollTo({ top: 0 });

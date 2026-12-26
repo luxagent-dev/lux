@@ -9,7 +9,6 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
-import { newTab } from "./new-tab.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
@@ -100,6 +99,12 @@ try {
   ] as const)
     for (const width of [1440, 390]) {
       const at = `${label} ${width}`;
+      // Each width starts with the same unread finding. Opening it on the
+      // desktop otherwise removes it from the phone's unread view.
+      await pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
+        [workspace || owner],
+      );
       const context = await browser.newContext({
         viewport: { width, height: 844 },
         reducedMotion: "reduce",
@@ -189,6 +194,22 @@ try {
       await stays("a link before the code starts");
       await page.unroute("**/_next/static/**/*.js*");
 
+      if (width === 1440) {
+        const currentEntry = () =>
+          page.evaluate(
+            () =>
+              (
+                window as Window & {
+                  navigation: { currentEntry: { key: string } };
+                }
+              ).navigation.currentEntry.key,
+          );
+        const entry = await currentEntry();
+        assert.ok(entry);
+        await press.click();
+        await stays("pressing the open project again");
+        assert.equal(await currentEntry(), entry, at);
+      }
       // One pressed just before Next writes the address it started with.
       await page.goto("about:blank");
       const other = await context.newPage();
@@ -227,14 +248,11 @@ try {
         { modifiers: ["ControlOrMeta" as const] },
         { button: "middle" as const },
       ]) {
-        const { address } = await newTab(
-          page,
-          () => press.click(click),
-          (address) =>
-            URL.canParse(address) && opened.test(new URL(address).hash),
-        );
-        const tab = await context.newPage();
-        await tab.goto(address);
+        const [tab] = await Promise.all([
+          context.waitForEvent("page"),
+          press.click(click),
+        ]);
+        await tab.waitForURL((url) => opened.test(url.hash));
         await stays("a link opened in a new tab", tab);
         await tab.close();
         assert.equal(new URL(page.url()).hash, "#findings", at);
@@ -246,12 +264,45 @@ try {
         `${at}: a link loaded the page again`,
       );
 
+      // Next finishes a previous route after the click, even without the
+      // Navigation API. Replaying the old address must not move this entry.
+      await page.evaluate(() =>
+        history.replaceState(
+          { ...history.state, __NA: true },
+          "",
+          "/#findings",
+        ),
+      );
+      await stays("an old address after a click");
+
       // Only a person's change is written to the address.
       await page.goto("about:blank");
       await page.goto(`${origin}/#findings`);
       await row.waitFor();
       await page.waitForTimeout(500);
       assert.equal(new URL(page.url()).hash, "#findings", at);
+
+      // The filter writes synchronously. A later Next render must not
+      // replay it over the next click, or over Back during that click.
+      await page.getByRole("button", { name: /^Filter and view/ }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Unread only" }).click();
+      await page.waitForURL(/unreadOnly=true/);
+      const filtered = page.url();
+      await page.evaluate(() => {
+        location.hash = "runs";
+      });
+      await page.waitForTimeout(500);
+      assert.equal(new URL(page.url()).hash, "#runs", at);
+      await page.goBack();
+      await page.waitForURL(filtered);
+      await page.evaluate(() => {
+        location.hash = "agents";
+        history.back();
+      });
+      await page.waitForURL(filtered);
+      await page.waitForTimeout(500);
+      assert.equal(page.url(), filtered, at);
+      await row.waitFor();
 
       // Back from Runs to a list opened without an address keeps this page.
       await page.goto("about:blank");
@@ -347,6 +398,75 @@ try {
           await page.goBack();
         }
       }
+
+      // Slash works in the loading frame before workspace data arrives.
+      await page.goto("about:blank");
+      const pressSlashWhileLoading = async (url: string, hash: string) => {
+        const held = await pool.connect();
+        await held.query("BEGIN");
+        try {
+          await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+          await page.goto(url, { waitUntil: "commit" });
+          await page
+            .locator(
+              hash === "#search"
+                ? "main.app-main[aria-busy] .finding-inbox"
+                : ".lux-workspace.starting .starting-page",
+            )
+            .first()
+            .waitFor();
+          await page.keyboard.press("/");
+          await page.waitForURL((url) => url.hash === hash, {
+            waitUntil: "commit",
+          });
+        } finally {
+          await held.query("ROLLBACK");
+          held.release();
+        }
+      };
+      await pressSlashWhileLoading(origin, "#search");
+      const search = page.getByRole("searchbox", {
+        name: "Search this workspace",
+      });
+      await search.waitFor();
+      await page.waitForURL(`${origin}/search`);
+      assert.equal(page.url(), `${origin}/search`, at);
+      assert(
+        await search.evaluate((input) => document.activeElement === input),
+        at,
+      );
+      await page.keyboard.type("order");
+      await page
+        .locator(".search-page [data-search-row]", {
+          hasText: "The order is lost",
+        })
+        .waitFor();
+
+      // A copied search opens on the production route, even after a reload.
+      const hash = "#search?q=order&type=finding";
+      await page.goto("about:blank");
+      await pressSlashWhileLoading(origin + "/search" + hash, hash);
+      await search.waitFor();
+      assert.equal(await search.inputValue(), "order");
+      await page
+        .locator(".search-page-top")
+        .getByRole("button", { name: "Findings", pressed: true })
+        .waitFor();
+      const match = page.locator(".search-page [data-search-row]", {
+        hasText: "The order is lost",
+      });
+      await match.waitFor();
+      await page.reload();
+      await match.waitFor();
+      await match.click();
+      await page.waitForURL(/\/#finding\//);
+      await page.goBack();
+      await match.waitFor();
+      assert.equal(
+        page.url(),
+        `${origin}/search#search?q=order&type=finding`,
+        at,
+      );
 
       // Back from connecting an account elsewhere.
       await page.goto(`${origin}/?github=connected#runs`);
