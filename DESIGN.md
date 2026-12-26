@@ -4,7 +4,8 @@ Read this before you change anything people see. It covers public pages and the 
 
 - Use only the values and components below. Rules have codes so a review can point at one.
 - If nothing fits, use the closest component here and say so in the pull request. You must not invent a style, a color, or a size.
-- If the homepage and the console disagree, the homepage wins.
+- If the homepage and the console disagree, the homepage wins except where this guide specifies a dashboard rule.
+- The goal is precision, not novelty. A new visual element must solve a concrete reading or interaction problem. Prefer improving the spacing, alignment, typography and hierarchy of existing elements before adding one.
 
 File names below are in `app/homepage` unless they have a path.
 
@@ -53,9 +54,9 @@ File names below are in `app/homepage` unless they have a path.
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
-**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as the pointer in `replay-player.tsx`. Neither may show a status, a severity, or a chart series.
+**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as the pointer in `replay-player.tsx`. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in the Findings inbox (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
-**C6.** Severity must stay gray: four bars and a word. Copy `SeverityMark` in `console-parts.tsx`.
+**C6.** Severity must stay neutral gray and have a word. Outside the Findings inbox, copy `SeverityMark` in `console-parts.tsx`. In the inbox use the four-cell severity grid (D3a); do not color its cells or use it to represent workflow state.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
@@ -98,6 +99,8 @@ Monospace is only for code and commands.
 
 **T5.** Numbers that line up must use `tabular-nums`.
 
+**T6.** Hierarchy comes from type, not additional decoration. Choose a primary reading line, a secondary line and tertiary metadata. Use the existing weights, sizes and text roles; do not promote every label to the same contrast or weight. Align the line boxes and optical baselines of text and its icons.
+
 ## Layout
 
 **L1.** A public page must sit in `.landing` with `Nav` and `Footer`. Its parts must use `Section`, `Container` and `SectionHeading` from [ui.tsx](app/homepage/ui.tsx). Put its components in `app/homepage`: `landing.css` only builds classes used there.
@@ -111,6 +114,10 @@ Monospace is only for code and commands.
 **L5.** Breakpoints are 640 (`sm`), 768 (`md`) and 1024px (`lg`). Below 1024px, lists and details must stack or become separate screens, as in `console-demo.tsx`. No page may scroll sideways at any width from 320px.
 
 **L6.** Titles must keep one left edge in every state. A marker, such as an unread dot, must have its own fixed column, even when it is empty. Copy the finding rows in `console-demo.tsx`.
+
+**L7.** Use a consistent spacing scale. For dense dashboard layouts, use a 4px reference increment (4, 8, 12, 16, 20, 24, 32, 40, 64 at the reference scale), expressed through the existing dashboard units and tokens. Define one column template for each repeating list or table. Align headings, titles and content edges, then align secondary text and numbers to fixed baseline and trailing-edge guides. Optical corrections to icon centers or glyph strokes are allowed; do not introduce arbitrary layout gaps. Adapt deliberately to narrow screens and larger text; never force a fixed height that clips meaningful content.
+
+**L8.** Make a screen calm by removing anything that does not communicate information or afford an action. No ornamental rails, redundant indicator dots, gratuitous chips, decorative outlines, inset cards or motion that merely draws attention. Use the existing neutral row hover and selection surfaces, typography, separators, and meaningful state marks. A selected row should not gain a new visual language.
 
 ## Surfaces
 
@@ -144,7 +151,7 @@ Monospace is only for code and commands.
 | Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                     |
 | Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                     |
 | Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                       |
-| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the status ring is at the right end of the row (D3) |
+| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard inbox, the workflow mark is at the right end of the row (D3a) |
 | Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                      |
 | Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                       |
 | Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
@@ -187,7 +194,14 @@ Monospace is only for code and commands.
 
 **D2.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. Unread is a neutral dot next to the title, in a column that stays when the dot goes, and a brighter title. Each color token in [web/style.css](web/style.css) holds its light and its dark value, and people choose light, dark or system.
 
-**D3.** The dashboard is inbox first. It must open on Findings with nothing open. From 1024px, the list is on the left and the finding on the right, with a 1px line between them. Opening a finding must leave the list where it was. With nothing open, the right side has a large `BugIcon` and the number of unread findings, the same number as beside Findings in the sidebar. Below 1024px, the list and the finding are separate screens. A row has two lines: title and status ring, then severity, page and age. A finding has its place in the list ("2 of 7") and the steps to its neighbors at the top right. Everything else a list can do is in its one filter menu, and what is on shows as chips.
+**D3.** The dashboard is inbox first. It must open on Findings with nothing open. From 1024px, the list is on the left and the finding on the right, with a 1px line between them. Opening a finding must leave the list where it was. With nothing open, the right side has a large `BugIcon` and the number of unread findings, the same number as beside Findings in the sidebar. Below 1024px, the list and the finding are separate screens. A row has two lines: title and workflow mark, then severity, page and age. Follow D3a in the inbox. A finding has its place in the list ("2 of 7") and the steps to its neighbors at the top right. Everything else a list can do is in its one filter menu, and what is on shows as chips.
+
+**D3a. Findings inbox reference.** The approved minimalist reference is the middle list pane only. Keep the existing sidebar, detail pane, filter behavior, selection, and navigation. At the nominal 388px reference width, the header is 44px high and the single-title-line row is 64px high. Use a fixed 8px marker column, 8px column gaps, a 24px left title/header/metadata edge, and a 32px trailing column with 16px right inset. Internally the row has 12px vertical padding, a 20px title line, a 4px inter-line gap and a 16px metadata line. The title line uses 13px Inter; metadata and time use 12px Inter with tabular age. Keep the icon line and the title line centered together; align the age and metadata to the same baseline. Status icons have a 16px visual footprint in a 20px layout area, with optically consistent strokes. Use a plain full-row neutral selection fill and quiet 1px dividers; no selection rail, extra border, elevation, or animation. Use the token equivalents rather than copying mockup-specific colors or hardcoding reference dimensions. The reference geometry can expand for large text and narrow screens; keep fixed column alignment and no sideways overflow.
+
+- **Severity:** a 12px square, 2×2 cells (5px each with a 2px gap at the reference). Fill bottom-left for low, both bottom cells for medium, those plus top-left for high, and all four for critical. Empty cells remain visibly muted, filled cells neutral, and the readable severity word always follows. Severity is not workflow progress.
+- **Workflow:** align a single mark in the trailing column. Triage: neutral inbox/tray. Planned: neutral calendar. In progress: gold wrench, static (a person is working). Checking fix: gold verification spinner only while a fix check is pending. Fixed: green check. Invalid: red X. Duplicate: neutral chain link, never overlapping copy squares. Icons are semantic and subtle; use the shared dashboard icon set and avoid inventing new symbols for custom workflows. Custom states must retain their actual names and use the workflow category's neutral or completed/canceled fallback instead of inferring meaning from the name. Respect reduced motion by rendering the spinner static.
+- **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
+- **Reference review:** compare the resulting pane to the approved geometry, then verify light/dark themes, narrow widths, long titles, status customizations, accessibility and reduced-motion behavior before considering the design shipped. Do not retrofit this inbox-only workflow mark or severity grid into unrelated surfaces without a separate review.
 
 **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
 
@@ -225,5 +239,6 @@ Every pull request that changes what people see must include:
    - Does every color, size, corner and shadow come from this guide?
    - Which components does it reuse? If one didn't fit, which was closest?
    - Does it work by keyboard, with reduced motion, and without sideways scroll at 320px?
-   - Do titles keep their left edge in every state?
+   - Do titles keep their left edge in every state, and do repeated rows share a column/baseline template?
+   - Do spacing, type hierarchy and icon alignment follow the reference scale? Did we remove unnecessary decoration rather than adding it?
    - Is every sentence needed and true?
