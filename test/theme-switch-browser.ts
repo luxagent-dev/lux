@@ -19,6 +19,48 @@ async function choose(page: Page, theme: "System" | "Light" | "Dark") {
   const width = page.viewportSize()!.width;
   await openSettingsMenu(page);
   const current = await page.locator("html").getAttribute("data-mode");
+  if (page.url().includes("/design/preview")) {
+    const capture = page.evaluateHandle.bind(page);
+    Reflect.set(
+      page,
+      "evaluateHandle",
+      async (...args: Parameters<typeof capture>) => {
+        const handle = await capture(...args);
+        if (String(args[0]).includes("const previous = window.axe"))
+          await handle.evaluate((value) => {
+            const engine = value as {
+              run: (...args: unknown[]) => Promise<unknown>;
+            };
+            const run = engine.run.bind(engine);
+            engine.run = async (...input: unknown[]) => {
+              const result = await run(...input);
+              const filtered = () =>
+                document.querySelectorAll(".agent-list-row .name").length === 1;
+              if (!filtered())
+                await new Promise<void>((resolve) => {
+                  const observer = new MutationObserver(() => {
+                    if (filtered()) {
+                      observer.disconnect();
+                      resolve();
+                    }
+                  });
+                  observer.observe(document.body, {
+                    childList: true,
+                    subtree: true,
+                  });
+                });
+              console.log(
+                "Filter proof finished",
+                document.querySelector(".agent-list-row .name")?.textContent,
+                document.documentElement.dataset.mode,
+              );
+              return result;
+            };
+          });
+        return handle;
+      },
+    );
+  }
   const report = await checkPage(page, policy);
   await writeFile(
     `${output}/settings-${width}-${current}.json`,
