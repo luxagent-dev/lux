@@ -479,9 +479,24 @@ try {
       );
 
       // "/" opens an empty search, and is a letter in a field.
+      // The shortcut also works while the workspace is loading.
+      let ready!: () => void;
+      const loading = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      await page.route(
+        "**/api/state",
+        async (route) => {
+          await loading;
+          await route.fallback();
+        },
+        { times: 1 },
+      );
       await page.goto(`${new URL(page.url()).origin}/#findings`);
       await page.locator(".finding-list-row").first().waitFor();
       await page.keyboard.press("/");
+      await page.waitForURL("**/search");
+      ready();
       await field(page).waitFor();
       await blank(page);
       await page.keyboard.type("a/b");

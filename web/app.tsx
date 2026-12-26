@@ -652,8 +652,7 @@ export function Dashboard({
         setDialog("search");
       } else if (
         event.key === "/" &&
-        stateRef.current &&
-        stateRef.current.role !== "billing" &&
+        stateRef.current?.role !== "billing" &&
         pageKey(event)
       ) {
         event.preventDefault();
