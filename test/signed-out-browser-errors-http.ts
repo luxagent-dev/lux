@@ -21,9 +21,9 @@ const signedOut = () =>
   lines.filter((line) => line.message === "Browser error while signed out");
 try {
   const page = await browser.newPage();
-  await page.route(`${clerkBuildFixture().issuer}/**`, (route) =>
-    route.abort(),
-  );
+  await page
+    .context()
+    .route(`${clerkBuildFixture().issuer}/**`, (route) => route.abort());
   await page.goto(`${app.origin}/sign-up`, { waitUntil: "domcontentloaded" });
   const answered = page.waitForResponse(
     (response) =>
@@ -89,6 +89,8 @@ try {
   );
   console.log("ok - signed-out browser errors are logged and limited");
 } finally {
+  for (const context of browser.contexts())
+    await context.unrouteAll({ behavior: "ignoreErrors" });
   await browser.close();
   await app.close();
 }

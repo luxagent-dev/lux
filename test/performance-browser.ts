@@ -230,6 +230,7 @@ try {
           }
         }
         assert.deepEqual(errors, []);
+        await context.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
         console.log(
           `${phase}: ${agents} agents, ${width}px sample ${repeat + 1}`,
