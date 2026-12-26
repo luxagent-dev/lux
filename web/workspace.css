@@ -292,9 +292,18 @@ span.frame-action {
   flex-shrink: 0;
 }
 /* The server renders Findings, whatever the address names. Until the right page
-   is there, the wrong one keeps its space but isn't shown. */
-[data-elsewhere="page"] .lux-workspace.starting .app-main > * {
-  visibility: hidden;
+   is there, placeholders that suit any page stand in for the wrong one. An error
+   is no page, so it stays. */
+.starting-page,
+[data-elsewhere="page"]
+  .lux-workspace.starting:not(:has(.load-failure))
+  .app-main:not(.starting-page) {
+  display: none;
+}
+[data-elsewhere="page"]
+  .lux-workspace.starting:not(:has(.load-failure))
+  .starting-page {
+  display: block;
 }
 [data-elsewhere]
   .lux-workspace.starting
@@ -302,7 +311,7 @@ span.frame-action {
   background: none;
   color: var(--console-nav);
 }
-[data-elsewhere] .lux-workspace.starting .mobile-menu-bar a[aria-current] {
+[data-elsewhere] .lux-workspace.starting .mobile-menu-bar a[data-active] {
   background: none;
   color: var(--text-color-kumo-subtle);
 }
@@ -569,7 +578,7 @@ span.frame-action {
   cursor: pointer;
   font-size: var(--text-xs);
 }
-.mobile-menu-bar a[aria-current],
+.mobile-menu-bar a[data-active],
 .mobile-menu-bar button[aria-expanded="true"] {
   color: var(--color-kumo-contrast);
   background: var(--color-kumo-fill);

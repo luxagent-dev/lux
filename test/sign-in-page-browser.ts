@@ -2,7 +2,9 @@
 // gives way to Findings, or loses its address, when the refresh Clerk asks for
 // arrives; keeping it breaks Back to the dashboard's first page; another page
 // shows for a moment when the dashboard takes the place of its loading frame;
-// the refresh builds the dashboard again, and typed text or the scroll is lost.
+// the refresh builds the dashboard again, and typed text or the scroll is lost;
+// the page area is empty while the dashboard starts, or for good when some of
+// its code never arrives; a page that isn't open is announced as the current one.
 // Uses the production Next server and PostgreSQL. Clerk's own form needs Clerk,
 // so the test takes the same steps through Next's router that its library takes.
 import assert from "node:assert/strict";
@@ -178,7 +180,7 @@ try {
       [owner, kind, record.id, JSON.stringify(record)],
     );
   type Look = { address: string; page: string; mark: string };
-  type Shown = Window & { shown: Look[] };
+  type Shown = Window & { shown: Look[]; frames: string[] };
   /** Notes every page and navigation mark that is visible, at each change. */
   const watch = () => {
     const shown: Look[] = [];
@@ -198,7 +200,7 @@ try {
       ].join(", ");
       const mark = seen(
         innerWidth < 900
-          ? ".mobile-menu-bar a[aria-current]"
+          ? ".mobile-menu-bar a[data-active]"
           : '.lux-sidebar [data-sidebar="menu-button"][data-active]',
       )
         .filter(
@@ -211,6 +213,34 @@ try {
       if (last?.address !== address || last.page !== page || last.mark !== mark)
         shown.push({ address, page, mark });
     };
+    // Each frame the browser draws has a page or placeholders in it.
+    const frames: string[] = [];
+    Object.assign(window, { frames });
+    const frame = () => {
+      requestAnimationFrame(frame);
+      // A colour can still change after the last change to the page.
+      look();
+      if (!document.querySelector(".lux-workspace")) return;
+      const drawn = [
+        ...document.querySelectorAll(
+          '.app-main :is(h1, h2, p, a, button, [class*="placeholder"])',
+        ),
+      ].some((element) => {
+        const { width, height } = element.getBoundingClientRect();
+        return (
+          width &&
+          height &&
+          element.checkVisibility({ visibilityProperty: true })
+        );
+      });
+      if (!drawn) frames.push("empty");
+      const announced = document.querySelector<HTMLElement>(
+        '.starting :is(.lux-sidebar, .mobile-menu-bar) [aria-current="page"]',
+      );
+      if (announced)
+        frames.push(`announced ${announced.innerText.split("\n")[0]}`);
+    };
+    frame();
     new MutationObserver(look).observe(document, {
       subtree: true,
       childList: true,
@@ -281,10 +311,30 @@ try {
       );
     });
     const last = shown.at(-1);
+    const frames = (
+      await page.evaluate(() => (window as unknown as Shown).frames)
+    ).filter((frame) => frame !== `announced ${place.mark}`);
+    const current = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          innerWidth < 900
+            ? '.mobile-menu-bar [aria-current="page"]'
+            : '.lux-sidebar [aria-current="page"]',
+        ),
+      ].map((row) => row.innerText.split("\n")[0]),
+    );
     const what = `${how} ${place.name} at ${width}`;
     if (process.env.SHOW) console.log(JSON.stringify(shown));
-    if (start < 0 || faults.length || !place.page.test(last?.page ?? ""))
-      wrong.push(`${what}: ${JSON.stringify(shown)}`);
+    if (
+      start < 0 ||
+      faults.length ||
+      frames.length ||
+      current.join() !== last?.mark ||
+      !place.page.test(last?.page ?? "")
+    )
+      wrong.push(
+        `${what}: ${JSON.stringify({ shown, current, frames: `${frames.length} ${[...new Set(frames)]}` })}`,
+      );
     console.log(`${wrong.at(-1)?.startsWith(what) ? "FAIL" : "ok  "} ${what}`);
   };
   for (const width of [1440, 390]) {
@@ -302,7 +352,11 @@ try {
         if (/React error|hydrat/i.test(message.text()))
           errors.push(message.text());
       });
-      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("pageerror", (error) => {
+        // The test keeps Clerk's own code away.
+        if (!/failed_to_load_clerk_js/.test(error.message))
+          errors.push(error.message);
+      });
       const signIn = () =>
         context.addCookies(
           [
@@ -312,12 +366,12 @@ try {
         );
       return { context, page, signIn };
     };
-    const slowly = async (act: () => Promise<unknown>) => {
+    const slowly = async (act: () => Promise<unknown>, time = 400) => {
       const held = await pool.connect();
       await held.query("BEGIN");
       await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
       await act();
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await new Promise((resolve) => setTimeout(resolve, time));
       await held.query("COMMIT");
       held.release();
     };
@@ -364,8 +418,9 @@ try {
           .waitFor();
 
       await page.goto("about:blank");
-      await slowly(() =>
-        page.goto(origin + place.address, { waitUntil: "commit" }),
+      await slowly(
+        () => page.goto(origin + place.address, { waitUntil: "commit" }),
+        place.name === "Agents" ? 5000 : undefined,
       );
       await check(page, "opened,", place);
       // It opens the findings, so the server's page is right and stays visible.
@@ -374,6 +429,45 @@ try {
       await page.reload();
       await check(page, "reloaded,", place);
       await context.close();
+    }
+
+    // Code that never arrives leaves placeholders, a page or a message.
+    {
+      const { context, page, signIn } = await enter();
+      await signIn();
+      const code = new Set<string>();
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url());
+        if (/^\/_next\/static\/.*\.js$/.test(pathname)) code.add(pathname);
+      });
+      await page.goto(`${origin}/#agents`);
+      await page
+        .getByRole("heading", { name: "Agents", level: 1, exact: true })
+        .waitFor();
+      await page.waitForLoadState("networkidle");
+      assert(code.size > 5, "The page's code was seen");
+      const files = [...code];
+      const next = async () => {
+        for (let file; (file = files.pop());) {
+          const blocked = await context.newPage();
+          await blocked.route(`**${file}*`, (route) => route.abort());
+          await blocked.goto(`${origin}/#agents`);
+          await blocked.waitForTimeout(2000);
+          const frames = await blocked.evaluate(
+            () => (window as unknown as Shown).frames,
+          );
+          if (frames.includes("empty")) {
+            const what = `${width}: ${frames.length} empty frames without ${file}`;
+            wrong.push(what);
+            console.log(`FAIL ${what}`);
+          }
+          await blocked.close();
+        }
+      };
+      await Promise.all([next(), next(), next(), next()]);
+      errors.length = 0;
+      await context.close();
+      console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
     }
 
     // Once the dashboard is there, a refresh keeps it.

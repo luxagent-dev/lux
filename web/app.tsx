@@ -2455,6 +2455,7 @@ function WorkspaceFrame({
         }}
       >
         <WorkspaceSidebar
+          starting={starting}
           section={section}
           projects={projects}
           counts={counts}
@@ -2462,13 +2463,34 @@ function WorkspaceFrame({
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
+          starting={starting}
           section={section}
           actions={actions}
           accountAction={accountAction}
         />
         {children}
+        {starting ? <StartingPage /> : null}
       </Sidebar.Provider>
     </HistoryProvider>
+  );
+}
+
+/**
+ * Any page before its name is known. web/workspace.css shows it in place of the
+ * server's Findings when the address names another page.
+ */
+function StartingPage() {
+  return (
+    <div className="app-main starting-page">
+      <div className="page-shell">
+        <section className="page-top">
+          <div>
+            <Placeholder width={120} size="title" />
+          </div>
+        </section>
+        <PlaceholderRows label="Loading your workspace" />
+      </div>
+    </div>
   );
 }
 
@@ -2721,11 +2743,13 @@ function SidebarProjects({
 }
 
 function WorkspaceSidebar({
+  starting,
   section,
   projects,
   counts,
   header,
 }: {
+  starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
   counts?: { findings: number; runs: number };
@@ -2760,15 +2784,16 @@ function WorkspaceSidebar({
           <Sidebar.Menu>
             {navigationItems.map((item) => {
               const [count, noun] = counted[item.path] ?? [0, ""];
+              const active =
+                section === item.path &&
+                !(item.path === "findings" && projects?.selected);
               return (
                 <Sidebar.MenuButton
                   key={item.path}
                   id={`${item.path}-nav`}
                   icon={item.icon}
-                  active={
-                    section === item.path &&
-                    !(item.path === "findings" && projects?.selected)
-                  }
+                  active={active}
+                  aria-current={active && !starting ? "page" : undefined}
                   tooltip={item.label}
                   aria-description={count ? `${count} ${noun}` : undefined}
                   onPointerEnter={() => prefetchSection(item.path)}
@@ -2919,10 +2944,12 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  starting,
   section,
   actions,
   accountAction,
 }: {
+  starting: boolean;
   section: string;
   actions: SettingsAction[];
   accountAction?: ReactElement;
@@ -2959,7 +2986,10 @@ function MobileNavigation({
               <a
                 key={item.path}
                 href={sectionHref(item.path)}
-                aria-current={section === item.path ? "page" : undefined}
+                data-active={section === item.path || undefined}
+                aria-current={
+                  section === item.path && !starting ? "page" : undefined
+                }
                 onPointerEnter={() => prefetchSection(item.path)}
                 onFocus={() => prefetchSection(item.path)}
                 onClick={follow(() => {
