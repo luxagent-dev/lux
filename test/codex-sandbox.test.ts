@@ -36,7 +36,22 @@ test(
       const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       assert.equal(await (await fetch(url)).text(), "reachable");
       requests = 0;
-      const code = `console.log("sandbox child started"); try { require("node:fs").writeFileSync(${JSON.stringify(ledger)},"changed"); process.exit(8); } catch(error) { console.log("write denied",error.code); } fetch(${JSON.stringify(url)},{method:'POST'}).then(()=>process.exit(9),error=>console.log("network refused",String(error)))`;
+      // On Linux, console.log can lose the sandbox child's piped output.
+      const code = `
+        const fs = require("node:fs");
+        const report = (line) => fs.writeSync(1, line + "\\n");
+        report("sandbox child started");
+        try {
+          fs.writeFileSync(${JSON.stringify(ledger)}, "changed");
+          process.exit(8);
+        } catch (error) {
+          report("write denied " + error.code);
+        }
+        fetch(${JSON.stringify(url)}, { method: "POST" }).then(
+          () => process.exit(9),
+          (error) => report("network refused " + String(error)),
+        );
+      `;
       const child = spawn(
         cli,
         [
