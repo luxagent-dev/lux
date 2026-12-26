@@ -12,6 +12,7 @@ import {
   createAccountFromInvitation,
   readSession,
   removePerson,
+  stopFormerWork,
 } from "../src/local-accounts.ts";
 import { continueRun } from "../src/hosted-runs.ts";
 import { reportFixCheckToLinear } from "../src/linear-sync.ts";
@@ -291,6 +292,75 @@ test(
     assert.equal(await report(bobs), 0);
     await assert.rejects(startManualRun(bobs.store, bobs.waiting.id), disabled);
     await untouched();
+
+    // The regular job finishes a removal, also when one workspace fails.
+    const dan = await person("dan");
+    const dans = await workspace(`local:${dan}`);
+    const eve = await person("eve");
+    const eves = await workspace(`local:${eve}`);
+    await f.pool.query(
+      "UPDATE lux_local_people SET removed_at=now() WHERE id=ANY($1)",
+      [[dan, eve]],
+    );
+    delete process.env.LUX_IDENTITY;
+    await dispatch(undefined, undefined, false);
+    process.env.LUX_IDENTITY = "local";
+    assert.deepEqual(await remains(dans), everything);
+    await f.pool.query(
+      `CREATE FUNCTION refuse_stop() RETURNS trigger LANGUAGE plpgsql AS
+       $$ BEGIN RAISE EXCEPTION 'This workspace fails.'; END $$`,
+    );
+    await f.pool.query(
+      `CREATE TRIGGER refuse_stop BEFORE DELETE ON lux_webhooks
+       FOR EACH ROW WHEN (OLD.owner='${eves.store.owner}') EXECUTE FUNCTION refuse_stop()`,
+    );
+    await dispatch();
+    assert.deepEqual(await remains(dans), nothing);
+    assert.deepEqual(await history(dans), kept);
+    assert.deepEqual(await history(eves), kept);
+    const alerts = await f.pool.query(
+      "SELECT DISTINCT status,attempts FROM lux_webhook_deliveries WHERE owner=$1 AND finding_id=$2",
+      [eves.store.owner, eves.finding],
+    );
+    assert.deepEqual(alerts.rows, [{ status: "pending", attempts: 0 }]);
+    assert.deepEqual(requests, []);
+    // The account counts for a start, not whether the other steps are finished.
+    await assert.rejects(startManualRun(eves.store, eves.hourly.id), disabled);
+    await f.pool.query("DROP TRIGGER refuse_stop ON lux_webhooks");
+    await dispatch();
+    assert.deepEqual(await remains(eves), nothing);
+    assert.deepEqual(await history(eves), kept);
+    await untouched();
+
+    // One kind of work is enough for the regular job to find a workspace.
+    const everyKind = {
+      agent:
+        "UPDATE lux_records SET data=data-'nextRunAt'-'cronExpression'||'{\"intervalMinutes\":0}' WHERE owner=$1 AND kind='agent'",
+      start: "DELETE FROM lux_run_admissions WHERE owner=$1",
+      project:
+        "UPDATE lux_records SET data=data-'verificationSettings'-'repairSettings' WHERE owner=$1 AND kind='project'",
+      rule: "UPDATE lux_deployment_rules SET enabled=false WHERE owner=$1",
+      preview: "UPDATE lux_preview_checks SET state='skipped' WHERE owner=$1",
+      run: "UPDATE lux_records SET data=data||'{\"state\":\"stopped\"}' WHERE owner=$1 AND kind='run'",
+      destination: "DELETE FROM lux_webhooks WHERE owner=$1",
+    };
+    for (const kind of Object.keys(everyKind)) {
+      const id = await person(`only-${kind}`);
+      const one = await workspace(`local:${id}`, HOUR);
+      for (const [other, remove] of Object.entries(everyKind))
+        if (other !== kind) await f.pool.query(remove, [one.store.owner]);
+      await f.pool.query(
+        "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+        [id],
+      );
+      assert.deepEqual(
+        await removedPersonWorkspaces(),
+        [one.store.owner],
+        kind,
+      );
+      await stopFormerWork();
+      assert.deepEqual(await removedPersonWorkspaces(), [], kind);
+    }
 
     // A blocked run whose worker is gone has nothing left to stop.
     const fay = await person("fay");

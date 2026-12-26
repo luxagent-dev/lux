@@ -727,6 +727,18 @@ export async function leaveFormerWorkspaces() {
   );
 }
 
+// Stops the work in the workspaces of people who were removed.
+export async function stopFormerWork() {
+  if (identityKind() !== "local") return;
+  const { removedPersonWorkspaces, stopRemovedPersonWork } =
+    await import("./removed-person-work.ts");
+  await finishEach(
+    await removedPersonWorkspaces(),
+    (owner) => stopRemovedPersonWork(new PostgresStore(owner)),
+    Date.now() + 3000,
+  );
+}
+
 // Closes the queues of people who were removed from this server. Company queues
 // and the server owner's queue don't belong to anyone in lux_local_people.
 export async function closeFormerQueues() {
