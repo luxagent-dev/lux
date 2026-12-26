@@ -34,3 +34,5 @@ jobs:
         run: node test/stress.ts
       - if: always()
         run: node test/sign-in-page-browser.ts
+      - if: always()
+        run: node test/homepage-browser.ts
