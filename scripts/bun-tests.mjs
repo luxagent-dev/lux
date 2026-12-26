@@ -43,6 +43,9 @@ export async function runBunTests({
       `--seed=${seed}`,
       "--timeout=60000",
       `--preload=${join(import.meta.dirname, "bun-test-preload.mjs")}`,
+      ...(rejectSkips
+        ? [`--preload=${join(import.meta.dirname, "release-test-skips.mjs")}`]
+        : []),
       "--reporter=junit",
       `--reporter-outfile=${report}`,
       ...files.map((file) => `./${file}`),
