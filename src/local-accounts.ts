@@ -19,6 +19,7 @@ import {
 } from "./invitation-access.ts";
 import {
   identityKind,
+  memberId,
   personId,
   personOwner,
   requirePersonId,
@@ -27,7 +28,13 @@ import {
 } from "./identity.ts";
 import { log } from "./operational-logs.ts";
 import { database, PostgresStore } from "./postgres.ts";
-import { enforceRate, RateLimitError } from "./request-rates.ts";
+import {
+  DAY_MS,
+  enforceRate,
+  RateLimitError,
+  returnRate,
+  type RateRule,
+} from "./request-rates.ts";
 import { digest as tokenDigest } from "./secrets.ts";
 import { SsoError, ssoSettings, type SsoIdentity } from "./local-sso.ts";
 
@@ -51,6 +58,24 @@ const ACTIVATION_MINUTES = 15;
 const PASSWORD_ATTEMPTS = { address: 10, server: 60 };
 // Addresses without an account share these. The number of counters is fixed.
 const ADDRESS_COUNTERS = 16384;
+// Every other limit on getting into an account, per minute unless it says day.
+// `each` is one link, account or address. `source` is one inviter or company.
+// `server` is everyone together. `unusable` is for attempts that can't succeed.
+// The server owner's own invitations have only the limit for `each`.
+const ACCOUNT_LIMITS = {
+  "invited-account": { each: 10, source: 20, server: 60, unusable: 30 },
+  "password-reset": { each: 10, source: 0, server: 30, unusable: 30 },
+  "sso-sign-in": { each: 10, source: 0, server: 30, unusable: 30 },
+  code: {
+    each: 2,
+    eachDay: 10,
+    source: 20,
+    sourceDay: 500,
+    server: 60,
+    serverDay: 2000,
+    unusable: 30,
+  },
+} as const;
 
 export const localOwner = (id: string) => personOwner(id, "local");
 export const isServerOwner = (owner: string) =>
@@ -287,11 +312,13 @@ const limitPasswords = (key: string, attempts: number) =>
 
 // The limits for invitations, reset links and single sign-on. Unusable links
 // have a separate one.
-// `holder` is the link or account used.
+// `holder` is the link or account used, and `sources` are who shares a limit for
+// it. `alone` counts only the holder.
 async function limitAttempts(
-  kind: "invited-account" | "password-reset" | "sso-sign-in",
+  kind: Exclude<keyof typeof ACCOUNT_LIMITS, "code">,
   usable: boolean,
   holder: string,
+  { sources = [], alone = false }: { sources?: string[]; alone?: boolean } = {},
 ) {
   const limit = (key: string, attempts: number) =>
     enforceRate(database, {
@@ -300,9 +327,12 @@ async function limitAttempts(
       limit: attempts,
       storage: "refuse",
     });
-  if (!usable) return limit(`${kind}-invalid`, 30);
-  await limit(`${kind}:${tokenDigest(holder)}`, 10);
-  await limit(kind, 30);
+  const limits = ACCOUNT_LIMITS[kind];
+  if (!usable) return limit(`${kind}-invalid`, limits.unusable);
+  await limit(`${kind}:${tokenDigest(holder)}`, limits.each);
+  if (alone) return;
+  for (const source of sources) await limit(`${kind}:${source}`, limits.source);
+  await limit(kind, limits.server);
 }
 
 // With LUX_REQUIRE_SSO, only the server owner may use a password: the
@@ -354,10 +384,10 @@ export async function signIn(email: string, password: string) {
 // The two kinds of invitation link, by their query parameter. Each names the
 // invited address. The link alone doesn't confirm the address.
 export const INVITATION_LINKS = {
-  workspaceInvite: `SELECT i.email,i.created_by,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
+  workspaceInvite: `SELECT i.email,i.owner,i.created_by,w.name FROM lux_workspace_invitations i JOIN lux_workspaces w USING(owner)
      WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL
        AND i.expires_at>statement_timestamp() AND w.deleted_at IS NULL AND ${WORKSPACE_INVITER_ACTIVE}`,
-  findingInvite: `SELECT i.email,i.created_by,'a shared findings queue' AS name FROM lux_finding_team_invites i
+  findingInvite: `SELECT i.email,i.owner,i.created_by,'a shared findings queue' AS name FROM lux_finding_team_invites i
      WHERE i.token_hash=$1 AND i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>statement_timestamp()
        AND ${FINDING_INVITER_ACTIVE}`,
 } as const;
@@ -389,6 +419,23 @@ export const inviteesNeedAccount = (inviter: string) =>
 export const ownerMustInvite =
   "Only the server owner can invite people who don't have an account yet. Ask them for an invitation.";
 
+// A service account acts for the person who made it, directly or through
+// another service account.
+async function personBehind(actor: string) {
+  const { rows } = await database().query(
+    `WITH RECURSIVE makers(actor,depth) AS (
+       SELECT $1::text,0
+       UNION ALL
+       SELECT s.created_by,m.depth+1 FROM makers m
+       JOIN lux_workspace_service_accounts s
+         ON s.id=CASE WHEN m.actor ~ '^service:[0-9a-f-]{36}$' THEN substr(m.actor,9)::uuid END
+       WHERE m.depth<100
+     ) SELECT actor FROM makers ORDER BY depth DESC LIMIT 1`,
+    [actor],
+  );
+  return rows[0]!.actor as string;
+}
+
 // The invitation behind a link, while someone can still use it to join.
 export async function pendingInvitation(link: InvitationLink, token: string) {
   if (!linkToken.test(token)) return;
@@ -400,6 +447,13 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
         email: row.email as string,
         joining: row.name as string,
         proof: addressProof(row.created_by as string),
+        // The server owner's own invitations share no limit.
+        alone: isServerOwner(row.created_by as string),
+        // Who shares a limit for this invitation: the inviter and the company.
+        sources: [
+          `by:${memberId(await personBehind(row.created_by as string))}`,
+          `for:${row.owner}`,
+        ],
       }
     : undefined;
 }
@@ -407,6 +461,68 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
 // Two lines at most on the narrowest phone, which is the room the form keeps.
 const ALREADY_JOINED =
   "This email has an account. Sign in, then reopen the invitation.";
+
+// Counts one code, from the narrowest limit to the widest and the day before the
+// minute that everyone shares. A code that is refused counts only toward its
+// address for this minute. Returns what to do when the email fails.
+async function limitCodes({
+  email,
+  sources,
+  alone,
+}: {
+  email: string;
+  sources: string[];
+  alone: boolean;
+}) {
+  const now = new Date();
+  const limits = ACCOUNT_LIMITS.code;
+  const everyone = "local-activation-email";
+  const own = `${everyone}:${tokenDigest(email)}`;
+  const shared = alone ? [] : sources.map((source) => `${everyone}:${source}`);
+  const rule = (key: string, limit: number): RateRule => ({
+    key,
+    bucket: "write",
+    limit,
+    storage: "refuse",
+  });
+  const day = (key: string, limit: number): RateRule => ({
+    ...rule(`${key}:day`, limit),
+    windowMs: DAY_MS,
+  });
+  await enforceRate(database, rule(own, limits.each), now);
+  const counted: RateRule[] = [];
+  const takeBack = async () => {
+    for (const item of counted.splice(0)) await returnRate(database, item, now);
+  };
+  for (const item of [
+    day(own, limits.eachDay),
+    ...shared.map((key) => rule(key, limits.source)),
+    ...shared.map((key) => day(key, limits.sourceDay)),
+    ...(alone
+      ? []
+      : [day(everyone, limits.serverDay), rule(everyone, limits.server)]),
+  ]) {
+    counted.push(item);
+    try {
+      await enforceRate(database, item, now);
+    } catch (error) {
+      if (!(error instanceof RateLimitError)) throw error;
+      await takeBack();
+      if (!item.windowMs) throw error;
+      const hours = Math.ceil(error.retryAfter / 3600);
+      throw new UserError(
+        `No more codes can be sent for now. Try again in ${hours === 1 ? "1 hour" : `${hours} hours`}.`,
+        429,
+      );
+    }
+  }
+  // An email that failed still counts for its inviter and company this minute.
+  return async () => {
+    for (const item of counted.splice(0))
+      if (item.windowMs || item.key === everyone)
+        await returnRate(database, item, now);
+  };
+}
 
 // Emails the invited address a code. Only someone who can read that mailbox
 // can then make the account.
@@ -417,25 +533,13 @@ export async function sendActivationCode(link: InvitationLink, token: string) {
     await enforceRate(database, {
       key: "local-activation-invalid",
       bucket: "write",
-      limit: 30,
+      limit: ACCOUNT_LIMITS.code.unusable,
       storage: "refuse",
     });
     throw new UserError(INVITATION_ENDED, 404);
   }
   ensure(!(await findPersonByEmail(invitation.email)), ALREADY_JOINED, 409);
-  await enforceRate(database, {
-    key: `local-activation-email:${tokenDigest(invitation.email)}`,
-    bucket: "write",
-    limit: 2,
-    storage: "refuse",
-  });
-  // Only codes that are sent count toward the server's limit.
-  await enforceRate(database, {
-    key: "local-activation-email",
-    bucket: "write",
-    limit: 10,
-    storage: "refuse",
-  });
+  const returnCode = await limitCodes(invitation);
   const code = randomBytes(24).toString("hex");
   const db = database();
   await db.query("DELETE FROM lux_local_activations WHERE expires_at<=now()");
@@ -457,6 +561,7 @@ export async function sendActivationCode(link: InvitationLink, token: string) {
     });
   } catch (error) {
     log.error("The account verification code was not emailed.", error);
+    await returnCode();
     throw new UserError(
       "Lux couldn't email the code. Try again, or ask the server owner to check the email settings.",
       502,
@@ -472,10 +577,14 @@ export async function createAccountFromInvitation(
   password: string,
   code = "",
 ) {
-  const usable = Boolean(await pendingInvitation(link, token));
-  await limitAttempts("invited-account", usable, token);
-  requirePasswords("Passwords are off.");
   const invitation = await pendingInvitation(link, token);
+  await limitAttempts(
+    "invited-account",
+    Boolean(invitation),
+    token,
+    invitation,
+  );
+  requirePasswords("Passwords are off.");
   ensure(invitation, INVITATION_ENDED, 404);
   const { email, proof } = invitation;
   const chosen = chosenPassword(password);

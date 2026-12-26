@@ -77,16 +77,20 @@ test(
         "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Company',$2)",
         [company, localOwner("owner")],
       );
-      await pool.query(
-        "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES($1,$2,$3,'admin')",
-        [randomUUID(), company, localOwner("owner")],
-      );
-      const invite = async (address: string) => {
+      const invite = async (
+        address: string,
+        invitedBy = "owner",
+        owner = company,
+      ) => {
         const value = token();
+        await pool.query(
+          "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES($1,$2,$3,'admin') ON CONFLICT DO NOTHING",
+          [randomUUID(), owner, localOwner(invitedBy)],
+        );
         await pool.query(
           `INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role)
            VALUES($1,$2,$3,$4,$5,now()+interval '1 day','viewer')`,
-          [randomUUID(), company, address, digest(value), localOwner("owner")],
+          [randomUUID(), owner, address, digest(value), localOwner(invitedBy)],
         );
         return value;
       };
@@ -108,6 +112,39 @@ test(
         assert(checked >= 10 && checked <= 20, `${checked} were checked`);
         await signIn("member@example.test", password);
         await join(await invite("third@example.test"));
+      });
+
+      await t.test("one inviter with several invitations", async () => {
+        const invitations = await Promise.all(
+          [1, 2, 3, 4, 5, 6].map((n) =>
+            invite(`several-${n}@example.test`, member),
+          ),
+        );
+        let next = 0;
+        const results = await attempts(
+          () => join(invitations[next++ % 6]!, "short"),
+          60,
+        );
+        const checked = matching(results, /at least 12 characters/);
+        assert(checked >= 20 && checked <= 40, `${checked} were checked`);
+        const { rows } = await pool.query(
+          "SELECT max(count) AS most FROM lux_request_rates WHERE owner='invited-account'",
+        );
+        assert(rows[0].most <= 20);
+      });
+
+      await t.test("the server owner's invitations", async () => {
+        await pool.query("DELETE FROM lux_request_rates");
+        await pool.query(
+          `INSERT INTO lux_request_rates(owner,bucket,window_start,count)
+           SELECT 'invited-account','write',date_trunc('minute',now())+n*interval '1 minute',60
+           FROM generate_series(0,1) n`,
+        );
+        await assert.rejects(
+          join(await invite("later@example.test", member)),
+          /Too many requests/,
+        );
+        await join(await invite("now@example.test"));
       });
 
       await t.test("reset links that don't work", async () => {
@@ -144,15 +181,26 @@ test(
       });
 
       await t.test("many invitations, reset links and accounts", async () => {
-        const names = Array.from({ length: 65 }, (_, n) => `many-${n}`);
+        const names = Array.from({ length: 125 }, (_, n) => `many-${n}`);
         const people = names.map(() => randomUUID());
         await pool.query(
           `INSERT INTO lux_local_people(id,email,sign_in_revision)
            SELECT p.id,p.name||'@example.test',gen_random_uuid() FROM unnest($1::uuid[],$2::text[]) p(id,name)`,
           [people, names],
         );
+        // Each invitation is from someone else, and few are from one company.
+        const companies = Array.from(
+          { length: 7 },
+          () => `workspace:${randomUUID()}`,
+        );
+        await pool.query(
+          "INSERT INTO lux_workspaces(owner,name,owner_actor) SELECT unnest($1::text[]),'Company',$2",
+          [companies, localOwner("owner")],
+        );
         const invitations = await Promise.all(
-          names.map((name) => invite(`invited-${name}@example.test`)),
+          names.map((name, n) =>
+            invite(`invited-${name}@example.test`, people[n], companies[n % 7]),
+          ),
         );
         const resets = await Promise.all(
           people.map(async (id) =>
@@ -160,14 +208,24 @@ test(
           ),
         );
         // Each link and each account is used once.
-        for (const [use, allowed] of [
-          [(n: number) => join(invitations[n]!, "short"), /12 characters/],
-          [(n: number) => resetPassword(resets[n]!, "short"), /12 characters/],
-          [(n: number) => sso(names[n]!), /^$/],
+        for (const [limit, use, allowed] of [
+          [60, (n: number) => join(invitations[n]!, "short"), /12 characters/],
+          [
+            30,
+            (n: number) => resetPassword(resets[n]!, "short"),
+            /12 characters/,
+          ],
+          [30, (n: number) => sso(names[n]!), /^$/],
         ] as const) {
           let next = 0;
-          const checked = matching(await attempts(() => use(next++)), allowed);
-          assert(checked >= 30 && checked <= 60, `${checked} were checked`);
+          const checked = matching(
+            await attempts(() => use(next++), 2 * limit + 5),
+            allowed,
+          );
+          assert(
+            checked >= limit && checked <= 2 * limit,
+            `${checked} were checked`,
+          );
           await signIn("member@example.test", password);
         }
       });
