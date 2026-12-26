@@ -2,7 +2,7 @@ name: Release flow on GitHub machines
 on:
   push:
     branches:
-      - ci/bench-dash
+      - ci/bench-dash2
 permissions:
   contents: read
   actions: read
