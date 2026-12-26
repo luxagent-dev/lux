@@ -12722,6 +12722,10 @@ a.finding-log-row:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* Resize the title column and its headings in the same frame. */
+  .search-page-filters,
+  .search-page-top > .finding-chips,
+  .search-group,
   .finding-list-row,
   .finding-inbox-list > .finding-list {
     transition: none;
