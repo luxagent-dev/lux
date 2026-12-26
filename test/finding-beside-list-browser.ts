@@ -856,6 +856,80 @@ try {
     console.log(`ok   ${label}`);
   }
 
+  // A refresh drops checked rows from a draft, but a submitted change
+  // keeps its own list of failures even if they leave the unread list.
+  for (const [user, workspace, { add }, width] of [
+    [owner, "", personal, 1440],
+    [operator, company, shared, 390],
+  ] as const) {
+    const first = await add("Cart total", 0, false);
+    const second = await add("Cart link", 0, false);
+    const third = await add("Cart quantity", 0, false);
+    const { page, context } = await app.page(user, workspace, width, "light");
+    const origin = new URL(page.url()).origin;
+    await page.goto("about:blank");
+    await page.goto(origin + "/#findings?unreadOnly=true&snooze=all");
+    await row(page, first).waitFor();
+    const readElsewhere = async (id: string) => {
+      const reader = await context.newPage();
+      const read = reader.waitForResponse(
+        (r) => r.url().endsWith("/" + id + "/read") && r.ok(),
+      );
+      await reader.goto(origin + "/#finding/" + id);
+      await read;
+      await reader.close();
+      await comeBack(page);
+      await row(page, id).waitFor({ state: "detached" });
+    };
+    await pickInFindingsMenu(page, "Select findings");
+    for (const title of ["Cart total", "Cart link", "Cart quantity"])
+      await page.getByLabel("Select " + title, { exact: true }).check();
+    const bulk = page.getByRole("region", { name: "Selected findings" });
+    await bulk.getByRole("button", { name: "Priority" }).click();
+    const dialog = page.getByRole("dialog");
+    const priority = dialog.getByLabel("Priority", { exact: true });
+    await priority.click();
+    await page.getByRole("option", { name: "Urgent", exact: true }).click();
+    await readElsewhere(first);
+    assert.match(await priority.innerText(), /Urgent/);
+    assert.equal(
+      await page.locator(".finding-inbox-bulk span").first().innerText(),
+      "2 selected",
+    );
+    const writes: string[] = [];
+    let release = () => {};
+    const promise = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/findings/*/queue", async (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
+      writes.push(id);
+      assert.equal(route.request().postDataJSON().priority, "urgent");
+      if (id === third && writes.filter((value) => value === id).length === 1) {
+        await promise;
+        await route.fulfill({ status: 409, json: { error: "Try again." } });
+      } else await route.fallback();
+    });
+    const blocked = page.waitForRequest((r) =>
+      r.url().endsWith("/" + third + "/queue"),
+    );
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await blocked;
+    try {
+      await readElsewhere(third);
+      await dialog.getByText("Saving…").waitFor();
+      assert.match(await priority.innerText(), /Urgent/);
+    } finally {
+      release();
+    }
+    const retry = dialog.getByRole("button", { name: "Retry failed" });
+    await retry.waitFor();
+    assert.match(await priority.innerText(), /Urgent/);
+    await dialog.getByText("1 finding is no longer in this list.").waitFor();
+    await retry.click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(writes, [second, third, third]);
+    await context.close();
+  }
+
   // Someone new accepts an invitation to a shared queue, and the answer comes
   // after their own empty list. They see the queue, also after a reload. Had
   // they opened another page by then, they stay there.

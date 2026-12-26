@@ -846,6 +846,19 @@ export function FindingInbox({
     ids: items.map(({ id }) => id),
     total: (queue?.total ?? 0) + items.length - (queue?.items.length ?? 0),
   };
+  // A draft follows the visible selection. Once submitted, its ids belong
+  // to the save or retry, independently of what the next refresh shows.
+  const visible = (id: string) => shown.current.ids.includes(id);
+  if (selected.some((id) => !visible(id)))
+    setSelected(selected.filter(visible));
+  const bulk =
+    panel?.kind === "assign" || panel?.kind === "priority" ? panel : null;
+  const hidden = bulk ? bulk.ids.filter((id) => !visible(id)).length : 0;
+  if (bulk && hidden && !savingOrRetrying) {
+    const ids = bulk.ids.filter(visible);
+    setPanel(ids.length ? { ...bulk, ids } : null);
+  }
+
   // The keys work from anywhere on the page, not only from a focused row.
   useEffect(() => {
     const step = (event: globalThis.KeyboardEvent) => {
@@ -1879,6 +1892,13 @@ export function FindingInbox({
                     />
                   ) : null}
                 </div>
+                {hidden ? (
+                  <p role="status" className="inbox-feedback">
+                    {hidden === 1
+                      ? "1 finding is no longer in this list."
+                      : `${hidden} findings are no longer in this list.`}
+                  </p>
+                ) : null}
                 {mutation.state === "settled" ? (
                   <p
                     role={mutation.failed ? "alert" : "status"}

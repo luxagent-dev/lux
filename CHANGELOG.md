@@ -10,3 +10,13 @@ First public release.
 - Schedules, saved API tokens through vaults, login placeholders, and input files.
 - REST API, MCP server, Slack and Discord bots, and the standalone `lux` CLI.
 - Draft-fix PRs for confirmed bugs, configured per project with any public GitHub repository.
+
+### Upgrading a self-hosted server
+
+On a self-hosted server with email set up, invited people enter a code sent to their address when they create a password account.
+
+Without email, only the server owner's own invitations can create new password accounts. People can still join through single sign-on. Existing accounts keep their access.
+
+Lux limits how many codes it emails to one address, for one inviter and for one company.
+
+Stop the old version before you start the new one. Migration 093 briefly locks the accounts table. If you go back to the old version, keep sign-up closed until you upgrade again.
