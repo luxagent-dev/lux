@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { dashboardDocument } from "./dashboard-document.ts";
 import { randomUUID } from "node:crypto";
+import { digest } from "../src/secrets.ts";
 import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -131,6 +132,49 @@ try {
       await context.close();
       console.log(`ok   own accounts ${width}`);
     }
+
+    const person = randomUUID();
+    const token = randomUUID();
+    await local.pool.query(
+      "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,'member@example.test',gen_random_uuid())",
+      [person],
+    );
+    await local.pool.query(
+      "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) VALUES(gen_random_uuid(),$1,$2,now()+interval '1 hour')",
+      [person, digest(token)],
+    );
+    const reset = await browser.newPage();
+    const url = local.origin + "/reset-password?token=" + token;
+    await reset.goto(url);
+    await reset.getByLabel("New password").fill(password);
+    const expired = "This reset link has expired or was already used.";
+    // Hold the dashboard while the cookie update renders the reset page again.
+    let saving = false;
+    await reset.route(local.origin + "/", async (route) => {
+      if (route.request().isNavigationRequest()) {
+        saving = await reset.evaluate(async (expired) => {
+          await new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          );
+          return (
+            !document.body.innerText.includes(expired) &&
+            document
+              .querySelector('button[aria-busy="true"]')
+              ?.textContent?.includes("Saving…") === true
+          );
+        }, expired);
+      }
+      await route.continue();
+    });
+    await reset.getByRole("button", { name: "Save password" }).click();
+    await onFindings(reset);
+    assert.ok(
+      saving,
+      "The form must keep showing Saving… until the dashboard opens",
+    );
+    await reset.goto(url);
+    await reset.getByText(expired).waitFor();
+    await reset.close();
   } finally {
     await local.close();
   }
