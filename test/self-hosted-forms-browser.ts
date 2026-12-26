@@ -155,6 +155,19 @@ try {
     "Sign in",
   );
   await returning.page.waitForURL(password);
+  await returning.context.clearCookies();
+  await returning.page.getByLabel("Current password").fill(second);
+  await returning.page.getByLabel("New password").fill(third);
+  await returning.page.getByRole("button", { name: "Change password" }).click();
+  await returning.page.waitForURL(signIn);
+  await submit(
+    returning.page,
+    signIn,
+    { Email: email, Password: second },
+    "Sign in",
+  );
+  await returning.page.waitForURL(password);
+  checks.push("An expired session returns to Change password after sign-in");
   await returning.context.close();
   checks.push(
     "They sign in, after one mistake, and reach the page they wanted",

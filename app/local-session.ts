@@ -109,9 +109,9 @@ export async function changeOwnPassword(
   _previous: FormResult,
   form: FormData,
 ): Promise<FormResult> {
+  const { personId } = await requireIdentity("/account/password");
   return attempt(async () => {
     const { changePassword } = await accounts();
-    const { personId } = await requireIdentity("/");
     await keepSession(
       await changePassword(
         personId,
