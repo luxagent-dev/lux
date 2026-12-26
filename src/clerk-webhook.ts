@@ -18,8 +18,19 @@ export async function clerkWebhook(request: Request) {
   await directoryNotification(event.type, event.data, id);
   if (event.type === "user.deleted" && event.data.id) {
     const owner = personOwner(event.data.id, "clerk");
-    await revokeActorWorkspaces(owner);
-    await requestAccountDeletion(new PostgresStore(owner));
+    // Each step runs although the other fails. An error makes Clerk repeat the
+    // message, and both steps can run again.
+    let failure: Error | undefined;
+    for (const step of [
+      () => revokeActorWorkspaces(owner),
+      () => requestAccountDeletion(new PostgresStore(owner)),
+    ])
+      try {
+        await step();
+      } catch (error) {
+        failure ??= error as Error;
+      }
+    if (failure) throw failure;
   }
   // A block is lasting. A lock after wrong passwords is temporary.
   if (event.type === "user.updated") {

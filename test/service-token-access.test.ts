@@ -1,7 +1,7 @@
 // Checks which service tokens and invitations work as the administrator who
 // created them changes role, leaves or loses their account, and that other
 // tokens and other people's invitations are left alone.
-import { savedAddresses } from "./clerk-accounts.ts";
+import { savedAddresses, unverifiedAddresses } from "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -297,6 +297,70 @@ test(
       // Alice can invite them again on purpose.
       const again = await invite(a, second);
       assert.deepEqual(await open(again), [again]);
+    });
+
+    await t.test("invitations by address when someone leaves", async () => {
+      const c = await company();
+      const a = { user: alice, workspace: c.workspace };
+      const carol = person();
+      const second = `${randomUUID()}@example.test`;
+      savedAddresses.set(c.bob, [email(c.bob), second, email(carol)]);
+      unverifiedAddresses.add(email(carol));
+      const own = await invite(a, second);
+      const carols = await invite(a, email(carol));
+      await c.change("DELETE");
+      assert.deepEqual(await open(own, carols), [carols]);
+
+      // The same in a findings queue.
+      const queue = (address: string) =>
+        as({ user: alice }, "/findings/team/invites", "POST", {
+          email: address,
+        });
+      const token = (made: Awaited<ReturnType<typeof queue>>) =>
+        new URL(made.data.inviteUrl).searchParams.get("token");
+      const accept = async (
+        user: string,
+        made: Awaited<ReturnType<typeof queue>>,
+      ) =>
+        (
+          await as({ user }, "/findings/team/invites/accept", "POST", {
+            token: token(made),
+          })
+        ).status;
+      assert.equal(await accept(c.bob, await queue(email(c.bob))), 200);
+      const waiting = await queue(email(carol));
+      const removed = await as(
+        { user: alice },
+        `/findings/team/members/${c.bob}`,
+        "DELETE",
+      );
+      assert.equal(removed.status, 200);
+      assert.equal(await accept(carol, waiting), 200);
+
+      // The address a company directory saved for a member.
+      for (const [verified, left] of [
+        [false, 200],
+        [true, 404],
+      ] as const) {
+        const dan = person();
+        const erin = person();
+        const main = email(erin);
+        assert.equal(await accept(dan, await queue(email(dan))), 200);
+        await f.pool.query(
+          "INSERT INTO lux_workspace_members(id,owner,actor,email,role,directory_managed) VALUES($1,$2,$3,$4,'viewer',true)",
+          [randomUUID(), c.workspace, `clerk:${dan}`, main],
+        );
+        savedAddresses.set(dan, [email(dan), main]);
+        if (!verified) unverifiedAddresses.add(main);
+        const sent = await queue(main);
+        const gone = await as(
+          { user: alice },
+          `/findings/team/members/${dan}`,
+          "DELETE",
+        );
+        assert.equal(gone.status, 200);
+        assert.equal(await accept(erin, sent), left);
+      }
     });
 
     await t.test("removal when the address lookup fails", async () => {

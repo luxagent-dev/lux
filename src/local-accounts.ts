@@ -331,8 +331,9 @@ export async function pendingInvitation(link: InvitationLink, token: string) {
     : undefined;
 }
 
-const alreadyJoined = (email: string) =>
-  `${email} already has an account. Sign in, then open the invitation link again.`;
+// Two lines at most on the narrowest phone, which is the room the form keeps.
+const ALREADY_JOINED =
+  "This email has an account. Sign in, then reopen the invitation.";
 
 // Makes an account for the invited address. The person then joins through
 // the usual invitation flow, signed in.
@@ -346,11 +347,7 @@ export async function createAccountFromInvitation(
   const invitation = await pendingInvitation(link, token);
   ensure(invitation, INVITATION_ENDED, 404);
   const chosen = chosenPassword(password);
-  ensure(
-    !(await findPersonByEmail(invitation.email)),
-    alreadyJoined(invitation.email),
-    409,
-  );
+  ensure(!(await findPersonByEmail(invitation.email)), ALREADY_JOINED, 409);
   const person: LocalPerson = {
     id: randomUUID(),
     email: invitation.email,
@@ -365,7 +362,7 @@ export async function createAccountFromInvitation(
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
-      throw new UserError(alreadyJoined(invitation.email), 409);
+      throw new UserError(ALREADY_JOINED, 409);
     throw error;
   }
   return startSession(person);
@@ -430,7 +427,7 @@ export async function signInWithSso(identity: SsoIdentity) {
   } catch (error) {
     // Two tabs creating the same account: the unique indexes decide.
     if ((error as { code?: string }).code === "23505")
-      throw new UserError(alreadyJoined(identity.email), 409);
+      throw new UserError(ALREADY_JOINED, 409);
     throw error;
   }
   return startSession(person);

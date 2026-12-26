@@ -18,7 +18,8 @@ export interface LocalAuthField {
 }
 
 // A sign-in, account or password form for a server that keeps its own
-// accounts. Each form posts to one server action.
+// accounts. Each form posts to one server action. Pass that action itself, not
+// a function around it, so the form also works before its scripts load.
 export default function LocalAuthForm({
   title,
   subtitle,
@@ -29,6 +30,7 @@ export default function LocalAuthForm({
   hidden = {},
   lead,
   footer,
+  done,
 }: {
   title: string;
   subtitle?: string;
@@ -40,9 +42,12 @@ export default function LocalAuthForm({
   // Shown above the fields, such as another way to sign in.
   lead?: ReactNode;
   footer?: ReactNode;
+  // Replaces the form once it succeeds, for an action that does not redirect.
+  done?: ReactNode;
 }) {
   const [result, run, pending] = useActionState(action, {});
   const id = useId();
+  if (result.done && done) return done;
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
     <form action={run}>

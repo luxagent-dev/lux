@@ -82,6 +82,7 @@ if (
       tasks.map((task) => task.id).sort(),
       taskDurations,
       count,
+      kind,
     )[index - 1],
   );
   tasks = tasks.filter((task) => selected.has(task.id));
