@@ -48,6 +48,39 @@ def guest(script):
     return result.stdout
 
 
+def runner_shell(account, directory, script):
+    """Access runner-owned files only with the runner's permissions."""
+    command = shlex.quote(f"cd {directory}\n" + script)
+    return guest(f"runuser -u {account} -- /bin/bash -ec {command}")
+
+
+def install_runner_unit(service, account, directory):
+    # Keep the GitHub runner's unit settings, but never source its template
+    # from the runner directory. Replace the unit atomically in the system dir.
+    guest(f"""
+unit=$(mktemp /etc/systemd/system/.lux-runner.XXXXXX)
+trap 'rm -f "$unit"' EXIT
+cat > "$unit" <<'UNIT'
+[Unit]
+Description=GitHub Actions Runner ({service.removeprefix('actions.runner.').removesuffix('.service')})
+After=network-online.target
+[Service]
+User={account}
+WorkingDirectory={directory}
+ExecStart={directory}/runsvc.sh
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 644 "$unit"
+mv -fT "$unit" /etc/systemd/system/{service}
+systemctl enable --now {service}
+systemctl is-active --quiet {service}
+""")
+
+
 def compress_swap():
     """Compress memory pages before they go to the swap disk.
 
@@ -112,6 +145,8 @@ systemctl daemon-reload
     for name, labels in RUNNERS.items():
         account = ACCOUNTS.get(name, "lux-validation")
         directory = "/home/lux-actions/runner" if name == "lux-mini-control" else f"/home/{account}/{name}"
+        # Match the upstream name for these registrations without trusting .service.
+        service = f"actions.runner.{REPOSITORY.replace('/', '-')}.{name}.service"
         guest(f"""
 id {account} >/dev/null 2>&1 || useradd -K SUB_UID_MAX=2147483647 -K SUB_GID_MAX=2147483647 --create-home --shell /bin/bash {account}
 loginctl enable-linger {account}
@@ -123,32 +158,32 @@ chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
 test ! -d {directory} || test "$(stat -c %U {directory})" = {account}
 """)
-        configured = guest(f"test -f {directory}/.runner && echo configured || true").strip()
+        configured = guest(f"runuser -u {account} -- test -f {directory}/.runner && echo configured || true").strip()
         if not configured:
+            # Don't pass a fresh registration token to scripts in an existing directory.
+            guest(f"runuser -u {account} -- mkdir -m 700 {directory}")
             token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
-            guest(f"""
-install -d -o {account} -g {account} -m 700 {directory}
-tar -xzf /var/cache/lux-actions/runner.tar.gz -C {directory}
-chown -R {account}:{account} {directory}
-cd {directory}
-sudo -u {account} ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
-./svc.sh install {account}
+            guest(f"runuser -u {account} -- tar -xzf - -C {directory} < /var/cache/lux-actions/runner.tar.gz")
+            runner_shell(account, directory, f"""
+./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
+install -m 755 bin/runsvc.sh runsvc.sh
+printf '%s\\n' {service} > .service
 """)
-        identity = json.loads(guest(f"cat {directory}/.runner").lstrip("\ufeff"))
+        identity = json.loads(runner_shell(account, directory, "cat .runner").lstrip("\ufeff"))
         assert identity["agentName"] == name and identity["gitHubUrl"] == f"https://github.com/{REPOSITORY}", "The runner directory belongs to another registration."
-        guest(f"""
-cd {directory}
+        runner_shell(account, directory, """
 sed -i '/^NODE_OPTIONS=/d' .env
 printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
-./svc.sh start
+""")
+        install_runner_unit(service, account, directory)
+        guest(f"""
 # A runner started before it joined the store group cannot write artifacts.
-service=$(cat .service)
-pid=$(systemctl show -p MainPID --value "$service")
+pid=$(systemctl show -p MainPID --value {service})
 gid=$(getent group {STORE_GROUP} | cut -d: -f3)
-grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
+grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart {service}
 """)
         if name in FAST:
-            use_fast_lane(name, directory)
+            use_fast_lane(name, directory, service)
         registered = github(f"repos/{REPOSITORY}/actions/runners")["runners"]
         runner = next(item for item in registered if item["name"] == name)
         subprocess.run(["gh", "api", "-X", "PUT",
@@ -162,19 +197,18 @@ grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$servi
     configure_autostart()
 
 
-def use_fast_lane(name, directory):
+def use_fast_lane(name, directory, service):
     """Move one runner into the fast lane. A running job is never interrupted."""
     print(guest(f"""
-service=$(cat {directory}/.service)
-install -d "/etc/systemd/system/$service.d"
-printf '[Service]\\nSlice=luxfast.slice\\n' > "/etc/systemd/system/$service.d/lane.conf"
+install -d /etc/systemd/system/{service}.d
+printf '[Service]\\nSlice=luxfast.slice\\n' > /etc/systemd/system/{service}.d/lane.conf
 systemctl daemon-reload
-if test "$(systemctl show -p ControlGroup --value "$service")" = "/luxfast.slice/$service"; then
+if test "$(systemctl show -p ControlGroup --value {service})" = "/luxfast.slice/{service}"; then
   echo "{name} is in the fast lane"
 elif pgrep -f "^{directory}/bin/Runner.Worker" >/dev/null; then
   echo "{name} is busy; run setup again to move it to the fast lane"
 else
-  systemctl restart "$service"
+  systemctl restart {service}
   echo "Moved {name} to the fast lane"
 fi
 """).strip())
