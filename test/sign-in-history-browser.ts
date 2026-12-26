@@ -318,7 +318,7 @@ try {
 
     // Switching accounts from a workspace invitation should take the invited
     // person straight back to Join, even if the link had other parameters.
-    const invitation = randomUUID();
+    const invitation = randomBytes(32).toString("base64url");
     await local.pool.query(
       "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES(gen_random_uuid(),$1,'member@example.test',$2,'local:owner',now()+interval '1 day','operator')",
       [workspace, digest(invitation)],
