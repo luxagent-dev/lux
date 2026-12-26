@@ -537,8 +537,19 @@ try {
             return [message.left - box.left, box.right - reload.right] as const;
           });
         assert.equal(insets[0], insets[1], `Notice spacing at ${width}`);
+        // React can intercept clicks while it waits for this document.
+        await Promise.all([
+          page.waitForRequest((request) => request.isNavigationRequest()),
+          page
+            .getByRole("link", { name: "Reload", exact: true })
+            .click({ noWaitAfter: true }),
+        ]);
       });
       await started(page);
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      assert.equal(new URL(page.url()).hash, "#agents");
       await page.locator(".slow-notice").waitFor({ state: "hidden" });
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();

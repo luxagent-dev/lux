@@ -52,6 +52,7 @@ addEventListener("click", event => {
       event.metaKey || event.shiftKey || event.altKey) return;
   if (!(event.target instanceof Element && event.target.closest("[data-startup-reload]"))) return;
   event.preventDefault();
+  event.stopPropagation();
   location.reload();
-});
+}, true);
 })();`;
