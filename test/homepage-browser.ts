@@ -367,6 +367,7 @@ try {
     }
     assert.equal(headings[0], headings[1], "The heading must not move.");
     checks.push(`${name}: sign-in and sign-up match the homepage`);
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
 
