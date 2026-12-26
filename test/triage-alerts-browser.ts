@@ -15,7 +15,7 @@
 //   unbounded; the provider key leaks into status.
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
-//   unconfirmed findings are sent; disconnecting keeps the token.
+//   rejected findings are sent; disconnecting keeps the token.
 import { pickInFindingMenu, pickInFindingsMenu } from "./findings-page.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
@@ -467,7 +467,7 @@ try {
     "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
   );
 
-  // Jira retries reuse the issue; unconfirmed findings stay out.
+  // Jira retries reuse the issue; rejected findings stay out.
   const again = await (
     await request("POST", `/findings/${finding.id}/jira`, {})
   ).json();
@@ -477,7 +477,7 @@ try {
     1,
   );
   await app.pool.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"rejected\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
   assert.equal(
@@ -485,10 +485,10 @@ try {
     409,
   );
   await app.pool.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"confirmed\"') WHERE owner=$1 AND id=$2",
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
-  // A workspace member files into the owner's project and sees no token.
+  // A workspace member files a suspected finding into the owner's project and sees no token.
   assert.equal(
     (await request("GET", `/findings/${finding.id}/jira`, undefined, "other"))
       .status,
