@@ -22,6 +22,7 @@ type Result =
   | { phase: "ready"; detail: Detail };
 
 export function AgentLatestResult({
+  canRun,
   agentId,
   revision,
   request,
@@ -29,6 +30,7 @@ export function AgentLatestResult({
   findings,
   runs,
 }: {
+  canRun: boolean;
   agentId: string;
   revision?: string;
   request: RequestFn;
@@ -109,7 +111,7 @@ export function AgentLatestResult({
         <p role="status">Loading latest result…</p>
       ) : null}
       {result.phase === "empty" ? (
-        <p>Run this agent to check for bugs.</p>
+        <p>{canRun ? "Run this agent to check for bugs." : "No runs yet."}</p>
       ) : null}
       {result.phase === "error" ? (
         <div role="alert">
