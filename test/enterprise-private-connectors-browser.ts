@@ -83,6 +83,9 @@ try {
       ).data.find((item: { name: string }) => item.name === name);
       assert.equal(connector.capacity, 2);
       await page.goto(new URL(`#agent/${agent.id}`, page.url()).toString());
+      // The button moves down when the list of runs arrives, and a click at that
+      // moment is lost. This wait goes when the button stays in place.
+      await page.getByText("No runs yet.", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: "Edit agent settings", exact: true })
         .click();
