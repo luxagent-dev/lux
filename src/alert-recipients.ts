@@ -285,6 +285,28 @@ export async function removeAlertRecipient(store: PostgresStore, id: string) {
   });
 }
 
+// Takes these addresses off the alert emails, unless a current member has one.
+// Someone who unsubscribed stays on record, so they can't be added again without
+// their own choice.
+export async function removeRecipientAddresses(
+  store: PostgresStore,
+  addresses: string[],
+) {
+  const removed = await store.query(
+    `UPDATE lux_alert_recipients SET removed_at=now()
+     WHERE owner=$1 AND lower(email)=ANY($2::text[])
+       AND removed_at IS NULL AND unsubscribed_at IS NULL
+       AND NOT EXISTS(SELECT 1 FROM lux_finding_team_members m
+         WHERE m.owner=$1 AND lower(m.email)=lower(lux_alert_recipients.email))
+     RETURNING id`,
+    [store.owner, addresses.map((address) => address.toLowerCase())],
+  );
+  for (const { id } of removed.rows) {
+    await stopDeliveries(store, id);
+    store.noteAuditResource("alert-recipient", id, "delete");
+  }
+}
+
 // Deleting the destination also deletes its queued alerts.
 const stopDeliveries = (store: PostgresStore, id: string) =>
   store.query(

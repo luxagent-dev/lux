@@ -48,7 +48,7 @@ jobs:
             "$image" >/dev/null
           mkdir -p "$RUNNER_TEMP/bin"
           for tool in pg_dump pg_restore; do
-            printf '#!/bin/sh\nexec podman run --rm --network host -v "$RUNNER_TEMP:$RUNNER_TEMP" %s %s "$@"\n' \
+            printf '#!/bin/sh\nexec podman run --rm --network host -e PGPASSWORD -v "$RUNNER_TEMP:$RUNNER_TEMP" %s %s "$@"\n' \
               "$image" "$tool" > "$RUNNER_TEMP/bin/$tool"
             chmod +x "$RUNNER_TEMP/bin/$tool"
           done

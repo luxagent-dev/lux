@@ -14,6 +14,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { repairSettingsSchema } from "../src/repair-plan.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { evenText } from "./window-text.ts";
 const output = "test-results/finding-verification";
 await mkdir(output, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), "lux-verify-browser-"));
@@ -278,6 +279,7 @@ try {
           name: "Total automatic verification budget ($)",
         })
         .fill("1.00");
+      await evenText(page, "verification-settings");
       await audit("settings");
       await settings
         .getByRole("button", { name: "Save verification", exact: true })

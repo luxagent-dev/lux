@@ -21,6 +21,7 @@ import {
   recordRequestFailure,
 } from "./observability.ts";
 import { ensure, UserError } from "./domain.ts";
+import { personIdPattern } from "./identity.ts";
 import { appOrigin } from "./agent-oauth.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -39,8 +40,16 @@ const pathValues = {
   },
   userId: {
     tool: "by_user_id",
-    schema: z.string().regex(/^user_[A-Za-z0-9_-]{1,200}$/),
-    json: { type: "string", pattern: "^user_[A-Za-z0-9_-]{1,200}$" },
+    get schema() {
+      return z.string().max(205).regex(personIdPattern());
+    },
+    get json() {
+      return {
+        type: "string",
+        maxLength: 205,
+        pattern: personIdPattern().source,
+      };
+    },
   },
 } as const;
 type PathValue = keyof typeof pathValues;

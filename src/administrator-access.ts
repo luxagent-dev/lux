@@ -39,7 +39,7 @@ async function stopAdministratorTokens(
     store.noteAuditResource("service-token", id, "revoke");
 }
 
-// The addresses the sign-in system has for a person. When the lookup fails, the
+// The verified addresses the sign-in system has for a person. When the lookup fails, the
 // saved addresses are used. Call this before taking a workspace lock, since it
 // can be a network request.
 export async function personAddresses(actor: string) {
@@ -48,6 +48,17 @@ export async function personAddresses(actor: string) {
   } catch (error) {
     log.warn("A person's addresses could not be read.", error);
     return [];
+  }
+}
+
+// The address a person has verified, while their account can be read. Call this
+// before taking a workspace lock too.
+export async function verifiedAddress(actor: string) {
+  try {
+    return (await (await identityDirectory()).requireActiveAccount(actor))
+      .verifiedEmail;
+  } catch {
+    return undefined;
   }
 }
 
@@ -61,7 +72,7 @@ export async function cancelInvitationsTo(
   const known = `WITH known AS (
     SELECT lower(address) AS email FROM (
       SELECT unnest($3::text[]) AS address
-      UNION SELECT email FROM lux_workspace_members WHERE actor=$1
+      UNION SELECT email FROM lux_workspace_members WHERE actor=$1 AND NOT directory_managed
       UNION SELECT email FROM lux_workspace_invitations WHERE accepted_by=$1
       UNION SELECT email FROM lux_finding_team_members WHERE user_id=$4
       UNION SELECT email FROM lux_finding_team_invites WHERE accepted_user_id=$4
