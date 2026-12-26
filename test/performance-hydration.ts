@@ -181,6 +181,7 @@ try {
               );
             }
           } finally {
+            await context.unrouteAll({ behavior: "ignoreErrors" });
             await context.close();
           }
         }

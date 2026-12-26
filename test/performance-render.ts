@@ -140,6 +140,7 @@ try {
       accountIsolation: true,
       privateResponse: true,
     });
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
   await writeFile(
@@ -203,6 +204,7 @@ try {
           await audit("example");
           assert.deepEqual(errors, []);
         } finally {
+          await context.unrouteAll({ behavior: "ignoreErrors" });
           await context.close();
         }
       }

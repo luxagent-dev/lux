@@ -134,6 +134,7 @@ try {
         await page.evaluate(() => (window as unknown as NextWindow).kept),
         `${at}: the page loaded again`,
       );
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${at}`);
     }
@@ -563,6 +564,7 @@ try {
             `Placeholder titles at ${width}: ${JSON.stringify({ bar, title })}`,
           );
       }
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 
@@ -604,6 +606,7 @@ try {
         }
       };
       await Promise.all([next(), next(), next(), next()]);
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
     }
@@ -635,6 +638,7 @@ try {
     assert.equal(await field.inputValue(), "typed text");
     assert.equal(await scroll(), top, "The list kept its place");
     assert.equal(await page.locator(".app-main[data-same]").count(), 1);
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     assert.deepEqual(errors, [], `${width}: hydration`);
     console.log(`ok   a refresh keeps the page at ${width}`);
@@ -697,6 +701,7 @@ try {
       Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
       `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
     );
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     console.log(`ok   the menu while the page starts, ${colorScheme}`);
   }
