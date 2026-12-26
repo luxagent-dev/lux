@@ -633,6 +633,7 @@ try {
             const notice = document.querySelector(".startup-notice");
             if (!notice?.checkVisibility({ visibilityProperty: true })) return;
             const message = notice.querySelector("span")!;
+            if (!message.checkVisibility({ visibilityProperty: true })) return;
             const box = notice.getBoundingClientRect();
             const reload = notice.querySelector("a")!.getBoundingClientRect();
             return {
