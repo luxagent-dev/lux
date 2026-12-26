@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, type ReactNode } from "react";
+import { useActionState, useEffect, useId, type ReactNode } from "react";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { FormField } from "./homepage/arc/form-field.tsx";
@@ -47,6 +47,9 @@ export default function LocalAuthForm({
 }) {
   const [result, run, pending] = useActionState(action, {});
   const id = useId();
+  useEffect(() => {
+    if (result.field) document.getElementById(`${id}-${result.field}`)?.focus();
+  }, [id, result]);
   if (result.done && done) return done;
   const firstEditable = fields.findIndex((field) => field.value === undefined);
   return (
@@ -80,7 +83,9 @@ export default function LocalAuthForm({
           required: true,
           readOnly: value !== undefined,
           defaultValue: value,
-          autoFocus: index === firstEditable,
+          autoFocus: result.field
+            ? result.field === field.name
+            : index === firstEditable,
           "aria-invalid": invalid ? true : undefined,
           "aria-describedby": invalid ? "local-auth-error" : undefined,
         };

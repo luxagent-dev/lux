@@ -125,6 +125,7 @@ try {
   const invalid = invited.page.locator('input[aria-invalid="true"]');
   await invited.page.getByRole("alert").waitFor();
   assert.equal(await invalid.getAttribute("name"), "current_password");
+  await invited.page.locator('input[name="current_password"]:focus').waitFor();
   await submit(
     invited.page,
     password,
@@ -136,6 +137,7 @@ try {
     .getByText(/at least/)
     .waitFor();
   assert.equal(await invalid.getAttribute("name"), "password");
+  await invited.page.locator('input[name="password"]:focus').waitFor();
   checks.push("Only the incorrect password field is marked invalid");
   await submit(
     invited.page,
@@ -296,6 +298,18 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(password);
   checks.push("An expired session returns to Change password after sign-in");
+  for (const [current, next, field] of [
+    ["wrong", first, "current_password"],
+    [third, "short", "password"],
+  ] as const) {
+    await page.getByLabel("Current password").fill(current);
+    await page.getByLabel("New password").fill(next);
+    await page.getByRole("button", { name: "Change password" }).click();
+    await page
+      .locator(`input[name="${field}"][aria-invalid=true]:focus`)
+      .waitFor();
+  }
+  checks.push("Focus moves to the password that needs correcting");
   await page.getByLabel("Current password").fill(third);
   await page.getByLabel("New password").fill(first);
   await page.getByRole("button", { name: "Change password" }).click();
