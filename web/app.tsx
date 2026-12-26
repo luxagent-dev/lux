@@ -1571,7 +1571,9 @@ export function Dashboard({
           <div className="load-failure">
             <Banner title={notice.message} variant="error" />
             <Button
-              onClick={() => {
+              data-startup-reload={client ? undefined : ""}
+              onClick={(event) => {
+                event.preventDefault();
                 setNotice("");
                 void refresh();
               }}
@@ -2480,7 +2482,9 @@ function WorkspaceFrame({
               style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
             >
               <span>This is taking longer than usual.</span>
-              <a href="">Reload</a>
+              <a data-startup-reload="" href="">
+                Reload
+              </a>
             </div>
           </>
         ) : null}

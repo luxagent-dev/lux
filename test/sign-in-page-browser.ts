@@ -815,9 +815,20 @@ try {
       );
     }
     // The external scripts are all blocked. Recovery must still be possible.
-    await page
-      .getByRole("link", { name: "Reload", exact: true })
-      .waitFor({ timeout: 10000 });
+    const reload = page.getByRole("link", { name: "Reload", exact: true });
+    await reload.waitFor({ timeout: 10000 });
+    await context.unroute("**/_next/static/**/*.js*");
+    const activate = (control: typeof reload) =>
+      colorScheme === "light" ? control.click() : control.press("Enter");
+    await Promise.all([
+      page.waitForEvent("domcontentloaded"),
+      activate(reload),
+    ]);
+    await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#agents");
+
+    // A server error must also be recoverable without any page scripts.
+    await context.route("**/_next/static/**/*.js*", (route) => route.abort());
     await context.addCookies([
       { name: "lux_workspace", value: "missing", url: origin },
     ]);
@@ -828,6 +839,13 @@ try {
       .getByText("Workspace not found.", { exact: true })
       .waitFor();
     assert(await page.locator(".starting-page").isHidden());
+    await context.clearCookies({ name: "lux_workspace" });
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await Promise.all([page.waitForEvent("domcontentloaded"), activate(retry)]);
+    await settled(page);
+    assert.equal(new URL(page.url()).hash, "#agents");
+    assert.equal(await page.locator(".load-failure").count(), 0);
+    assert(await page.locator(".starting-page").isVisible());
     const all = Object.values(strengths);
     assert(
       Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
