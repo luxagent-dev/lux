@@ -256,7 +256,6 @@ import {
   PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
-  SLOW_AFTER_MS,
   handOver,
   keepServerPlaceholders,
   useHandover,
@@ -2457,7 +2456,10 @@ function WorkspaceFrame({
             aria-current={section === "search" ? "page" : undefined}
             onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
-            onClick={search}
+            onClick={() => {
+              setDrawer(false);
+              search();
+            }}
           />
         </ControlTooltip>
       ) : null}
@@ -2485,6 +2487,7 @@ function WorkspaceFrame({
           projects={projects}
           counts={counts}
           header={header}
+          search={search}
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
@@ -2498,11 +2501,7 @@ function WorkspaceFrame({
           <>
             <StartingPage />
             {/* The browser can still reveal this if the app never starts. */}
-            <div
-              className="slow-notice startup-notice"
-              role="status"
-              style={{ animationDelay: `${SLOW_AFTER_MS}ms` }}
-            >
+            <div className="slow-notice startup-notice" role="status">
               <span>This is taking longer than usual.</span>
               <a data-startup-reload="" href="">
                 Reload
@@ -2635,7 +2634,10 @@ function BootPage({
       </main>
     );
   return (
-    <main className={mainClassFor(route)} aria-busy="true">
+    <main
+      className={loading ? mainClassFor(route) : "app-main"}
+      aria-busy="true"
+    >
       <FindingPane shown={route.name === "finding"}>
         {route.name === "finding" ? (
           <div className="finding-bar" />
@@ -2774,6 +2776,7 @@ function SidebarProjects({
   open: openProject,
   add,
 }: SidebarProjectsProps) {
+  const { isMobile, setOpenMobile } = useSidebar();
   const [shown, setShown] = useRemembered("lux-projects-open");
   if (!items.length && !add) return null;
   return (
@@ -2802,17 +2805,24 @@ function SidebarProjects({
       {shown ? (
         <Sidebar.Menu>
           {items.map((project) => (
-            <Sidebar.MenuButton
-              key={project.id}
-              icon={FolderIcon}
-              active={selected === project.id}
-              aria-current={selected === project.id ? "page" : undefined}
-              tooltip={project.name}
-              href={href(project.id)}
-              onClick={follow(() => openProject(project.id))}
-            >
-              {project.name}
-            </Sidebar.MenuButton>
+            <Sidebar.MenuItem key={project.id}>
+              <ControlTooltip label={project.name} portal onlyWhenClipped>
+                <Sidebar.MenuButton
+                  icon={FolderIcon}
+                  active={selected === project.id}
+                  aria-current={selected === project.id ? "page" : undefined}
+                  href={href(project.id)}
+                  onClick={follow(() => {
+                    openProject(project.id);
+                    if (isMobile) setOpenMobile(false);
+                  })}
+                >
+                  <span className="project-name" data-tooltip-label="">
+                    {project.name}
+                  </span>
+                </Sidebar.MenuButton>
+              </ControlTooltip>
+            </Sidebar.MenuItem>
           ))}
         </Sidebar.Menu>
       ) : null}
@@ -2826,12 +2836,14 @@ function WorkspaceSidebar({
   projects,
   counts,
   header,
+  search,
 }: {
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
   counts?: { findings: number; runs: number };
   header: ReactNode;
+  search?: () => void;
 }) {
   const { isMobile, setOpenMobile, open, toggleSidebar } = useSidebar();
   const go = (path: (typeof navigationItems)[number]["path"]) => {
@@ -2840,13 +2852,18 @@ function WorkspaceSidebar({
   };
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
-      if (event.key !== "[" || !pageKey(event)) return;
+      if (event.key !== "[" && event.key !== "/") return;
+      if (!pageKey(event)) return;
+      if (event.key === "/") {
+        if (isMobile && search) setOpenMobile(false);
+        return;
+      }
       event.preventDefault();
       toggleSidebar();
     };
-    document.addEventListener("keydown", toggle);
-    return () => document.removeEventListener("keydown", toggle);
-  }, [toggleSidebar]);
+    document.addEventListener("keydown", toggle, true);
+    return () => document.removeEventListener("keydown", toggle, true);
+  }, [toggleSidebar, isMobile, setOpenMobile, search]);
   // What the number beside a page counts.
   const counted: Partial<
     Record<(typeof navigationItems)[number]["path"], [number, string]>

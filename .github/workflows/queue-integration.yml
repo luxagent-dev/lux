@@ -432,6 +432,8 @@ jobs:
             test-results/suite-browser.json
             test-results/failures-browser.json
             test-results/durations-browser.json
+            test-results/run-review/copy-denied-*.png
+            test-results/run-review/copy-denied-*.json
           retention-days: 3
   services:
     needs: admit
