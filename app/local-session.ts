@@ -161,7 +161,16 @@ export async function createResetLink(
 export async function removePersonFromServer(
   personId: string,
 ): Promise<FormResult> {
-  return attempt(async () => {
-    await (await requireServerOwner()).removePerson(personId);
+  // Someone who is already out leaves the list, even if a later step failed.
+  let out = false;
+  const result = await attempt(async () => {
+    const local = await requireServerOwner();
+    try {
+      await local.removePerson(personId);
+    } catch (error) {
+      out = error instanceof local.UnfinishedRemovalError;
+      throw error;
+    }
   }, "Removing a person failed.");
+  return { ...result, done: result.done || out };
 }

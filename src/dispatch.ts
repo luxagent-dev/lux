@@ -21,6 +21,8 @@ import {
 } from "./repair-settle.ts";
 import {
   closeFormerQueues,
+  endFormerCredentials,
+  leaveFormerWorkspaces,
   removeFormerQueueMembers,
 } from "./local-accounts.ts";
 import { runCostLimit } from "./run-limits.ts";
@@ -376,6 +378,8 @@ async function dispatchCurrent(
     ],
     ["request receipts", () => removeOldRequestReceipts(pool)],
     ["action approvals", () => removeOldActionApprovals(pool)],
+    ["removed person's credentials", endFormerCredentials],
+    ["company membership", leaveFormerWorkspaces],
     ["findings queue", closeFormerQueues],
     ["findings queue member", removeFormerQueueMembers],
   ] as const)

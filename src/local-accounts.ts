@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import { promisify } from "node:util";
 import * as z from "zod";
+import { isPersonRemoved } from "./account-status.ts";
 import { ensure, UserError } from "./domain.ts";
 import {
   FINDING_INVITER_ACTIVE,
@@ -23,6 +24,7 @@ import {
   type Account,
   type IdentityDirectory,
 } from "./identity.ts";
+import { log } from "./operational-logs.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { enforceRate } from "./request-rates.ts";
 import { digest as tokenDigest } from "./secrets.ts";
@@ -593,6 +595,16 @@ export async function listPeople() {
   ];
 }
 
+// The person is out, but a later step of their removal failed.
+export class UnfinishedRemovalError extends UserError {
+  constructor(email: string) {
+    super(
+      `${email} can't sign in any more, but Lux couldn't finish removing them. It will keep trying.`,
+      503,
+    );
+  }
+}
+
 // Removes a person from the server: their sessions end, they leave every
 // workspace and findings queue, and their API tokens, agent connections, and
 // chat bindings stop working. Their own findings queue closes for its members,
@@ -604,36 +616,31 @@ export async function removePerson(id: string) {
   z.uuid().parse(id);
   const owner = localOwner(id);
   const store = new PostgresStore(owner);
-  await store.transaction(async () => {
-    const found = await store.query(
-      `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
-       WHERE id=$1 RETURNING id`,
-      [id, randomUUID()],
-    );
-    ensure(found.rowCount, "Account not found.", 404);
-    await store.query(
-      "DELETE FROM lux_webhooks WHERE owner=$1 AND kind IN ('slack','discord') AND oauth_managed=true",
-      [owner],
-    );
-  });
-  for (const table of ["lux_customer_tokens", "lux_agent_connections"])
-    await database().query(
-      `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,
-      [owner],
-    );
+  // Everything they sign in with needs an account that is not removed. This stays
+  // a step of its own, because the later ones can fail and be repeated.
+  const found = await store.query(
+    `UPDATE lux_local_people SET removed_at=COALESCE(removed_at,now()),sign_in_revision=$2,password_hash=NULL
+     WHERE id=$1 RETURNING email`,
+    [id, randomUUID()],
+  );
+  const person = found.rows[0] as { email: string } | undefined;
+  ensure(person, "Account not found.", 404);
   const { revokeActorWorkspaces } = await import("./workspaces.ts");
-  await revokeActorWorkspaces(owner, localOwner(OWNER_ID));
-  // Cancels open invitations to them in every company.
-  const { cancelInvitationsTo } = await import("./administrator-access.ts");
-  await cancelInvitationsTo(store, owner, []);
   const { closeFindingQueue, leaveFindingQueues } =
     await import("./finding-queue.ts");
-  // The two steps don't depend on each other, so a failure is reported after both.
+  // The regular job repeats each of these steps until it succeeds.
   const steps = [
+    () => endCredentials(owner),
+    () => revokeActorWorkspaces(owner, localOwner(OWNER_ID)),
     () => closeFindingQueue(store, "lux"),
     () => leaveFindingQueues(store, id, "lux"),
   ];
-  await finishEach(steps, (step) => step());
+  try {
+    await finishEach(steps, (step) => step());
+  } catch (error) {
+    log.error("Removing a person needs another attempt.", error);
+    throw new UnfinishedRemovalError(person.email);
+  }
 }
 
 // Does the work for every item, then reports the first failure.
@@ -652,6 +659,69 @@ async function finishEach<T>(
     }
   }
   if (failure) throw failure;
+}
+
+// Ends what a removed person could sign in with, and cancels the open invitations
+// sent to them before the removal.
+async function endCredentials(owner: string) {
+  const store = new PostgresStore(owner);
+  const { cancelInvitationsTo } = await import("./administrator-access.ts");
+  await store.transaction(async () => {
+    if (!(await isPersonRemoved(store))) return;
+    await store.query(
+      "DELETE FROM lux_webhooks WHERE owner=$1 AND kind IN ('slack','discord') AND oauth_managed=true",
+      [owner],
+    );
+    for (const table of ["lux_customer_tokens", "lux_agent_connections"])
+      await store.query(
+        `UPDATE ${table} SET revoked_at=now() WHERE owner=$1 AND revoked_at IS NULL`,
+        [owner],
+      );
+    await cancelInvitationsTo(store, owner, []);
+  });
+}
+
+// Repeats that step for people whose removal did not finish.
+export async function endFormerCredentials() {
+  if (identityKind() !== "local") return;
+  // Joins keep this fast on a server with many people and tokens.
+  const left = await database().query<{ owner: string }>(
+    `WITH gone AS (
+       SELECT 'local:'||id AS owner,lower(email) AS email,removed_at
+       FROM lux_local_people WHERE removed_at IS NOT NULL)
+     SELECT owner FROM (
+       SELECT owner FROM gone JOIN lux_customer_tokens t USING(owner) WHERE t.revoked_at IS NULL
+       UNION SELECT owner FROM gone JOIN lux_agent_connections c USING(owner) WHERE c.revoked_at IS NULL
+       UNION SELECT owner FROM gone JOIN lux_webhooks w USING(owner)
+         WHERE w.kind IN ('slack','discord') AND w.oauth_managed=true
+       UNION SELECT g.owner FROM gone g JOIN lux_workspace_invitations i ON lower(i.email)=g.email
+         WHERE i.created_at<=g.removed_at AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+       UNION SELECT g.owner FROM gone g JOIN lux_finding_team_invites i ON lower(i.email)=g.email
+         WHERE i.created_at<=g.removed_at AND i.accepted_at IS NULL AND i.cancelled_at IS NULL) unfinished
+     ORDER BY random() LIMIT 100`,
+  );
+  await finishEach(
+    left.rows,
+    ({ owner }) => endCredentials(owner),
+    Date.now() + 3000,
+  );
+}
+
+// Ends the company memberships that people who were removed still have.
+export async function leaveFormerWorkspaces() {
+  if (identityKind() !== "local") return;
+  const left = await database().query<{ id: string }>(
+    `SELECT p.id FROM lux_local_people p WHERE p.removed_at IS NOT NULL
+       AND EXISTS(SELECT 1 FROM lux_workspace_members m
+         WHERE m.actor='local:'||p.id AND m.revoked_at IS NULL)
+     ORDER BY random() LIMIT 100`,
+  );
+  const { revokeActorWorkspaces } = await import("./workspaces.ts");
+  await finishEach(
+    left.rows,
+    ({ id }) => revokeActorWorkspaces(localOwner(id), localOwner(OWNER_ID)),
+    Date.now() + 3000,
+  );
 }
 
 // Closes the queues of people who were removed from this server. Company queues

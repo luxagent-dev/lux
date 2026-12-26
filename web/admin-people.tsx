@@ -91,7 +91,8 @@ export default function AdminPeople({
         setError(undefined);
         const result = await removePersonFromServer(person.id);
         setBusy(undefined);
-        if (result.error) return setError(result.error);
+        if (result.error) setError(result.error);
+        if (!result.done) return;
         setList((current) => current.filter((item) => item.id !== person.id));
         if (reset?.email === person.email) setReset(undefined);
       },

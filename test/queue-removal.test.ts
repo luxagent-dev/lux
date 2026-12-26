@@ -464,7 +464,10 @@ test(
               [people],
             )
           ).rows.map((row) => row.owner);
-        await assert.rejects(removePerson(people[0]!), /This queue fails/);
+        await assert.rejects(
+          removePerson(people[0]!),
+          /couldn't finish removing them/,
+        );
         assert.equal((await left()).filter((o) => o === queue.owner).length, 2);
         await f.pool.query(
           "UPDATE lux_local_people SET removed_at=now() WHERE id::text=ANY($1)",
@@ -643,9 +646,32 @@ test(
           `CREATE TRIGGER refuse_removal BEFORE DELETE ON lux_finding_team_members
            FOR EACH ROW WHEN (OLD.owner='${umas.own.owner}') EXECUTE FUNCTION refuse_removal()`,
         );
-        await assert.rejects(removePerson(uma.id), /This queue fails/);
+        // The regular job ends company memberships as well.
+        const acme = `workspace:${randomUUID()}`;
+        await f.pool.query(
+          "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Acme','local:owner')",
+          [acme],
+        );
+        await f.pool.query(
+          `INSERT INTO lux_workspace_members(id,owner,actor,email,role)
+           SELECT gen_random_uuid(),$1,actor,NULL,'operator' FROM unnest($2::text[]) actor`,
+          [acme, ["local:owner", `local:${back.id}`, `local:${uma.id}`]],
+        );
+        const memberships = async () =>
+          (
+            await f.pool.query(
+              "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
+              [acme, `local:${uma.id}`],
+            )
+          ).rowCount;
+        assert.equal(await memberships(), 1);
+        await assert.rejects(removePerson(uma.id), {
+          message:
+            "uma@example.test can't sign in any more, but Lux couldn't finish removing them. It will keep trying.",
+        });
         // The other steps of the removal are finished.
         assert.equal(await joined(uma.id), 0);
+        assert.equal(await memberships(), 0);
         await markRemoved(vic.id);
         // The hosted service has no people of its own.
         delete process.env.LUX_IDENTITY;
@@ -663,6 +689,17 @@ test(
         );
         await dispatch(undefined, undefined, false);
         assert.deepEqual(await remains(umas.own), closed);
+        await f.pool.query(
+          "UPDATE lux_workspace_members SET revoked_at=NULL WHERE owner=$1",
+          [acme],
+        );
+        await dispatch(undefined, undefined, false);
+        assert.equal(await memberships(), 0);
+        const others = await f.pool.query(
+          "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL",
+          [acme],
+        );
+        assert.equal(others.rowCount, 2);
         // Everybody else's queue stays open.
         assert.deepEqual(await remains(wess.own), untouched);
         assert.deepEqual(await access(back, queue, ownItem), open);
