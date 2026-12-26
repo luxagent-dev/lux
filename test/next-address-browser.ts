@@ -348,6 +348,24 @@ try {
         }
       }
 
+      // A copied search opens on the production route, even after a reload.
+      await page.goto(`${origin}/search#search?q=order&type=finding`);
+      const match = page.locator(".search-page [data-search-row]", {
+        hasText: "The order is lost",
+      });
+      await match.waitFor();
+      await page.reload();
+      await match.waitFor();
+      await match.click();
+      await page.waitForURL(/\/#finding\//);
+      await page.goBack();
+      await match.waitFor();
+      assert.equal(
+        page.url(),
+        `${origin}/search#search?q=order&type=finding`,
+        at,
+      );
+
       // Back from connecting an account elsewhere.
       await page.goto(`${origin}/?github=connected#runs`);
       await page.waitForURL(`${origin}/#runs`);
