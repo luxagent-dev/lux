@@ -32871,7 +32871,7 @@
       "number": 1557,
       "head": "1c37dee05a9cc53e8f26874b5044fd5063bf5f2d",
       "devSha": "1c37dee05a9cc53e8f26874b5044fd5063bf5f2d",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-26T21:28:54.695Z",
       "requestedAt": "2026-12-26T21:28:40.000Z",
       "separateRelease": true,
@@ -32883,7 +32883,61 @@
         "base": "359a9cfb45d617d963f0ce28e33cb7980c3c8a34",
         "head": "1c37dee05a9cc53e8f26874b5044fd5063bf5f2d",
         "branch": "lux-queue/candidate/1557-1c37dee05a9c-359a9cfb45d6"
-      }
+      },
+      "integrationRunId": 52011332655,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "599f6bccc82d9d93004ba23dff9e32ecdfab8cb9",
+        "runId": "52011332655",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 2,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 471725103,
+              "files": [
+                "test/hosted-browser.ts",
+                "test/deletion-webhook-http.ts",
+                "test/dispatch-idle-http.ts",
+                "test/run-closing-http.ts",
+                "test/finding-inbox-browser.ts",
+                "test/finding-list-filters-browser.ts",
+                "test/database-unavailable-http.ts",
+                "test/connection-failure-logs-http.ts",
+                "test/page-crash-logs-http.ts",
+                "test/request-alerts-http.ts",
+                "test/action-approvals-browser.ts",
+                "test/finding-search-browser.ts",
+                "test/finding-fix-request-browser.ts",
+                "test/preview-checks-browser.ts",
+                "test/linear-sync-browser.ts",
+                "test/enterprise-audit.ts",
+                "test/enterprise-billing-controls.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-operations.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies.ts",
+                "test/enterprise-workspaces-browser.ts",
+                "test/workspace-invitation-email-http.ts",
+                "test/self-hosted-forms-browser.ts",
+                "test/sign-in-page-browser.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/sign-in-page-browser.ts",
+                  "name": "test/sign-in-page-browser.ts"
+                }
+              ],
+              "concurrency": 4,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/52011332655 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
