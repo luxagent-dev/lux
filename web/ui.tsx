@@ -358,8 +358,9 @@ export function ControlTooltip({
     // A fixed tooltip must follow its control through dialog and sidebar
     // animations, scrolling, and resizing. It only runs while visible.
     const observer = onlyWhenClipped
-      ? new IntersectionObserver(([entry]) => {
-          if (entry && !entry.isIntersecting) setDismissed(true);
+      ? new IntersectionObserver((entries) => {
+          // One delivery can include both the initial position and a scroll.
+          if (entries.at(-1)?.isIntersecting === false) setDismissed(true);
         })
       : undefined;
     if (anchor.current) observer?.observe(anchor.current);

@@ -303,6 +303,26 @@ try {
         viewport: { width: 1440, height: 900 },
         colorScheme,
       });
+      // Deliver the initial position and the scroll together in one case.
+      // The other three use the browser's ordinary delivery timing.
+      if (label === "local-dark")
+        await page.addInitScript(() => {
+          window.IntersectionObserver = class extends IntersectionObserver {
+            constructor(
+              callback: IntersectionObserverCallback,
+              options?: IntersectionObserverInit,
+            ) {
+              const queued: IntersectionObserverEntry[] = [];
+              super((entries, observer) => {
+                if (!entries[0]?.target.closest(".sidebar-projects"))
+                  return callback(entries, observer);
+                queued.push(...entries);
+                if (!queued.at(-1)?.isIntersecting)
+                  callback(queued.splice(0), observer);
+              }, options);
+            }
+          };
+        });
       if (workspace) {
         await page.route("**/api/workspaces", (route) =>
           route.fulfill({
@@ -377,6 +397,13 @@ try {
       await page.keyboard.press("Shift+Tab");
       await tooltip.waitFor();
       const viewport = page.locator('.lux-sidebar [data-sidebar="viewport"]');
+      if (label === "local-dark")
+        await page.evaluate(
+          () =>
+            new Promise<void>((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => done())),
+            ),
+        );
       await viewport.evaluate((node) => node.scrollTo(0, 0));
       assert((await long.boundingBox())!.y >= 180);
       await tooltip.waitFor({ state: "hidden", timeout: 2000 });
