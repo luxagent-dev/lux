@@ -28,7 +28,11 @@ test("backup tools receive only their own database password", () => {
     toolConnection("postgres://backup@localhost/check", parent),
     {
       argument: "--dbname=postgres://backup@localhost/check",
-      env: { NODE_ENV: "test", RUNNER_TEMP: "/tmp" },
+      env: {
+        NODE_ENV: "test",
+        RUNNER_TEMP: "/tmp",
+        PGPASSWORD: parent.PGPASSWORD,
+      },
     },
   );
 });

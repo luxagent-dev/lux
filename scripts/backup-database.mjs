@@ -104,7 +104,6 @@ export function toolConnection(connectionString, parent = process.env) {
   const env = { ...parent };
   delete env.LUX_BACKUP_DATABASE_URL;
   delete env.LUX_BACKUP_CHECK_SERVER_URL;
-  delete env.PGPASSWORD;
   if (password) env.PGPASSWORD = password;
   return { argument: `--dbname=${url}`, env };
 }
@@ -140,6 +139,7 @@ export async function backupDatabase(env = process.env) {
       "pg_dump",
       [
         "--format=custom",
+        "--no-password",
         "--no-owner",
         "--no-privileges",
         `--snapshot=${snapshot}`,
@@ -162,6 +162,7 @@ export async function backupDatabase(env = process.env) {
       "pg_restore",
       [
         "--exit-on-error",
+        "--no-password",
         "--no-owner",
         "--no-privileges",
         restore.argument,
