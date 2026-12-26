@@ -208,8 +208,8 @@ try {
                 ),
                 name,
               );
-              // The popup grows as it scrolls. Wait for the label to receive
-              // pointer events before sampling it, without clicking the option.
+              // Scrolling grows the popup. Wait until the point used for the
+              // contrast sample is exposed, without moving focus or the mouse.
               await target.evaluate((el) =>
                 el.scrollIntoView({
                   block: "center",
@@ -217,7 +217,22 @@ try {
                   behavior: "instant",
                 }),
               );
-              await target.click({ trial: true });
+              await page.waitForFunction(async (selector) => {
+                const el = document.querySelector(selector)!;
+                const rect = el.getBoundingClientRect();
+                await new Promise(requestAnimationFrame);
+                const next = el.getBoundingClientRect();
+                return (
+                  rect.y === next.y &&
+                  rect.x === next.x &&
+                  el.contains(
+                    document.elementFromPoint(
+                      rect.left + Math.min(40, rect.width / 2),
+                      rect.top + Math.min(10, rect.height / 2),
+                    ),
+                  )
+                );
+              }, finding.selector);
               const [sample] = await reviewUnmeasuredContrast(page, [finding]);
               assert(sample);
               contrast.push(sample);
