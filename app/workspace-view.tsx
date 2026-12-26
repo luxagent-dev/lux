@@ -1,5 +1,10 @@
 "use client";
 
+import { useRef, useState } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Button } from "../web/arc/button.tsx";
+import { DialogFrame } from "../web/ui.tsx";
 import { Dashboard, WorkspaceLoading } from "../web/app.tsx";
 import { useAccountSession } from "./account-session";
 import "@cloudflare/kumo/styles/standalone";
@@ -25,22 +30,52 @@ export default function WorkspaceView({
 function SignedInDashboard(
   props: Omit<
     Parameters<typeof Dashboard>[0],
-    "accountAction" | "accountEmail" | "signOut"
+    "accountAction" | "accountEmail" | "signOut" | "signingOut"
   >,
 ) {
-  const { email, signOut } = useAccountSession();
+  const account = useAccountSession();
+  const signingOut = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const signOut = async () => {
+    if (signingOut.current) return;
+    // The provider owns navigation until the dashboard unmounts. A request
+    // already in flight may lose its session before that happens.
+    signingOut.current = true;
+    setFailed(false);
+    try {
+      await account.signOut();
+    } catch (error) {
+      // A self-hosted server action redirects on success.
+      unstable_rethrow(error);
+      signingOut.current = false;
+      setFailed(true);
+    }
+  };
   return (
-    <Dashboard
-      {...props}
-      accountEmail={email}
-      signOut={signOut}
-      accountAction={
-        // design-system: native button: the account row's text action, styled by .account-action.
-        <button className="account-action" onClick={signOut}>
-          Log out
-        </button>
-      }
-    />
+    <>
+      <Dashboard
+        {...props}
+        accountEmail={account.email}
+        signingOut={signingOut}
+        signOut={signOut}
+        accountAction={
+          // design-system: native button: the account row's text action, styled by .account-action.
+          <button className="account-action" onClick={signOut}>
+            Log out
+          </button>
+        }
+      />
+      {failed && (
+        <Dialog.Root open onOpenChange={setFailed}>
+          <DialogFrame
+            id="logout-failed"
+            title="Could not log out"
+            onClose={() => setFailed(false)}
+            footer={<Button onClick={signOut}>Try again</Button>}
+          />
+        </Dialog.Root>
+      )}
+    </>
   );
 }
 

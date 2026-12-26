@@ -7,7 +7,7 @@ import { useClerk, useUser } from "@clerk/nextjs";
 // account through this context, never from a sign-in SDK directly.
 export interface AccountSession {
   email?: string;
-  signOut: () => void;
+  signOut: () => Promise<void>;
 }
 
 const AccountSessionContext = createContext<AccountSession | null>(null);
@@ -21,12 +21,17 @@ export function useAccountSession() {
 // Clerk hooks need ClerkProvider above them.
 export function ClerkAccountSession({ children }: { children: ReactNode }) {
   const { user } = useUser();
-  const { signOut } = useClerk();
+  const clerk = useClerk();
   return (
     <AccountSessionContext.Provider
       value={{
         email: user?.primaryEmailAddress?.emailAddress,
-        signOut: () => void signOut(),
+        signOut: async () => {
+          // Before loading, Clerk queues signOut and resolves immediately,
+          // even if its script never arrives.
+          if (!clerk.loaded) throw new Error("Clerk is unavailable.");
+          await clerk.signOut();
+        },
       }}
     >
       {children}
@@ -46,9 +51,7 @@ export function LocalAccountSession({
   children: ReactNode;
 }) {
   return (
-    <AccountSessionContext.Provider
-      value={{ email, signOut: () => void signOut() }}
-    >
+    <AccountSessionContext.Provider value={{ email, signOut }}>
       {children}
     </AccountSessionContext.Provider>
   );
