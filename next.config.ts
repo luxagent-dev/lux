@@ -35,16 +35,14 @@ const config: NextConfig = {
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
   async redirects() {
-    return [
-      // The results page replaced these two. A link to one bug keeps its #id.
-      ...["/bugs", "/accuracy"].flatMap((source) =>
-        ["", ".md"].map((type) => ({
-          source: source + type,
-          destination: `/results${type}`,
-          permanent: true,
-        })),
-      ),
-    ];
+    // The results page replaced these two. A link to one bug keeps its #id.
+    return ["/bugs", "/accuracy"].flatMap((source) =>
+      ["", ".md"].map((type) => ({
+        source: source + type,
+        destination: `/results${type}`,
+        permanent: true,
+      })),
+    );
   },
   async rewrites() {
     return [
