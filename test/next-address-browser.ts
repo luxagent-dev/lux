@@ -100,6 +100,12 @@ try {
   ] as const)
     for (const width of [1440, 390]) {
       const at = `${label} ${width}`;
+      // Each width starts with the same unread finding. Opening it on the
+      // desktop otherwise removes it from the phone's unread view.
+      await pool.query(
+        "UPDATE lux_records SET data=data-'readBy' WHERE owner=$1 AND kind='finding' AND data ? 'readBy'",
+        [workspace || owner],
+      );
       const context = await browser.newContext({
         viewport: { width, height: 844 },
         reducedMotion: "reduce",
