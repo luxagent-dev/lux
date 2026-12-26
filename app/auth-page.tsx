@@ -1,3 +1,4 @@
+import { AccountHistory } from "./account-history";
 import type { ComponentProps, ReactNode } from "react";
 import type { SignIn } from "@clerk/nextjs";
 import AuthProvider from "./auth-provider";
@@ -72,6 +73,7 @@ const informationLinks = (["privacy", "terms", "support"] as const).map(
 export default function AuthPage({ children }: { children: ReactNode }) {
   return (
     <AuthProvider localization={authCopy}>
+      <AccountHistory local={identityKind() === "local"} />
       {/* The hosted service's pricing and policies do not apply to a self-hosted server. */}
       <AccountPage links={identityKind() === "local" ? [] : informationLinks}>
         {children}

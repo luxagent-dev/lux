@@ -105,7 +105,7 @@ export default async function Page({
             sso?.required ? (
               <>
                 Not the server owner?{" "}
-                <a href={authUrl("/sign-in", redirectUrl)}>
+                <a href={authUrl("/sso/start", redirectUrl)}>
                   Continue with {sso.name}
                 </a>
               </>

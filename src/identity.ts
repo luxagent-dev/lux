@@ -52,6 +52,8 @@ const personIds: Record<IdentityKind, RegExp> = {
     /^(?:owner|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
 };
 
+export const personIdPattern = () => personIds[identityKind()];
+
 export function personOwner(personId: string, kind = identityKind()) {
   ensure(personIds[kind].test(personId), "Account access is invalid.", 401);
   return `${kind}:${personId}`;

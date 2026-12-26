@@ -596,6 +596,9 @@ function ReviewSession({
     requestedNumber = bug ? undefined : number,
   ) {
     const version = ++revision.current;
+    // The color scheme lives in the query string. Changing it leaves the
+    // selected review alone, even while a decision refreshes the queue.
+    const opened = window.location.pathname + window.location.hash;
     setLoading(true);
     setError("");
     try {
@@ -627,7 +630,8 @@ function ReviewSession({
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      navigate(reviewPath(repository, selected?.id), true);
+      if (window.location.pathname + window.location.hash === opened)
+        navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
     } finally {
@@ -668,6 +672,7 @@ function ReviewSession({
       setSubmitError("Enter the change you need.");
       return;
     }
+    const submitted = revision.current;
     lock.current = true;
     setBusy(true);
     setSubmitError("");
@@ -688,7 +693,7 @@ function ReviewSession({
       setHistory((old) => [...old, result.message]);
       setNotice(result.message);
       setDialog("");
-      await load();
+      if (revision.current === submitted && root.current) await load();
     } catch (e) {
       setSubmitError((e as Error).message);
     } finally {

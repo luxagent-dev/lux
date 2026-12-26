@@ -35,6 +35,35 @@ process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 try {
+  // The owner form should start single sign-on without a second sign-in page.
+  app = await createHostedHTTPFixture({
+    LUX_IDENTITY: "local",
+    LUX_OWNER_EMAIL: "owner@forms.test",
+    LUX_OWNER_PASSWORD: randomUUID(),
+    LUX_REQUIRE_SSO: "true",
+    LUX_OIDC_ISSUER: "https://id.forms.test",
+    LUX_OIDC_CLIENT_ID: "forms",
+    LUX_OIDC_CLIENT_SECRET: randomUUID(),
+    LUX_OIDC_NAME: "Harbor",
+  });
+  const ownerPage = await browser.newPage();
+  for (const [destination, expected] of [
+    ["/?from=email#findings", "/?from=email#findings"],
+    ["//outside.test", "/"],
+  ] as const) {
+    await ownerPage.goto(
+      `${app.origin}/sign-in?password=owner&redirect_url=${encodeURIComponent(destination)}`,
+    );
+    assert.equal(
+      await ownerPage
+        .getByRole("link", { name: "Continue with Harbor" })
+        .getAttribute("href"),
+      `/sso/start?redirect_url=${encodeURIComponent(expected)}`,
+    );
+  }
+  await ownerPage.close();
+  await app.close();
+  app = undefined;
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
   const clerk = clerkBuildFixture();
@@ -599,20 +628,25 @@ try {
         await page.goto(origin + "/#agents", { waitUntil: "commit" });
         await page.locator(".lux-workspace").waitFor();
         assert(await page.locator(".slow-notice").first().isHidden());
-        await page
-          .getByText("This is taking longer than usual.", { exact: true })
-          .waitFor({ timeout: 10000 });
-        const insets = await page
-          .locator(".startup-notice")
-          .evaluate((notice) => {
+        const sample = await page.waitForFunction(
+          () => {
+            const notice = document.querySelector(".startup-notice");
+            if (!notice?.checkVisibility({ visibilityProperty: true })) return;
+            const message = notice.querySelector("span")!;
             const box = notice.getBoundingClientRect();
-            const message = notice
-              .querySelector("span")!
-              .getBoundingClientRect();
             const reload = notice.querySelector("a")!.getBoundingClientRect();
-            return [message.left - box.left, box.right - reload.right] as const;
-          });
-        assert.equal(insets[0], insets[1], `Notice spacing at ${width}`);
+            return {
+              text: message.textContent,
+              left: message.getBoundingClientRect().left - box.left,
+              right: box.right - reload.right,
+            };
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+        const insets = (await sample.jsonValue())!;
+        assert.equal(insets.text, "This is taking longer than usual.");
+        assert.equal(insets.left, insets.right, `Notice spacing at ${width}`);
         // React can intercept clicks while it waits for this document.
         await Promise.all([
           page.waitForRequest((request) => request.isNavigationRequest()),
@@ -663,12 +697,16 @@ try {
             .waitFor({ state: "attached" });
         }, 0);
         await page.locator(".lux-workspace:not(.starting)").waitFor();
-        const rows = page.locator(
-          "main:not([aria-busy]) .finding-list.pending",
-        );
-        await rows.waitFor({ state: "attached" });
+        // React can replace the list between resolving a locator and reading
+        // its style. Take the first sample while the list is still attached.
+        const sample = await page.waitForFunction(() => {
+          const rows = document.querySelector(
+            "main:not([aria-busy]) .finding-list.pending",
+          );
+          if (rows) return { delay: getComputedStyle(rows).animationDelay };
+        });
         assert.equal(
-          await rows.evaluate((el) => getComputedStyle(el).animationDelay),
+          (await sample.jsonValue())!.delay,
           "0.15s",
           "The first rows should still wait before appearing",
         );
