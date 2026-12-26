@@ -4151,10 +4151,6 @@ ol.reproduction-steps li {
   font-size: var(--text-md);
   margin: 0;
 }
-.review-queue-heading > .control-tooltip {
-  height: calc(var(--text-md) * 1.5);
-  align-items: center;
-}
 .review-queue-heading p {
   margin: var(--space-2) 0 0;
   font-size: var(--text-xs);
