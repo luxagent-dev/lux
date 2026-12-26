@@ -13,9 +13,7 @@ concurrency:
   group: lux-check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  # The Mac mini runs these checks. GitHub's machines take one only when the Mac
-  # mini already has a line or is testing a release. If this job can't run, the
-  # Mac mini is used.
+  # LUX_FEEDBACK_RUNNER selects the machine for pull request checks.
   route:
     if: github.server_url == 'https://github.com' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -32,12 +30,12 @@ jobs:
       - id: route
         run: node scripts/ci-route.mjs
         env:
-          FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER }}
+          FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
           GH_TOKEN: ${{ github.token }}
   test:
     needs: route
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || needs.route.outputs.runner || 'lux-mini-feedback' }}
+    runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || needs.route.outputs.runner || vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 6
     steps:
       # The time limit covers the work, not the wait for a machine or an earlier

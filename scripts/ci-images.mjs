@@ -60,8 +60,13 @@ function command(args, input) {
     );
   return result.stdout.trim();
 }
+// The Mac mini keeps the package layer, so it only checks the tag, in seconds.
+// A new layer is about 2 GB: its first download took 80 seconds on an idle Mac
+// mini and more than 60 beside release tests. This still leaves the five-minute
+// image job time to build and publish.
+const pullLimitMs = 180000;
 async function pullImage(image, authfile) {
-  const deadline = Date.now() + 60000;
+  const deadline = Date.now() + pullLimitMs;
   for (let attempt = 0; attempt < 2; attempt++) {
     const remaining = deadline - Date.now();
     assert(remaining > 0, "The registry read deadline expired.");
