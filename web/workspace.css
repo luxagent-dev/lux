@@ -857,6 +857,24 @@ span.frame-action {
   margin-top: var(--space-2);
   font-size: var(--text-xs);
 }
+/* Kumo's help text under a field looks like .hint. */
+.leading-snug.text-kumo-subtle {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+/* The label of any field looks like Kumo's own. */
+.model-choice,
+.review-speed,
+#verification-settings form > label,
+.setup-section > legend,
+label[for="contract-file"] {
+  font-weight: var(--font-weight-medium);
+}
+:is(.model-choice, .review-speed, #verification-settings form > label)
+  :is(input, select) {
+  font-weight: var(--font-weight-normal);
+}
 .cost-summary {
   margin-bottom: var(--space-6);
 }
@@ -2358,6 +2376,9 @@ span.frame-action {
   top: max(24px, 12dvh);
   translate: -50% 0;
 }
+.lux-dialog:focus {
+  outline: none;
+}
 .dialog-frame {
   display: flex;
   max-height: calc(100dvh - 48px);
@@ -2381,6 +2402,11 @@ span.frame-action {
   right: 0;
   left: auto;
 }
+/* A title or description can name a long address. */
+.dialog-heading > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .dialog-heading h2 {
   margin: 0;
 }
@@ -2395,6 +2421,29 @@ span.frame-action {
   overflow-y: auto;
   padding: var(--space-6);
 }
+/* The window's own padding is the space around what it shows, so the first and
+   the last item add none. */
+.dialog-body > :first-child,
+.dialog-body > :first-child > :first-child {
+  margin-top: 0;
+}
+.dialog-body > .options-panel > :first-child {
+  padding-top: 0;
+}
+.dialog-body > :last-child,
+.dialog-body > :last-child p:last-child,
+.dialog-body > :has(+ .preflight-list:empty) {
+  margin-bottom: 0;
+}
+/* A Kumo field or notice between other items keeps its distance to the next. */
+:where(.dialog-body > :is(.gap-2, .gap-3)):not(:last-child) {
+  margin-bottom: var(--space-3);
+}
+/* A Kumo notice has its own padding too. */
+p.leading-snug,
+.leading-snug > p {
+  margin-bottom: 0;
+}
 .dialog-footer {
   flex: 0 0 auto;
   justify-content: flex-end;
@@ -2406,6 +2455,7 @@ span.frame-action {
 #openai-form,
 #token-form,
 #outgoing-webhook-form,
+#continue-run-form,
 #workspace-form {
   display: grid;
   gap: var(--space-4);
@@ -2414,7 +2464,8 @@ span.frame-action {
 #openai-form .hint {
   margin: 0;
 }
-#editor-form .model-choice {
+#editor-form .model-choice,
+#continue-run-form > p {
   margin: 0;
 }
 .model-pricing,
@@ -3040,11 +3091,11 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   .lux-sidebar [data-sidebar="trigger"],
   .table-card td button,
   .lux-filter-pills button,
-  .dialog-heading button {
+  .dialog-heading button:not(.dialog-close) {
     min-height: 44px;
   }
   .table-card td button,
-  .dialog-heading button {
+  .dialog-heading button:not(.dialog-close) {
     min-width: 44px;
   }
 }
@@ -3409,7 +3460,7 @@ textarea,
   padding: var(--space-4) var(--space-5);
   align-items: center;
 }
-#agent-connections .dialog-heading button,
+#agent-connections .dialog-heading button:not(.dialog-close),
 #agent-connections .dialog-body button {
   min-width: 44px;
   min-height: 44px;
@@ -4502,6 +4553,12 @@ ol.reproduction-steps li {
 }
 .review-workspace .description-panel > .sheet-heading {
   flex-shrink: 0;
+  /* Room for the close button's focus outline. */
+  padding: var(--space-1) var(--space-1) var(--space-1) 0;
+}
+/* The close button is level with the title beside it. */
+.review-workspace .sheet-heading > :is(h2, h3) {
+  margin-bottom: 0;
 }
 .review-workspace .description-content {
   min-height: 0;
@@ -7862,7 +7919,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 #token-editor .dialog-heading {
   padding: var(--space-5) var(--space-5) 0;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-3);
   border-bottom: 0;
 }
 #token-editor .dialog-heading > div:first-child {
@@ -8119,7 +8176,7 @@ body:has(.agent-list-resizer[data-dragging]) {
   #token-editor .token-footer-note {
     flex-basis: 100%;
   }
-  #token-editor button {
+  #token-editor button:not(.dialog-close) {
     min-height: 44px;
   }
   #token-editor [data-kumo-part="item-label"] {
@@ -8170,7 +8227,7 @@ body:has(.agent-list-resizer[data-dragging]) {
   #finding-github-issue .dialog-footer {
     padding: var(--space-4);
   }
-  #finding-github-issue button,
+  #finding-github-issue button:not(.dialog-close),
   #finding-github-issue a {
     min-height: 44px;
   }
@@ -9270,7 +9327,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 .invite-note {
   margin: 0;
   color: var(--color-kumo-subtle);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 .invite-actions {
   display: flex;
@@ -11001,6 +11058,56 @@ input[type="search"]::-webkit-search-cancel-button {
   .arc-square,
   .arc-button.frame-action {
     width: 44px;
+  }
+}
+/* The close button of every window and panel: a small square. */
+.control-tooltip:has(> .dialog-close) {
+  --close: calc(var(--u) * 1.75);
+}
+/* In a window it is level with the title's first line, with the X on the
+   window's right padding. */
+.dialog-heading > .control-tooltip:has(> .dialog-close) {
+  flex: none;
+  height: calc(var(--text-xl) * 1.5);
+  align-items: center;
+  /* The X is half as wide as its icon. */
+  margin-right: calc((var(--u) * 0.53125 - var(--close)) / 2);
+}
+.arc-button.dialog-close {
+  width: var(--close);
+  height: var(--close);
+  min-height: 0;
+  border-radius: var(--radius-control);
+}
+.arc-button.dialog-close > svg {
+  width: calc(var(--u) * 1.0625);
+  height: calc(var(--u) * 1.0625);
+}
+/* Reviews draws its other icons thinner. */
+.arc-button.dialog-close > svg path {
+  stroke-width: 1.5px;
+}
+@media (min-width: 901px) {
+  .control-tooltip:has(> .dialog-close) {
+    --close: calc(var(--u) * 2.125);
+  }
+}
+@media (max-width: 1023px), (pointer: coarse) {
+  /* There is room for a finger. Only the small square is drawn. */
+  .dialog-close::after {
+    position: absolute;
+    inset: calc((100% - 44px) / 2) -6px;
+    /* More on the left: some windows end 6px to the right on a phone. */
+    left: calc(100% + 6px - 44px);
+    content: "";
+  }
+  /* The description panel cuts off what runs over its edges. */
+  .review-workspace .description-panel > .sheet-heading {
+    min-height: 44px;
+    padding-right: var(--space-2);
+  }
+  .review-source-search {
+    gap: var(--space-4);
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -19,7 +26,7 @@ import {
   TrashIcon,
   UserPlusIcon,
 } from "./icons.tsx";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { ControlTooltip, DialogFrame, focusAfterKey } from "./ui.tsx";
 
 export const workspaceRoleDescriptions: Record<WorkspaceRole, string> = {
   admin: "Everything, including members, security and billing",
@@ -159,6 +166,7 @@ export function InviteForm({
   const [rows, setRows] = useState<InviteRow[]>(() => [blankRow()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
   const filled = rows.filter((row) => row.email.trim());
   const update = (id: string, change: Partial<InviteRow>) =>
     setRows((current) =>
@@ -235,9 +243,15 @@ export function InviteForm({
                   icon={<TrashIcon />}
                   aria-label={`Remove email ${index + 1}`}
                   disabled={busy}
-                  onClick={() =>
-                    setRows((current) => current.filter((r) => r.id !== row.id))
-                  }
+                  onClick={() => {
+                    // With 20 rows, the button to add one comes back first.
+                    flushSync(() =>
+                      setRows((current) =>
+                        current.filter((r) => r.id !== row.id),
+                      ),
+                    );
+                    focusAfterKey(addButton.current);
+                  }}
                 />
               </ControlTooltip>
             ) : null}
@@ -246,6 +260,7 @@ export function InviteForm({
       </div>
       {rows.length < 20 ? (
         <Button
+          ref={addButton}
           variant="ghost"
           className="invite-add"
           icon={<PlusIcon />}
