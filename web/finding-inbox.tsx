@@ -544,24 +544,38 @@ export function FindingInbox({
     beside?.finding?.id === openId ? beside?.finding : undefined;
   useEffect(() => {
     if (!split || !openId) followed.current = undefined;
-    if (!split || !openId || !queue || followed.current === openId) return;
-    let index = shown.current.ids.indexOf(openId);
+    if (!queue || queue.page !== page) return;
+
+    // Reading the last unread finding can empty its page on the server.
+    // Count the row kept beside the detail, even while that detail loads.
+    const following = split && openId && followed.current !== openId;
+    let index = openId ? shown.current.ids.indexOf(openId) : -1;
+    const saved =
+      following && index < 0
+        ? [savedFindingView(), arrivedWith].find(
+            (view) => view?.hash === viewHash && view.ids.includes(openId),
+          )
+        : undefined;
+    const at =
+      saved && openId ? saved.start + saved.ids.indexOf(openId) : undefined;
+    const last = Math.max(1, Math.ceil(queue.total / queue.pageSize));
+    const next =
+      at !== undefined
+        ? Math.floor(at / FINDINGS_PAGE) + 1
+        : shown.current.ids.length
+          ? page
+          : Math.min(page, last);
+    if (next !== page) {
+      setSelected([]);
+      setPage(next);
+      return;
+    }
+    if (!following || !openId) return;
     if (index < 0) {
-      const saved = [savedFindingView(), arrivedWith].find(
-        (view) => view?.hash === viewHash && view.ids.includes(openId),
-      );
-      if (!saved) {
+      if (at === undefined) {
         followed.current = openId;
         return;
       }
-      const at = saved.start + saved.ids.indexOf(openId);
-      const next = Math.floor(at / FINDINGS_PAGE) + 1;
-      if (next !== page) {
-        setPage(next);
-        setSelected([]);
-        return;
-      }
-      // Read, then reloaded: a list of unread findings came back without it.
       if (!openFinding) return;
       index = at - (page - 1) * FINDINGS_PAGE;
     }
@@ -676,12 +690,6 @@ export function FindingInbox({
       void request<FindingQueue>("/api/findings/search", "POST", query)
         .then((value) => {
           if (attempt !== sequence.current) return;
-          // Another tab can shrink the list while this history entry is away.
-          const last = Math.max(1, Math.ceil(value.total / value.pageSize));
-          if (page > last) {
-            setPage(last);
-            return;
-          }
           // An answer from before a finding was read still calls it unread.
           const since = [...readTimes.current]
             .filter(([, time]) => time > started)
