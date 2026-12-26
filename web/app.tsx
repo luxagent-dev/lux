@@ -812,7 +812,7 @@ export function Dashboard({
     },
     [],
   );
-  const workspaces = useWorkspaceList(request, !!state?.hosted);
+  const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
@@ -5210,7 +5210,7 @@ function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
   );
   return (
     <SearchPage
-      key={props.workspaceOwner}
+      key={props.state.csrf}
       unreadMarks={props.state.permissions?.includes("write") ?? true}
       request={props.request}
       owner={props.workspaceOwner}

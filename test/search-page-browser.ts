@@ -51,7 +51,7 @@ async function seed(workspace: string | undefined, only: string) {
       [workspace || `clerk:${owner}`, kind, record.id, JSON.stringify(record)],
     );
   const project = await call("/projects", {
-    name: "Checkout shop",
+    name: `Checkout shop ${only}`,
     origin: "https://shop.example.test",
   });
   const agent = await call("/agents", {
@@ -132,7 +132,11 @@ async function seed(workspace: string | undefined, only: string) {
 }
 const personal = await seed(undefined, "personal");
 const shared = await seed(company, "company");
-const app = await enterpriseBrowser(f, "search-page");
+let signedInAs: string | undefined;
+const app = await enterpriseBrowser(
+  { ...f, call: (user, ...args) => f.call(signedInAs ?? user, ...args) },
+  "search-page",
+);
 const field = (page: Page) =>
   page.getByRole("searchbox", { name: "Search this workspace", exact: true });
 const group = (page: Page, name: string) =>
@@ -245,6 +249,89 @@ try {
       assert.equal(response.status, 200);
       assert.deepEqual(response.data.items, []);
     }
+  }
+  // A second tab changes the shared workspace cookie or signs in as someone
+  // else. Returning must replace both the rows and the filter choices.
+  for (const change of ["workspace", "account"] as const) {
+    const { context, page } = await app.page(owner, "", 1440, "dark");
+    const origin = new URL(page.url()).origin;
+    await page.goto(`${origin}/search#search?q=slow&type=finding`);
+    await rows(page, 25);
+    const ids = () =>
+      page
+        .locator(".search-page [data-finding-id]")
+        .evaluateAll((items) =>
+          items.map((item) => item.getAttribute("data-finding-id")),
+        );
+    const previous = new Set(await ids());
+    const projects = async () => {
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByRole("menuitem", { name: /^Project/ }).click();
+    };
+    await projects();
+    const oldName = page.getByRole("menuitemradio", {
+      name: "Checkout shop personal",
+    });
+    await oldName.waitFor();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").first().waitFor({ state: "detached" });
+    const other = await context.newPage();
+    await other.goto(origin);
+    await other.locator("[data-inbox-ready]").waitFor();
+    if (change === "workspace") {
+      await other.locator(".lux-sidebar .workspace-switcher").click();
+      await other.getByRole("menuitem", { name: "Switch workspace" }).click();
+      await other.getByRole("menuitemradio", { name: /^Northwind/ }).click();
+      await other
+        .locator(".lux-sidebar .workspace-switcher")
+        .filter({ hasText: "Northwind" })
+        .waitFor();
+    } else {
+      signedInAs = viewer;
+      await other.goto(`${origin}/search`);
+      await field(other).waitFor();
+    }
+    // Headless tabs can both stay visible, so send the same return event.
+    const refreshed = page.waitForResponse(/\/api\/state\?revision=/);
+    await page.bringToFront();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    assert.equal((await refreshed).status(), 200);
+    const count = page.locator(".search-page > [role=status]");
+    if (change === "workspace") {
+      await page
+        .locator(".lux-sidebar .workspace-switcher")
+        .filter({ hasText: "Northwind" })
+        .waitFor();
+      await rows(page, 25);
+      await page
+        .getByRole("button", { name: "Show more", exact: true })
+        .click();
+      await rows(page, 29);
+      assert.equal(await count.textContent(), "29 results shown");
+    } else {
+      await page.getByText("Nothing matches “slow”").waitFor();
+      assert.equal(await count.textContent(), "0 results shown");
+      assert.equal(
+        await page.getByRole("button", { name: "Show more" }).count(),
+        0,
+      );
+    }
+    assert(!(await ids()).some((id) => previous.has(id)), change);
+    await projects();
+    await page
+      .getByRole("menuitemradio", { name: "All projects", exact: true })
+      .waitFor();
+    if (change === "workspace")
+      await page
+        .getByRole("menuitemradio", { name: "Checkout shop company" })
+        .waitFor();
+    assert.equal(await oldName.count(), 0, change);
+    signedInAs = undefined;
+    await context.close();
+    console.log(`changed ${change} in another tab: passed`);
   }
   for (const [label, user, workspace, data, other] of [
     ["personal", owner, "", personal, "company"],
