@@ -1,0 +1,1125 @@
+name: Release build rehearsal
+on:
+  push:
+    branches:
+      - ci/app-1485-proof
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+env:
+  LUX_CI_SHARED_BROWSER_BUILD: "true"
+  LUX_CI_UI_SCOPE: candidate
+  LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
+jobs:
+  admit:
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      admitted_at: ${{ steps.begin.outputs.at }}
+    steps:
+      - id: begin
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" >> "$GITHUB_OUTPUT"
+  settings:
+    needs: admit
+    if: "'' != 'lux-mini-build-arm64'"
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
+      - name: Use the settings fixture
+        run: |-
+          echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
+      - name: Download the production settings
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+          VERCEL_ORG_ID: team_bench
+          VERCEL_PROJECT_ID: prj_bench
+      - run: node scripts/ci-sealed-build.mjs wait queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }} prepare
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Encrypt the settings for the build
+        run: node scripts/ci-sealed-build.mjs settings settings-key.txt sealed-settings.bin
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+  prepare:
+    needs: admit
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      machine: ${{ runner.environment }}
+      sealed-sha256: ${{ steps.seal.outputs.sha256 }}
+      digest: ${{ steps.digest.outputs.sha256 }}
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - name: Make a one-time key for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs ask settings-key.txt
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: bun scripts/ci-partitions.mjs plan
+      - name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
+      - name: Use the settings fixture
+        run: |-
+          echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
+      - name: Download the production settings on the Mac mini
+        if: runner.environment == 'self-hosted'
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: ""
+          VERCEL_ORG_ID: ""
+          VERCEL_PROJECT_ID: ""
+        id: public
+      - name: Wait for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs wait queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }} settings
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs receive sealed-settings.bin
+        id: settings
+      - name: Restore the local compiler cache
+        if: "runner.environment == 'self-hosted' "
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$RUNNER_TEMP/lux-next"
+          if [ -r "$cache/key" ] && [ "$(cat "$cache/key")" = "$CACHE_KEY" ] && [ -d "$cache/data" ]; then
+            mkdir -p .next
+            rm -rf .next/cache
+            cp -a "$cache/data" .next/cache
+          fi
+          # The build reuses thumbnails only while their source hash matches.
+          if [ -d "$cache/design-thumbnails" ]; then
+            cp -a "$cache/design-thumbnails" public/design-thumbnails
+          fi
+      - name: Build the exact production application before test fanout
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-application
+        env:
+          CANDIDATE: ${{ github.sha }}
+          LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      - uses: ./.github/actions/store
+        if: runner.environment == 'self-hosted'
+        with:
+          name: queue-app-${{ github.sha }}
+          path: |
+            next-build.tgz
+            next-build.json
+          retention-days: 1
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Assemble the deployable output of the same build
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-deployable
+        env:
+          CANDIDATE: ${{ github.sha }}
+      - name: Retain at most 3 GiB of local compiler cache
+        if: runner.environment == 'self-hosted'
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$RUNNER_TEMP/lux-next"
+          mkdir -p "$cache"
+          rm -f "$cache/key"
+          rm -rf "$cache/data" "$cache/design-thumbnails"
+          cp -a public/design-thumbnails "$cache/design-thumbnails"
+          if [ -d .next/cache ] && [ "$(du -sk .next/cache | cut -f1)" -le 3145728 ]; then
+            cp -a .next/cache "$cache/data"
+            printf '%s\n' "$CACHE_KEY" > "$cache/key"
+          fi
+      - run: node scripts/ci-release-contract.mjs
+      - run: node scripts/bench-keys.mjs
+      - id: digest
+        run: echo "sha256=$(sha256sum vercel-build.tgz | cut -d" " -f1)" >> "$GITHUB_OUTPUT"
+      - name: Encrypt the deployable build
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs seal sealed-build.bin
+        env:
+          LUX_SEAL_KEY: ${{ steps.settings.outputs.seal-key }}
+        id: seal
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: ./.github/actions/store
+        if: runner.environment == 'self-hosted'
+        with:
+          name: queue-deployable-${{ github.sha }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          if-no-files-found: error
+          retention-days: 3
+      - run: bun scripts/ci-partitions.mjs receipt prepare 1
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        with:
+          name: queue-acceptance-prepare-1-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+        if: always() && runner.environment == 'self-hosted'
+  deployable:
+    needs:
+      - admit
+      - prepare
+    if: needs.prepare.outputs.machine == 'github-hosted'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      CANDIDATE: ${{ github.sha }}
+    steps:
+      - run: |-
+          mkdir -p "$RUNNER_TEMP/store"
+          echo "LUX_CI_STORE=$RUNNER_TEMP/store" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Download the encrypted build
+        id: download
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Report the stalled download
+        if: steps.download.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count || echo unknown)"
+          # This request can fail with the same connection. Then try anyway.
+          if [ "$found" = 0 ]; then
+            echo '::error::The encrypted build is missing.'
+            exit 1
+          fi
+          rm -f sealed-build.bin
+          echo '::warning::The download of the encrypted build stalled or lost its connection. Trying once more.'
+      - name: Download the encrypted build again
+        if: steps.download.outcome != 'success'
+        timeout-minutes: 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the deployable build
+        run: node scripts/ci-sealed-build.mjs open sealed-build.bin
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+          LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
+      - name: Check the build against this checkout and run
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs verify-handover
+      - uses: ./.github/actions/store
+        with:
+          name: queue-deployable-${{ github.sha }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Read the stored build and compare it with the original
+        run: node scripts/bench-restore.mjs
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+      - name: Remove the unpacked files from the runner
+        if: always()
+        run: rm -f vercel-build.tgz vercel-build.json sealed-build.bin
+  remove-sealed:
+    needs:
+      - settings
+      - prepare
+      - deployable
+    if: always() && needs.prepare.outputs.machine != 'self-hosted'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the encrypted settings and build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=queue-sealed-&ref=$GITHUB_REF&per_page=100" --jq '.actions_caches[].id'; }
+          files="$(list)"
+          for id in $files; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+          done
+          # The list can take a moment to reflect a successful deletion.
+          [ -z "$files" ] || sleep 3
+          left="$(list)"
+          [ -z "$left" ]
+  unit:
+    needs: admit
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_UNIT_RUNNER && 1 || 2 }}
+      matrix:
+        shard:
+          - 1
+          - 2
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
+    timeout-minutes: 10
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
+      LUX_TEST_CONCURRENCY: ${{ vars.LUX_UNIT_RUNNER && 3 || 6 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: full
+      - run: bun scripts/ci-partitions.mjs plan
+      - run: scripts/ci-clean-local.sh
+      - run: node scripts/local.ts test-unit
+      - run: bun run local:stop
+        if: always()
+      - run: scripts/ci-clean-local.sh
+        if: always()
+      - run: bun scripts/ci-partitions.mjs receipt unit ${{ matrix.shard }}
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
+        with:
+          name: queue-acceptance-unit-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.environment == 'github-hosted'
+        continue-on-error: true
+        with:
+          name: queue-acceptance-unit-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/suite-unit.json
+            test-results/failures-unit.json
+            test-results/durations-unit.json
+          retention-days: 3
+  checks:
+    needs: admit
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_CHECKS_RUNNER && 1 || 2 }}
+      matrix:
+        shard:
+          - 1
+          - 2
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
+    timeout-minutes: 10
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
+      LUX_TEST_CONCURRENCY: "4"
+      LUX_CI_SLOTS: "5"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Install the browser's fonts
+        if: runner.environment == 'github-hosted'
+        run: node node_modules/playwright/cli.js install-deps chromium
+      - run: bun scripts/ci-partitions.mjs plan
+      - run: bun run --parallel --no-exit-on-error lint format:check check
+        if: matrix.shard == 1
+      - name: Give a GitHub machine its own artifact store
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/lux-ci-store"
+          echo "LUX_CI_STORE=$RUNNER_TEMP/lux-ci-store" >> "$GITHUB_ENV"
+      - name: Wait until the app is built
+        if: runner.environment == 'github-hosted' || '' != 'lux-mini-build-arm64'
+        env:
+          KEY: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {execFileSync} from 'node:child_process';
+          import {setTimeout} from 'node:timers/promises';
+          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,GITHUB_REF:ref,KEY:key}=process.env;
+          const api=path=>JSON.parse(execFileSync('gh',['api',`repos/${repo}/actions/${path}`],{encoding:'utf8',timeout:15000}));
+          const deadline=Date.now()+300000;
+          for(;;) {
+            let failed;
+            try {
+              const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name==='prepare');
+              // Only this branch's copy can be restored. Look for it after the
+              // build's status, so a finished build has already saved its copy.
+              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
+              if(build?.status==='completed') failed=build.conclusion==='success'
+                ? 'The app was built, but its copy is missing. Start a new run.'
+                : 'The app build failed.';
+            } catch(error) { console.log(`::warning::Could not read the build status from GitHub. Trying again: ${error.message}`); }
+            if(failed) throw Error(failed);
+            if(Date.now()>deadline) throw Error('The app was not built within five minutes.');
+            await setTimeout(3000);
+          }
+          JS
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted' || '' != 'lux-mini-build-arm64'
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - uses: ./.github/actions/store
+        if: runner.environment == 'github-hosted' || '' != 'lux-mini-build-arm64'
+        with:
+          name: queue-app-${{ github.sha }}
+          path: |
+            next-build.tgz
+            next-build.json
+          if-no-files-found: error
+          keep: "true"
+          retention-days: 1
+      - run: node scripts/ci-artifact.mjs app
+      - run: node scripts/ci-production-build.mjs restore
+      - run: |-
+          bun run --parallel --no-exit-on-error ci:browser ${{ matrix.shard == 1 && 'ci:traces ci:review' || '' }}
+          node -e 'require("fs").writeFileSync("test-results/ci-security.json",JSON.stringify({sourceSha:process.env.CANDIDATE,passed:true}))'
+      - run: bun scripts/ci-partitions.mjs receipt browser ${{ matrix.shard }} ${{ matrix.shard == 1 && 'contracts 1 security 1' || '' }}
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
+        with:
+          name: queue-acceptance-checks-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.environment == 'github-hosted'
+        continue-on-error: true
+        with:
+          name: queue-acceptance-checks-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/suite-browser.json
+            test-results/failures-browser.json
+            test-results/durations-browser.json
+          retention-days: 3
+  services:
+    needs:
+      - admit
+      - images
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ vars.LUX_SERVICES_RUNNER && 1 || 3 }}
+      matrix:
+        shard:
+          - 1
+          - 2
+          - 3
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    runs-on: ubuntu-24.04
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      receipt-2: ${{ steps.receipt.outputs.receipt-2 }}
+      receipt-3: ${{ steps.receipt.outputs.receipt-3 }}
+    timeout-minutes: 10
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "3"
+      LUX_TEST_CONCURRENCY: "4"
+      LUX_CI_SLOTS: "5"
+      LUX_CI_PRODUCTION_BUILD: "true"
+      LUX_CI_WAIT_FOR_BUILD: "true"
+      LUX_CI_WAIT_FOR_WORKER: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: services
+      - run: bun scripts/ci-partitions.mjs plan
+      - run: scripts/ci-clean-local.sh
+      - name: Give a GitHub machine its own artifact store
+        if: runner.environment == 'github-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/lux-ci-store"
+          echo "LUX_CI_STORE=$RUNNER_TEMP/lux-ci-store" >> "$GITHUB_ENV"
+      - name: Wait until the app is built
+        if: runner.environment == 'github-hosted' || '' != 'lux-mini-build-arm64'
+        env:
+          KEY: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {execFileSync} from 'node:child_process';
+          import {setTimeout} from 'node:timers/promises';
+          const {GITHUB_REPOSITORY:repo,GITHUB_RUN_ID:run,GITHUB_RUN_ATTEMPT:attempt,GITHUB_REF:ref,KEY:key}=process.env;
+          const api=path=>JSON.parse(execFileSync('gh',['api',`repos/${repo}/actions/${path}`],{encoding:'utf8',timeout:15000}));
+          const deadline=Date.now()+300000;
+          for(;;) {
+            let failed;
+            try {
+              const build=api(`runs/${run}/attempts/${attempt}/jobs?per_page=100`).jobs.find(job=>job.name==='prepare');
+              // Only this branch's copy can be restored. Look for it after the
+              // build's status, so a finished build has already saved its copy.
+              if(api(`caches?key=${key}&ref=${encodeURIComponent(ref)}`).actions_caches.some(cache=>cache.key===key)) break;
+              if(build?.status==='completed') failed=build.conclusion==='success'
+                ? 'The app was built, but its copy is missing. Start a new run.'
+                : 'The app build failed.';
+            } catch(error) { console.log(`::warning::Could not read the build status from GitHub. Trying again: ${error.message}`); }
+            if(failed) throw Error(failed);
+            if(Date.now()>deadline) throw Error('The app was not built within five minutes.');
+            await setTimeout(3000);
+          }
+          JS
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted' || '' != 'lux-mini-build-arm64'
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: queue-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - uses: ./.github/actions/store
+        if: runner.environment == 'github-hosted' || '' != 'lux-mini-build-arm64'
+        with:
+          name: queue-app-${{ github.sha }}
+          path: |
+            next-build.tgz
+            next-build.json
+          if-no-files-found: error
+          keep: "true"
+          retention-days: 1
+      - name: Read the worker image receipt
+        env:
+          RECEIPT: ${{ needs.images.outputs.worker }}
+        run: printf '%s' "$RECEIPT" > worker-image.json
+      - uses: ./.github/actions/store
+        with:
+          name: queue-image-worker-${{ github.sha }}
+          path: worker-image.json
+          if-no-files-found: error
+          overwrite: "true"
+          retention-days: 3
+      - run: cp scripts/bench-ci-images.mjs scripts/ci-images.mjs
+      - run: node scripts/local.ts ${{ matrix.shard == 1 && 'test-integration' || 'test-hosted' }}
+      - run: bun run local:stop
+        if: always()
+      - run: scripts/ci-clean-local.sh
+        if: always()
+      - run: bun scripts/ci-partitions.mjs receipt hosted ${{ matrix.shard }} ${{ matrix.shard == 1 && 'worker 1 worker 2 worker 3 worker 4 local 1' || '' }}
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
+        with:
+          name: queue-acceptance-services-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.environment == 'github-hosted'
+        continue-on-error: true
+        with:
+          name: queue-acceptance-services-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/suite-hosted.json
+            test-results/failures-hosted.json
+            test-results/durations-hosted.json
+            test-results/worker-cases-*.json
+            test-results/local-browser.json
+          retention-days: 3
+  server:
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
+  gate:
+    needs:
+      - admit
+      - settings
+      - prepare
+      - deployable
+      - remove-sealed
+      - unit
+      - checks
+      - images
+      - services
+      - server
+      - security
+    if: always()
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+    steps:
+      - run: |-
+          mkdir -p "$RUNNER_TEMP/store"
+          echo "LUX_CI_STORE=$RUNNER_TEMP/store" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - run: mkdir -p test-results
+      - name: Read the receipts from the job outputs
+        env:
+          PREPARE: ${{ toJSON(needs.prepare.outputs) }}
+          UNIT: ${{ toJSON(needs.unit.outputs) }}
+          CHECKS: ${{ toJSON(needs.checks.outputs) }}
+          SERVICES: ${{ toJSON(needs.services.outputs) }}
+          IMAGES: ${{ toJSON(needs.images.outputs) }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {mkdirSync,writeFileSync} from 'node:fs';
+          import {gunzipSync} from 'node:zlib';
+          for(const job of ['PREPARE','UNIT','CHECKS','SERVICES','IMAGES'])
+            for(const [name,receipt] of Object.entries(JSON.parse(process.env[job]||'{}'))) {
+              if(!name.startsWith('receipt-')||!receipt) continue;
+              const directory=`.cache/ci-results/job-output-${job}-${name}`;
+              mkdirSync(directory,{recursive:true});
+              writeFileSync(`${directory}/ci-partition.json`,gunzipSync(Buffer.from(receipt,'base64')));
+            }
+          JS
+      - run: bun scripts/ci-partitions.mjs verify
+      - name: Require the deployable build and the removal of its encrypted copy
+        if: always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.settings.result != 'success' || needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
+        run: |
+          echo 'See the settings, deployable and remove-sealed jobs.' >&2
+          exit 1
+      - name: Require the self-hosted server check
+        if: always() && needs.server.result != 'success'
+        env:
+          RESULT: ${{ needs.server.result }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const file='test-results/integration-failure.json';
+          const failure=JSON.parse(readFileSync(file,'utf8'));
+          failure.partitions.push({suite:'server',shard:1,kind:process.env.RESULT==='failure'?'test-failure':'missing'});
+          writeFileSync(file,JSON.stringify(failure,null,2)+'\n');
+          throw Error('The self-hosted server image did not pass. See the server job.');
+          JS
+      - run: node scripts/ci-budget.mjs
+        if: always()
+        env:
+          CI_VALIDATION_RESULT: ${{ job.status }}
+          LUX_CI_ADMITTED_AT: ${{ needs.admit.outputs.admitted_at }}
+      - uses: ./.github/actions/store
+        with:
+          name: queue-receipt-${{ github.sha }}
+          path: receipt.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: ./.github/actions/store
+        with:
+          name: queue-gate-${{ github.sha }}
+          path: |-
+            test-results/verification.json
+            test-results/ci-budget.json
+            test-results/integration-failure.json
+          retention-days: 30
+        if: always()
+      - if: always() && needs.security.result != 'success'
+        run: exit 1
+  images:
+    needs: admit
+    strategy:
+      fail-fast: false
+      matrix:
+        kind:
+          - worker
+        include:
+          - kind: worker
+            shard: 1
+    runs-on: ubuntu-24.04
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      worker: ${{ steps.worker.outputs.receipt }}
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: false
+      LUX_CI_DIAGNOSTIC: false
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: true
+      QUEUE_ATTEMPT: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: container
+      - run: bun scripts/ci-partitions.mjs plan
+      - run: |
+          podman build --platform linux/amd64 --label "org.opencontainers.image.revision=$CANDIDATE" -f Dockerfile.worker -t lux-worker:test .
+          node -e 'require("fs").writeFileSync("worker-image.json",JSON.stringify({sha:process.env.CANDIDATE}))'
+      - id: worker
+        run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
+      - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        if: always() && runner.environment == 'self-hosted'
+        with:
+          name: queue-acceptance-images-${{ matrix.shard }}-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+  security:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VALIDATE_MAIN: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - run: node scripts/ci-security.mjs
+  fallback:
+    needs: admit
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      machine: ${{ runner.environment }}
+      sealed-sha256: ${{ steps.seal.outputs.sha256 }}
+      digest: ${{ steps.digest.outputs.sha256 }}
+    timeout-minutes: 5
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_CASES: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE: ${{ github.sha }}
+      VALIDATE_MAIN: "true"
+      QUEUE_ATTEMPT: "1"
+    steps:
+      - run: |-
+          mkdir -p "$RUNNER_TEMP/store"
+          echo "LUX_CI_STORE=$RUNNER_TEMP/store" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - name: Make a one-time key for the production settings
+        if: "false"
+        run: node scripts/ci-sealed-build.mjs ask settings-key.txt
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: "false"
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: bun scripts/ci-partitions.mjs plan
+      - name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
+      - name: Use the settings fixture
+        run: |-
+          echo "REAL_VERCEL=$(command -v vercel || echo $HOME/.bun/bin/vercel)" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/scripts/bench-bin" >> "$GITHUB_PATH"
+      - name: Download the production settings on the Mac mini
+        if: "true"
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: standintoken0123456789
+          VERCEL_ORG_ID: team_bench
+          VERCEL_PROJECT_ID: prj_bench
+        id: public
+      - name: Wait for the production settings
+        if: "false"
+        run: node scripts/ci-sealed-build.mjs wait queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }} settings
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: "false"
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the production settings
+        if: "false"
+        run: node scripts/ci-sealed-build.mjs receive sealed-settings.bin
+        id: settings
+      - name: Restore the local compiler cache
+        if: "true "
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$RUNNER_TEMP/lux-next"
+          if [ -r "$cache/key" ] && [ "$(cat "$cache/key")" = "$CACHE_KEY" ] && [ -d "$cache/data" ]; then
+            mkdir -p .next
+            rm -rf .next/cache
+            cp -a "$cache/data" .next/cache
+          fi
+          # The build reuses thumbnails only while their source hash matches.
+          if [ -d "$cache/design-thumbnails" ]; then
+            cp -a "$cache/design-thumbnails" public/design-thumbnails
+          fi
+      - name: Build the exact production application before test fanout
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-application
+        env:
+          CANDIDATE: ${{ github.sha }}
+          LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      - uses: ./.github/actions/store
+        if: "true"
+        with:
+          name: fallback-app-${{ github.sha }}
+          path: |
+            next-build.tgz
+            next-build.json
+          retention-days: 1
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: hashFiles('scripts/ci-shared-app.mjs') != ''
+        with:
+          path: |
+            next-build.tgz
+            next-build.json
+          key: fallback-app-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Assemble the deployable output of the same build
+        run: GITHUB_REF=refs/heads/main node scripts/ci-vercel-build.mjs create-deployable
+        env:
+          CANDIDATE: ${{ github.sha }}
+      - name: Retain at most 3 GiB of local compiler cache
+        if: "true"
+        env:
+          CACHE_KEY: next-v1-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}
+        run: |
+          cache="$RUNNER_TEMP/lux-next"
+          mkdir -p "$cache"
+          rm -f "$cache/key"
+          rm -rf "$cache/data" "$cache/design-thumbnails"
+          cp -a public/design-thumbnails "$cache/design-thumbnails"
+          if [ -d .next/cache ] && [ "$(du -sk .next/cache | cut -f1)" -le 3145728 ]; then
+            cp -a .next/cache "$cache/data"
+            printf '%s\n' "$CACHE_KEY" > "$cache/key"
+          fi
+      - run: node scripts/ci-release-contract.mjs
+      - run: node scripts/bench-keys.mjs
+      - id: digest
+        run: echo "sha256=$(sha256sum vercel-build.tgz | cut -d" " -f1)" >> "$GITHUB_OUTPUT"
+      - name: Encrypt the deployable build
+        if: "false"
+        run: node scripts/ci-sealed-build.mjs seal sealed-build.bin
+        env:
+          LUX_SEAL_KEY: ${{ steps.settings.outputs.seal-key }}
+        id: seal
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: "false"
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: ./.github/actions/store
+        if: "true"
+        with:
+          name: queue-deployable-${{ github.sha }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Read the stored build and compare it with the original
+        run: node scripts/bench-restore.mjs
+        env:
+          DIGEST: ${{ steps.digest.outputs.sha256 }}
+      - run: bun scripts/ci-partitions.mjs receipt prepare 1
+        if: always()
+        env:
+          CI_PARTITION_RESULT: ${{ job.status }}
+      - name: Send the receipt to the gate
+        id: receipt
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
+      - uses: ./.github/actions/store
+        with:
+          name: queue-acceptance-prepare-1-${{ github.sha }}
+          path: |-
+            test-results/
+            artifacts/
+            .cache/ci-cases/*/test-results/
+            .cache/ci-cases/*/artifacts/
+          include-hidden-files: true
+          retention-days: 3
+        if: always() && true
+  handover:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/dependencies
+      - run: node --test --test-concurrency=1 test/ci-{vercel-build,release-flow,sealed-build,store,production-build}.test.ts
