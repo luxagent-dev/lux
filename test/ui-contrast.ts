@@ -6,6 +6,7 @@ import type { Page } from "playwright";
 export async function reviewUnmeasuredContrast(
   page: Page,
   findings: { rule: string; status?: string; selector: string }[],
+  container: "all" | "nearest" = "all",
 ) {
   const proof = [];
   // The window, and any list that scrolls on its own.
@@ -27,16 +28,18 @@ export async function reviewUnmeasuredContrast(
       // Text in a display: contents element is laid out by its nearest boxed
       // ancestor, such as a Kumo button's label inside the button.
       const target = page.locator(finding.selector);
-      await target.evaluate((el) => {
+      await target.evaluate((el, container) => {
         let boxed = el;
         while (boxed.getClientRects().length === 0 && boxed.parentElement)
           boxed = boxed.parentElement;
-        boxed.scrollIntoView({
+        const options = {
+          container,
           block: "center",
           inline: "nearest",
           behavior: "instant",
-        });
-      });
+        } as const;
+        boxed.scrollIntoView(options);
+      }, container);
       const measured = await target.evaluate((el) => {
         let boxed = el;
         while (boxed.getClientRects().length === 0 && boxed.parentElement)
