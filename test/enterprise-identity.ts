@@ -15,6 +15,8 @@ export function nativeIdentityFixture(user: string) {
     active: true,
     identityActive: true,
     primaryVerified: true,
+    // Another address on the account, not verified.
+    otherAddress: "",
     deprovisioned: false,
     membershipRole: "org:admin" as string | null,
     sessionCreated: Date.now() - 60000,
@@ -98,6 +100,17 @@ export function nativeIdentityFixture(user: string) {
               status: state.primaryVerified ? "verified" : "unverified",
             },
           },
+          ...(state.otherAddress
+            ? [
+                {
+                  object: "email_address",
+                  id: "idn_other",
+                  linked_to: [],
+                  email_address: state.otherAddress,
+                  verification: { status: "unverified" },
+                },
+              ]
+            : []),
         ],
         enterprise_accounts: [
           {

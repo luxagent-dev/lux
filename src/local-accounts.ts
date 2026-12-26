@@ -16,6 +16,7 @@ import {
   WORKSPACE_INVITER_ACTIVE,
 } from "./invitation-access.ts";
 import {
+  identityKind,
   personId,
   personOwner,
   requirePersonId,
@@ -590,9 +591,9 @@ export async function listPeople() {
 }
 
 // Removes a person from the server: their sessions end, they leave every
-// workspace, and their API tokens, agent connections, and chat bindings stop
-// working. Company workspace records stay with the workspace. The address can
-// be invited again.
+// workspace and findings queue, and their API tokens, agent connections, and
+// chat bindings stop working. Company workspace records stay with the
+// workspace. The address can be invited again.
 // Removing someone already removed finishes any step that failed before.
 export async function removePerson(id: string) {
   ensure(id !== OWNER_ID, "The server owner can't be removed.", 409);
@@ -621,6 +622,34 @@ export async function removePerson(id: string) {
   // Cancels open invitations to them in every company.
   const { cancelInvitationsTo } = await import("./administrator-access.ts");
   await cancelInvitationsTo(store, owner, []);
+  const { leaveFindingQueues } = await import("./finding-queue.ts");
+  await leaveFindingQueues(store, id, "lux");
+}
+
+// Keeps findings queue members in step with the people on this server.
+export async function removeFormerQueueMembers() {
+  if (identityKind() !== "local") return;
+  // One member of each queue first, so a queue that keeps failing doesn't hold up
+  // the others.
+  const left = await database().query(
+    `SELECT m.owner,m.user_id FROM lux_finding_team_members m
+     JOIN lux_local_people p ON p.id::text=m.user_id
+     WHERE p.removed_at IS NOT NULL
+     ORDER BY row_number() OVER (PARTITION BY m.owner ORDER BY random()),random() LIMIT 100`,
+  );
+  const { notFound, removeFindingTeamMember } =
+    await import("./finding-queue.ts");
+  const stop = Date.now() + 3000;
+  let failure: Error | undefined;
+  for (const { owner, user_id: id } of left.rows) {
+    if (Date.now() > stop) break;
+    try {
+      await removeFindingTeamMember(new PostgresStore(owner), id, "lux");
+    } catch (error) {
+      if (!notFound(error)) failure ??= error as Error;
+    }
+  }
+  if (failure) throw failure;
 }
 
 // --- The identity directory --------------------------------------------------

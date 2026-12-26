@@ -35,6 +35,35 @@ process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 try {
+  // The owner form should start single sign-on without a second sign-in page.
+  app = await createHostedHTTPFixture({
+    LUX_IDENTITY: "local",
+    LUX_OWNER_EMAIL: "owner@forms.test",
+    LUX_OWNER_PASSWORD: randomUUID(),
+    LUX_REQUIRE_SSO: "true",
+    LUX_OIDC_ISSUER: "https://id.forms.test",
+    LUX_OIDC_CLIENT_ID: "forms",
+    LUX_OIDC_CLIENT_SECRET: randomUUID(),
+    LUX_OIDC_NAME: "Harbor",
+  });
+  const ownerPage = await browser.newPage();
+  for (const [destination, expected] of [
+    ["/?from=email#findings", "/?from=email#findings"],
+    ["//outside.test", "/"],
+  ] as const) {
+    await ownerPage.goto(
+      `${app.origin}/sign-in?password=owner&redirect_url=${encodeURIComponent(destination)}`,
+    );
+    assert.equal(
+      await ownerPage
+        .getByRole("link", { name: "Continue with Harbor" })
+        .getAttribute("href"),
+      `/sso/start?redirect_url=${encodeURIComponent(expected)}`,
+    );
+  }
+  await ownerPage.close();
+  await app.close();
+  app = undefined;
   app = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   const { origin, pool, token } = app;
   const clerk = clerkBuildFixture();
