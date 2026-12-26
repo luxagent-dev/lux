@@ -1,4 +1,4 @@
-import { isAccountDeleted } from "./account-status.ts";
+import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import * as z from "zod";
@@ -138,6 +138,12 @@ async function withAuthority<T>(
   work: () => Promise<T>,
 ) {
   const saved = authorityInput.parse(row.authority);
+  // The account may have changed since the start was requested.
+  ensure(
+    !(await isPersonRemoved(store, saved.actor)),
+    "The person who asked for it no longer has access.",
+    403,
+  );
   let delegated = [...saved.delegatedScopes];
   const { source } = requestInput.parse(row.request);
   if (

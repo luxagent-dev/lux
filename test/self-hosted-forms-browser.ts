@@ -34,8 +34,8 @@ try {
   const reset = randomBytes(32).toString("base64url");
   const workspace = `workspace:${randomUUID()}`;
   await pool.query(
-    "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Harbor team','local:owner')",
-    [workspace],
+    "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,$2,'local:owner')",
+    [workspace, "Harbor".repeat(14)],
   );
   await pool.query(
     "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,'local:owner','owner@forms.test','admin')",
@@ -86,6 +86,20 @@ try {
     (await context.cookies()).some((cookie) => cookie.name === "lux_session");
 
   const invited = await early();
+  await invited.page.goto(signUp);
+  const subtitle = invited.page.getByText(/To join Harbor/);
+  for (const width of [320, 390, 1440]) {
+    await invited.page.setViewportSize({ width, height: 900 });
+    assert(
+      await subtitle.evaluate(
+        (text) =>
+          text.scrollWidth <= text.clientWidth &&
+          document.documentElement.scrollWidth <= innerWidth,
+      ),
+      `Invitation overflows at ${width}px`,
+    );
+  }
+  checks.push("A long workspace name wraps on the invitation");
   await submit(
     invited.page,
     signUp,
@@ -101,6 +115,21 @@ try {
   assert(await signedIn(invited.context));
   checks.push("An invited person makes an account");
 
+  const existing = await early();
+  await submit(existing.page, signUp, { Password: first }, "Create account");
+  await existing.page
+    .getByText("This email has an account.", { exact: false })
+    .waitFor();
+  assert.equal(
+    await existing.page
+      .locator('input[aria-invalid="true"]')
+      .getAttribute("name"),
+    "email",
+  );
+  await existing.page.locator('input[name="email"]:focus').waitFor();
+  await existing.context.close();
+  checks.push("An existing account points to the invited email");
+
   const password = `${origin}/account/password`;
   await submit(
     invited.page,
@@ -108,7 +137,23 @@ try {
     { "Current password": "wrong-password", "New password": second },
     "Change password",
   );
+  const invalid = invited.page.locator('input[aria-invalid="true"]');
   await invited.page.getByRole("alert").waitFor();
+  assert.equal(await invalid.getAttribute("name"), "current_password");
+  await invited.page.locator('input[name="current_password"]:focus').waitFor();
+  await submit(
+    invited.page,
+    password,
+    { "Current password": first, "New password": "short" },
+    "Change password",
+  );
+  await invited.page
+    .getByRole("alert")
+    .getByText(/at least/)
+    .waitFor();
+  assert.equal(await invalid.getAttribute("name"), "password");
+  await invited.page.locator('input[name="password"]:focus').waitFor();
+  checks.push("Only the incorrect password field is marked invalid");
   await submit(
     invited.page,
     password,
@@ -146,9 +191,16 @@ try {
     "They sign in, after one mistake, and reach the page they wanted",
   );
 
+  // Give the reset and scripted forms their own account so the earlier
+  // password checks cannot affect them.
+  const resetEmail = "bea@forms.test";
+  await pool.query(
+    "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
+    [randomUUID(), resetEmail, randomUUID()],
+  );
   await pool.query(
     "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) SELECT $1,id,$2,now()+interval '1 hour' FROM lux_local_people WHERE email=$3",
-    [randomUUID(), digest(reset), email],
+    [randomUUID(), digest(reset), resetEmail],
   );
   const resetPage = `${origin}/reset-password?token=${reset}`;
 
@@ -177,6 +229,34 @@ try {
   assert.deepEqual([...new Set(referers)], [undefined]);
   checks.push("Another site never learns the address, or its token");
 
+  // The owner made this link before the server required single sign-on.
+  const required = await startProductionApp(".", {
+    DATABASE_URL: database.url,
+    LUX_IDENTITY: "local",
+    LUX_OWNER_EMAIL: "owner@forms.test",
+    LUX_OWNER_PASSWORD: randomUUID(),
+    LUX_REQUIRE_SSO: "true",
+    LUX_OIDC_ISSUER: "https://id.forms.test",
+    LUX_OIDC_CLIENT_ID: "forms",
+    LUX_OIDC_CLIENT_SECRET: randomUUID(),
+  });
+  try {
+    const page = await browser.newPage();
+    for (const token of [reset, randomUUID()]) {
+      await page.goto(`${required.origin}/reset-password?token=${token}`);
+      assert.equal(await page.getByLabel("New password").count(), 0);
+      assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
+      assert.equal(
+        await page.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+        "/sign-in",
+      );
+    }
+    await page.close();
+    checks.push("Reset links offer sign-in when passwords are off");
+  } finally {
+    required.close();
+  }
+
   const forgot = await early();
   await submit(
     forgot.page,
@@ -201,7 +281,7 @@ try {
   const post = (from: string) => {
     const form = new FormData();
     for (const [name, value] of hidden) form.append(name!, value!);
-    form.append("email", email);
+    form.append("email", resetEmail);
     form.append("password", third);
     return fetch(`${origin}/sign-in`, {
       method: "POST",
@@ -223,11 +303,50 @@ try {
   // And once the scripts have loaded.
   const context = await browser.newContext();
   const page = await context.newPage();
+  const signInAgain = async () => {
+    await page.getByLabel("Email", { exact: true }).fill(resetEmail);
+    await page.getByLabel("Password", { exact: true }).fill(third);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(password);
+  };
   await page.goto(signIn);
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(third);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(password);
+  await signInAgain();
+  // A full navigation can hide a swallowed redirect by checking the session
+  // again. Submit the hydrated form after this browser loses its cookie.
+  await context.clearCookies();
+  await page.getByLabel("Current password").fill(third);
+  await page.getByLabel("New password").fill(first);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await page.waitForURL(signIn);
+  await signInAgain();
+  checks.push("An expired session returns to Change password after sign-in");
+
+  // Lose the account lookup for one submission, then retry on the same form.
+  await page.getByLabel("Current password").fill(third);
+  await page.getByLabel("New password").fill(first);
+  await pool.query("ALTER TABLE lux_local_people RENAME TO unavailable_people");
+  try {
+    await page.getByRole("button", { name: "Change password" }).click();
+    await page.getByText("That didn't work. Try again in a minute.").waitFor();
+    assert(await page.getByLabel("Current password").isVisible());
+  } finally {
+    await pool.query(
+      "ALTER TABLE unavailable_people RENAME TO lux_local_people",
+    );
+  }
+  checks.push("A failed account lookup keeps the password form open");
+  for (const [current, next, field] of [
+    ["wrong", first, "current_password"],
+    [third, "short", "password"],
+  ] as const) {
+    await page.getByLabel("Current password").fill(current);
+    await page.getByLabel("New password").fill(next);
+    await page.getByRole("button", { name: "Change password" }).click();
+    await page
+      .locator(`input[name="${field}"][aria-invalid=true]:focus`)
+      .waitFor();
+  }
+  checks.push("Focus moves to the password that needs correcting");
   await page.getByLabel("Current password").fill(third);
   await page.getByLabel("New password").fill(first);
   await page.getByRole("button", { name: "Change password" }).click();

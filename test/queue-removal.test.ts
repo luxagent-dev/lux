@@ -6,20 +6,23 @@ import test from "node:test";
 import { savedAddresses } from "./clerk-accounts.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
+import { changeRecipientLink } from "../src/alert-recipients.ts";
 import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
 import { authenticateCustomer, createToken } from "../src/customer-access.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { dispatch } from "../src/dispatch.ts";
 import { projectSchema } from "../src/domain.ts";
-import { updateFindingQueue } from "../src/finding-queue.ts";
+import { closeFindingQueue, updateFindingQueue } from "../src/finding-queue.ts";
 import {
   createAccountFromInvitation,
+  listPeople,
   readSession,
   removePerson,
   signIn,
 } from "../src/local-accounts.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { digest } from "../src/secrets.ts";
 
 const PASSWORD = "a long enough password";
 const settings = {
@@ -461,7 +464,10 @@ test(
               [people],
             )
           ).rows.map((row) => row.owner);
-        await assert.rejects(removePerson(people[0]!), /This queue fails/);
+        await assert.rejects(
+          removePerson(people[0]!),
+          /couldn't finish removing them/,
+        );
         assert.equal((await left()).filter((o) => o === queue.owner).length, 2);
         await f.pool.query(
           "UPDATE lux_local_people SET removed_at=now() WHERE id::text=ANY($1)",
@@ -493,6 +499,226 @@ test(
         );
         await dispatch(undefined, undefined, false);
         assert.deepEqual(await left(), []);
+
+        // A removed person's own queue closes for everyone in it.
+        const readAgent = async (token: string, id: string) => {
+          const result = await callCustomerTool(
+            "lux_get_findings_by_id_queue",
+            { id },
+            await authenticateCustomer(
+              request("local:owner", "", "GET", undefined, token),
+            ),
+          );
+          return !result.isError;
+        };
+        const addMember = (owner: string, id: string, role = "member") =>
+          f.pool.query(
+            "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$2||'@example.test',$3)",
+            [owner, id, role],
+          );
+        const markRemoved = (id: string) =>
+          f.pool.query(
+            "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+            [id],
+          );
+        const shareQueue = async (person: { id: string; cookie: string }) => {
+          const own = new PostgresStore(`local:${person.id}`, f.pool);
+          const ownFinding = await finding(own);
+          await addMember(own.owner, back.id);
+          await addMember(own.owner, admin.id, "admin");
+          await browse(person.cookie, `/findings/${ownFinding}/queue`, "PUT", {
+            assigneeId: back.id,
+          });
+          const made = await browse(
+            person.cookie,
+            "/findings/team/invites",
+            "POST",
+            { email: "late@example.test" },
+          );
+          assert.equal(made.status, 201);
+          await alerts(own, "guest@example.test", "stopped@example.test");
+          return { own, id: ownFinding };
+        };
+        // Members, open invitations, alert addresses, waiting alerts,
+        // notifications and assignments left in a queue.
+        const remains = async (own: PostgresStore) =>
+          (
+            await f.pool.query(
+              `SELECT ARRAY[
+                (SELECT count(*) FROM lux_finding_team_members WHERE owner=$1),
+                (SELECT count(*) FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL),
+                (SELECT count(*) FROM lux_alert_recipients WHERE owner=$1 AND removed_at IS NULL),
+                (SELECT count(*) FROM lux_webhooks WHERE owner=$1 AND kind='recipient'),
+                (SELECT count(*) FROM lux_finding_notifications WHERE owner=$1),
+                (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='finding' AND data ? 'assigneeId')
+              ]::int[] AS n`,
+              [own.owner],
+            )
+          ).rows[0].n as number[];
+        const untouched = [2, 1, 2, 2, 1, 1];
+        const closed = [0, 0, 0, 0, 0, 0];
+        // What a member can do in a queue: by session, by token and by MCP.
+        const access = async (
+          person: { cookie: string; token: string },
+          own: PostgresStore,
+          id: string,
+        ) => [
+          (
+            await browse(
+              person.cookie,
+              `/findings/team?workspaceOwner=${own.owner}`,
+            )
+          ).status,
+          (await browse(person.cookie, `/findings/${id}/queue`)).status,
+          (await withToken(person.token, `/findings/${id}/queue`)).status,
+          await readAgent(person.token, id),
+        ];
+        const open = [200, 200, 200, true];
+        const refused = [403, 404, 404, false];
+
+        const ownItem = item.split("/")[2]!;
+        await addMember(second.owner, back.id);
+        const zoe = await join("zoe@example.test");
+        const zoes = await shareQueue(zoe);
+        assert.deepEqual(await remains(zoes.own), untouched);
+        // The People page counts who shares each queue.
+        const counts = new Map(
+          (await listPeople()).map((p) => [p.id, p.queueMembers]),
+        );
+        assert.deepEqual(
+          [zoe.id, admin.id, back.id].map((id) => counts.get(id)),
+          [2, 1, 0],
+        );
+        const stopped = "s".repeat(43);
+        await f.pool.query(
+          `WITH stopped AS (UPDATE lux_alert_recipients SET unsubscribed_at=now(),confirmed_at=NULL,token_hash=$2
+             WHERE owner=$1 AND email='stopped@example.test' RETURNING id)
+           DELETE FROM lux_webhooks WHERE id IN (SELECT id FROM stopped)`,
+          [zoes.own.owner, digest(stopped)],
+        );
+        await alerts(queue, "fay@example.test");
+        for (const person of [back, admin])
+          assert.deepEqual(await access(person, zoes.own, zoes.id), open);
+        // A change that starts during the removal is refused.
+        const late = await atOnce(
+          zoes.own,
+          async () => {
+            await removePerson(zoe.id);
+            return { status: 200 };
+          },
+          () =>
+            browse(back.cookie, `/findings/${zoes.id}/queue`, "PUT", {
+              note: "Too late",
+            }),
+        );
+        assert.equal(late.status, 404);
+        for (const person of [back, admin])
+          assert.deepEqual(await access(person, zoes.own, zoes.id), refused);
+        assert.deepEqual(await remains(zoes.own), closed);
+        await assert.rejects(changeRecipientLink(stopped, "confirm"), {
+          status: 404,
+        });
+        // The finding is still stored, with a record of the change.
+        const kept = await zoes.own.get("finding", zoes.id);
+        assert.equal(kept.title, "Cart total is wrong");
+        assert.equal(kept.note, undefined);
+        const changes = await f.pool.query(
+          "SELECT actor_user_id AS actor FROM lux_finding_activity WHERE owner=$1 AND from_value=to_jsonb($2::text) AND to_value='null'::jsonb",
+          [zoes.own.owner, back.id],
+        );
+        assert.deepEqual(changes.rows, [{ actor: "lux" }]);
+        // Their other queues stay.
+        assert.deepEqual(await access(back, queue, ownItem), open);
+        assert.equal(await joined(back.id), 2);
+        assert.deepEqual(await alerted(queue), ["fay@example.test"]);
+
+        // The regular job closes the queues of people removed earlier, also when
+        // one of them fails.
+        const uma = await join("uma@example.test");
+        const umas = await shareQueue(uma);
+        const vic = await join("vic@example.test");
+        const vics = await shareQueue(vic);
+        const wes = await join("wes@example.test");
+        const wess = await shareQueue(wes);
+        const company = new PostgresStore(`workspace:${randomUUID()}`, f.pool);
+        await alerts(company, "guest@example.test");
+        await f.pool.query(
+          `CREATE TRIGGER refuse_removal BEFORE DELETE ON lux_finding_team_members
+           FOR EACH ROW WHEN (OLD.owner='${umas.own.owner}') EXECUTE FUNCTION refuse_removal()`,
+        );
+        // The regular job ends company memberships as well.
+        const acme = `workspace:${randomUUID()}`;
+        await f.pool.query(
+          "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Acme','local:owner')",
+          [acme],
+        );
+        await f.pool.query(
+          `INSERT INTO lux_workspace_members(id,owner,actor,email,role)
+           SELECT gen_random_uuid(),$1,actor,NULL,'operator' FROM unnest($2::text[]) actor`,
+          [acme, ["local:owner", `local:${back.id}`, `local:${uma.id}`]],
+        );
+        const memberships = async () =>
+          (
+            await f.pool.query(
+              "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND actor=$2 AND revoked_at IS NULL",
+              [acme, `local:${uma.id}`],
+            )
+          ).rowCount;
+        assert.equal(await memberships(), 1);
+        await assert.rejects(removePerson(uma.id), {
+          message:
+            "uma@example.test can't sign in any more, but Lux couldn't finish removing them. It will keep trying.",
+        });
+        // The other steps of the removal are finished.
+        assert.equal(await joined(uma.id), 0);
+        assert.equal(await memberships(), 0);
+        await markRemoved(vic.id);
+        // The hosted service has no people of its own.
+        delete process.env.LUX_IDENTITY;
+        await dispatch(undefined, undefined, false);
+        process.env.LUX_IDENTITY = "local";
+        assert.deepEqual(await remains(vics.own), untouched);
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(vics.own), closed);
+        // Other steps had already cancelled the invitation and stopped the alerts.
+        assert.deepEqual(await remains(umas.own), [2, 0, 2, 0, 1, 1]);
+        assert.deepEqual(await access(back, vics.own, vics.id), refused);
+        await vics.own.get("finding", vics.id);
+        await f.pool.query(
+          "DROP TRIGGER refuse_removal ON lux_finding_team_members",
+        );
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(umas.own), closed);
+        await f.pool.query(
+          "UPDATE lux_workspace_members SET revoked_at=NULL WHERE owner=$1",
+          [acme],
+        );
+        await dispatch(undefined, undefined, false);
+        assert.equal(await memberships(), 0);
+        const others = await f.pool.query(
+          "SELECT 1 FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL",
+          [acme],
+        );
+        assert.equal(others.rowCount, 2);
+        // Everybody else's queue stays open.
+        assert.deepEqual(await remains(wess.own), untouched);
+        assert.deepEqual(await access(back, queue, ownItem), open);
+        assert.deepEqual(await alerted(queue), ["fay@example.test"]);
+        assert.deepEqual(await alerted(company), ["guest@example.test"]);
+        // An invitation or an alert address that was added late goes too.
+        await alerts(vics.own, "guest@example.test");
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(vics.own), closed);
+        await f.pool.query(
+          "UPDATE lux_finding_team_invites SET cancelled_at=NULL WHERE owner=$1",
+          [vics.own.owner],
+        );
+        assert.deepEqual(await remains(vics.own), [0, 1, 0, 0, 0, 0]);
+        await dispatch(undefined, undefined, false);
+        assert.deepEqual(await remains(vics.own), closed);
+        // Only a removed person's queue can close.
+        await closeFindingQueue(wess.own, "lux");
+        assert.deepEqual(await remains(wess.own), untouched);
       } finally {
         for (const name of Object.keys(settings)) delete process.env[name];
       }

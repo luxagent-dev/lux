@@ -26,7 +26,7 @@ export const spinner =
 
 export const look = {
   title: "serif text-[2.25rem] leading-[1.1] text-ink lg:text-[2.5rem]",
-  subtitle: `mt-3 ${small} text-[#a4a4a2]`,
+  subtitle: `mt-3 [overflow-wrap:anywhere] ${small} text-[#a4a4a2]`,
   /** Space under the heading that is always there, so an error moves nothing. */
   message: "flex min-h-16 items-center py-3",
   error: `flex items-start gap-2 ${small} text-danger [&>svg]:mt-0.5 [&>svg]:shrink-0`,
@@ -41,6 +41,7 @@ export const look = {
   passwordShell: "relative [&>input]:pr-11",
   reveal:
     "absolute right-1 top-1/2 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:text-white lg:size-9",
+  clerkFooterSpace: "mt-5 h-5",
   footer: `mt-6 ${small} text-[#a4a4a2] ${links}`,
   /** A button on its own, under text. */
   action: "mt-8 [form+&]:mt-3",
