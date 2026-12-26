@@ -533,18 +533,66 @@ try {
     await menu.waitFor({ state: "detached" });
     assert(await more.evaluate((e) => e === document.activeElement));
     // Clipboard denial must still produce the existing failure feedback.
-    await actionsPage.evaluate(() =>
+    await actionsPage.evaluate(() => {
+      const notices: string[] = [];
+      const record = () => {
+        const text = document.querySelector("#notice")?.textContent ?? "";
+        if (notices.at(-1) !== text) notices.push(text);
+      };
+      record();
+      new MutationObserver(record).observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      const state = {
+        notices,
+        lastClick: "",
+        lastWriteText: null as string | null,
+      };
+      document.addEventListener(
+        "click",
+        (event) => {
+          if (event.target instanceof Element)
+            state.lastClick =
+              event.target.closest("button,[role=menuitem]")?.textContent ??
+              event.target.tagName;
+        },
+        true,
+      );
       Object.defineProperty(navigator.clipboard, "writeText", {
         configurable: true,
-        value: () => Promise.reject(new Error("Clipboard denied")),
-      }),
-    );
-    await pick("Copy report");
-    await actionsPage
-      .getByText("The browser did not permit clipboard access.", {
-        exact: true,
-      })
-      .waitFor();
+        value: (text: string) => {
+          state.lastWriteText = text;
+          return Promise.reject(new Error("Clipboard denied"));
+        },
+      });
+      Object.assign(window, { copyDiagnostics: state });
+    });
+    try {
+      await pick("Copy report");
+      await actionsPage
+        .getByText("The browser did not permit clipboard access.", {
+          exact: true,
+        })
+        .waitFor();
+    } catch (error) {
+      const path = `${output}/copy-denied-${width}`;
+      const captures = await Promise.allSettled([
+        actionsPage.screenshot({ path: `${path}.png`, fullPage: true }),
+        actionsPage
+          .evaluate(() => ({
+            clipboard: Reflect.get(window, "copyDiagnostics") ?? null,
+            pageText: document.body.innerText,
+          }))
+          .then((details) =>
+            writeFile(`${path}.json`, JSON.stringify(details, null, 2)),
+          ),
+      ]);
+      for (const capture of captures)
+        if (capture.status === "rejected") console.error(capture.reason);
+      throw error;
+    }
     await actionsPage.close();
   }
   const plainFinding = app.store.insert("finding", {
