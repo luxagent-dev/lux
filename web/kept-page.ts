@@ -1,31 +1,25 @@
 import { otherPageHash } from "./model.ts";
 
-/**
- * Keeps a page someone opens while Next's router starts or refreshes. Next
- * doesn't learn of a page opened by its hash. When it has started it writes the
- * address it read before, and when it has loaded "/" again, as Clerk asks after
- * a sign-in, it writes "/". Either replaces the address of the page opened
- * since; Back, Forward and links never do. The layout inlines this script, since
- * a link works before any other code. It acts only in the dashboard: on a public
- * page the hash is a section, and leaving that for "/" is no mistake. Browsers
- * without the Navigation API can't tell, so there the page is lost.
- */
+// Next can finish a refresh or a history traversal after another dashboard
+// link has already opened. Preserve the live address on its bookkeeping writes.
+// A browser traversal changes location itself and never calls replaceState.
 export const keptPageScript = `(() => {
-if (!window.navigation) return;
-let page = location.hash;
-let path = location.pathname;
-let started = false;
-navigation.addEventListener("currententrychange", (event) => {
-  const { pathname, hash } = location;
-  const byNext = !!(history.state && history.state.__NA);
-  const old = event.navigationType === "replace" && page && hash !== page &&
-    path === pathname && document.querySelector(".lux-workspace") &&
-    (hash ? byNext && !started : pathname === "/");
-  started ||= byNext;
-  // With the state Next just wrote, so that it takes no notice.
-  if (old) history.replaceState(history.state, "", page);
-  else [page, path] = [hash, pathname];
-});
+const dashboard = path => path === "/" || path === "/reviews" || path.startsWith("/reviews/");
+const stale = (state, from, to) => state?.__NA && from.href !== to.href &&
+  dashboard(from.pathname) && dashboard(to.pathname) && document.querySelector(".lux-workspace");
+if (window.navigation) {
+  let page = new URL(location.href);
+  navigation.addEventListener("currententrychange", event => {
+    if (event.navigationType === "replace" && stale(history.state, page, location))
+      History.prototype.replaceState.call(history, history.state, "", page);
+    else page = new URL(location.href);
+  });
+} else {
+  history.replaceState = (state, title, url) => {
+    if (url && stale(state, location, new URL(url, location.href))) url = location.href;
+    History.prototype.replaceState.call(history, state, title, url);
+  };
+}
 })();`;
 
 /**
