@@ -117,6 +117,7 @@ try {
     ),
   );
   assert.equal(reports.length, outgoing + 1);
+  await context.unrouteAll({ behavior: "ignoreErrors" });
   await context.close();
 
   for (const width of [390, 1440])
@@ -194,6 +195,7 @@ try {
         page.keyboard.press("Enter"),
       ]);
       await page.locator("#findings-nav, .mobile-topbar").first().waitFor();
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 

@@ -44,8 +44,11 @@ export class Queue {
     await this.cloud.save(this.state);
   }
   async notify(entry, phase, message) {
+    const previous = entry.checkId;
     await this.cloud.status(entry, phase, message);
-    await this.save();
+    // Updating an existing check leaves the queue untouched. Reading its ref
+    // again here can return the parent of the commit we just wrote.
+    if (entry.checkId !== previous) await this.save();
   }
   hasCapacity() {
     return (

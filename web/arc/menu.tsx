@@ -22,6 +22,7 @@ function Content({
   return (
     <Base.Portal>
       <Base.Positioner
+        positionMethod="fixed"
         className="arc-positioner"
         align={align}
         side={side}
@@ -107,6 +108,7 @@ function Sub({
       </Base.SubmenuTrigger>
       <Base.Portal>
         <Base.Positioner
+          positionMethod="fixed"
           className="arc-positioner"
           align="start"
           alignOffset={-5}

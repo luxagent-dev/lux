@@ -15,8 +15,12 @@
 //   unbounded; the provider key leaks into status.
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
-//   unconfirmed findings are sent; disconnecting keeps the token.
-import { pickInFindingMenu, pickInFindingsMenu } from "./findings-page.ts";
+//   rejected findings are sent; disconnecting keeps the token.
+import {
+  openFindingsMenu,
+  pickInFindingMenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -467,7 +471,7 @@ try {
     "Browser journey: edit note, not a bug, inbox note, CSV download, email on and test, Jira connect, Jira issue.",
   );
 
-  // Jira retries reuse the issue; unconfirmed findings stay out.
+  // Jira retries reuse the issue; rejected findings stay out.
   const again = await (
     await request("POST", `/findings/${finding.id}/jira`, {})
   ).json();
@@ -477,7 +481,7 @@ try {
     1,
   );
   await app.pool.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"rejected\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
   assert.equal(
@@ -485,10 +489,10 @@ try {
     409,
   );
   await app.pool.query(
-    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"confirmed\"') WHERE owner=$1 AND id=$2",
+    "UPDATE lux_records SET data=jsonb_set(data,'{status}','\"suspected\"') WHERE owner=$1 AND id=$2",
     [app.owner, second.id],
   );
-  // A workspace member files into the owner's project and sees no token.
+  // A workspace member files a suspected finding into the owner's project and sees no token.
   assert.equal(
     (await request("GET", `/findings/${finding.id}/jira`, undefined, "other"))
       .status,
@@ -502,7 +506,11 @@ try {
     await request("GET", `/findings/${finding.id}/jira`, undefined, "other")
   ).json();
   assert.deepEqual(memberView, {
-    issue: { key: "FW-42", url: `${providerOrigin}/browse/FW-42` },
+    issue: {
+      key: "FW-42",
+      url: `${providerOrigin}/browse/FW-42`,
+      status: null,
+    },
     project: { key: "FW", name: "Fieldwork" },
   });
   const memberIssue = await (
@@ -561,7 +569,7 @@ try {
     1,
   );
   checks.push(
-    "Jira retry reuse, unconfirmed rejection, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
+    "Jira retry reuse, rejected finding excluded, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
   );
 
   // Visual policy at both widths and themes for the changed states.
@@ -617,12 +625,23 @@ try {
       await view.getByText(/^Not a bug: /).waitFor();
       await audit("not-a-bug");
       await view.goto(app.origin + "/#findings");
-      await view
-        .getByRole("button", { name: "Export CSV", exact: true })
+      await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+      const menu = await openFindingsMenu(view);
+      await menu
+        .getByRole("menuitem", { name: "Export CSV", exact: true })
         .waitFor();
+      await view.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
       await audit("inbox");
       await openConnections(view);
-      await view.getByText("Fieldwork (FW)").waitFor();
+      await view
+        .getByRole("dialog", { name: "Connections" })
+        .getByRole("button", { name: /^Jira/ })
+        .click();
+      await view
+        .locator(".connections-pane")
+        .getByText("Fieldwork (FW)")
+        .waitFor();
       await audit("connections");
       await view.close();
       checks.push(
