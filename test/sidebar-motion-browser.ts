@@ -144,6 +144,43 @@ try {
     await page.getByRole("heading", { name: "Agents", exact: true }).waitFor();
     await page.close();
   }
+  // A page opened from the drawer must not stay covered by it.
+  for (const width of [390, 820]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 },
+      hasTouch: true,
+    });
+    for (const action of ["button", "shortcut", "settings"]) {
+      await page.goto(`${app.origin}/#agents`);
+      await page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
+      await page.locator(".mobile-topbar .workspace-switcher").focus();
+      await page.keyboard.press("[");
+      const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
+      await drawer.locator(".workspace-switcher:focus").waitFor();
+      if (action === "settings") {
+        await drawer.locator(".workspace-switcher").tap();
+        await page.getByRole("menuitem", { name: "Workspace settings" }).tap();
+        await page.waitForURL("**/#workspace/general");
+      } else {
+        if (action === "button")
+          await drawer
+            .getByRole("button", { name: "Search", exact: true })
+            .tap();
+        else await page.keyboard.press("/");
+        await page.waitForURL("**/search");
+        await page
+          .getByRole("searchbox", { name: "Search this workspace" })
+          .and(page.locator(":focus"))
+          .waitFor();
+      }
+      await page
+        .locator('.lux-sidebar[aria-hidden="true"]')
+        .waitFor({ state: "attached", timeout: 2000 });
+    }
+    await page.close();
+  }
   const extras: string[] = [];
   for (const count of [1, 12]) {
     for (let i = 1; i < count; i++) {
