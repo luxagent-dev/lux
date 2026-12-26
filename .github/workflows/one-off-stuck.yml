@@ -1,0 +1,56 @@
+name: Repeat four tests
+on:
+  push:
+    branches: [ci/bench-hydration]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [final, dev]
+        part: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      db:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: x, POSTGRES_DB: lux_test_stuck }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      LUX_TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5432/lux_test_stuck
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          if [ ${{ matrix.v }} = after ]; then git apply scripts/bench-design.patch; fi
+          if [ ${{ matrix.v }} = dev ] || false; then
+            cp test/bench-writes-browser.ts /tmp/b.ts
+            git fetch -q --depth=1 origin 11a367dd4b9b50528a4e8be76bd096c35a808f7e
+            git checkout -qf 11a367dd4b9b50528a4e8be76bd096c35a808f7e
+            cp /tmp/b.ts test/bench-writes-browser.ts
+          fi
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with: { mode: browser }
+      - run: DATABASE_URL="$LUX_TEST_DATABASE_URL" node scripts/migrate.ts > /dev/null
+      - run: bun run build > build.log 2>&1 || { tail -30 build.log; exit 1; }
+      - run: bun scripts/build-web.mjs
+      - if: startsWith(matrix.v, 'five')
+        run: |
+          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq ffmpeg > /dev/null 2>&1; which ffmpeg
+          for i in 1 2; do if timeout 300 node test/triage-alerts-browser.ts > out.log 2>&1; then echo "RESULT ${{ matrix.v }} triage passed"; else echo "RESULT ${{ matrix.v }} triage FAILED"; grep -vE '^."_time"' out.log | grep -vE '^ok |^$' | tail -25 | cut -c1-300 | sed 's/^/LOG /'; fi; done
+      - if: ${{ !startsWith(matrix.v, 'test') && !startsWith(matrix.v, 'five') }}
+        run: |
+          timeout 700 node test/bench-writes-browser.ts > out.log 2>&1 || true
+          grep '^WRITES' out.log | sed 's/^/RESULT ${{ matrix.v }} /'
+          grep -q 'WRITES DONE' out.log || grep -vE '^."_time"' out.log | tail -30 | sed 's/^/LOG /'
+      - if: startsWith(matrix.v, 'test')
+        run: |
+          for i in 1 2; do
+            timeout 480 node scripts/test-suite.mjs hosted --concurrency=5 test/sign-in-page-browser.ts test/finding-list-filters-browser.ts test/finding-beside-list-browser.ts test/findings-workspace-browser.ts test/next-address-browser.ts > out.log 2>&1 || true
+            grep -E "^. test/.*ms" out.log | sort -u | sed "s/^/RESULT $i /"; grep "^EMPTYRUN" out.log | sed 's/^/RESULT /'
+          done
