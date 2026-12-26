@@ -204,6 +204,31 @@ try {
   assert.deepEqual([...new Set(referers)], [undefined]);
   checks.push("Another site never learns the address, or its token");
 
+  // The owner made this link before the server required single sign-on.
+  const required = await startProductionApp(".", {
+    DATABASE_URL: database.url,
+    LUX_IDENTITY: "local",
+    LUX_OWNER_EMAIL: "owner@forms.test",
+    LUX_OWNER_PASSWORD: randomUUID(),
+    LUX_REQUIRE_SSO: "true",
+    LUX_OIDC_ISSUER: "https://id.forms.test",
+    LUX_OIDC_CLIENT_ID: "forms",
+    LUX_OIDC_CLIENT_SECRET: randomUUID(),
+  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`${required.origin}/reset-password?token=${reset}`);
+    assert.equal(await page.getByLabel("New password").count(), 0);
+    assert.equal(
+      await page.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+      "/sign-in",
+    );
+    await page.close();
+    checks.push("A valid reset link offers sign-in when passwords are off");
+  } finally {
+    required.close();
+  }
+
   const forgot = await early();
   await submit(
     forgot.page,
