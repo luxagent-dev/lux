@@ -633,6 +633,7 @@ try {
             const notice = document.querySelector(".startup-notice");
             if (!notice?.checkVisibility({ visibilityProperty: true })) return;
             const message = notice.querySelector("span")!;
+            if (!message.checkVisibility({ visibilityProperty: true })) return;
             const box = notice.getBoundingClientRect();
             const reload = notice.querySelector("a")!.getBoundingClientRect();
             return {
@@ -901,9 +902,51 @@ try {
     );
     const page = await context.newPage();
     const blank = await context.newPage();
-    // The address names another page, so no row is marked yet.
-    await page.goto(`${origin}/#agents`);
+    // The server replaces the loading frame. Its notice must not restart.
+    const held = await pool.connect();
+    await held.query("BEGIN");
+    try {
+      await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+      await page.goto(`${origin}/#agents`, { waitUntil: "commit" });
+      await page.waitForFunction(
+        () => {
+          const notice = document.querySelector(".startup-notice");
+          if (
+            !notice
+              ?.querySelector("span")
+              ?.checkVisibility({ visibilityProperty: true })
+          )
+            return false;
+          notice.setAttribute("data-first", "");
+          return true;
+        },
+        undefined,
+        { timeout: 10000 },
+      );
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
+    }
+    const replacement = await page.waitForFunction(() => {
+      if (document.querySelector(".startup-notice[data-first]")) return;
+      return {
+        visible: document
+          .querySelector(".startup-notice span")
+          ?.checkVisibility({ visibilityProperty: true }),
+      };
+    });
+    assert(
+      (await replacement.jsonValue())!.visible,
+      "The replacement frame shows the notice immediately",
+    );
+    await page.waitForLoadState("domcontentloaded");
     await settled(page);
+    assert.equal(await page.locator(".startup-notice[data-first]").count(), 0);
+    assert(
+      await page.locator(".startup-notice").isVisible(),
+      "The notice stays visible after the server answers",
+    );
+    // The address names another page, so no row is marked yet.
     // Simulate an error in the server frame before any client script runs.
     const fallback = page.locator(".starting-page");
     assert(await fallback.isVisible());

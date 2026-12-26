@@ -144,7 +144,7 @@ export function Waiting({
   children,
 }: {
   retry: () => void;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const slow = useSlow(true);
   return (
