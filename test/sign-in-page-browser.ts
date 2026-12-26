@@ -19,6 +19,10 @@ type NextWindow = Window & {
   wrote?: boolean;
   next: { router: { push(url: string): void; refresh(): void } };
 };
+/** The dashboard, with its data, has taken the place of the loading frame. */
+const started = (page: Page) =>
+  page.locator("main.app-main:not([aria-busy])").first().waitFor();
+
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -62,27 +66,32 @@ try {
       // The frame shows at once, and the dashboard when its data is read.
       const held = await pool.connect();
       await held.query("BEGIN");
-      if (loading)
-        await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
-      await page.evaluate(() => {
-        Object.assign(window, { kept: true });
-        (window as unknown as NextWindow).next.router.push("/");
-      });
-      await page.waitForURL((url) => url.pathname === "/");
-      if (!loading) await page.waitForURL(/#findings/);
-      await page
-        .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
-        .getByText("Agents", { exact: true })
-        .click();
-      await page.waitForURL(/#agents$/);
-      await page.evaluate(() =>
-        (window as unknown as NextWindow).next.router.refresh(),
-      );
-      await page.waitForFunction(() => (window as unknown as NextWindow).wrote);
-      await held.query("COMMIT");
-      held.release();
-      // Long enough for the dashboard to take the frame's place.
-      await page.waitForTimeout(2500);
+      try {
+        if (loading)
+          await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+        await page.evaluate(() => {
+          Object.assign(window, { kept: true });
+          (window as unknown as NextWindow).next.router.push("/");
+        });
+        await page.waitForURL((url) => url.pathname === "/");
+        if (!loading) await page.waitForURL(/#findings/);
+        await page
+          .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+          .getByText("Agents", { exact: true })
+          .click();
+        await page.waitForURL(/#agents$/);
+        await page.evaluate(() =>
+          (window as unknown as NextWindow).next.router.refresh(),
+        );
+        await page.waitForFunction(
+          () => (window as unknown as NextWindow).wrote,
+        );
+      } finally {
+        await held.query("ROLLBACK");
+        held.release();
+      }
+      await started(page);
+      await page.waitForTimeout(500);
       assert.equal(new URL(page.url()).hash, "#agents", at);
       await heading("Agents");
 
@@ -283,7 +292,25 @@ try {
     how: string,
     place: (typeof places)[number],
   ) => {
-    await page.waitForTimeout(2500);
+    await started(page);
+    await page
+      .waitForFunction(
+        ({ page, mark }) => {
+          const last = (window as unknown as Shown).shown.at(-1);
+          return new RegExp(page).test(last?.page ?? "") && last?.mark === mark;
+        },
+        {
+          page: place.page.source,
+          mark:
+            page.viewportSize()!.width === 390 && place.mark === "Shop"
+              ? "Findings"
+              : place.mark,
+        },
+      )
+      // What it shows instead is reported below.
+      .catch(() => undefined);
+    // For whatever would still take its place.
+    await page.waitForTimeout(500);
     const shown = await page.evaluate(() => (window as unknown as Shown).shown);
     // Right after a click the last page stays until the next one is there.
     const start = shown.findIndex(({ address }) => address === place.address);
@@ -369,11 +396,14 @@ try {
     const slowly = async (act: () => Promise<unknown>, time = 400) => {
       const held = await pool.connect();
       await held.query("BEGIN");
-      await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
-      await act();
-      await new Promise((resolve) => setTimeout(resolve, time));
-      await held.query("COMMIT");
-      held.release();
+      try {
+        await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+        await act();
+        await new Promise((resolve) => setTimeout(resolve, time));
+      } finally {
+        await held.query("ROLLBACK");
+        held.release();
+      }
     };
     for (const place of places) {
       const { context, page, signIn } = await enter();
@@ -400,6 +430,9 @@ try {
           await page.evaluate((address) => {
             window.location.hash = address.slice(1);
           }, place.address);
+        // The frame can't name the project yet, but the open row is not Findings.
+        if (width === 1440 && place.mark === "Shop")
+          await page.locator("#findings-nav:not([data-active])").waitFor();
       });
       await check(page, "after sign-in,", place);
       if (["Agents", "Runs", "Reviews"].includes(place.name))
@@ -420,7 +453,10 @@ try {
       await page.goto("about:blank");
       await slowly(
         () => page.goto(origin + place.address, { waitUntil: "commit" }),
-        place.name === "Agents" ? 5000 : undefined,
+        // Long enough for the loading frame's own code to start.
+        ["Agents", "a project's findings"].includes(place.name)
+          ? 5000
+          : undefined,
       );
       await check(page, "opened,", place);
       // It opens the findings, so the server's page is right and stays visible.

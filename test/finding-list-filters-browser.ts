@@ -536,6 +536,10 @@ try {
       await shows("a project link from the shared queue", [shop]);
       await first.reload();
       await shows("reload that project", [shop]);
+      await openShared();
+      await shows("the shared queue again", [], { queue: queues.shared });
+      await fresh(`#findings?projectId=${mine.projects[shop]}&${usual}`);
+      await shows("open a project link after it", [shop]);
 
       if (width === 1440) {
         await fresh();
