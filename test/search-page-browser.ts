@@ -484,6 +484,32 @@ try {
           .last()
           .evaluate((link) => link === document.activeElement),
       );
+      // A failed second page on Back keeps the first one and its retry.
+      await findingLinks.last().click();
+      await page.getByRole("heading", { name: "Slow help page" }).waitFor();
+      const searchPath = "**/api/findings/search";
+      await page.route(searchPath, (route) =>
+        route.request().postDataJSON().page === 2
+          ? route.fulfill({
+              status: 503,
+              json: { error: "Temporarily unavailable." },
+            })
+          : route.fallback(),
+      );
+      await page.goBack();
+      await page
+        .getByText("Findings could not be searched. Temporarily unavailable.")
+        .waitFor();
+      assert.deepEqual(await loaded(), beforeOpen.slice(0, 25));
+      await page.unroute(searchPath);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await rows(page, 29);
+      assert.deepEqual(await loaded(), beforeOpen);
+      assert(
+        await findingLinks
+          .last()
+          .evaluate((link) => link === document.activeElement),
+      );
       await page.reload();
       await page.waitForFunction(
         () => document.querySelectorAll("[data-search-row]").length === 25,

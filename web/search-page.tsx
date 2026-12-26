@@ -242,8 +242,16 @@ export function SearchPage({
         found.next?.page &&
         found.next.page <= pages &&
         turn === latest.current
-      )
-        found = appendPage(found, await read(kind, asked, MANY, found.next));
+      ) {
+        try {
+          found = appendPage(found, await read(kind, asked, MANY, found.next));
+        } catch (cause) {
+          return {
+            ...found,
+            error: cause instanceof Error ? cause.message : "Cannot reach Lux.",
+          };
+        }
+      }
       return found;
     };
     const timer = window.setTimeout(() => {
@@ -293,14 +301,19 @@ export function SearchPage({
       row.scrollIntoView({ block: "center" });
   };
   useEffect(() => {
-    if (!settled || !restore.current) return;
+    if (!settled || !restore.current || results.found.finding?.error) return;
     const { id } = restore.current;
     restore.current = undefined;
     const link = links().find(
       (link) => link.getAttribute("href") === findingHref(id),
     );
-    if (link && document.activeElement === field.current) focusRow(link);
-  }, [settled]);
+    if (
+      link &&
+      (document.activeElement === field.current ||
+        document.activeElement === document.body)
+    )
+      focusRow(link);
+  }, [settled, results]);
   const move = (event: KeyboardEvent) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by || event.altKey || event.ctrlKey || event.metaKey) return;
