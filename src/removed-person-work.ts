@@ -48,6 +48,9 @@ export async function stopRemovedPersonWork(store: PostgresStore) {
   let failure: Error | undefined;
   await store.transaction(async () => {
     if (!(await isPersonRemoved(store))) return;
+    // A locked part is left for the regular job instead of adding a long wait.
+    // This ends with the transaction.
+    await store.query("SET LOCAL lock_timeout='2s'");
     for (const part of parts)
       try {
         await store.savepoint<unknown>(part);

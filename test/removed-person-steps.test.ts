@@ -20,6 +20,7 @@ import {
   signInWithSso,
 } from "../src/local-accounts.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { stopRemovedPersonWork } from "../src/removed-person-work.ts";
 import { startQueuedRun } from "../src/run-admission.ts";
 import { digest } from "../src/secrets.ts";
 import { revokeActorWorkspaces } from "../src/workspaces.ts";
@@ -446,6 +447,35 @@ test(
       assert.deepEqual(await access(cat), ended);
       await run();
       assert.deepEqual(await remains(cat), nothing);
+    });
+
+    await t.test("an alert destination that is locked", async () => {
+      const ida = await person("ida");
+      await f.pool.query(
+        "UPDATE lux_local_people SET removed_at=now() WHERE id=$1",
+        [ida.id],
+      );
+      const store = new PostgresStore(ida.owner);
+      const lock = await f.pool.connect();
+      try {
+        await lock.query("BEGIN");
+        await lock.query(
+          "SELECT 1 FROM lux_webhooks WHERE owner=$1 FOR UPDATE",
+          [ida.owner],
+        );
+        await assert.rejects(stopRemovedPersonWork(store), {
+          message: "canceling statement due to lock timeout",
+        });
+        // The shorter wait ends with this step.
+        assert.deepEqual((await store.query("SHOW lock_timeout")).rows, [
+          { lock_timeout: "0" },
+        ]);
+      } finally {
+        await lock.query("ROLLBACK");
+        lock.release();
+      }
+      await stopRemovedPersonWork(store);
+      await run();
     });
 
     await t.test("a new invitation while the job still has work", async () => {
