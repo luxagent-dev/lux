@@ -58,6 +58,96 @@ try {
       );
       await page.close();
     }
+    // A new address can sign up and reach the join screen.
+    const name = "Northwind" + "W".repeat(82);
+    await app.pool.query("UPDATE lux_workspaces SET name=$1 WHERE owner=$2", [
+      name,
+      workspace,
+    ]);
+    await app.pool.query(
+      "UPDATE lux_workspace_invitations SET email='new@example.test' WHERE owner=$1",
+      [workspace],
+    );
+    const page = await browser.newPage({ reducedMotion: "reduce" });
+    await page.goto(app.origin + "/sign-up?redirect_url=" + destination);
+    await page
+      .getByLabel("Password", { exact: true })
+      .fill(randomBytes(18).toString("hex"));
+    const preview = "**/api/workspace/invitations/preview";
+    await page.route(
+      preview,
+      (route) => route.fulfill({ status: 503, json: { error: email } }),
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Create account" }).click();
+    const retry = page.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    assert(!(await page.locator("main").innerText()).includes(email));
+    const title = page.locator("main h1");
+    const left = await title.evaluate((el) => el.getBoundingClientRect().left);
+    // An unexpected reply must not put server data on the error screen.
+    await page.route(
+      preview,
+      (route) =>
+        route.fulfill({ json: { status: "unknown", workspaceName: email } }),
+      { times: 1 },
+    );
+    await Promise.all([page.waitForResponse(preview), retry.press("Enter")]);
+    await retry.waitFor();
+    assert(!(await page.locator("main").innerText()).includes(email));
+    await retry.press("Enter");
+    const join = page.getByRole("button", {
+      name: "Join " + name,
+      exact: true,
+    });
+    await join.waitFor();
+    assert.equal(
+      await title.evaluate((el) => el.getBoundingClientRect().left),
+      left,
+    );
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => document.fonts.ready);
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        width,
+      );
+      const box = await join.boundingBox();
+      assert(box && box.x >= 0 && box.x + box.width <= width);
+      assert.match(await join.innerText(), /^Join/);
+    }
+    const before = await join.boundingBox();
+    const accept = "**/api/workspace/invitations/accept";
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(accept, async (route) => {
+      await held;
+      await route.fulfill({
+        status: 503,
+        json: { error: "Please try again." },
+      });
+    });
+    try {
+      await join.press("Enter");
+      await page
+        .getByRole("status")
+        .filter({ hasText: "Joining…" })
+        .waitFor({ state: "attached" });
+      const busy = page.getByRole("button", { name: "Joining…" });
+      assert(await busy.isDisabled());
+      assert.deepEqual(await busy.boundingBox(), before);
+    } finally {
+      release();
+    }
+    await join.waitFor();
+    await page.goto(
+      app.origin + "/?workspaceInvite=" + randomBytes(32).toString("base64url"),
+    );
+    await page.getByText("This invitation isn’t available").waitFor();
+    assert.equal(await retry.count(), 0);
+    await page.close();
   } finally {
     await browser.close();
   }
