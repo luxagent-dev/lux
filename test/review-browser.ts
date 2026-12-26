@@ -430,6 +430,25 @@ try {
         .isDisabled(),
     );
     await action("Next review");
+    // A theme change while the queue refreshes keeps the next review open.
+    await page.route(
+      "**/api/reviews/search",
+      async (route) => {
+        const response = await route.fetch();
+        await page.evaluate(() => {
+          const url = new URL(location.href);
+          url.searchParams.set(
+            "mode",
+            document.documentElement.dataset.mode === "dark" ? "light" : "dark",
+          );
+          history.replaceState(null, "", url);
+          dispatchEvent(new PopStateEvent("popstate"));
+        });
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const refreshed = page.waitForResponse("**/api/reviews/search");
     await action("Merge to main");
     await page.getByRole("dialog").waitFor();
     await page
@@ -442,6 +461,12 @@ try {
     const merges = calls.filter((call) => call.path.endsWith("/merge"));
     assert.equal(merges.length, 1);
     assert.equal(merges[0].body.sha, sha);
+    await refreshed;
+    await page.waitForLoadState("networkidle");
+    assert.equal(
+      new URL(page.url()).pathname,
+      "/reviews/" + headingRepository + "/pull/1",
+    );
     await capture("merged-reviewed-commit");
     fail = true;
     await action("More review actions");

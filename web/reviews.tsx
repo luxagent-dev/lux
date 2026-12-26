@@ -602,7 +602,9 @@ function ReviewSession({
     requestedNumber = bug ? undefined : number,
   ) {
     const version = ++revision.current;
-    const opened = window.location.href;
+    // The color scheme lives in the query string. Changing it leaves the
+    // selected review alone, even while a decision refreshes the queue.
+    const opened = window.location.pathname + window.location.hash;
     setLoading(true);
     setError("");
     try {
@@ -634,7 +636,7 @@ function ReviewSession({
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      if (window.location.href === opened)
+      if (window.location.pathname + window.location.hash === opened)
         navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
