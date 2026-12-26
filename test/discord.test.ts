@@ -201,9 +201,13 @@ test("configuration and control cannot bypass existing validation", async () => 
       ) as T;
     },
   };
-  await executeDiscordCommand(
+  const configured = await executeDiscordCommand(
     api,
     parseDiscordCommand(`configure ${agentId} {"maxMinutes":2}`),
+    "command-id-123456789",
+  );
+  assert.equal(
+    configured.card?.kind === "chat-preview" && configured.card.messageId,
     "command-id-123456789",
   );
   assert.deepEqual(requests.findLast((r) => r.method === "PUT")!.body, {
@@ -1000,6 +1004,7 @@ test("Blocked run cards show recovery controls only when the backend supports th
     id: runId,
     agentId,
     state: "blocked",
+    blockers: ["Sign-in expired"],
     error: "Sign-in expired",
     snapshot: { agent: { name: "Checkout", mode: "first" } },
   } as RunReport["run"];
@@ -1052,6 +1057,7 @@ test("Failed runs preserve findings and review the next target before retrying",
     id: runId,
     agentId,
     state: "failed",
+    stopReason: "Agent session failed",
     error: "Worker could not connect",
     snapshot: { agent: { name: "Checkout", mode: "first" } },
   } as RunReport["run"];
@@ -1100,7 +1106,7 @@ test("Failed runs preserve findings and review the next target before retrying",
     ),
   );
   for (const content of [
-    "Worker could not connect",
+    "Agent session failed",
     "2 saved findings",
     "1 resources outstanding",
     "Review retry",

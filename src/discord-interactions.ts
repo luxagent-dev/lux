@@ -29,6 +29,7 @@ import {
   executeDiscordCommand,
   LuxRequestError,
   parseDiscordCommand,
+  privateCommand,
   safeText,
 } from "./discord-commands.ts";
 import type { CommandResult } from "./discord-commands.ts";
@@ -341,16 +342,13 @@ const modal = (value: { toJSON(): unknown }) => ({
 
 // Home and account controls answer only the person using them.
 export function directDiscordCommand(command: string) {
-  return [
-    "help",
-    "commands",
-    "home",
-    "default-model",
-    "default-model-draft",
-    "keys",
-    "default-key",
-    "limits",
-  ].includes(parseDiscordCommand(command).name);
+  if (previewDiscordCommand(command, false)) return false;
+  return (
+    privateCommand(command) ||
+    ["help", "commands", "home", "default-model"].includes(
+      parseDiscordCommand(command).name,
+    )
+  );
 }
 // Free text that names an app goes through the start preview.
 export function previewDiscordCommand(command: string, slash: boolean) {
@@ -435,19 +433,22 @@ async function deliverFailure(
   mode: Mode,
   error: unknown,
 ) {
-  const content = failureText(error, "Lux could not complete this action.");
+  const fallback = "Lux could not complete this action.";
+  const content = failureText(error, fallback);
   if (!(error instanceof LuxRequestError || error instanceof UserError))
     log.error("Discord interaction failed", error);
   try {
-    if (mode === "update")
+    // The first answer to a deferred command keeps that command's visibility,
+    // so the channel's answer goes first and the reason follows in private.
+    if (mode !== "update")
+      await editOriginal(interaction, {
+        content: mode === "private" ? content : fallback,
+        allowed_mentions: { parse: [] },
+      });
+    if (mode === "update" || (mode === "reply" && content !== fallback))
       await followUp(interaction, {
         content,
         flags: EPHEMERAL,
-        allowed_mentions: { parse: [] },
-      });
-    else
-      await editOriginal(interaction, {
-        content,
         allowed_mentions: { parse: [] },
       });
   } catch (failure) {
@@ -754,7 +755,7 @@ export async function answerDiscordInteraction(
     if (directDiscordCommand(command)) {
       const inPlace =
         interaction.type === COMPONENT &&
-        (!!interaction.data?.values || parsed.name === "default-model");
+        ["default-model", "default-model-draft"].includes(parsed.name);
       return deferred(
         interaction,
         later,
@@ -793,6 +794,9 @@ export async function answerDiscordInteraction(
       async () => {
         const { api, connectionId } = await scoped();
         const result = await executeDiscordCommand(api, parsed, requestId);
+        // The Start button needs this press's own ID, not the shared request ID.
+        if (result.card?.kind === "chat-preview")
+          result.card.messageId = interaction.id;
         if (parsed.name === "save-form" || parsed.name === "runs-search")
           await saveCommand(connectionId, requestId, command);
         return { result, receipt: `out-${interaction.id}` };
