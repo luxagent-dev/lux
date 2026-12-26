@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
-import { checkPage } from "./ui-audit.ts";
+import { checkPage } from "./typeface-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 
 /**

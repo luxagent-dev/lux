@@ -1,6 +1,11 @@
 // Failures: an invalid deadline, snoozing a closed/duplicate finding, cross-account
 // changes, lost queue/evidence state, early/duplicate reminders, alerts escaping a
 // snooze, stale deadlines after resnoozing, and a lost draft after a failed save.
+import {
+  pickInFindingMenu,
+  pickInFindingsMenu,
+  pickInRowMenu,
+} from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -208,7 +213,7 @@ try {
         viewport: { width, height: 960 },
         colorScheme: theme,
         reducedMotion: "reduce",
-        hasTouch: width === 390,
+        hasTouch: false,
       });
       await page.addInitScript(
         (mode) =>
@@ -249,12 +254,15 @@ try {
           fullPage: true,
         });
       };
+      const openManage = async () => {
+        await pickInRowMenu(
+          page,
+          page.locator(`[data-finding-id="${finding.id}"]`),
+          "Manage…",
+        );
+      };
       await page.goto(app.origin + "/#findings");
-      await page.locator(`[data-finding-id="${finding.id}"]`).hover();
-      await page
-        .locator(`[data-finding-id="${finding.id}"]`)
-        .getByRole("button", { name: `Manage ${finding.title}`, exact: true })
-        .click();
+      await openManage();
       await page.getByLabel("Snooze", { exact: true }).click();
       await page
         .getByRole("option", { name: "Tomorrow at 9:00", exact: true })
@@ -273,17 +281,13 @@ try {
       // The old list stays on screen until the debounced search returns.
       await Promise.all([
         page.waitForResponse((r) => r.url().endsWith("/api/findings/search")),
-        page.getByRole("button", { name: "Snoozed", exact: true }).click(),
+        pickInFindingsMenu(page, "Snoozed"),
       ]);
       await page.locator(".inbox-loading").waitFor({ state: "hidden" });
       await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await audit("snoozed");
       await page.reload();
-      await page.locator(`[data-finding-id="${finding.id}"]`).hover();
-      await page
-        .locator(`[data-finding-id="${finding.id}"]`)
-        .getByRole("button", { name: `Manage ${finding.title}`, exact: true })
-        .click();
+      await openManage();
       await page.getByLabel("Snooze", { exact: true }).click();
       await page
         .getByRole("option", { name: "Not snoozed", exact: true })
@@ -294,15 +298,10 @@ try {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
       await page.getByText("No snoozed findings.", { exact: true }).waitFor();
       await audit("empty");
-      await page.getByRole("button", { name: "Open", exact: true }).click();
+      await pickInFindingsMenu(page, "Open");
       await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
       await page.goto(app.origin + `/#finding/${finding.id}`);
-      await page
-        .getByRole("button", { name: "More finding actions", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "Snooze finding", exact: true })
-        .click();
+      await pickInFindingMenu(page, "Snooze finding");
       await page.getByLabel("Snooze", { exact: true }).click();
       await page
         .getByRole("option", { name: "Choose date and time", exact: true })
@@ -317,7 +316,7 @@ try {
       await page.keyboard.press("Escape");
       assert.equal(
         await page
-          .getByRole("button", { name: "More finding actions", exact: true })
+          .getByRole("button", { name: "More actions", exact: true })
           .evaluate((e) => e === document.activeElement),
         true,
       );

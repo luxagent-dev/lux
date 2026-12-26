@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -106,17 +107,7 @@ try {
               .getByRole("button", { name: "Close Connections", exact: true })
               .click();
             release();
-            await page
-              .getByRole("button", { name: "Settings", exact: true })
-              .click();
-            if (width < 760)
-              await page
-                .getByRole("button", { name: "Connections", exact: true })
-                .click();
-            else
-              await page
-                .getByRole("menuitem", { name: "Connections", exact: true })
-                .click();
+            await openSetting(page, "Connections");
             const dialog = page.getByRole("dialog", {
               name: "Connections",
               exact: true,
@@ -167,8 +158,8 @@ try {
                     name: "Edit agent settings",
                     exact: true,
                   })
-                : page.getByRole("link", {
-                    name: "Download report",
+                : page.getByRole("button", {
+                    name: "More actions",
                     exact: true,
                   });
             await control.waitFor();
