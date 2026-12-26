@@ -119,6 +119,22 @@ export function followPagePaths(
     });
   };
   const back = (event: PopStateEvent) => {
+    // Reloading Runs clears the in-memory routes. Back to this workspace's
+    // list needs no record lookup and must keep the current document alive.
+    if (
+      !location.hash &&
+      !knownPath() &&
+      location.pathname === "/" + slug + "/findings"
+    ) {
+      const query = new URLSearchParams(location.search);
+      query.delete("mode");
+      query.set("workspaceOwner", list.current);
+      if (!query.has("snooze") && !query.has("feedStatus")) {
+        query.set("snooze", "active");
+        query.set("feedStatus", "needs_review");
+      }
+      showPath(location.pathname + location.search, "#findings?" + query);
+    }
     if (!location.hash && knownPath()) {
       window.dispatchEvent(
         new HashChangeEvent("hashchange", { newURL: location.href }),

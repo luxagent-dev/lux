@@ -90,12 +90,16 @@ const backTo = async (page: Page, path: string) => {
 // That earlier render must not count the restored filters as a human edit.
 async function backDuringListUpdate(page: Page) {
   await page.addInitScript(() => {
+    let filtered = false;
     window.addEventListener(
       "hashchange",
       function holdBack(event) {
+        if (location.search.includes("severity=high")) filtered = true;
         if (
-          location.hash !== "#findings" ||
-          !event.oldURL.includes("severity=high")
+          !filtered ||
+          !location.pathname.endsWith("/findings") ||
+          location.search ||
+          location.hash
         )
           return;
         window.removeEventListener("hashchange", holdBack, true);
@@ -106,6 +110,7 @@ async function backDuringListUpdate(page: Page) {
           set.call(inbox, name, value);
           if (name !== "data-inbox-ready") return;
           inbox.setAttribute = set;
+          inbox.setAttribute("data-restored-during-update", "true");
           window.dispatchEvent(new HashChangeEvent("hashchange", event));
         };
       },
@@ -137,7 +142,8 @@ async function backDuringListUpdate(page: Page) {
     await stepBack(page);
     release();
     await restored;
-    assert.equal(new URL(page.url()).hash, "#findings");
+    assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/);
+    await page.locator('[data-restored-during-update="true"]').waitFor();
   } finally {
     release();
     await page.unroute(path);
