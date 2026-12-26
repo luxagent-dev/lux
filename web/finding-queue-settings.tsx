@@ -62,11 +62,6 @@ export function FindingQueueSettingsDialog({
       request<{ states: State[] }>(`/api/findings/workflow${query}`),
     ]);
     setTeam(nextTeam);
-    setInvitation((current) =>
-      nextTeam.invitations.some((invite) => invite.id === current?.id)
-        ? current
-        : undefined,
-    );
     setStates(nextWorkflow.states);
   };
   useEffect(() => {
