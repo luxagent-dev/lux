@@ -72,29 +72,31 @@ export function AuthCard({
   const [mounted, setMounted] = useState(false);
   const [drawn, setDrawn] = useState(false);
   const host = useRef<HTMLDivElement>(null);
+  // Match the server even when Clerk is ready before hydration.
+  useLayoutEffect(() => setMounted(true), []);
+  const failed = mounted && status === "error";
+  const ready = mounted && !failed && status !== "loading";
   useLayoutEffect(() => {
+    if (!ready) {
+      setDrawn(false);
+      return;
+    }
     // Clerk's fallback hides the mounting form, so its password field
-    // cannot take focus. Watch for the same first child Clerk waits for,
-    // leaving the form visible and the server's card and link in place.
-    const container = host.current!;
-    const observer = new MutationObserver(() => {
-      if (!container.querySelector("[data-clerk-component] > *")) return;
+    // cannot take focus. Keep the server card until the form takes up
+    // space, without relying on Clerk's markup.
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry.contentRect.height) return;
       observer.disconnect();
       // Remove the card before the browser paints both together.
       flushSync(() => setDrawn(true));
     });
-    observer.observe(container, { childList: true, subtree: true });
-    // Match the server even when Clerk is ready before hydration.
-    setMounted(true);
+    observer.observe(host.current!);
     return () => observer.disconnect();
-  }, []);
-  const failed = mounted && status === "error";
+  }, [ready]);
   return (
     <>
       {/* Mount at the final position so autofocus cannot scroll past the card. */}
-      <div ref={host}>
-        {mounted && !failed && status !== "loading" && children}
-      </div>
+      <div ref={host}>{ready && children}</div>
       {failed ? (
         <AuthCardFailed flow={flow} switchUrl={switchUrl} />
       ) : (
