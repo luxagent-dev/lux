@@ -186,6 +186,10 @@ try {
                 on() {},
                 off() {},
                 async signOut() {
+                  const failure = document.body.dataset.failure;
+                  delete document.body.dataset.failure;
+                  if (failure === "reject") throw new Error("Logout failed.");
+                  if (failure === "silent") return new Promise<void>(() => {});
                   document.body.dataset.logout = "started";
                   await new Promise<void>((resolve) =>
                     window.addEventListener("finish-logout", () => resolve(), {
@@ -238,10 +242,22 @@ try {
             await page.locator("body[data-read]").waitFor();
           };
           if (timing !== "during") await refresh();
-          if (timing !== "expired") {
+          if (timing === "during") {
+            await page.evaluate(
+              (failure) => {
+                document.body.dataset.failure = failure;
+              },
+              width === 1440 ? "reject" : "silent",
+            );
             await logout();
+            const dialog = page.getByRole("dialog", {
+              name: "Could not log out",
+            });
+            await dialog.waitFor({ timeout: 15_000 });
+            await dialog.getByRole("button", { name: "Try again" }).click();
+          } else if (timing === "before") await logout();
+          if (timing !== "expired")
             await page.locator("body[data-logout]").waitFor();
-          }
           await context.clearCookies();
           if (timing === "during") await refresh();
           await page.evaluate(() =>

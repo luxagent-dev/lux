@@ -42,13 +42,24 @@ function SignedInDashboard(
     // already in flight may lose its session before that happens.
     signingOut.current = true;
     setFailed(false);
+    let timeout: number | undefined;
     try {
-      await account.signOut();
+      await Promise.race([
+        account.signOut(),
+        new Promise<never>((_, reject) => {
+          timeout = window.setTimeout(
+            () => reject(new Error("Logout timed out.")),
+            10_000,
+          );
+        }),
+      ]);
     } catch (error) {
       // A self-hosted server action redirects on success.
       unstable_rethrow(error);
       signingOut.current = false;
       setFailed(true);
+    } finally {
+      window.clearTimeout(timeout);
     }
   };
   return (
