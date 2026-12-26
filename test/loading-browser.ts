@@ -85,6 +85,32 @@ const cases: Case[] = [
       await page.locator('[data-inbox-ready="true"]').waitFor();
     },
   },
+  ...["create", "join"].map((flow): Case => ({
+    name: flow,
+    path: flow === "create" ? "/#new-workspace" : "/?workspaceInvite=missing",
+    hold: "**/chunks/workspace-onboarding-*.js",
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), hosted: true },
+        });
+      });
+    },
+    check: async (page) => {
+      await status(page, "Loading").waitFor();
+      const line = await page
+        .locator(".pending .placeholder-line")
+        .first()
+        .boundingBox();
+      assert(line && line.x > 0 && line.y > 0);
+    },
+    anchor: (page) => page.locator(".onboarding-body"),
+    loaded: async (page) => {
+      await page.locator(".onboarding-body h1").waitFor();
+    },
+  })),
   {
     name: "workspace",
     hold: "**/api/state",
@@ -251,6 +277,8 @@ try {
           // Data waits offer a retry. Code chunks fail fast to an error view.
           if (
             ![
+              "create",
+              "join",
               "invalid-project",
               "findings-code",
               "section",
