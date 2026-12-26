@@ -4151,6 +4151,10 @@ ol.reproduction-steps li {
   font-size: var(--text-md);
   margin: 0;
 }
+.review-queue-heading > .control-tooltip {
+  height: calc(var(--text-md) * 1.5);
+  align-items: center;
+}
 .review-queue-heading p {
   margin: var(--space-2) 0 0;
   font-size: var(--text-xs);
@@ -4547,6 +4551,10 @@ ol.reproduction-steps li {
   flex-shrink: 0;
   /* Room for the close button's focus outline. */
   padding: var(--space-1) var(--space-1) var(--space-1) 0;
+}
+/* The close button is level with the title beside it. */
+.review-workspace .sheet-heading > :is(h2, h3) {
+  margin-bottom: 0;
 }
 .review-workspace .description-content {
   min-height: 0;
@@ -11081,7 +11089,7 @@ input[type="search"]::-webkit-search-cancel-button {
     padding-right: var(--space-2);
   }
   .review-source-search {
-    gap: var(--space-3);
+    gap: var(--space-4);
   }
 }
 @media (prefers-reduced-motion: reduce) {
