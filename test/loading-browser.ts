@@ -84,8 +84,19 @@ const cases: Case[] = [
       });
     },
     check: async (page) => {
-      await page.getByRole("button", { name: "Edit agent settings" }).waitFor();
+      const edit = page.getByRole("button", { name: "Edit agent settings" });
+      await edit.waitFor();
       await page.getByText("Loading latest result…").waitFor();
+      if (page.viewportSize()!.width === 390) {
+        const box = await edit.boundingBox();
+        assert(box && box.width === box.height && box.width >= 44);
+        assert(await edit.locator("svg").isVisible());
+      }
+      await page.getByRole("button", { name: "Run now", exact: true }).focus();
+      await page.keyboard.press("Shift+Tab");
+      assert(
+        await edit.evaluate((button) => button === document.activeElement),
+      );
     },
     anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
     loaded: async (page) => {
