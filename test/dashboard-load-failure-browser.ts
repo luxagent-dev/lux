@@ -29,41 +29,48 @@ try {
     },
   );
   const { origin } = app;
-  for (const workspace of [undefined, "workspace:example"]) {
-    const name = workspace ? "company workspace" : "personal workspace";
-    const context = await browser.newContext();
-    await context.route(`${clerkBuildFixture().issuer}/**`, (route) =>
-      route.abort(),
-    );
-    await context.addCookies([
-      { name: "__session", value: app.token("user_load_failure"), url: origin },
-      {
-        name: "__client_uat",
-        value: String(Math.floor(Date.now() / 1000)),
-        url: origin,
-      },
-      ...(workspace
-        ? [{ name: "lux_workspace", value: workspace, url: origin }]
-        : []),
-    ]);
+  for (const width of [1440, 390])
+    for (const workspace of [undefined, "workspace:example"]) {
+      const name = `${workspace ? "company" : "personal"} workspace at ${width}px`;
+      const context = await browser.newContext({
+        viewport: { width, height: width === 390 ? 844 : 900 },
+      });
+      await context.route(`${clerkBuildFixture().issuer}/**`, (route) =>
+        route.abort(),
+      );
+      await context.addCookies([
+        {
+          name: "__session",
+          value: app.token("user_load_failure"),
+          url: origin,
+        },
+        {
+          name: "__client_uat",
+          value: String(Math.floor(Date.now() / 1000)),
+          url: origin,
+        },
+        ...(workspace
+          ? [{ name: "lux_workspace", value: workspace, url: origin }]
+          : []),
+      ]);
 
-    // Without scripts, a person sees only what the server drew.
-    const html = await (await context.request.get(origin)).text();
-    assert.match(html, /class="load-failure"/, `${name}: the server's page`);
+      // Without scripts, a person sees only what the server drew.
+      const html = await (await context.request.get(origin)).text();
+      assert.match(html, /class="load-failure"/, `${name}: the server's page`);
 
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(origin);
-    await page.getByRole("button", { name: "Try again" }).waitFor();
-    const personal = page.getByRole("button", {
-      name: "Open personal workspace",
-    });
-    if (workspace) await personal.waitFor();
-    else assert.equal(await personal.count(), 0, name);
-    assert.deepEqual(errors, [], name);
-    await context.close();
-  }
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(origin);
+      await page.getByRole("button", { name: "Try again" }).waitFor();
+      const personal = page.getByRole("button", {
+        name: "Open personal workspace",
+      });
+      if (workspace) await personal.waitFor();
+      else assert.equal(await personal.count(), 0, name);
+      assert.deepEqual(errors, [], name);
+      await context.close();
+    }
   assert.deepEqual(
     lines.filter((line) => line.message === "A page crashed on the server"),
     [],
