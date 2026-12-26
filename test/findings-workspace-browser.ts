@@ -231,9 +231,17 @@ try {
     // finding counts as one.
     await openFindingsMenu(page);
     await openFindingsSubmenu(page, /^Sort/);
-    await page
-      .getByRole("menuitemradio", { name: "Newest first", exact: true })
-      .click();
+    // The same 30 rows are shown before it, so wait for the answer itself.
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/findings/search") &&
+          response.request().postDataJSON().sort === "newest",
+      ),
+      page
+        .getByRole("menuitemradio", { name: "Newest first", exact: true })
+        .click(),
+    ]);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await rows(page, 30);

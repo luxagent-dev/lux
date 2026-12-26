@@ -96,6 +96,29 @@ async function withoutFrame<T>(page: Page, check: () => Promise<T>) {
     await show(true).catch(() => {});
   }
 }
+// The app dims what a refresh is about to replace, on purpose and only while it
+// says so. Text has its own colors again once the new data is there.
+async function refreshed(page: Page) {
+  await page.waitForFunction(() => {
+    if (
+      document.querySelector(
+        [
+          // Placeholders count too: the rows are about to arrive.
+          ".finding-inbox-list > .finding-list.pending",
+          '.finding-inbox-list[aria-busy="true"]',
+          '.run-logs-list[aria-busy="true"]',
+          ".overview-grid-layout[data-stale]",
+        ].join(),
+      )
+    )
+      return false;
+    return [
+      ...document.querySelectorAll(
+        ".finding-inbox-list > .finding-list, .run-logs-list, .overview-grid-layout",
+      ),
+    ].every((element) => getComputedStyle(element).opacity === "1");
+  });
+}
 export async function checkPage(
   page: Page,
   policy: unknown,
@@ -179,9 +202,11 @@ export async function checkPage(
     [],
     "Popups must fit inside the viewport after production CSS processing.",
   );
-  return withoutFrame(page, async () =>
-    checker.checkPage(page, await onPage(page, policy)),
-  );
+  return withoutFrame(page, async () => {
+    const given = await onPage(page, policy);
+    await refreshed(page);
+    return checker.checkPage(page, given);
+  });
 }
 const playwright = await import(require.resolve("lintapple/playwright"));
 export const expectUI = async (
@@ -189,9 +214,11 @@ export const expectUI = async (
   testInfo: unknown,
   policy: unknown,
 ) =>
-  withoutFrame(page, async () =>
-    playwright.expectUI(page, testInfo, await onPage(page, policy)),
-  );
+  withoutFrame(page, async () => {
+    const given = await onPage(page, policy);
+    await refreshed(page);
+    return playwright.expectUI(page, testInfo, given);
+  });
 
 export function profileUi(output: string) {
   const samples: { operation: string; elapsedMs: number; passed: boolean }[] =
