@@ -569,6 +569,23 @@ try {
       });
       Object.assign(window, { copyDiagnostics: state });
     });
+    // Exercise capture if a touch reaches the next item while the menu moves.
+    await actionsPage.evaluate(() => {
+      document.addEventListener(
+        "touchstart",
+        function shift(e) {
+          if (
+            !(e.target instanceof Element) ||
+            e.target.closest("[role=menuitem]")?.textContent !== "Copy report"
+          )
+            return;
+          const menu = e.target.closest("[role=menu]") as HTMLElement;
+          menu.style.translate = "0 -44px";
+          document.removeEventListener("touchstart", shift, true);
+        },
+        true,
+      );
+    });
     try {
       await pick("Copy report");
       await actionsPage
@@ -591,6 +608,17 @@ try {
       ]);
       for (const capture of captures)
         if (capture.status === "rejected") console.error(capture.reason);
+      const png = await readFile(`${path}.png`);
+      assert.equal(png.subarray(1, 4).toString(), "PNG");
+      const details = JSON.parse(await readFile(`${path}.json`, "utf8"));
+      assert(details.pageText.includes(finding.title));
+      console.log(
+        "Capture evidence",
+        width,
+        png.length,
+        details.pageText.length,
+        JSON.stringify(details.clipboard),
+      );
       throw error;
     }
     await actionsPage.close();
