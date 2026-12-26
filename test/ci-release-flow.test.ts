@@ -110,8 +110,11 @@ test("validation waits for its artifacts without starving builds or omitting rec
     budget.env.LUX_CI_ADMITTED_AT,
     "${{ needs.admit.outputs.admitted_at }}",
   );
-  assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
-  for (const name of ["prepare", "unit", "checks", "services", "images"])
+  assert.equal(
+    jobs.prepare["runs-on"],
+    "${{ vars.LUX_APP_BUILD_RUNNER == 'lux-mini-build-arm64' && 'lux-mini-build-arm64' || 'ubuntu-24.04-arm' }}",
+  );
+  for (const name of ["unit", "checks", "services", "images"])
     assert.match(
       jobs[name]["runs-on"],
       /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
@@ -298,7 +301,7 @@ test("the build never gets the Vercel token, and private files cross only encryp
   // download the settings, before the build runs.
   assert.equal(
     prepare.environment,
-    "${{ startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-') && 'Production' || '' }}",
+    "${{ vars.LUX_APP_BUILD_RUNNER == 'lux-mini-build-arm64' && 'Production' || '' }}",
   );
   assert(!holdsToken({ ...prepare, steps: [] }));
   const withToken = prepare.steps.filter(holdsToken);
@@ -312,7 +315,10 @@ test("the build never gets the Vercel token, and private files cross only encryp
       ),
   );
   // The job with the token installs none of the app's packages.
-  assert.equal(settings.if, "!startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')");
+  assert.equal(
+    settings.if,
+    "vars.LUX_APP_BUILD_RUNNER != 'lux-mini-build-arm64'",
+  );
   assert.deepEqual(
     settings.steps.flatMap(({ uses }: any) => uses?.split("@")[0] ?? []),
     [
@@ -361,7 +367,7 @@ test("the build never gets the Vercel token, and private files cross only encryp
     gate.steps.some(
       (step: any) =>
         step.if ===
-        "always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')",
+        "always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.settings.result != 'success' || needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')",
     ),
   );
   // The removal waits for every reader and runs whatever happened to them.
@@ -373,6 +379,7 @@ test("the build never gets the Vercel token, and private files cross only encryp
   );
   assert.deepEqual(removal.permissions, { actions: "write" });
   assert.match(removal.steps[0].run, /key=queue-sealed-&/);
+  assert.doesNotMatch(removal.steps[0].run, /DELETE.*\|\| true/);
   assert(!JSON.stringify(removal).includes("secrets."));
   for (const step of shared)
     if (step.with.path.startsWith("sealed-"))
@@ -415,7 +422,7 @@ test("a job on the Mac mini gets an app that was built on GitHub", async () => {
     for (const step of steps)
       assert.equal(
         step.if,
-        "runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')",
+        "runner.environment == 'github-hosted' || vars.LUX_APP_BUILD_RUNNER != 'lux-mini-build-arm64'",
       );
     assert.equal(steps[2].with.keep, "true");
   }
