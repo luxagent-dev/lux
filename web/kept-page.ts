@@ -19,7 +19,7 @@ document.addEventListener("keydown", (event) => {
       event.target.closest?.("input, textarea, select, [contenteditable], [role=combobox]") ||
       document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
   event.preventDefault();
-  location.hash = "search";
+  if (!/^#search(?:[?]|$)/.test(location.hash)) location.hash = "search";
 });
 if (!window.navigation) return;
 let page = location.hash;

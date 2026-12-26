@@ -350,21 +350,30 @@ try {
 
       // Slash works in the loading frame before workspace data arrives.
       await page.goto("about:blank");
-      const held = await pool.connect();
-      await held.query("BEGIN");
-      try {
-        await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
-        await page.goto(origin, { waitUntil: "commit" });
-        await page
-          .locator("main.app-main[aria-busy] .finding-inbox")
-          .first()
-          .waitFor();
-        await page.keyboard.press("/");
-        await page.waitForURL(/#search$/, { waitUntil: "commit" });
-      } finally {
-        await held.query("ROLLBACK");
-        held.release();
-      }
+      const pressSlashWhileLoading = async (url: string, hash: string) => {
+        const held = await pool.connect();
+        await held.query("BEGIN");
+        try {
+          await held.query("LOCK TABLE lux_records IN ACCESS EXCLUSIVE MODE");
+          await page.goto(url, { waitUntil: "commit" });
+          await page
+            .locator(
+              hash === "#search"
+                ? "main.app-main[aria-busy] .finding-inbox"
+                : ".lux-workspace.starting .starting-page",
+            )
+            .first()
+            .waitFor();
+          await page.keyboard.press("/");
+          await page.waitForURL((url) => url.hash === hash, {
+            waitUntil: "commit",
+          });
+        } finally {
+          await held.query("ROLLBACK");
+          held.release();
+        }
+      };
+      await pressSlashWhileLoading(origin, "#search");
       const search = page.getByRole("searchbox", {
         name: "Search this workspace",
       });
@@ -383,7 +392,15 @@ try {
         .waitFor();
 
       // A copied search opens on the production route, even after a reload.
-      await page.goto(`${origin}/search#search?q=order&type=finding`);
+      const hash = "#search?q=order&type=finding";
+      await page.goto("about:blank");
+      await pressSlashWhileLoading(origin + "/search" + hash, hash);
+      await search.waitFor();
+      assert.equal(await search.inputValue(), "order");
+      await page
+        .locator(".search-page-top")
+        .getByRole("button", { name: "Findings", pressed: true })
+        .waitFor();
       const match = page.locator(".search-page [data-search-row]", {
         hasText: "The order is lost",
       });
