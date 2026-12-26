@@ -11147,12 +11147,47 @@ input[type="search"]::-webkit-search-cancel-button {
   overflow: hidden;
   white-space: nowrap;
 }
-@media (hover: none), (pointer: coarse) {
-  .sidebar-projects [data-sidebar="menu-item"],
-  .sidebar-projects [data-sidebar="menu-button"] {
+@media (pointer: coarse) {
+  /* The drawer belongs above its backdrop. */
+  .lux-sidebar[data-mobile="true"] {
+    z-index: 50;
+  }
+  .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
+    :is(.sidebar-projects, .sidebar-locked) {
+    display: none;
+  }
+  .lux-sidebar {
+    --sidebar-target: 44px;
+    --sidebar-width: max(13.5rem, calc(var(--u) * 13.5));
+    --sidebar-width-icon: calc(var(--sidebar-target) + var(--u) * 1.5);
+  }
+  .lux-sidebar [data-sidebar="menu-item"],
+  .lux-sidebar [data-sidebar="menu-button"],
+  .lux-sidebar .sidebar-locked {
     height: auto;
+    min-height: var(--sidebar-target);
+  }
+  .lux-sidebar
+    [data-sidebar="header"]
+    .control-tooltip
+    .frame-action.arc-button {
+    padding: calc(var(--sidebar-target) / 2 - var(--u));
+    background-clip: content-box;
+  }
+  .lux-sidebar .workspace-switcher.arc-button,
+  .sidebar-projects-heading .arc-square {
+    min-width: var(--sidebar-target);
+  }
+  .sidebar-projects [data-sidebar="menu-button"] > div {
+    align-items: flex-start;
+  }
+  .sidebar-projects [data-sidebar="menu-button"] svg {
+    height: 1lh;
   }
   .sidebar-projects .project-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
     white-space: normal;
     overflow-wrap: anywhere;
   }

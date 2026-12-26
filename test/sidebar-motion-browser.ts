@@ -111,6 +111,141 @@ try {
       origin: "https://checkout.example.test",
     }),
   );
+  const clipped = longName + " for returning customers and guest orders";
+  const extras: string[] = [];
+  for (const count of [1, 12]) {
+    for (let i = 1; i < count; i++) {
+      const added = app.store.insert(
+        "project",
+        projectSchema.parse({
+          name: i === 1 ? clipped : "Store " + i,
+          origin: `https://store-${i}.example.test`,
+        }),
+      );
+      extras.push(added.id);
+    }
+    for (const width of [1366, 1024, 820])
+      for (const colorScheme of ["light", "dark"] as const) {
+        const touch = await browser.newPage({
+          viewport: { width, height: 900 },
+          hasTouch: true,
+          colorScheme,
+          reducedMotion: "reduce",
+        });
+        await touch.goto(`${app.origin}/#agents`);
+        await touch
+          .getByRole("heading", { name: "Agents", exact: true })
+          .waitFor();
+        const sidebar = touch.locator(".lux-sidebar");
+        if (width === 820) await touch.keyboard.press("[");
+        const projects = sidebar.locator(".sidebar-projects");
+        const link = projects.getByRole("link", {
+          name: longName,
+          exact: true,
+        });
+        await link.waitFor();
+        assert.equal(await projects.getByRole("link").count(), count);
+        if (count === 12) {
+          const held = projects.getByRole("link", {
+            name: clipped,
+            exact: true,
+          });
+          await held.scrollIntoViewIfNeeded();
+          const help = touch.getByRole("tooltip", {
+            name: clipped,
+            exact: true,
+          });
+          await held.dispatchEvent("pointerdown", { pointerType: "touch" });
+          await help.waitFor();
+          await held.dispatchEvent("pointerup", { pointerType: "touch" });
+          await help.waitFor({ state: "hidden" });
+          await sidebar
+            .locator('[data-sidebar="viewport"]')
+            .evaluate((el) => el.scrollTo(0, 0));
+        }
+        for (const state of ["expanded", "collapsed"]) {
+          await touch
+            .locator(`.lux-sidebar[data-state="${state}"]`)
+            .waitFor({ state: "attached" });
+          if (width === 820 && state === "collapsed") {
+            assert.equal(await sidebar.getAttribute("aria-hidden"), "true");
+            break;
+          }
+          await settle(touch);
+          const problems = await touch.evaluate((longName) => {
+            const root = document.querySelector(".lux-sidebar")!;
+            const issues: string[] = [];
+            const name = root.querySelector(".workspace-switcher-name")!;
+            if (
+              root.getAttribute("data-state") === "expanded" &&
+              (name.textContent !== "Lux" ||
+                name.scrollWidth > name.clientWidth)
+            )
+              issues.push("The workspace name is clipped");
+            if (root.getAttribute("data-state") === "expanded") {
+              for (const label of root.querySelectorAll(".project-name")) {
+                const line = parseFloat(getComputedStyle(label).lineHeight);
+                const icon = label
+                  .closest("a")!
+                  .querySelector("svg")!
+                  .getBoundingClientRect();
+                if (
+                  label.clientHeight > Math.ceil(3 * line) ||
+                  Math.abs(
+                    icon.y +
+                      icon.height / 2 -
+                      label.getBoundingClientRect().y -
+                      line / 2,
+                  ) > 1
+                )
+                  issues.push("The project icon or line count is wrong");
+                if (
+                  label.textContent === longName &&
+                  (label.scrollWidth > label.clientWidth ||
+                    label.scrollHeight > label.clientHeight)
+                )
+                  issues.push("The name that fits three lines is clipped");
+              }
+            }
+            const controls = [
+              ...root.querySelectorAll<HTMLElement>("a,button,.sidebar-locked"),
+            ].filter((el) => el.checkVisibility({ visibilityProperty: true }));
+            for (const [i, control] of controls.entries()) {
+              const box = control.getBoundingClientRect();
+              if (box.width < 44 || box.height < 44)
+                issues.push("Small target " + control.outerHTML.slice(0, 100));
+              const row = control.closest("li");
+              if (row && row.getBoundingClientRect().height !== box.height)
+                issues.push("Wrong row height for " + control.textContent);
+              for (const other of controls.slice(i + 1)) {
+                const next = other.getBoundingClientRect();
+                if (
+                  box.left < next.right &&
+                  box.right > next.left &&
+                  box.top < next.bottom &&
+                  box.bottom > next.top
+                )
+                  issues.push(
+                    control.textContent + " overlaps " + other.textContent,
+                  );
+              }
+            }
+            return issues;
+          }, longName);
+          assert.deepEqual(
+            problems,
+            [],
+            `${width} ${state} ${problems.join(", ")}`,
+          );
+          if (state === "expanded") {
+            await touch.locator("#agents-nav").click({ trial: true });
+            await touch.keyboard.press("[");
+          }
+        }
+        await touch.close();
+      }
+  }
+  for (const id of extras) app.store.remove("project", id);
   const project = app.store.insert(
     "project",
     projectSchema.parse({ name: "Shop", origin: "https://example.com" }),
@@ -123,37 +258,6 @@ try {
       projectId: project.id,
     }),
   );
-  const touch = await browser.newPage({
-    viewport: { width: 1024, height: 900 },
-    hasTouch: true,
-  });
-  await touch.goto(`${app.origin}/#agents`);
-  const touchLink = touch
-    .locator(".sidebar-projects")
-    .getByRole("link", { name: longName, exact: true });
-  await touchLink.waitFor();
-  assert(
-    await touchLink
-      .getByText(longName, { exact: true })
-      .evaluate(
-        (name) =>
-          name.scrollWidth <= name.clientWidth &&
-          name.scrollHeight <= name.clientHeight,
-      ),
-    "Touch shows the full name without a hover",
-  );
-  for (const link of await touch.locator(".sidebar-projects a").all()) {
-    assert(
-      await link.evaluate((element) => {
-        const row = element.closest("li")!.getBoundingClientRect();
-        const target = element.getBoundingClientRect();
-        return target.top >= row.top && target.bottom <= row.bottom;
-      }),
-      "Each touch target fits its own project row",
-    );
-  }
-  await touch.close();
-
   // The workspace switcher appears only on hosted Lux, in place of the logo. These variants serve
   // a company workspace to the real app by answering its two requests.
   const company = "Northwind Logistics International";
@@ -225,6 +329,17 @@ try {
       await tooltip.waitFor();
       await page.keyboard.press("Escape");
       await tooltip.waitFor({ state: "hidden" });
+      // Keep keyboard focus on the project while scrolling its row away.
+      await page.setViewportSize({ width: 1440, height: 180 });
+      await long.scrollIntoViewIfNeeded();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await tooltip.waitFor();
+      const viewport = page.locator('.lux-sidebar [data-sidebar="viewport"]');
+      await viewport.evaluate((node) => node.scrollTo(0, 0));
+      assert((await long.boundingBox())!.y >= 180);
+      await tooltip.waitFor({ state: "hidden", timeout: 2000 });
+      await page.setViewportSize({ width: 1440, height: 900 });
       // Use names that fit for the motion audit, which checks for any clipping.
       app.store.update("project", storefront.id, { name: "Storefront" });
       await page.reload();
