@@ -162,9 +162,13 @@ try {
     });
     await page.goto(app.origin + "/?workspaceInvite=" + invitation);
     await page.getByText("Your session ended").waitFor();
+    const back = new URL(
+      new URL(page.url()).searchParams.get("redirect_url")!,
+      app.origin,
+    );
     assert.equal(
-      new URL(page.url()).searchParams.get("redirect_url"),
-      decodeURIComponent(destination),
+      back.origin + back.pathname + back.search,
+      app.origin + decodeURIComponent(destination),
     );
     await page.unroute(preview);
     await page.getByLabel("Email", { exact: true }).fill("new@example.test");
