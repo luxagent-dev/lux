@@ -16,7 +16,11 @@
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
 //   rejected findings are sent; disconnecting keeps the token.
-import { pickInFindingMenu, pickInFindingsMenu } from "./findings-page.ts";
+import {
+  openFindingsMenu,
+  pickInFindingMenu,
+  pickInFindingsMenu,
+} from "./findings-page.ts";
 import { openSetting } from "./settings-page.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -502,7 +506,11 @@ try {
     await request("GET", `/findings/${finding.id}/jira`, undefined, "other")
   ).json();
   assert.deepEqual(memberView, {
-    issue: { key: "FW-42", url: `${providerOrigin}/browse/FW-42` },
+    issue: {
+      key: "FW-42",
+      url: `${providerOrigin}/browse/FW-42`,
+      status: null,
+    },
     project: { key: "FW", name: "Fieldwork" },
   });
   const memberIssue = await (
@@ -561,7 +569,7 @@ try {
     1,
   );
   checks.push(
-    "Jira retry reuse, unconfirmed rejection, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
+    "Jira retry reuse, rejected finding excluded, member access through the owner's connection. Email: queued alert, subject and link, retry status, no key leak, daily cap.",
   );
 
   // Visual policy at both widths and themes for the changed states.
@@ -617,12 +625,23 @@ try {
       await view.getByText(/^Not a bug: /).waitFor();
       await audit("not-a-bug");
       await view.goto(app.origin + "/#findings");
-      await view
-        .getByRole("button", { name: "Export CSV", exact: true })
+      await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+      const menu = await openFindingsMenu(view);
+      await menu
+        .getByRole("menuitem", { name: "Export CSV", exact: true })
         .waitFor();
+      await view.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
       await audit("inbox");
       await openConnections(view);
-      await view.getByText("Fieldwork (FW)").waitFor();
+      await view
+        .getByRole("dialog", { name: "Connections" })
+        .getByRole("button", { name: /^Jira/ })
+        .click();
+      await view
+        .locator(".connections-pane")
+        .getByText("Fieldwork (FW)")
+        .waitFor();
       await audit("connections");
       await view.close();
       checks.push(
