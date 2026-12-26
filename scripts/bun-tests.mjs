@@ -18,7 +18,7 @@ export const nodeTestFiles = [
 
 // Runs unit test files with `bun test`. Every file gets fresh modules, globals
 // and environment, and runs its tests in a seeded random order.
-/** @param {{files: string[], concurrency: number, seed: number, env: NodeJS.ProcessEnv, signal: AbortSignal, report: string, onFailure: (failure: {file: string | null, name: string}) => void}} options */
+/** @param {{files: string[], concurrency: number, seed: number, env: NodeJS.ProcessEnv, signal: AbortSignal, report: string, rejectSkips: boolean, onFailure: (failure: {file: string | null, name: string}) => void}} options */
 export async function runBunTests({
   files,
   concurrency,
@@ -26,6 +26,7 @@ export async function runBunTests({
   env,
   signal,
   report,
+  rejectSkips,
   onFailure,
 }) {
   const child = spawn(
@@ -42,6 +43,9 @@ export async function runBunTests({
       `--seed=${seed}`,
       "--timeout=60000",
       `--preload=${join(import.meta.dirname, "bun-test-preload.mjs")}`,
+      ...(rejectSkips
+        ? [`--preload=${join(import.meta.dirname, "release-test-skips.mjs")}`]
+        : []),
       "--reporter=junit",
       `--reporter-outfile=${report}`,
       ...files.map((file) => `./${file}`),
@@ -90,34 +94,41 @@ export async function runBunTests({
     read(child.stderr, process.stderr),
   ]);
   // Bun names no test for an error thrown after a file's tests have ended.
-  for (const { file: late, passed } of suitesIn(report))
+  for (const { file: late, passed, skipped } of suitesIn(report, rejectSkips))
     if (!passed && !failed.has(late)) {
       failed.add(late);
-      onFailure({ file: late, name: "error outside a test" });
+      const name =
+        rejectSkips && skipped
+          ? `Skipped release tests: ${skipped}`
+          : "error outside a test";
+      console.error(late, name);
+      onFailure({ file: late, name });
     }
   if (code && !failed.size)
     onFailure({ file: null, name: `bun test stopped with code ${code}` });
   return code || (failed.size ? 1 : 0);
 }
 
-function suitesIn(report) {
+function suitesIn(report, rejectSkips) {
   if (!existsSync(report)) return [];
   return [
     ...readFileSync(report, "utf8").matchAll(
-      /<testsuite name="(test\/[\w-]+\.test\.ts)"[^>]*? tests="(\d+)"[^>]*? failures="(\d+)"[^>]*? time="([\d.]+)"/g,
+      /<testsuite name="(test\/[\w-]+\.test\.ts)"[^>]*? tests="(\d+)"[^>]*? failures="(\d+)"[^>]*? skipped="(\d+)"[^>]*? time="([\d.]+)"/g,
     ),
-  ].map(([, file, tests, failures, seconds]) => ({
+  ].map(([, file, tests, failures, skips, seconds]) => ({
     file,
+    skipped: Number(skips),
     elapsedMs: Number(seconds) * 1000,
     // Bun reports a file it cannot parse as one with no tests and no failures.
     // Every unit file has tests, so a file that ran none is broken.
-    passed: failures === "0" && tests !== "0",
+    passed:
+      failures === "0" && tests !== "0" && (!rejectSkips || skips === "0"),
   }));
 }
 
 // How long each file took, and proof that every file ran.
-export function bunTestDurations(report, files) {
-  const suites = suitesIn(report);
+export function bunTestDurations(report, files, rejectSkips = false) {
+  const suites = suitesIn(report, rejectSkips);
   const ran = new Set(suites.map(({ file }) => file));
   const missing = files.filter((file) => !ran.has(file));
   if (missing.length || ran.size !== suites.length)
