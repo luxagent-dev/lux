@@ -3,6 +3,7 @@ import type { Finding } from "./domain.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import { runCost } from "./costs.ts";
+import { publicReason } from "./public-reason.ts";
 import { safeRequest } from "./network.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { unseal } from "./secrets.ts";
@@ -57,8 +58,9 @@ export function slackRunMessage(message: SlackRunMessage) {
   if (message.stage === "queued" || message.stage === "running")
     return `<${link}|${message.stage === "queued" ? "Queued" : "Running"}: ${name}>`;
   if (message.stage === "blocked")
-    return `${message.mentionId ? `<@${message.mentionId}>\n` : ""}Blocked: ${name}\n${link}\n${escapeText(run.error || run.stopReason || "Open the run for details.")}`;
+    return `${message.mentionId ? `<@${message.mentionId}>\n` : ""}Blocked: ${name}\n${link}\n${escapeText(publicReason(run) || "Open the run for details.")}`;
   const { findings, cost } = message;
+  const reason = publicReason(run);
   const mention =
     (run.state === "failed" || findings.length) && message.mentionId
       ? `<@${message.mentionId}>\n`
@@ -87,9 +89,7 @@ export function slackRunMessage(message: SlackRunMessage) {
     ...(findings.length > findingLines.length
       ? [`${findings.length - findingLines.length} more bugs are in the run.`]
       : []),
-    ...(run.error || run.stopReason
-      ? [escapeText(run.error || run.stopReason || "")]
-      : []),
+    ...(reason ? [escapeText(reason)] : []),
   ].join("\n");
 }
 

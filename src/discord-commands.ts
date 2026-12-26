@@ -1,5 +1,6 @@
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import { centsText } from "./pricing.ts";
+import { publicReasons } from "./public-reason.ts";
 import { modelCommandResult } from "./model-command.ts";
 import { DEFAULT_MODEL } from "./models.ts";
 import { discordModelSelectionSchema } from "./discord-model-selection.ts";
@@ -117,6 +118,51 @@ export function parseDiscordCommand(text: string): DiscordCommand {
     argument: value.slice(name.length).trim(),
   };
 }
+// Everyone in the channel reads the answer to these commands. Any other answer,
+// and every refusal, goes only to the person who asked.
+const CHANNEL_COMMANDS = new Set([
+  "activity",
+  "agent",
+  "agents",
+  "apply-schedule",
+  "cancel-fix",
+  "cancel-schedule",
+  "close",
+  "commands",
+  "configure",
+  "confirm-fix",
+  "create",
+  "create-form",
+  "default-model",
+  "delete-agent",
+  "delete-project",
+  "feed",
+  "findings",
+  "help",
+  "home",
+  "launch",
+  "message",
+  "model",
+  "models",
+  "pause",
+  "projects",
+  "results",
+  "resume",
+  "rules",
+  "run",
+  "runs",
+  "runs-search",
+  "save-form",
+  "settings",
+  "start",
+  "status",
+  "stop",
+  "tool-list",
+  "verify-fix",
+]);
+export const privateCommand = (text: string) =>
+  !CHANNEL_COMMANDS.has(parseDiscordCommand(text).name);
+
 // A start request returns a run, or a start waiting for an overlapping run.
 export function startResult(
   path: string,
@@ -188,6 +234,7 @@ export function reportText(report: RunReport, origin: string) {
   const unresolved = findings.filter((f) =>
     ["candidate", "unresolved"].includes(f.status),
   );
+  const { error, stopReason } = publicReasons(run);
   return [
     `${safeText(run.snapshot.agent.name)}: ${run.state}.`,
     `Run: ${run.id}`,
@@ -217,10 +264,10 @@ export function reportText(report: RunReport, origin: string) {
     ...(["stopped", "failed", "blocked"].includes(run.state)
       ? ["This run did not complete all planned tests."]
       : []),
-    ...(run.stopReason
-      ? [`Stop reason: ${safeText(run.stopReason).slice(0, 250)}`]
+    ...(stopReason
+      ? [`Stop reason: ${safeText(stopReason).slice(0, 250)}`]
       : []),
-    ...(run.error ? [`Error: ${safeText(run.error).slice(0, 250)}`] : []),
+    ...(error ? [`Error: ${safeText(error).slice(0, 250)}`] : []),
     `Full results: ${origin}/#run/${run.id}`,
   ].join("\n");
 }
@@ -851,7 +898,7 @@ export async function executeDiscordCommand(
       card: {
         kind: "chat-preview",
         agent: chatAgentOption(configured, project),
-        messageId: id,
+        messageId: requestId,
         editable: true,
       },
       text: `${previewText(chatAgentOption(configured, project))}\nAgent: ${configured.id}\n${api.origin}/#agent/${configured.id}`,

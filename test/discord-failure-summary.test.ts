@@ -158,12 +158,22 @@ test("failure summaries preserve evidence, unknown activity and cleanup obligati
     JSON.stringify(payload(current)),
     /No activity was recorded/,
   );
-  for (const reason of [
-    "Worker could not recover.",
-    "OtherProvider stopped: budget_reached",
-    "Anthropic server_error: unrelated error",
-  ]) {
-    current.run.error = reason;
+  for (const [error, shown] of [
+    ["No progress for 30 minutes", "No progress for 30 minutes"],
+    [
+      "Worker could not recover.",
+      "Testing stopped early. The reason is in Lux.",
+    ],
+    [
+      "OtherProvider stopped: budget_reached",
+      "Testing stopped early. The reason is in Lux.",
+    ],
+    [
+      "Anthropic server_error: unrelated error",
+      "Testing stopped early. The reason is in Lux.",
+    ],
+  ] as const) {
+    current.run.error = error;
     const text = nodes(payload(current))
       .flatMap((item) =>
         typeof item.content === "string"
@@ -171,7 +181,8 @@ test("failure summaries preserve evidence, unknown activity and cleanup obligati
           : [],
       )
       .join("\n");
-    assert(text.includes(reason));
+    assert(text.includes(shown));
+    if (error !== shown) assert(!text.includes(error));
     assert(!text.includes("Anthropic stopped at its budget limit."));
   }
 });

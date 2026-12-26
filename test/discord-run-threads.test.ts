@@ -409,7 +409,7 @@ test(
       );
       assert.match(
         JSON.stringify(blockedThread[0]!.components),
-        /Provider billing limit reached/,
+        /Testing stopped early\. The reason is in Lux\./,
       );
       assert(!blockedThread[0]!.content.includes("about $0.00"));
       // Simulate an empty activity message delivered by the previous release.
@@ -527,6 +527,7 @@ test(
         });
       await store.update("run", blockedWithBugs.id, {
         state: "blocked",
+        blockers: ["The browser crashed once while loading /compare."],
         error: "The browser crashed once while loading /compare.",
         completedAt: new Date().toISOString(),
       });
