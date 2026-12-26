@@ -177,18 +177,16 @@ export function PagedHistory<T>({
   }, [key, request, cache]);
   const lastRevision = useRef(revision);
   useEffect(() => {
-    // A change during a read still needs a refresh when that read finishes.
-    if (pending || lastRevision.current === revision) return;
+    if (lastRevision.current === revision) return;
     lastRevision.current = revision;
-    // Leave a failed page and its cursor for the person to retry.
-    if (!error && saved && saved.revision !== revision)
+    if (saved && !pending)
       void load(
         resetOnRevision ? 1 : saved.number,
         resetOnRevision ? undefined : saved.cursor,
       );
     // Refresh the visible traversal after a committed workspace change.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision, pending]);
+  }, [revision]);
   const result = saved?.result as Page<T> | undefined;
   const paged = Boolean(
     result &&

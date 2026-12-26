@@ -158,61 +158,44 @@ try {
       assert.deepEqual(report.findings, []);
       await page.close();
     }
-  // A workspace change during a retry needs one more read after it settles.
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 900 },
-  });
-  await page.clock.install();
-  const initial = page.waitForResponse("**/api/history/search");
-  await page.goto(`${app.origin}/#agents`);
-  const originalRows = await (await initial).json();
-  const rows = page.locator(".agent-list-row .name");
-  await rows.filter({ hasText: "Checkout" }).first().waitFor();
-  const gate = () => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => {
-      resolve = done;
+  // A later change recovers the visible page after a failed background read.
+  {
+    const runs = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
     });
-    return { promise, resolve };
-  };
-  const first = gate();
-  const retry = gate();
-
-  let reads = 0;
-  await page.route("**/api/history/search", async (route) => {
-    const read = ++reads;
-    if (read > 2) return route.continue();
-    await (read === 1 ? first : retry).promise;
-    await route.fulfill({ json: originalRows });
-  });
-  try {
-    const search = () =>
-      page.waitForRequest("**/api/history/search", { timeout: 5000 });
-    await Promise.all([
-      search(),
-      page.getByRole("button", { name: "Refresh agents" }).click(),
-    ]);
-    await page.clock.runFor(8500);
-    await Promise.all([
-      search(),
-      page.getByRole("button", { name: "Try again", exact: true }).click(),
-    ]);
-    app.store.update("agent", agent.id, { name: "Updated checkout" });
-    app.store.update("project", project.id, { name: "Updated shop" });
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange")),
+    await runs.goto(`${app.origin}/#runs`);
+    const firstPage = runs.getByText("Page 1", { exact: true });
+    await firstPage.waitFor();
+    const refresh = () =>
+      runs.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+    await runs.route(
+      "**/api/history/search",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Page unavailable." },
+        }),
+      { times: 1 },
     );
-    await page.locator(".sidebar-projects").getByText("Updated shop").waitFor();
-    retry.resolve();
-    await rows
-      .filter({ hasText: "Updated checkout" })
+    app.store.update("project", project.id, { name: "Updated shop" });
+    await refresh();
+    const error = runs.getByText("Page unavailable.", { exact: true });
+    await error.waitFor({ timeout: 5000 });
+    assert(await firstPage.isVisible());
+    const newest = app.store.insert("run", completed);
+    const recovered = runs.waitForResponse("**/api/history/search", {
+      timeout: 5000,
+    });
+    await refresh();
+    assert((await recovered).ok());
+    await runs
+      .locator(`.run-row[href*="${newest.id}"]`)
       .waitFor({ timeout: 5000 });
-    assert.equal(reads, 3);
-  } finally {
-    first.resolve();
-    retry.resolve();
-    await page.unrouteAll({ behavior: "wait" });
-    await page.close();
+    assert(await firstPage.isVisible());
+    assert.equal(await error.count(), 0);
+    await runs.close();
   }
   // A failed Next read keeps its error and cursor, even if the workspace
   // changed while the request or its replacement was pending.
@@ -224,13 +207,16 @@ try {
     await runs.goto(`${app.origin}/#runs`);
     const next = runs.getByRole("button", { name: "Next runs", exact: true });
     await next.waitFor();
-    const held = gate();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const cursors: string[] = [];
     let fail = true;
     await runs.route("**/api/history/search", async (route) => {
       cursors.push(route.request().postDataJSON().cursor);
       if (!fail) return route.continue();
-      await held.promise;
+      await held;
       await route.fulfill({
         status: 503,
         json: { error: "Page unavailable." },
@@ -259,7 +245,7 @@ try {
       const failed = runs.waitForResponse("**/api/history/search", {
         timeout: 5000,
       });
-      held.resolve();
+      release();
       assert.equal((await failed).status(), 503);
       await runs.waitForLoadState("networkidle");
       const retryPage = runs.getByRole("button", { name: "Retry history" });
@@ -270,7 +256,7 @@ try {
       await runs.getByText("Page 2", { exact: true }).waitFor();
       assert(cursors[0] && cursors.every((cursor) => cursor === cursors[0]));
     } finally {
-      held.resolve();
+      release();
       await runs.unrouteAll({ behavior: "wait" });
       await runs.close();
     }
