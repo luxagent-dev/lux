@@ -13,11 +13,14 @@ import {
   readSession,
   removePerson,
 } from "../src/local-accounts.ts";
+import { continueRun } from "../src/hosted-runs.ts";
+import { reportFixCheckToLinear } from "../src/linear-sync.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import {
   removedPersonWorkspaces,
   stopRemovedPersonWork,
 } from "../src/removed-person-work.ts";
+import { startManualRun } from "../src/run-admission.ts";
 import { seal } from "../src/secrets.ts";
 
 const HOUR = 3600000;
@@ -43,6 +46,8 @@ test(
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const { url } = new Request(input, init);
         requests.push(url);
+        if (url.startsWith("https://api.linear.app/"))
+          return Response.json({ data: { issue: null } });
         const model = { id: "gpt-6.2-sol", object: "model" };
         return Response.json(
           url.endsWith("/models") ? { object: "list", data: [model] } : model,
@@ -214,6 +219,27 @@ test(
     ];
     const kept = [1, 3, 2, "Cart total is wrong"];
 
+    // Lux reads the linked Linear issue before it reports a finished check.
+    const report = async ({ store, finding }: Workspace) => {
+      await store.query(
+        "INSERT INTO lux_linear_connections(owner,workspace_id,workspace_name,access_box,refresh_box,expires_at,scope) VALUES($1,'acme','Acme',$2,$3,now()+interval '1 day','read,write')",
+        [
+          store.owner,
+          seal("access", `${store.owner}:linear:access`),
+          seal("refresh", `${store.owner}:linear:refresh`),
+        ],
+      );
+      await store.query(
+        "INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url) VALUES($1,$2,'issue','ENG-1','https://linear.app/acme/issue/ENG-1')",
+        [store.owner, finding],
+      );
+      await reportFixCheckToLinear(store, finding, {
+        state: "passed",
+        runId: randomUUID(),
+      } as Parameters<typeof reportFixCheckToLinear>[2]);
+      return requests.splice(0).length;
+    };
+
     // Everyone else: the server owner, another person, a company and an account
     // of the hosted service.
     const others: Workspace[] = [];
@@ -250,6 +276,20 @@ test(
     );
     assert.deepEqual(requests, []);
     assert.deepEqual(await removedPersonWorkspaces(), []);
+    // A request can arrive before the removal and go on after it.
+    const disabled = { status: 403, message: "Account access is disabled." };
+    await assert.rejects(
+      continueRun(bobs.store, bobs.active.id, {
+        requestId: randomUUID(),
+        expectedContinuation: 0,
+        additionalActions: 10,
+        additionalMinutes: 5,
+      }),
+      disabled,
+    );
+    assert.equal(await report(others[1]!), 1);
+    assert.equal(await report(bobs), 0);
+    await assert.rejects(startManualRun(bobs.store, bobs.waiting.id), disabled);
     await untouched();
 
     // A blocked run whose worker is gone has nothing left to stop.
