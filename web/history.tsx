@@ -85,6 +85,7 @@ export function PagedHistory<T>({
   query = {},
   children,
   empty,
+  placeholder = <div role="status">Loading…</div>,
   revision,
   compactControls = false,
   resetOnRevision = false,
@@ -101,6 +102,7 @@ export function PagedHistory<T>({
   query?: Record<string, unknown>;
   children: (items: T[], page: Page<T>) => ReactNode;
   empty?: ReactNode;
+  placeholder?: ReactNode;
 }) {
   const { pages: cache } = useContext(HistoryContext);
   const requestPage = useHistoryRequest(request, revision);
@@ -220,15 +222,13 @@ export function PagedHistory<T>({
           </Button>
         </div>
       ) : null}
-      {result ? (
-        result.items.length ? (
-          children(result.items, result)
-        ) : (
-          empty
-        )
-      ) : (
-        <div role="status">Loading…</div>
-      )}
+      {result
+        ? result.items.length
+          ? children(result.items, result)
+          : empty
+        : error
+          ? null
+          : placeholder}
       {result && (paged || !refreshInToolbar) ? (
         <div
           className={`actions history-controls${compactControls ? " compact-history-controls" : ""}`}

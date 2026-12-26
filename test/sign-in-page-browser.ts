@@ -242,6 +242,7 @@ try {
     let waiting = false;
     let firstFrame: number | undefined;
     let signingIn = false;
+    let list = "";
     const opaque = (element: Element | null): boolean =>
       !element ||
       (getComputedStyle(element).opacity !== "0" &&
@@ -311,6 +312,18 @@ try {
       )
         waiting = false;
       else if (waiting) frames.push("list blinked");
+      const route = location.hash.match(/^#(agents|runs)$/)?.[1] ?? "";
+      if (route !== list) list = "";
+      if (route && visible(".placeholder-rows .placeholder-line > span"))
+        list = route;
+      if (
+        list &&
+        !visible(".placeholder-rows .placeholder-line > span") &&
+        !visible(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+      )
+        frames.push(list + " rows blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
       // A fresh document may still be waiting for its first 150ms fade.
