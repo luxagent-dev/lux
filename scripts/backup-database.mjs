@@ -85,6 +85,30 @@ const failure = (step, error) =>
       .replace(/postgres(ql)?:\/\/\S+/g, "<database>")}`,
   );
 
+// Keep passwords out of command arguments, including the Podman wrapper.
+export function toolConnection(connectionString, parent = process.env) {
+  const url = new URL(connectionString);
+  let password = decodeURIComponent(url.password);
+  url.password = "";
+  // Preserve libpq query escaping. URLSearchParams would turn spaces into +.
+  const options = url.search
+    .slice(1)
+    .split("&")
+    .filter((option) => {
+      const [key, ...value] = option.split("=");
+      if (decodeURIComponent(key) !== "password") return true;
+      password = decodeURIComponent(value.join("="));
+      return false;
+    });
+  url.search = options.join("&");
+  const env = { ...parent };
+  delete env.LUX_BACKUP_DATABASE_URL;
+  delete env.LUX_BACKUP_CHECK_SERVER_URL;
+  delete env.PGPASSWORD;
+  if (password) env.PGPASSWORD = password;
+  return { argument: `--dbname=${url}`, env };
+}
+
 export async function backupDatabase(env = process.env) {
   const sourceUrl = env.LUX_BACKUP_DATABASE_URL;
   const checkServer = env.LUX_BACKUP_CHECK_SERVER_URL;
@@ -111,6 +135,7 @@ export async function backupDatabase(env = process.env) {
     const expected = await rowCounts(source);
     const contentSha256 = await contentDigests(source);
     const version = await schemaVersion(source);
+    const dump = toolConnection(sourceUrl);
     await run(
       "pg_dump",
       [
@@ -119,9 +144,9 @@ export async function backupDatabase(env = process.env) {
         "--no-privileges",
         `--snapshot=${snapshot}`,
         `--file=${file}`,
-        `--dbname=${sourceUrl}`,
+        dump.argument,
       ],
-      { maxBuffer: 1024 ** 2 },
+      { maxBuffer: 1024 ** 2, env: dump.env },
     ).catch((error) => {
       throw failure("pg_dump", error);
     });
@@ -132,16 +157,17 @@ export async function backupDatabase(env = process.env) {
     await control.connect();
     await control.query(`CREATE DATABASE ${checkName}`);
     created = true;
+    const restore = toolConnection(checkUrl);
     await run(
       "pg_restore",
       [
         "--exit-on-error",
         "--no-owner",
         "--no-privileges",
-        `--dbname=${checkUrl}`,
+        restore.argument,
         file,
       ],
-      { maxBuffer: 1024 ** 2 },
+      { maxBuffer: 1024 ** 2, env: restore.env },
     ).catch((error) => {
       throw failure("pg_restore", error);
     });
