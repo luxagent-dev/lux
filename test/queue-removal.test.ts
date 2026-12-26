@@ -345,6 +345,20 @@ test(
         );
         assert.match(JSON.stringify(agent.content), /removed/);
         assert.deepEqual(await views(fay), [nobody, nobody]);
+        // A member can leave without being an administrator, but the owner can't.
+        const leave = (cookie: string) =>
+          browse(cookie, `/findings/team/leave${shared}`, "POST", {});
+        const gus = await join("gus@example.test");
+        const stays = await join("stays@example.test");
+        assert.deepEqual(await leave(gus.cookie), {
+          status: 200,
+          data: { removed: true },
+        });
+        assert.deepEqual(await views(gus), [nobody, nobody]);
+        await gone(gus.id);
+        assert.equal((await leave(gus.cookie)).status, 403);
+        assert.equal((await leave(owner)).status, 409);
+        assert.equal((await views(stays))[0]![0], true);
         const admin = await join("admin@example.test", "admin");
         const cat = await join("cat@example.test");
         assert.equal(
