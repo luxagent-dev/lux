@@ -180,7 +180,6 @@ try {
         }
         {
           const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}-menu`;
-          console.log(name);
           const report = await checkPage(page, policy);
           // Resolve the reference against the accessible list itself, not
           // just a node with a matching id.
