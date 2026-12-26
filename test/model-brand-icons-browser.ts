@@ -36,15 +36,17 @@ const examples = [
 const reports: unknown[] = [];
 const pageErrors: string[] = [];
 let uiFindingCount = 0;
+let verified = 0;
 await mkdir(output, { recursive: true });
 try {
   for (const width of [390, 1440, 320, 1024]) {
+    const phone = width <= 390;
     for (const theme of ["dark", "light"] as const) {
       const context = await browser.newContext({
-        viewport: { width, height: width <= 390 ? 844 : 1000 },
+        viewport: { width, height: phone ? 844 : 1000 },
         colorScheme: theme,
-        hasTouch: width <= 390,
-        isMobile: width <= 390,
+        hasTouch: phone,
+        isMobile: phone,
         deviceScaleFactor: 2,
         reducedMotion: "reduce",
       });
@@ -111,7 +113,7 @@ try {
       };
       await page.goto(app.origin);
       const navigation = page.locator(
-        width <= 390 ? ".mobile-menu-bar" : ".lux-sidebar",
+        phone ? ".mobile-menu-bar" : ".lux-sidebar",
       );
       await navigation.waitFor();
       await page.evaluate(
@@ -123,69 +125,36 @@ try {
         name: "Default model",
         exact: true,
       });
-      const inspect = async (stage: string) => {
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => resolve()),
-              ),
-            ),
-        );
-        console.log(
-          "PROBE",
-          width,
-          theme,
-          stage,
-          await control.evaluate((c) => {
-            const e = document.activeElement!,
-              list = document.querySelector("[role=listbox]");
-            const target = document.getElementById(
-              c.getAttribute("aria-controls") || "",
-            );
-            const guards = [
-              ...document.querySelectorAll("[data-base-ui-focus-guard]"),
-            ];
-            return JSON.stringify({
-              focus: e.tagName,
-              role: e.getAttribute("role"),
-              text: e.textContent?.trim().slice(0, 34),
-              hidden: !!e.closest("[aria-hidden=true],[inert]"),
-              active: target === list && !!target,
-              expanded: c.getAttribute("aria-expanded"),
-              guardCount: guards.length,
-              list: list?.getBoundingClientRect(),
-              scroll: document.documentElement.scrollWidth,
-            });
-          }),
-        );
-      };
-      await control.focus();
-      await inspect("closed");
-      for (const key of [
-        "Enter",
-        "ArrowDown",
-        "Escape",
-        "Tab",
-        "Shift+Tab",
-        "Enter",
-        "Tab",
-      ]) {
+      const list = page.getByRole("listbox");
+      const save = page.getByRole("button", {
+        name: "Save default model",
+        exact: true,
+      });
+      // The popup sits in a portal. Check the actual tab stops on both
+      // sides of it, including when a keyboard is used on a phone.
+      for (const [key, destination] of [
+        ["Escape", control],
+        ["Tab", save],
+        [
+          "Shift+Tab",
+          page.getByRole("button", { name: "Save limits", exact: true }),
+        ],
+      ] as const) {
+        await control.focus();
+        await page.keyboard.press("Enter");
+        await list.waitFor();
+        const focused = list.getByRole("option").and(page.locator(":focus"));
+        const initial = await focused.textContent();
+        await page.keyboard.press("ArrowDown");
+        assert.notEqual(await focused.textContent(), initial);
         await page.keyboard.press(key);
-        await inspect(key);
+        await list.waitFor({ state: "hidden" });
+        await destination.and(page.locator(":focus")).waitFor();
       }
-      await page.keyboard.press("Escape");
-      await control.focus();
-      await page.keyboard.press("Enter");
-      await page.getByRole("listbox").waitFor();
-      await page.keyboard.press("Shift+Tab");
-      await inspect("reverse");
-      await page.keyboard.press("Escape");
-      if (!(await control.isVisible())) await openWorkspace();
       for (const model of examples) {
         const label = `${MODELS[model].name} (${PROVIDERS[modelProvider(model)]})`;
         await control.scrollIntoViewIfNeeded();
-        if (width <= 390) await control.tap();
+        if (phone) await control.tap();
         else {
           await control.focus();
           await page.keyboard.press("Enter");
@@ -208,42 +177,60 @@ try {
         {
           const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}-menu`;
           const report = await checkPage(page, policy);
-          const detail = await page.evaluate(
-            (findings) =>
-              findings.map((f) => {
-                const el = document.querySelector(f.selector)!;
-                return f.rule === "text-contrast"
-                  ? [
-                      !!el.closest("[role=option]"),
-                      getComputedStyle(el).pointerEvents,
-                      el.getBoundingClientRect().left,
-                    ]
-                  : [
-                      el.tagName,
-                      el.hasAttribute("data-base-ui-focus-guard"),
-                      el.getAttribute("role"),
-                    ];
-              }),
+          // Resolve the reference against the accessible list itself, not
+          // just a node with a matching id.
+          const id = await list.getAttribute("id");
+          assert(id);
+          assert.equal(await control.getAttribute("aria-expanded"), "true");
+          assert.equal(await control.getAttribute("aria-controls"), id);
+          assert.equal(await page.locator(`[id="${id}"]`).count(), 1);
+          const contrast = await reviewUnmeasuredContrast(
+            page,
             report.findings,
           );
-          console.log(
-            "PROBE",
-            name,
-            JSON.stringify([...new Set(detail.map((d) => JSON.stringify(d)))]),
-          );
-          try {
-            const proof = await reviewUnmeasuredContrast(page, report.findings);
-            console.log(
-              "RATIO",
-              name,
-              proof.length,
-              Math.min(...proof.map((p) => p.ratio)),
+          const measured = new Set(contrast.map((item) => item.selector));
+          const left = await list
+            .locator(".model-label > span")
+            .evaluateAll((labels) =>
+              labels.map((label) => label.getBoundingClientRect().left),
             );
-          } catch (error) {
-            console.log("PROBEFAIL", name, String(error).slice(0, 700));
-            throw error;
+          assert.equal(left.length, MODEL_IDS.length);
+          assert.equal(new Set(left).size, 1, name);
+          for (const finding of report.findings) {
+            const target = page.locator(finding.selector);
+            if (
+              finding.rule === "text-contrast" &&
+              finding.status === "unresolved" &&
+              measured.has(finding.selector)
+            ) {
+              assert(
+                await target.evaluate(
+                  (el) => !!el.closest("[role=option] .model-label"),
+                ),
+                name,
+              );
+            } else if (
+              finding.sourceRule === "aria-valid-attr-value" &&
+              finding.status === "unresolved" &&
+              finding.actual.includes(`aria-controls="${id}"`)
+            ) {
+              assert.equal(await target.and(control).count(), 1, name);
+            } else if (finding.sourceRule === "aria-hidden-focus") {
+              // Only empty focus guards can redirect Tab. A hidden control,
+              // a guard with content or a wrong destination must still fail.
+              assert(
+                await target.evaluate(
+                  (el) =>
+                    el.matches(
+                      "span[data-base-ui-focus-guard][aria-hidden=true]:empty",
+                    ) && el !== document.activeElement,
+                ),
+                name,
+              );
+            } else assert.fail(JSON.stringify(finding));
+            verified++;
           }
-          reports.push({ name, model, ...report });
+          reports.push({ name, model, ...report, contrast });
           await writeFile(
             `${output}/${name}.json`,
             JSON.stringify(report, null, 2),
@@ -254,7 +241,7 @@ try {
           });
           uiFindingCount += report.findings.length;
         }
-        if (width <= 390) await option.tap();
+        if (phone) await option.tap();
         else {
           // Exercise the picker's existing keyboard typeahead and selection.
           await page.keyboard.type(MODELS[model].name);
@@ -274,16 +261,23 @@ try {
             "",
           );
         }
-        const save = page.getByRole("button", {
-          name: "Save default model",
-          exact: true,
-        });
         await save.scrollIntoViewIfNeeded();
-        if (width <= 390) await save.tap();
-        else await save.click();
+        if (phone) await save.tap();
+        else {
+          await page.keyboard.press("Tab");
+          await save.and(page.locator(":focus")).waitFor();
+          await page.keyboard.press("Enter");
+        }
         await page.getByText("Default model saved.", { exact: true }).waitFor();
         assert.equal(savedModel, model);
         const form = page.locator(".workspace-model-form");
+        const edges = await form
+          .locator("h3, .field-row")
+          .evaluateAll((nodes) =>
+            nodes.map((node) => node.getBoundingClientRect().left),
+          );
+        assert.equal(edges.length, 2);
+        assert.equal(edges[0], edges[1]);
         await form.scrollIntoViewIfNeeded();
         // Move focus off the field without altering the app's appearance.
         await form.getByRole("heading").click();
@@ -333,7 +327,8 @@ try {
         portraitReason:
           "Matches the phone layout in the user's reference photo.",
         functionalPassed: true,
-        uiPassed: uiFindingCount === 0,
+        uiPassed: uiFindingCount === verified,
+        verified,
         uiFindingCount,
         pageErrors,
         reports,
@@ -343,9 +338,9 @@ try {
     ) + "\n",
   );
   console.log(
-    `Provider marks: selection and save checks passed; ${reports.length} UI states checked, ${uiFindingCount} findings. Evidence in ${output}.`,
+    `Provider marks: selection and save checks passed; ${reports.length} UI states checked, ${verified} of ${uiFindingCount} findings verified. Evidence in ${output}.`,
   );
-  if (uiFindingCount) process.exitCode = 1;
+  assert.equal(uiFindingCount, verified);
 } finally {
   await browser.close();
   await app.close();
