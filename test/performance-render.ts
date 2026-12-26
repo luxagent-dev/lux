@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { performanceNext } from "./performance-next.ts";
-import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
+import { checkHomepageLayout } from "./homepage-layout.ts";
 
 const app = await performanceNext(".");
 const browser = await chromium
@@ -209,17 +209,8 @@ try {
           );
           const audit = async (state: string) => {
             const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
-            const report = await checkPage(page, uiPolicy);
-            await writeFile(`${name}.json`, JSON.stringify(report, null, 2));
+            await checkHomepageLayout(page);
             await page.screenshot({ path: `${name}.png`, fullPage: true });
-            await expectUI(
-              page,
-              {
-                attach: async (_name: string, attachment: { body: string }) =>
-                  writeFile(`${name}-attachment.json`, attachment.body),
-              },
-              uiPolicy,
-            );
           };
           await audit("page");
           await page
