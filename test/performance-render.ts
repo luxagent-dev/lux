@@ -4,7 +4,8 @@ import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { performanceNext } from "./performance-next.ts";
-import { checkPage, expectUI, uiPolicy } from "./ui-audit.mjs";
+import { checkPage } from "./typeface-audit.ts";
+import { expectUI, uiPolicy } from "./ui-audit.mjs";
 
 const app = await performanceNext(".");
 const browser = await chromium
@@ -176,6 +177,7 @@ try {
     "artifacts/performance/server-render.json",
     JSON.stringify(results, null, 2),
   );
+  const problems: string[] = [];
   const publicResults = [];
   for (const width of [390, 1440]) {
     for (const colorScheme of ["light", "dark"] as const) {
@@ -207,19 +209,87 @@ try {
                 0,
               ),
           );
+          // An unloaded font falls back in silence, so ask which files arrived.
+          const fonts = await page.evaluate(async () => {
+            await document.fonts.ready;
+            const root = document.querySelector(".landing")!;
+            const family = (element: Element) =>
+              getComputedStyle(element).fontFamily.split(",")[0]!;
+            const loaded = [...document.fonts]
+              .filter((font) => font.status === "loaded")
+              .map((font) => font.family);
+            return [
+              root,
+              root.querySelector("h1")!,
+              root.querySelector(".nav-link")!,
+            ]
+              .map(family)
+              .map((used) => [used, loaded.includes(used)] as const);
+          });
+          assert.equal(new Set(fonts.map(([used]) => used)).size, 3);
+          assert.ok(
+            fonts.every(([, loaded]) => loaded),
+            JSON.stringify(fonts),
+          );
+          console.log("FONTS", width, fonts);
           const audit = async (state: string) => {
             const name = `artifacts/performance/public-${width}-${colorScheme}-${path === "/" ? "root" : "home"}-${state}`;
             const report = await checkPage(page, uiPolicy);
             await writeFile(`${name}.json`, JSON.stringify(report, null, 2));
             await page.screenshot({ path: `${name}.png`, fullPage: true });
-            await expectUI(
-              page,
-              {
-                attach: async (_name: string, attachment: { body: string }) =>
-                  writeFile(`${name}-attachment.json`, attachment.body),
-              },
-              uiPolicy,
+            const groups = Object.groupBy(
+              report.findings,
+              (f) => f.rule + "/" + (f.sourceRule || "") + "/" + f.status,
             );
+            console.log(
+              "GROUP",
+              name,
+              JSON.stringify(
+                Object.fromEntries(
+                  Object.entries(groups).map(([key, values]) => [
+                    key,
+                    values?.length,
+                  ]),
+                ),
+              ),
+            );
+            if (
+              path === "/home" &&
+              colorScheme === "light" &&
+              state === "page"
+            ) {
+              for (const [key, values] of Object.entries(groups))
+                console.log(
+                  "EXAMPLE",
+                  width,
+                  key,
+                  values?.[0]?.actual,
+                  values?.[0]?.selector?.slice(-80),
+                );
+              console.log(
+                "VALUES",
+                width,
+                JSON.stringify([
+                  ...new Set(
+                    report.findings
+                      .filter((f) => f.rule.startsWith("font"))
+                      .map((f) => f.actual),
+                  ),
+                ]),
+              );
+            }
+            try {
+              await expectUI(
+                page,
+                {
+                  attach: async (_name: string, attachment: { body: string }) =>
+                    writeFile(`${name}-attachment.json`, attachment.body),
+                },
+                uiPolicy,
+              );
+            } catch (error) {
+              problems.push(name + String(error).split("\n")[0]);
+            }
           };
           await audit("page");
           await page
@@ -236,6 +306,7 @@ try {
           await context.close();
         }
       }
+      console.log("BYTES", width, colorScheme, bytes);
       publicResults.push({ width, colorScheme, jsBytes: bytes });
       await writeFile(
         "artifacts/performance/public-entry.json",
@@ -248,6 +319,7 @@ try {
     }
   }
   console.log(results);
+  assert.deepEqual(problems, []);
 } finally {
   await browser.close();
   await app.close();
