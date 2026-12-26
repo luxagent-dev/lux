@@ -1,0 +1,30 @@
+name: Branch self-hosted test
+on:
+  push:
+    branches: [ci/tests-selfhosted-dev-54122764]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 54122764eadb14e1d194672fca2d0de5e6ac91ec
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "54122764eadb14e1d194672fca2d0de5e6ac91ec"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
