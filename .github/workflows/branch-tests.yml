@@ -59,12 +59,12 @@ jobs:
           for status in ["queued", "in_progress", "requested", "pending", "waiting"]:
               for row in api("actions/runs?per_page=100&status=" + status, ".workflow_runs[] | [.id,.path,.head_branch] | @json"):
                   run, name, branch = json.loads(row)
-                  if name == ".github/workflows/queue-integration.yml":
+                  if files == "all" and name == ".github/workflows/queue-integration.yml":
                       raise SystemExit("Queue integration is active. Releases go first.")
                   if str(run) != env["GITHUB_RUN_ID"] and (name == ".github/workflows/branch-tests.yml" or (branch or "").startswith("ci/tests-")):
                       active.add(run)
-          if len(active) >= 2:
-              raise SystemExit("Two branch test runs are already active.")
+          if len(active) >= 6:
+              raise SystemExit("Six branch test runs are already active.")
           with open(env["GITHUB_OUTPUT"], "a") as output:
               print("lanes=" + json.dumps(lanes), file=output)
           PY
