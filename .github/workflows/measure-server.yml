@@ -1,0 +1,30 @@
+name: Measure the server check
+on:
+  push:
+    branches: [ci/measure-server-time]
+permissions:
+  contents: read
+jobs:
+  server:
+    name: ${{ matrix.version }} server ${{ matrix.sample }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+        version: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == 'before' && 'd457adb3d3bfbdf80cd156172de250df1ce426ea' || '9a1cdf61d9a462a6fe5089fce722bcde315402db' }}
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - name: Let Compose reach Podman
+        run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted
