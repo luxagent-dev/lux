@@ -347,6 +347,8 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
+      - name: Check the build against this checkout and run
+        run: node scripts/ci-vercel-build.mjs verify-handover
       - uses: ./.github/actions/store
         with:
           name: queue-deployable-${{ inputs.candidate }}
@@ -355,6 +357,9 @@ jobs:
             vercel-build.json
           if-no-files-found: error
           retention-days: 3
+      - name: Remove the unpacked files from the runner
+        if: always()
+        run: rm -f vercel-build.tgz vercel-build.json sealed-build.bin
   # Runs after a failure or a cancellation too. Only one release runs at a time,
   # so this also removes files that a force-cancelled run left behind.
   remove-sealed:

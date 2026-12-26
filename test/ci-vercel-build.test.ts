@@ -156,6 +156,9 @@ test("the downloaded settings reach the build without the Vercel token", async (
       await readFile(settings, "utf8"),
       'CRON_SECRET="kept"\nVERCEL_ENV="production"\n',
     );
+    await writeFile(settings, 'export VERCEL_TOKEN = "another-token"\n');
+    await assert.rejects(removeToken(root, token), /still define VERCEL_TOKEN/);
+    await writeFile(settings, "CRON_SECRET=kept\n");
     await writeFile(join(root, "project.json"), JSON.stringify({ token }));
     await assert.rejects(removeToken(root, token), (error: Error) => {
       assert.match(error.message, /^project\.json holds the Vercel token/);
@@ -225,6 +228,7 @@ if (process.argv[2] === "pull") {
         env: { ...env, ...extra },
         encoding: "utf8",
       });
+    assert.notEqual(execute("create-application").status, 0);
     const configured = execute("configure");
     assert.equal(configured.status, 0, configured.stderr);
     const settings = await readFile(
@@ -237,6 +241,25 @@ if (process.argv[2] === "pull") {
     // The old workflow still gives this step the token.
     const built = execute("create-application");
     assert.equal(built.status, 0, built.stderr);
+    const receipt = JSON.parse(
+      await readFile(join(root, "next-build.json"), "utf8"),
+    );
+    await writeFile(
+      join(root, "vercel-build.tgz"),
+      await readFile(join(root, "next-build.tgz")),
+    );
+    const save = (sha: string) =>
+      writeFile(
+        join(root, "vercel-build.json"),
+        JSON.stringify({ ...receipt, sha }),
+      );
+    await save("b".repeat(40));
+    assert.match(
+      execute("verify-handover").stderr,
+      /Production build sha mismatch/,
+    );
+    await save(receipt.sha);
+    assert.equal(execute("verify-handover").status, 0);
     const leaked = execute("create-application", { LEAK: "1" });
     assert.notEqual(leaked.status, 0);
     assert.match(leaked.stderr, /shared app copy contains CRON_SECRET/);

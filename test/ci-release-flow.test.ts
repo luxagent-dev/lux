@@ -401,6 +401,11 @@ test("only the download of the encrypted build is tried a second time", async ()
   assert.deepEqual(second.with, first.with);
   assert(first["timeout-minutes"] + second["timeout-minutes"] < limit);
   assert.match(check.run, /ci-sealed-build\.mjs open/);
+  assert.equal(
+    steps[at + 4].run,
+    "node scripts/ci-vercel-build.mjs verify-handover",
+  );
+  assert.equal(steps[at + 5].uses, "./.github/actions/store");
   // Nothing else in these jobs may hide a failure.
   for (const { steps } of [jobs.settings, jobs.prepare, jobs.deployable])
     for (const step of steps)
