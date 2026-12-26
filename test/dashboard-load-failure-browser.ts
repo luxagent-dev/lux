@@ -60,6 +60,34 @@ try {
       assert.match(html, /class="load-failure"/, `${name}: the server's page`);
 
       const page = await context.newPage();
+      await page.addInitScript(() => {
+        let first: number | undefined;
+        const observer = new MutationObserver(() => {
+          const retry = document.querySelector(".load-failure button");
+          if (!retry) return;
+          first ??= performance.now();
+          if (!retry.hasAttribute("data-startup-reload")) {
+            observer.disconnect();
+            console.log(
+              "Retry ready",
+              JSON.stringify({
+                first,
+                ready: performance.now(),
+                gap: performance.now() - first,
+              }),
+            );
+          }
+        });
+        observer.observe(document, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["data-startup-reload"],
+        });
+      });
+      page.on("console", (msg) => {
+        if (msg.text().startsWith("Retry ready")) console.log(name, msg.text());
+      });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(origin);
@@ -98,9 +126,42 @@ try {
         await page.route("**/api/state", (route) =>
           route.fulfill({ status: 503, json: { error } }),
         );
+        await page
+          .locator(".load-failure button:not([data-startup-reload])")
+          .waitFor();
         await retry.click();
         await page.getByText(error, { exact: true }).waitFor();
         assert.equal(await personal.count(), 0, name);
+      }
+      if (width === 390 && workspace) {
+        const blocked = await context.newPage();
+        await blocked.route("**/_next/static/**/*.js*", (route) =>
+          route.abort(),
+        );
+        let stateCalls = 0;
+        const error = "The workspace is still unavailable.";
+        await blocked.route("**/api/state", (route) => {
+          stateCalls++;
+          return route.fulfill({ status: 503, json: { error } });
+        });
+        await blocked.goto(origin + "#agents");
+        const button = blocked.getByRole("button", { name: "Try again" });
+        assert.equal(await button.getAttribute("data-startup-reload"), "");
+        const [response] = await Promise.all([
+          blocked.waitForResponse((r) => r.request().isNavigationRequest()),
+          button.click(),
+        ]);
+        await button.waitFor();
+        console.log(
+          "Early press",
+          response.status(),
+          response.request().resourceType(),
+          new URL(blocked.url()).hash,
+          stateCalls,
+          await blocked.locator(".load-failure p").innerText(),
+        );
+        assert.equal(stateCalls, 0);
+        await blocked.getByText(error, { exact: true }).waitFor();
       }
       assert.deepEqual(errors, [], name);
       await context.unrouteAll({ behavior: "ignoreErrors" });
