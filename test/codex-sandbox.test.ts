@@ -36,7 +36,7 @@ test(
       const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       assert.equal(await (await fetch(url)).text(), "reachable");
       requests = 0;
-      const code = `try { require("node:fs").writeFileSync(${JSON.stringify(ledger)},"changed"); process.exit(8); } catch(error) { console.log("write denied",error.code); } fetch(${JSON.stringify(url)},{method:'POST'}).then(()=>process.exit(9),error=>console.log(String(error)))`;
+      const code = `console.log("sandbox child started"); try { require("node:fs").writeFileSync(${JSON.stringify(ledger)},"changed"); process.exit(8); } catch(error) { console.log("write denied",error.code); } fetch(${JSON.stringify(url)},{method:'POST'}).then(()=>process.exit(9),error=>console.log("network refused",String(error)))`;
       const child = spawn(
         cli,
         [
@@ -68,9 +68,18 @@ test(
       let output = "";
       child.stdout.on("data", (data) => (output += data));
       child.stderr.on("data", (data) => (output += data));
-      assert.equal((await once(child, "close"))[0], 0, output);
+      const [status] = await once(child, "close");
+      assert.match(
+        output,
+        /^sandbox child started$/m,
+        `The sandbox did not start.
+${output}`,
+      );
+      assert.equal(status, 0, output);
       assert.equal(requests, 0, output);
       assert.equal(await readFile(ledger, "utf8"), "owner");
+      assert.match(output, /^write denied /m);
+      assert.match(output, /^network refused .*fetch failed/m);
       assert.match(output, /fetch|permission|denied|permitted|network/i);
       await mkdir("test-results", { recursive: true });
       await writeFile(
