@@ -711,10 +711,13 @@ try {
       const error = document.createElement("div");
       error.className = "load-failure";
       error.textContent = "Request failed";
-      element.replaceChildren(error);
+      element.append(error);
     });
     assert(await main.locator(".load-failure").isVisible());
     assert(!(await fallback.isVisible()));
+    await main.locator(".load-failure").evaluate((error) => error.remove());
+    assert(await fallback.isVisible());
+    assert(!(await main.isVisible()));
     const strengths: Record<string, number> = {};
     for (const name of ["Findings", "Agents", "Reviews", "Runs"]) {
       const picture = await page
