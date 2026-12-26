@@ -867,7 +867,8 @@ span.frame-action {
 .model-choice,
 .review-speed,
 #verification-settings form > label,
-.setup-section > legend {
+.setup-section > legend,
+label[for="contract-file"] {
   font-weight: var(--font-weight-medium);
 }
 :is(.model-choice, .review-speed, #verification-settings form > label)
