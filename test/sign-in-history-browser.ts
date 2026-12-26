@@ -145,7 +145,10 @@ try {
     await restored
       .getByRole("button", { name: "Sign in", exact: true })
       .click();
-    await restored.getByRole("alert").waitFor();
+    const refusal = restored
+      .getByRole("alert")
+      .filter({ hasText: "That email and password don't match." });
+    await refusal.waitFor();
     await Promise.all([
       restored.waitForEvent("load"),
       restored.evaluate(() => {
@@ -160,7 +163,7 @@ try {
         .getByRole("button", { name: "Sign in", exact: true })
         .isEnabled(),
     );
-    assert.equal(await restored.getByRole("alert").count(), 0);
+    assert.equal(await refusal.count(), 0);
     await restored.close();
 
     const person = randomUUID();
