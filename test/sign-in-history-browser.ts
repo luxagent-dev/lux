@@ -7,7 +7,9 @@
 // the same steps through Next's router that Clerk's library takes.
 import assert from "node:assert/strict";
 import { dashboardDocument } from "./dashboard-document.ts";
-import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { randomBytes, randomUUID } from "node:crypto";
 import { digest } from "../src/secrets.ts";
 import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
@@ -87,12 +89,23 @@ const backTo = async (page: Page, path: string) => {
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
+let delivered = "";
+const mail = createServer(async (request, response) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  delivered = JSON.parse(body).text.match(/\b[0-9a-f]{48}\b/)?.[0] ?? "";
+  response.writeHead(200).end("{}");
+});
+await new Promise<void>((resolve) => mail.listen(0, "127.0.0.1", resolve));
 try {
   const local = await createHostedHTTPFixture({
     LUX_RUNTIME: "local",
     LUX_IDENTITY: "local",
     LUX_OWNER_EMAIL: email,
     LUX_OWNER_PASSWORD: password,
+    RESEND_API_KEY: "fixture",
+    LUX_EMAIL_FROM: "Lux <mail@example.test>",
+    EMAIL_API_URL: `http://127.0.0.1:${(mail.address() as AddressInfo).port}`,
   });
   try {
     for (const width of [1440, 390]) {
@@ -165,6 +178,93 @@ try {
     );
     assert.equal(await refusal.count(), 0);
     await restored.close();
+
+    const workspace = `workspace:${randomUUID()}`;
+    await local.pool.query(
+      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Harbor','local:owner')",
+      [workspace],
+    );
+    await local.pool.query(
+      "INSERT INTO lux_workspace_members(id,owner,actor,email,role) VALUES($1,$2,'local:owner',$3,'admin')",
+      [randomUUID(), workspace, email],
+    );
+    for (const outcome of ["created", "retry"]) {
+      const address = `${outcome}@example.test`;
+      const invitation = randomBytes(32).toString("base64url");
+      await local.pool.query(
+        "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,'local:owner',now()+interval '1 day','viewer')",
+        [randomUUID(), workspace, address, digest(invitation)],
+      );
+      const destination = `/?workspaceInvite=${invitation}`;
+      const page = await browser.newPage();
+      page.setDefaultTimeout(15_000);
+      const code = page.getByLabel("Code", { exact: true });
+      const submit = page.getByRole("button", {
+        name: "Create account",
+        exact: true,
+      });
+      const create = async (value: string) => {
+        await code.fill(value);
+        await page.getByLabel("Password", { exact: true }).fill(password);
+        await submit.click();
+      };
+      try {
+        delivered = "";
+        await page.goto(
+          local.origin +
+            "/sign-up?redirect_url=" +
+            encodeURIComponent(destination),
+        );
+        await page.getByRole("button", { name: "Email me a code" }).click();
+        await code.waitFor();
+        assert.ok(delivered);
+        if (outcome === "retry") {
+          await create("incorrect");
+          await page.getByText(/That code doesn't work/).waitFor();
+          assert.ok((await code.inputValue()) === "incorrect");
+          await page.goto(signIn);
+          await form(page).waitFor();
+        } else {
+          await create(delivered);
+          await page.waitForURL(local.origin + destination);
+        }
+        await page.goBack();
+        await page.locator("h1:visible").first().waitFor();
+        if (outcome === "retry") {
+          await create(delivered);
+          await page.waitForURL(local.origin + destination);
+        } else if (new URL(page.url()).pathname === "/sign-up") {
+          await heading(page, "Create your account").waitFor();
+          await code.waitFor();
+          assert.ok(!(await code.inputValue()), "Back restored a used code");
+          assert.ok(await code.isEditable());
+          assert.ok(await submit.isEnabled());
+        } else {
+          await onFindings(page);
+        }
+        assert.equal(
+          (
+            await local.pool.query(
+              "SELECT 1 FROM lux_local_people WHERE email=$1 AND email_verified",
+              [address],
+            )
+          ).rowCount,
+          1,
+        );
+        console.log("ok   Back after account", outcome);
+      } catch (error) {
+        const url = new URL(page.url());
+        const title = await page
+          .locator("h1:visible, h2:visible")
+          .first()
+          .innerText({ timeout: 1000 })
+          .catch(() => "(no heading)");
+        console.error("Back", outcome, url.origin + url.pathname, title);
+        throw error;
+      } finally {
+        await page.close();
+      }
+    }
 
     const person = randomUUID();
     const token = randomUUID();
@@ -285,6 +385,7 @@ try {
     await hosted.close();
   }
 } finally {
+  mail.close();
   await browser.close();
   await database.close();
 }
