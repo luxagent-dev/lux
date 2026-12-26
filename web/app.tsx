@@ -2858,7 +2858,26 @@ function WorkspaceSidebar({
   header: ReactNode;
   search?: () => void;
 }) {
-  const { isMobile, setOpenMobile, open, toggleSidebar } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile, open, toggleSidebar } =
+    useSidebar();
+  useEffect(() => {
+    if (!isMobile || !openMobile) return;
+    // The drawer focuses its first button on the next frame. Return focus
+    // after React has finished restoring the selection on close.
+    const opener = document.activeElement;
+    const address = window.location.href;
+    return () => {
+      // Search owns focus, including when its field is already on screen.
+      if (document.activeElement?.closest(".search-page")) return;
+      if (address !== window.location.href) {
+        document
+          .querySelector<HTMLElement>(".mobile-topbar .workspace-switcher")
+          ?.focus();
+      } else if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus();
+      }
+    };
+  }, [isMobile, openMobile]);
   const go = (path: (typeof navigationItems)[number]["path"]) => {
     openSection(path);
     if (isMobile) setOpenMobile(false);
@@ -2885,7 +2904,10 @@ function WorkspaceSidebar({
     runs: [counts?.runs ?? 0, "waiting on you"],
   };
   return (
-    <Sidebar className="lux-sidebar">
+    <Sidebar
+      className="lux-sidebar"
+      onKeyDown={isMobile && openMobile ? containTabFocus : undefined}
+    >
       <Sidebar.Header>{header}</Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
