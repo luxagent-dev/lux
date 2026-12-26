@@ -138,7 +138,14 @@ test("completed release recovers an earlier success, persists evidence, and rele
     acceptance: f.acceptance,
   });
   f.bundles.set("queue-production-123-2", {});
+  const snapshots: (typeof f.state)[] = [];
+  f.cloud.save = async () => {
+    snapshots.push(structuredClone(f.state));
+  };
   assert.equal(await reconcileRelease(f.cloud, f.queue, f.state), "verified");
+  assert.equal(snapshots[0]?.release, null);
+  assert.equal(snapshots[0]?.deployed?.acceptance?.runId, "paid-once");
+  assert.equal(snapshots[0]?.entries[0]?.phase, "verified");
   assert.equal(f.state.release, null);
   assert.equal(f.state.deployed?.acceptance?.runId, "paid-once");
   assert.equal(f.state.entries[0]?.phase, "verified");
