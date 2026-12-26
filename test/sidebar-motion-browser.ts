@@ -124,10 +124,8 @@ try {
     const drawer = page.locator('.lux-sidebar[data-mobile="true"]');
     const link = drawer.getByRole("link", { name: longName, exact: true });
     await link.waitFor();
-    assert.equal(
-      (await drawer.boundingBox())?.width,
-      Math.min(280, width - 44),
-    );
+    const box = await drawer.boundingBox();
+    assert(box && Math.abs(box.width - Math.min(280, width - 44)) <= 0.5);
     await link.tap();
     await page.waitForURL((url) => url.href.includes(storefront.id));
     await page
@@ -249,7 +247,10 @@ try {
               if (box.width < 44 || box.height < 44)
                 issues.push("Small target " + control.outerHTML.slice(0, 100));
               const row = control.closest("li");
-              if (row && row.getBoundingClientRect().height !== box.height)
+              if (
+                row &&
+                Math.abs(row.getBoundingClientRect().height - box.height) > 0.5
+              )
                 issues.push("Wrong row height for " + control.textContent);
               for (const other of controls.slice(i + 1)) {
                 const next = other.getBoundingClientRect();

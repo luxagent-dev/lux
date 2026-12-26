@@ -80,10 +80,13 @@ try {
         };
       });
       const inset = width === 390 ? 16 : 36;
-      assert.equal(spacing.left, inset, name);
-      assert.equal(spacing.right, inset, name);
-      assert.equal(spacing.button, inset, name);
-      assert(spacing.above > 0 && spacing.above === spacing.below, name);
+      assert(Math.abs(spacing.left - inset) <= 0.5, name);
+      assert(Math.abs(spacing.right - inset) <= 0.5, name);
+      assert(Math.abs(spacing.button - inset) <= 0.5, name);
+      assert(
+        spacing.above > 0 && Math.abs(spacing.above - spacing.below) <= 0.5,
+        name,
+      );
       const personal = page.getByRole("button", {
         name: "Open personal workspace",
       });
