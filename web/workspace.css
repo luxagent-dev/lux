@@ -9539,12 +9539,27 @@ body:has(.agent-list-resizer[data-dragging]) {
   border-top: 1px solid var(--color-kumo-line);
 }
 .member-row {
+  --action-size: 36px;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 160px 36px;
+  grid-template-columns: 28px minmax(0, 1fr) 160px var(--action-size);
   min-height: 56px;
   align-items: center;
   gap: var(--space-3);
   border-bottom: 1px solid var(--color-kumo-line);
+}
+@media (pointer: coarse) {
+  .member-row {
+    --action-size: 44px;
+  }
+  .member-actions button {
+    min-width: var(--action-size);
+  }
+  .workspace-settings-picker select,
+  .workspace-members .settings-heading-row button,
+  .workspace-members .member-row button,
+  .workspace-members .member-row [role="combobox"] {
+    min-height: 44px;
+  }
 }
 .member-avatar {
   display: inline-grid;
@@ -9594,7 +9609,7 @@ body:has(.agent-list-resizer[data-dragging]) {
 }
 @media (max-width: 640px) {
   .member-row {
-    grid-template-columns: 28px minmax(0, 1fr) 36px;
+    grid-template-columns: 28px minmax(0, 1fr) var(--action-size);
     grid-template-areas:
       "avatar name actions"
       "avatar role actions";

@@ -229,6 +229,18 @@ try {
         new RegExp(`Invited by ${owner.email}`),
       );
       assert.match(await pending.innerText(), /Operator/);
+      if (width === 390) {
+        for (const control of [
+          page.getByLabel("Settings section", { exact: true }),
+          page.getByRole("button", { name: "Invite people", exact: true }),
+          pending.getByRole("button", {
+            name: `Actions for ${teammate.email}`,
+          }),
+        ]) {
+          const box = await control.boundingBox();
+          assert(box && box.width >= 44 && box.height >= 44);
+        }
+      }
       await audit(page, `${state}-members`);
 
       // If only some emails go out, name the people who still need a link.
