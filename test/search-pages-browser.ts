@@ -17,7 +17,7 @@ import { contentPages } from "../app/content-pages.ts";
 import { startProductionApp } from "./production-app.ts";
 import { deploymentRuleSchema } from "../src/deployment-inputs.ts";
 import { PREVIEW_CHECKS_PER_PULL } from "../src/preview-checks.ts";
-import { checkPage } from "./ui-audit.ts";
+import { checkPage } from "./typeface-audit.ts";
 
 const output = "test-results/search-pages";
 await mkdir(output, { recursive: true });

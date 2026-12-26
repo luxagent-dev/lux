@@ -1,16 +1,18 @@
-// Failure cases: Home counts a fixed, closed, or unreported finding as open;
-// misses a run paused at its budget or blocked on the user; counts a day in
-// the wrong time zone; shows a quiet workspace as needing work; hides the
-// first-test form from a new workspace; fails for a company viewer; the
-// summary is missing from MCP; or the screen fails the UI policy at phone or
-// desktop width in either theme.
+// Failure cases: the last 30 days count a fixed, closed, or unreported finding
+// as open, or a day in the wrong time zone; Runs does not say that a run is
+// paused at its budget or blocked on the user; a workspace with runs and no
+// findings, or a new one, opens on an empty screen; a company viewer cannot
+// read it; the summary is missing from MCP; or a screen fails the UI policy at
+// phone or desktop width in either theme.
 // Browser uses the built app and real PostgreSQL handlers. Only identity is
-// supplied by this fixture. Evidence: test-results/home/*.png and receipt.json.
+// supplied by this fixture. Evidence: test-results/activity/*.png and
+// receipt.json.
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type Page } from "playwright";
+import { openSetting } from "./settings-page.ts";
 import { createLux } from "./local-server.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
@@ -21,9 +23,9 @@ import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { WorkspaceSummary } from "../src/workspace-summary.ts";
 
-const output = "test-results/home";
+const output = "test-results/activity";
 await mkdir(output, { recursive: true });
-const f = await enterpriseFixture("home");
+const f = await enterpriseFixture("activity");
 const app = await createLux({
   directory: `${output}/local`,
   worker: false,
@@ -264,45 +266,45 @@ async function audit(page: Page, label: string) {
 
 const figure = (page: Page, label: string) =>
   page
-    .locator(".home-ledger h4", { hasText: new RegExp(`^${label}$`) })
+    .locator(".activity-ledger h4", { hasText: new RegExp(`^${label}$`) })
     .locator(
       "xpath=following-sibling::*[1]//strong | following-sibling::strong[1]",
     )
     .first();
 
-// The busy workspace: two runs wait, four findings need review, one run works.
-async function busy(page: Page, label: string, canCreate = true) {
-  await page
-    .getByRole("heading", { name: "6 things need you", exact: true })
-    .waitFor();
-  const waiting = page.locator(".home-section", {
-    hasText: "Runs waiting on you",
-  });
-  await waiting.getByText("Paused at its budget").waitFor();
-  await waiting.getByRole("meter", { name: "Spent" }).waitFor();
-  await waiting.getByRole("link", { name: "Raise budget" }).waitFor();
-  await waiting.getByText("Could not log in with the saved login.").waitFor();
-  const review = page.locator(".home-section", {
-    hasText: "Findings to review",
-  });
-  // The same list as the Findings page: a fixed bug stays until someone
-  // closes its finding.
-  assert.equal(await review.locator(".home-row").count(), 4);
-  await review.getByText("Seen 2 times").waitFor();
-  assert.equal(await review.getByText("Footer link is slow").count(), 0);
-  const running = page.locator(".home-section", { hasText: "Running now" });
-  assert.equal(await running.locator(".home-row").count(), 1);
-  const ledger = page.getByRole("complementary", { name: "Last 30 days" });
-  await ledger.getByText("1 high").waitFor();
-  await ledger.getByText("1 running now").waitFor();
-  await ledger.getByRole("meter", { name: "Spent this month" }).waitFor();
+async function openActivity(page: Page) {
+  await openSetting(page, "Last 30 days");
+  const dialog = page.getByRole("dialog", { name: "Last 30 days" });
+  await dialog.waitFor();
+  return dialog;
+}
+
+// The busy workspace: findings first, two runs waiting, one working.
+async function busy(page: Page, label: string) {
+  await page.getByRole("heading", { name: "Findings", exact: true }).waitFor();
+  // A fixed bug stays until someone closes its finding.
+  await page.waitForFunction(
+    () => document.querySelectorAll(".finding-list-row").length === 4,
+  );
+  assert.equal(await page.getByText("Footer link is slow").count(), 0);
+  if (page.viewportSize()!.width > 900) {
+    // The sidebar says how many runs wait for a person.
+    assert.equal(await page.locator("#runs-nav .nav-count").innerText(), "2");
+    assert.equal(
+      await page.locator("#runs-nav").getAttribute("aria-description"),
+      "2 waiting on you",
+    );
+  }
+  await audit(page, `${label}-findings`);
+  const activity = await openActivity(page);
+  await activity.getByText("1 high severity").waitFor();
+  await activity.getByText("1 running now").waitFor();
+  await activity.getByRole("meter", { name: "Spent this month" }).waitFor();
   assert.equal(await figure(page, "Found").innerText(), "4");
   assert.equal(await figure(page, "Fixed").innerText(), "1");
-  assert.equal(
-    await page.getByRole("button", { name: "Create agent" }).isEnabled(),
-    canCreate,
-  );
-  await audit(page, label);
+  await audit(page, `${label}-activity`);
+  await page.keyboard.press("Escape");
+  await activity.waitFor({ state: "detached" });
 }
 
 try {
@@ -353,7 +355,7 @@ try {
   assert.match(JSON.stringify(tool.content), /openBugs\\?":2/);
   checks.push("summary-api", "summary-time-zone", "summary-mcp");
 
-  // A company workspace: the viewer reads Home but cannot create an agent,
+  // A company workspace: the viewer reads the numbers,
   // and a billing member cannot read bug numbers.
   const company = (
     await f.call(admin.userId, "/workspaces", "POST", { name: "Northwind" })
@@ -429,28 +431,18 @@ try {
   for (const width of [1440, 390])
     for (const colorScheme of ["light", "dark"] as const) {
       const state = `${width}-${colorScheme}`;
-      // Home is the first page of a personal workspace.
+      // Findings is the first page, and old Home links open it.
       const mine = await open(owner, width, colorScheme);
-      await mine.page.goto(app.origin);
+      await mine.page.goto(`${app.origin}/#home`);
       await busy(mine.page, `personal-${state}`);
-      assert.equal(new URL(mine.page.url()).hash, "#home");
       if (state === "1440-light") {
-        // Each row leads to the thing it names.
+        await openActivity(mine.page);
         await mine.page
-          .locator(".home-mirror-day")
+          .locator(".activity-mirror-day")
           .nth(27)
           .hover({ force: true });
         await mine.page.getByText(/· 0 found · 1 fixed · 1 run$/).waitFor();
-        await mine.page
-          .getByRole("link", { name: "Review", exact: true })
-          .first()
-          .click();
-        await mine.page.waitForURL(/#finding\//);
-        await mine.page.goBack();
-        await mine.page
-          .getByRole("heading", { name: "6 things need you", exact: true })
-          .waitFor();
-        checks.push("rows-link", "chart-hover");
+        checks.push("chart-hover");
       }
       assert.deepEqual(mine.errors, []);
       await mine.context.close();
@@ -464,15 +456,12 @@ try {
       const calm = await open(quiet, width, colorScheme);
       await calm.page.goto(app.origin);
       await calm.page
-        .getByRole("heading", { name: "Nothing needs you", exact: true })
+        .getByRole("heading", { name: "No bugs found in the last run." })
         .waitFor();
-      await calm.page.getByText("No runs are scheduled.").waitFor();
-      const latest = calm.page.locator(".home-section", {
-        hasText: "Latest runs",
-      });
-      await latest.getByText("Docs search").waitFor();
+      assert.equal(await calm.page.locator(".nav-count").count(), 0);
+      const quietActivity = await openActivity(calm.page);
+      await quietActivity.getByText("No runs are scheduled.").waitFor();
       assert.equal(await figure(calm.page, "Open bugs").innerText(), "0");
-      assert.equal(await calm.page.getByText("Runs waiting on you").count(), 0);
       await audit(calm.page, `quiet-${state}`);
       await calm.context.close();
 
@@ -480,10 +469,10 @@ try {
       const first = await open(fresh, width, colorScheme);
       await first.page.goto(app.origin);
       await first.page
-        .getByRole("heading", { name: "Home", exact: true })
+        .getByRole("heading", { name: "Findings", exact: true })
         .waitFor();
-      assert.equal(await first.page.locator(".home-ledger").count(), 0);
       await first.page.getByRole("textbox").first().waitFor();
+      assert.equal(await first.page.locator(".finding-list-row").count(), 0);
       await audit(first.page, `new-${state}`);
       await first.context.close();
     }
@@ -493,7 +482,7 @@ try {
     JSON.stringify(
       {
         command:
-          "LUX_TEST_DATABASE_URL=<disposable PostgreSQL> node test/home-browser.ts",
+          "LUX_TEST_DATABASE_URL=<disposable PostgreSQL> node test/activity-browser.ts",
         checks,
         screenshots,
         passed: true,

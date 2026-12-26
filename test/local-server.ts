@@ -424,6 +424,7 @@ export async function createLux(
               page: z.number().default(1),
               pageSize: z.number().default(50),
               actionableOnly: z.boolean().default(false),
+              unreadOnly: z.boolean().default(false),
               feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
               search: z.string().default(""),
               projectId: z.string().optional(),
@@ -449,6 +450,9 @@ export async function createLux(
                 b.id.localeCompare(a.id),
             )
             .filter((finding) => finding.status !== "duplicate")
+            .filter(
+              (finding) => !query.unreadOnly || !finding.readBy?.["local-test"],
+            )
             .filter(
               (finding) =>
                 !query.actionableOnly ||
@@ -1101,6 +1105,12 @@ export async function createLux(
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/workspace.css": ["web/workspace.css", "text/css"],
+        ...Object.fromEntries(
+          ["Inter", "InstrumentSans"].map((name) => [
+            `/app/homepage/fonts/${name}.woff2`,
+            [`app/homepage/fonts/${name}.woff2`, "font/woff2"],
+          ]),
+        ),
         "/app.js": ["dist/web/app.js", "text/javascript"],
         "/logo.png": ["public/logo.png", "image/png"],
         "/brand/lux-logo-black.png": [
