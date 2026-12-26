@@ -468,17 +468,24 @@ if (
 ) {
   if (process.argv[2] === "build") await buildImage(process.argv[3]);
   else if (process.argv[2] === "load-worker") {
-    const image = process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test";
     const receipt = JSON.parse(await readFile("worker-image.json", "utf8"));
     assert.equal(receipt.sha, productionBuildIdentity().sha);
+    const [image] = JSON.parse(
+      command(["image", "inspect", "lux-worker:test"]),
+    );
     assert.equal(
-      JSON.parse(
-        execFileSync("podman", ["image", "inspect", image], {
-          encoding: "utf8",
-        }),
-      )[0].Config.Labels["org.opencontainers.image.revision"],
+      image.Config.Labels["org.opencontainers.image.revision"],
       receipt.sha,
     );
+    assert.equal(`${image.Os}/${image.Architecture}`, receipt.platform);
+    assert.equal(image.Config.User, "node");
+    assert.equal(image.Config.WorkingDir, "/app");
+    assert.deepEqual(image.Config.Cmd, ["node", "src/worker.ts"]);
+    command([
+      "tag",
+      image.Id,
+      process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+    ]);
   } else if (process.argv[2] === "prefetch-worker")
     execFileSync(
       "podman",
@@ -491,7 +498,7 @@ if (
         "-f",
         "Dockerfile.worker",
         "-t",
-        process.env.LUX_WORKER_IMAGE_TAG || "lux-worker:test",
+        "lux-worker:test",
         ".",
       ],
       { stdio: "inherit" },

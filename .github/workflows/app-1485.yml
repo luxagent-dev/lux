@@ -888,7 +888,7 @@ jobs:
       - run: bun scripts/ci-partitions.mjs plan
       - run: |
           podman build --platform linux/amd64 --label "org.opencontainers.image.revision=$CANDIDATE" -f Dockerfile.worker -t lux-worker:test .
-          node -e 'require("fs").writeFileSync("worker-image.json",JSON.stringify({sha:process.env.CANDIDATE}))'
+          node -e 'require("fs").writeFileSync("worker-image.json",JSON.stringify({sha:process.env.CANDIDATE,platform:process.env.LUX_WORKER_PLATFORM}))'
       - id: worker
         run: printf 'receipt=%s\n' "$(node -p 'JSON.stringify(JSON.parse(fs.readFileSync("worker-image.json","utf8")))')" >> "$GITHUB_OUTPUT"
       - run: bun scripts/ci-partitions.mjs receipt images ${{ matrix.shard }}
