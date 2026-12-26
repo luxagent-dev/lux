@@ -13,6 +13,7 @@ import {
   workspaceName,
   WorkspaceMenu,
 } from "./workspace-switcher.tsx";
+import { WorkspaceSettingsPage } from "./workspace-settings.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
 
@@ -311,11 +312,6 @@ const FindingSnoozeDialog = lazy(() =>
   })),
 );
 
-const WorkspaceSettingsPage = lazy(() =>
-  import("./workspace-settings.tsx").then((m) => ({
-    default: m.WorkspaceSettingsPage,
-  })),
-);
 const WorkspaceMembers = lazy(() =>
   import("./workspace-members.tsx").then((m) => ({
     default: m.WorkspaceMembers,
