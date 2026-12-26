@@ -93,6 +93,7 @@ import {
   type ReactNode,
   type ReactElement,
   type ReactPromise,
+  useSyncExternalStore,
   type MouseEvent,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -1525,7 +1526,7 @@ export function Dashboard({
 
   if (inviteToken && state)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <JoinWorkspace
           request={request}
           token={inviteToken}
@@ -1536,7 +1537,7 @@ export function Dashboard({
     );
   if (route.name === "new-workspace" && state?.hosted)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <CreateWorkspace request={request} step={route.step} />
       </DeferredContent>
     );
@@ -1564,11 +1565,7 @@ export function Dashboard({
               Try again
             </Button>
             {notice.message.includes("SSO") ? accountAction : null}
-            {document.cookie.includes("lux_workspace=") ? (
-              <Button onClick={() => selectWorkspace("", true)}>
-                Open personal workspace
-              </Button>
-            ) : null}
+            <OpenPersonalWorkspace />
           </div>
         ) : (
           <WorkspaceBoot
@@ -2477,8 +2474,38 @@ function StartingPage() {
   );
 }
 
+function OnboardingPlaceholder() {
+  return (
+    <div className="onboarding">
+      <div className="onboarding-top" />
+      <main className="onboarding-body">
+        <Pending label="Loading">
+          <Placeholder width="64%" />
+          <Placeholder width="42%" />
+        </Pending>
+      </main>
+    </div>
+  );
+}
+
 function mainClassFor(route: Route) {
   return `app-main${route.name === "reviews" ? " review-page" : ""}${route.name === "check" ? " check-page" : ""}${route.name === "findings" ? " findings-inbox-page" : ""}`;
+}
+
+// Only the browser reads the cookie. This also renders on the server, when the
+// first load fails there.
+const noSubscription = () => () => {};
+function OpenPersonalWorkspace() {
+  const inCompany = useSyncExternalStore(
+    noSubscription,
+    () => document.cookie.includes("lux_workspace="),
+    () => false,
+  );
+  return inCompany ? (
+    <Button onClick={() => selectWorkspace("", true)}>
+      Open personal workspace
+    </Button>
+  ) : null;
 }
 
 /**
@@ -3852,6 +3879,7 @@ function AgentsView({
       {state.bounded ? (
         <PagedHistory<AgentListItem>
           kind="agent"
+          placeholder={<PlaceholderRows label="Loading agents" />}
           compactControls
           refreshTarget={compact ? null : refreshSlot}
           resetOnRevision
@@ -4744,6 +4772,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         {tabs}
         <PagedHistory<RunSummary>
           kind="run"
+          placeholder={<PlaceholderRows label="Loading runs" />}
           compactControls
           refreshTarget={props.refreshSlot}
           revision={props.state.revision}
