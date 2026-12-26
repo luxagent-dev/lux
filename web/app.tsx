@@ -1110,8 +1110,12 @@ export function Dashboard({
       // Create agent belongs to the Agents page; leaving the page closes it.
       if (next.name !== "agents") setQuickStartOpen(false);
     };
-    if (!window.location.hash && window.location.pathname === "/")
-      window.location.hash = "findings";
+    if (!window.location.hash && window.location.pathname === "/") {
+      // The first list belongs to the entry that sign-in opened. Otherwise
+      // Forward stops on a blank address before reaching the chosen filters.
+      replaceAddress("#findings");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
     // A change of hash alone also fires hashchange, which syncs it.
     const syncPathRoute = () => {
       if (!window.location.hash || window.location.pathname !== syncedPath)

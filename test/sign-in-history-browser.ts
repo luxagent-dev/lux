@@ -103,47 +103,65 @@ try {
   const hosted = await createHostedHTTPFixture({ LUX_RUNTIME: "local" });
   try {
     const clerk = clerkBuildFixture();
-    for (const width of [1440, 390]) {
-      const user = `user_token_email_${randomUUID()}`;
-      const context = await browser.newContext({
-        viewport: { width, height: 844 },
-        reducedMotion: "reduce",
-      });
-      await context.route(`${clerk.issuer}/**`, (route) => route.abort());
-      const page = await context.newPage();
-      page.setDefaultTimeout(15_000);
-      await page.goto(`${hosted.origin}/sign-in`);
-      await page.waitForFunction(() => "next" in window);
-      await context.addCookies(
-        [
-          { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
-          { name: "__session", value: hosted.token(user) },
-        ].map((cookie) => ({ ...cookie, url: hosted.origin })),
-      );
-      // Clerk opens the app, and refreshes once it is there.
-      await page
-        .evaluate(async () => {
-          const { router } = (window as unknown as NextWindow).next;
-          router.push("/");
-          while (location.pathname !== "/")
-            await new Promise((resolve) => setTimeout(resolve, 1));
-          router.refresh();
-        })
-        // The page may be replaced while this runs.
-        .catch(() => undefined);
-      await onFindings(page);
-      await lookAround(page);
-      await page.reload();
-      await heading(page, "Runs").waitFor();
+    for (const width of [1440, 390])
+      for (const destination of ["/", "/#findings", undefined]) {
+        const user = `user_token_email_${randomUUID()}`;
+        const context = await browser.newContext({
+          viewport: { width, height: 844 },
+          reducedMotion: "reduce",
+        });
+        await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+        const page = await context.newPage();
+        page.setDefaultTimeout(15_000);
+        await page.goto(`${hosted.origin}/sign-in`);
+        await page.waitForFunction(() => "next" in window);
+        await context.addCookies(
+          [
+            { name: "__client_uat", value: `${Math.floor(Date.now() / 1000)}` },
+            { name: "__session", value: hosted.token(user) },
+          ].map((cookie) => ({ ...cookie, url: hosted.origin })),
+        );
+        // Clerk opens the app, and refreshes once it is there.
+        await page
+          .evaluate(async (path) => {
+            const { router } = (window as unknown as NextWindow).next;
+            router.push(path);
+            while (location.pathname !== "/")
+              await new Promise((resolve) => setTimeout(resolve, 1));
+            router.refresh();
+          }, destination ?? "/")
+          // The page may be replaced while this runs.
+          .catch(() => undefined);
+        await onFindings(page);
+        if (destination) {
+          await page.getByRole("button", { name: /^Filter and view/ }).click();
+          await page
+            .getByRole("menuitemcheckbox", { name: "Unread only" })
+            .click();
+          await page.waitForURL(/unreadOnly=true/);
+          const selected = page.url();
+          await page.goBack();
+          await page.waitForURL("**/sign-in");
+          await heading(page, "Sign in to Lux").waitFor();
+          await page.goForward();
+          await page.waitForURL(selected);
+          await heading(page, "Findings").waitFor();
+          assert.equal(page.url(), selected);
+          await context.close();
+          continue;
+        }
+        await lookAround(page);
+        await page.reload();
+        await heading(page, "Runs").waitFor();
 
-      await backTo(page, "/sign-in");
-      await heading(page, "Sign in to Lux").waitFor();
-      await page.goForward();
-      await onFindings(page);
-      await lookAround(page);
-      await context.close();
-      console.log(`ok   Clerk ${width}`);
-    }
+        await backTo(page, "/sign-in");
+        await heading(page, "Sign in to Lux").waitFor();
+        await page.goForward();
+        await onFindings(page);
+        await lookAround(page);
+        await context.close();
+        console.log(`ok   Clerk ${width}`);
+      }
   } finally {
     await hosted.close();
   }

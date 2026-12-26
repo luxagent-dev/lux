@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-export function AccountHistory() {
+export function AccountHistory({ local }: { local: boolean }) {
   useEffect(() => {
     const page = window.location.pathname;
     // Clerk's sign-in has steps of its own below its address.
@@ -16,8 +16,10 @@ export function AccountHistory() {
     window.addEventListener("popstate", moved);
     return () => {
       window.removeEventListener("popstate", moved);
-      if (left()) window.location.reload();
+      // Hosted sign-in refreshes the dashboard in place. A local session
+      // needs a new document when it leaves the account form.
+      if (local && left()) window.location.reload();
     };
-  }, []);
+  }, [local]);
   return null;
 }
