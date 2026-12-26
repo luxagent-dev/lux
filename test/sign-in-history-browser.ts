@@ -438,6 +438,7 @@ try {
         await page.goForward();
         await onFindings(page);
         if (width === 1440) {
+          await page.locator(".finding-inbox[data-inbox-ready]").waitFor();
           await page.getByRole("button", { name: /^Filter and view/ }).click();
           await page
             .getByRole("menuitemcheckbox", { name: "Unread only" })
