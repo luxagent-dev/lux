@@ -6,6 +6,7 @@ import test from "node:test";
 import { savedAddresses } from "./clerk-accounts.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
+import { changeRecipientLink } from "../src/alert-recipients.ts";
 import { csrf, failure, hostedAPI } from "../src/hosted-api.ts";
 import { customerRequest, sessionRequest } from "../src/customer-requests.ts";
 import { authenticateCustomer, createToken } from "../src/customer-access.ts";
@@ -20,6 +21,7 @@ import {
   signIn,
 } from "../src/local-accounts.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { digest } from "../src/secrets.ts";
 
 const PASSWORD = "a long enough password";
 const settings = {
@@ -493,6 +495,125 @@ test(
         );
         await dispatch(undefined, undefined, false);
         assert.deepEqual(await left(), []);
+
+        // A removed person's own queue closes for everyone in it.
+        const readAgent = async (token: string, id: string) => {
+          const result = await callCustomerTool(
+            "lux_get_findings_by_id_queue",
+            { id },
+            await authenticateCustomer(
+              request("local:owner", "", "GET", undefined, token),
+            ),
+          );
+          return !result.isError;
+        };
+        const addMember = (owner: string, id: string, role = "member") =>
+          f.pool.query(
+            "INSERT INTO lux_finding_team_members(owner,user_id,email,role) VALUES($1,$2,$2||'@example.test',$3)",
+            [owner, id, role],
+          );
+        const shareQueue = async (person: { id: string; cookie: string }) => {
+          const own = new PostgresStore(`local:${person.id}`, f.pool);
+          const ownFinding = await finding(own);
+          await addMember(own.owner, back.id);
+          await addMember(own.owner, admin.id, "admin");
+          await browse(person.cookie, `/findings/${ownFinding}/queue`, "PUT", {
+            assigneeId: back.id,
+          });
+          const made = await browse(
+            person.cookie,
+            "/findings/team/invites",
+            "POST",
+            { email: "late@example.test" },
+          );
+          assert.equal(made.status, 201);
+          await alerts(own, "guest@example.test", "stopped@example.test");
+          return { own, id: ownFinding };
+        };
+        // Members, open invitations, alert addresses, waiting alerts,
+        // notifications and assignments left in a queue.
+        const remains = async (own: PostgresStore) =>
+          (
+            await f.pool.query(
+              `SELECT ARRAY[
+                (SELECT count(*) FROM lux_finding_team_members WHERE owner=$1),
+                (SELECT count(*) FROM lux_finding_team_invites WHERE owner=$1 AND accepted_at IS NULL AND cancelled_at IS NULL),
+                (SELECT count(*) FROM lux_alert_recipients WHERE owner=$1 AND removed_at IS NULL),
+                (SELECT count(*) FROM lux_webhooks WHERE owner=$1 AND kind='recipient'),
+                (SELECT count(*) FROM lux_finding_notifications WHERE owner=$1),
+                (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='finding' AND data ? 'assigneeId')
+              ]::int[] AS n`,
+              [own.owner],
+            )
+          ).rows[0].n as number[];
+        const untouched = [2, 1, 2, 2, 1, 1];
+        const closed = [0, 0, 0, 0, 0, 0];
+        // What a member can do in a queue: by session, by token and by MCP.
+        const access = async (
+          person: { cookie: string; token: string },
+          own: PostgresStore,
+          id: string,
+        ) => [
+          (
+            await browse(
+              person.cookie,
+              `/findings/team?workspaceOwner=${own.owner}`,
+            )
+          ).status,
+          (await browse(person.cookie, `/findings/${id}/queue`)).status,
+          (await withToken(person.token, `/findings/${id}/queue`)).status,
+          await readAgent(person.token, id),
+        ];
+        const open = [200, 200, 200, true];
+        const refused = [403, 404, 404, false];
+
+        const ownItem = item.split("/")[2]!;
+        await addMember(second.owner, back.id);
+        const zoe = await join("zoe@example.test");
+        const zoes = await shareQueue(zoe);
+        assert.deepEqual(await remains(zoes.own), untouched);
+        const stopped = "s".repeat(43);
+        await f.pool.query(
+          `WITH stopped AS (UPDATE lux_alert_recipients SET unsubscribed_at=now(),confirmed_at=NULL,token_hash=$2
+             WHERE owner=$1 AND email='stopped@example.test' RETURNING id)
+           DELETE FROM lux_webhooks WHERE id IN (SELECT id FROM stopped)`,
+          [zoes.own.owner, digest(stopped)],
+        );
+        await alerts(queue, "fay@example.test");
+        for (const person of [back, admin])
+          assert.deepEqual(await access(person, zoes.own, zoes.id), open);
+        // A change that starts during the removal is refused.
+        const late = await atOnce(
+          zoes.own,
+          async () => {
+            await removePerson(zoe.id);
+            return { status: 200 };
+          },
+          () =>
+            browse(back.cookie, `/findings/${zoes.id}/queue`, "PUT", {
+              note: "Too late",
+            }),
+        );
+        assert.equal(late.status, 404);
+        for (const person of [back, admin])
+          assert.deepEqual(await access(person, zoes.own, zoes.id), refused);
+        assert.deepEqual(await remains(zoes.own), closed);
+        await assert.rejects(changeRecipientLink(stopped, "confirm"), {
+          status: 404,
+        });
+        // The finding is still stored, with a record of the change.
+        const kept = await zoes.own.get("finding", zoes.id);
+        assert.equal(kept.title, "Cart total is wrong");
+        assert.equal(kept.note, undefined);
+        const changes = await f.pool.query(
+          "SELECT actor_user_id AS actor FROM lux_finding_activity WHERE owner=$1 AND from_value=to_jsonb($2::text) AND to_value='null'::jsonb",
+          [zoes.own.owner, back.id],
+        );
+        assert.deepEqual(changes.rows, [{ actor: "lux" }]);
+        // Their other queues stay.
+        assert.deepEqual(await access(back, queue, ownItem), open);
+        assert.equal(await joined(back.id), 2);
+        assert.deepEqual(await alerted(queue), ["fay@example.test"]);
       } finally {
         for (const name of Object.keys(settings)) delete process.env[name];
       }

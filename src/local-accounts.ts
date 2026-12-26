@@ -592,7 +592,8 @@ export async function listPeople() {
 
 // Removes a person from the server: their sessions end, they leave every
 // workspace and findings queue, and their API tokens, agent connections, and
-// chat bindings stop working. Company workspace records stay with the
+// chat bindings stop working. Their own findings queue closes for its members,
+// and its findings stay stored. Company workspace records stay with the
 // workspace. The address can be invited again.
 // Removing someone already removed finishes any step that failed before.
 export async function removePerson(id: string) {
@@ -622,8 +623,32 @@ export async function removePerson(id: string) {
   // Cancels open invitations to them in every company.
   const { cancelInvitationsTo } = await import("./administrator-access.ts");
   await cancelInvitationsTo(store, owner, []);
-  const { leaveFindingQueues } = await import("./finding-queue.ts");
-  await leaveFindingQueues(store, id, "lux");
+  const { closeFindingQueue, leaveFindingQueues } =
+    await import("./finding-queue.ts");
+  // The two steps don't depend on each other, so a failure is reported after both.
+  const steps = [
+    () => closeFindingQueue(store, "lux"),
+    () => leaveFindingQueues(store, id, "lux"),
+  ];
+  await finishEach(steps, (step) => step());
+}
+
+// Does the work for every item, then reports the first failure.
+async function finishEach<T>(
+  items: T[],
+  work: (item: T) => Promise<void>,
+  stop = Infinity,
+) {
+  let failure: Error | undefined;
+  for (const item of items) {
+    if (Date.now() > stop) break;
+    try {
+      await work(item);
+    } catch (error) {
+      failure ??= error as Error;
+    }
+  }
+  if (failure) throw failure;
 }
 
 // Keeps findings queue members in step with the people on this server.
@@ -639,17 +664,18 @@ export async function removeFormerQueueMembers() {
   );
   const { notFound, removeFindingTeamMember } =
     await import("./finding-queue.ts");
-  const stop = Date.now() + 3000;
-  let failure: Error | undefined;
-  for (const { owner, user_id: id } of left.rows) {
-    if (Date.now() > stop) break;
-    try {
-      await removeFindingTeamMember(new PostgresStore(owner), id, "lux");
-    } catch (error) {
-      if (!notFound(error)) failure ??= error as Error;
-    }
-  }
-  if (failure) throw failure;
+  await finishEach(
+    left.rows,
+    async ({ owner, user_id: id }) => {
+      try {
+        await removeFindingTeamMember(new PostgresStore(owner), id, "lux");
+      } catch (error) {
+        // Someone else removed them first.
+        if (!notFound(error)) throw error;
+      }
+    },
+    Date.now() + 3000,
+  );
 }
 
 // --- The identity directory --------------------------------------------------
