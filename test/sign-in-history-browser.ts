@@ -226,7 +226,7 @@ try {
     // workspace read. A deliberate logout must win in either order.
     const redirected: string[] = [];
     for (const width of [1440, 390]) {
-      for (const timing of ["before", "during", "expired"]) {
+      for (const timing of ["before", "during", "expired", "gone"]) {
         const context = await browser.newContext({
           viewport: { width, height: 844 },
           reducedMotion: "reduce",
@@ -253,7 +253,11 @@ try {
               client: {
                 signIn: {},
                 signUp: {},
-                sessions: [],
+                get sessions() {
+                  return document.body?.hasAttribute("data-signed-out")
+                    ? []
+                    : [{}];
+                },
                 activeSessions: [],
               },
               session: null,
@@ -264,13 +268,30 @@ try {
               Clerk: {
                 ...resources,
                 version: "6.0.0",
-                loaded: true,
-                status: "ready",
+                get loaded() {
+                  return !document.body?.hasAttribute("data-clerk-loading");
+                },
+                get status(): string {
+                  return this.loaded ? "ready" : "loading";
+                },
                 addListener(listener: (value: typeof resources) => void) {
                   listener(resources);
                   return () => {};
                 },
-                on() {},
+                on(
+                  event: string,
+                  listener: (status: string) => void,
+                  options?: { notify: boolean },
+                ) {
+                  if (event !== "status") return;
+                  if (options?.notify) listener(this.status);
+                  if (!this.loaded)
+                    window.addEventListener(
+                      "clerk-ready",
+                      () => listener("ready"),
+                      { once: true },
+                    );
+                },
                 off() {},
                 async signOut() {
                   const failure = document.body.dataset.failure;
@@ -311,6 +332,21 @@ try {
             await menu.click();
             await page.getByRole("menuitem", { name: "Log out" }).click();
           };
+          if (timing === "gone") {
+            // Another tab has removed the last session. Clerk would resolve
+            // without a redirect, so this page must open the homepage itself.
+            await context.clearCookies();
+            await page.evaluate(() => {
+              document.body.dataset.signedOut = "";
+            });
+            await logout();
+            await page.waitForURL(origin + "/");
+            await page
+              .getByRole("link", { name: "Sign in", exact: true })
+              .first()
+              .waitFor();
+            continue;
+          }
           const returnTo = new URL(page.url()).hash;
           // Hold the data response in this document. Navigating away discards
           // the wait without leaving a network route for Playwright to finish.
@@ -343,6 +379,18 @@ try {
               name: "Could not log out",
             });
             await dialog.getByRole("button", { name: "Try again" }).click();
+          } else if (timing === "before") {
+            // The dashboard can be interactive before Clerk finishes loading.
+            await page.evaluate(() => {
+              document.body.dataset.clerkLoading = "";
+            });
+            await logout();
+            assert.equal(await page.getByText("Could not log out").count(), 0);
+            assert.equal(await page.locator("body[data-logout]").count(), 0);
+            await page.evaluate(() => {
+              delete document.body.dataset.clerkLoading;
+              window.dispatchEvent(new Event("clerk-ready"));
+            });
           } else if (timing !== "expired") await logout();
           if (timing !== "expired")
             await page.locator("body[data-logout]").waitFor();
