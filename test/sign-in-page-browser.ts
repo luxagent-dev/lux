@@ -259,9 +259,15 @@ try {
       firstFrame ??= performance.now();
       const drawn = [
         ...document.querySelectorAll(
-          '[role=alert] button, .app-main :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
+          'button, .app-main :is(h1, h2, p, a, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
+        // A route error replaces the entire dashboard with a Reload button.
+        if (
+          !element.closest(".app-main") &&
+          element.textContent?.trim() !== "Reload"
+        )
+          return false;
         if (element.closest(".lux-sidebar, .mobile-topbar, .mobile-menu-bar"))
           return false;
         if (
