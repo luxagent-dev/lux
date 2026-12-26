@@ -227,7 +227,7 @@ try {
         { button: "middle" as const },
       ]) {
         const [tab] = await Promise.all([
-          page.waitForEvent("popup"),
+          context.waitForEvent("page"),
           press.click(click),
         ]);
         await tab.waitForURL((url) => opened.test(url.hash));

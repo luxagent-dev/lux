@@ -354,7 +354,7 @@ try {
     const link = page.locator(".finding-list-title a").first();
     const opened = new URL((await link.getAttribute("href"))!, page.url()).href;
     const [tab] = await Promise.all([
-      page.waitForEvent("popup"),
+      context.waitForEvent("page"),
       link.click({ modifiers: ["ControlOrMeta"] }),
     ]);
     await tab.waitForURL((url) => url.href === opened);
