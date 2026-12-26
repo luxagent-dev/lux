@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkPage } from "./ui-audit.ts";
 import {
   DEFAULT_MODEL,
@@ -37,13 +38,13 @@ const pageErrors: string[] = [];
 let uiFindingCount = 0;
 await mkdir(output, { recursive: true });
 try {
-  for (const width of [390, 1440]) {
+  for (const width of [390, 1440, 320, 1024]) {
     for (const theme of ["dark", "light"] as const) {
       const context = await browser.newContext({
-        viewport: { width, height: width === 390 ? 844 : 1000 },
+        viewport: { width, height: width <= 390 ? 844 : 1000 },
         colorScheme: theme,
-        hasTouch: width === 390,
-        isMobile: width === 390,
+        hasTouch: width <= 390,
+        isMobile: width <= 390,
         deviceScaleFactor: 2,
         reducedMotion: "reduce",
       });
@@ -110,7 +111,7 @@ try {
       };
       await page.goto(app.origin);
       const navigation = page.locator(
-        width === 390 ? ".mobile-menu-bar" : ".lux-sidebar",
+        width <= 390 ? ".mobile-menu-bar" : ".lux-sidebar",
       );
       await navigation.waitFor();
       await page.evaluate(
@@ -122,10 +123,69 @@ try {
         name: "Default model",
         exact: true,
       });
+      const inspect = async (stage: string) => {
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+        console.log(
+          "PROBE",
+          width,
+          theme,
+          stage,
+          await control.evaluate((c) => {
+            const e = document.activeElement!,
+              list = document.querySelector("[role=listbox]");
+            const target = document.getElementById(
+              c.getAttribute("aria-controls") || "",
+            );
+            const guards = [
+              ...document.querySelectorAll("[data-base-ui-focus-guard]"),
+            ];
+            return JSON.stringify({
+              focus: e.tagName,
+              role: e.getAttribute("role"),
+              text: e.textContent?.trim().slice(0, 34),
+              hidden: !!e.closest("[aria-hidden=true],[inert]"),
+              active: target === list && !!target,
+              expanded: c.getAttribute("aria-expanded"),
+              guardCount: guards.length,
+              list: list?.getBoundingClientRect(),
+              scroll: document.documentElement.scrollWidth,
+            });
+          }),
+        );
+      };
+      await control.focus();
+      await inspect("closed");
+      for (const key of [
+        "Enter",
+        "ArrowDown",
+        "Escape",
+        "Tab",
+        "Shift+Tab",
+        "Enter",
+        "Tab",
+      ]) {
+        await page.keyboard.press(key);
+        await inspect(key);
+      }
+      await page.keyboard.press("Escape");
+      await control.focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("listbox").waitFor();
+      await page.keyboard.press("Shift+Tab");
+      await inspect("reverse");
+      await page.keyboard.press("Escape");
+      if (!(await control.isVisible())) await openWorkspace();
       for (const model of examples) {
         const label = `${MODELS[model].name} (${PROVIDERS[modelProvider(model)]})`;
         await control.scrollIntoViewIfNeeded();
-        if (width === 390) await control.tap();
+        if (width <= 390) await control.tap();
         else {
           await control.focus();
           await page.keyboard.press("Enter");
@@ -148,6 +208,41 @@ try {
         {
           const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}-menu`;
           const report = await checkPage(page, policy);
+          const detail = await page.evaluate(
+            (findings) =>
+              findings.map((f) => {
+                const el = document.querySelector(f.selector)!;
+                return f.rule === "text-contrast"
+                  ? [
+                      !!el.closest("[role=option]"),
+                      getComputedStyle(el).pointerEvents,
+                      el.getBoundingClientRect().left,
+                    ]
+                  : [
+                      el.tagName,
+                      el.hasAttribute("data-base-ui-focus-guard"),
+                      el.getAttribute("role"),
+                    ];
+              }),
+            report.findings,
+          );
+          console.log(
+            "PROBE",
+            name,
+            JSON.stringify([...new Set(detail.map((d) => JSON.stringify(d)))]),
+          );
+          try {
+            const proof = await reviewUnmeasuredContrast(page, report.findings);
+            console.log(
+              "RATIO",
+              name,
+              proof.length,
+              Math.min(...proof.map((p) => p.ratio)),
+            );
+          } catch (error) {
+            console.log("PROBEFAIL", name, String(error).slice(0, 700));
+            throw error;
+          }
           reports.push({ name, model, ...report });
           await writeFile(
             `${output}/${name}.json`,
@@ -159,7 +254,7 @@ try {
           });
           uiFindingCount += report.findings.length;
         }
-        if (width === 390) await option.tap();
+        if (width <= 390) await option.tap();
         else {
           // Exercise the picker's existing keyboard typeahead and selection.
           await page.keyboard.type(MODELS[model].name);
@@ -184,7 +279,7 @@ try {
           exact: true,
         });
         await save.scrollIntoViewIfNeeded();
-        if (width === 390) await save.tap();
+        if (width <= 390) await save.tap();
         else await save.click();
         await page.getByText("Default model saved.", { exact: true }).waitFor();
         assert.equal(savedModel, model);
