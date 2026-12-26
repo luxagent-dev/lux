@@ -245,7 +245,7 @@ try {
     if (minimum < limit) photo("contrast-" + i, await page.screenshot());
   }
   await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
-  const slow = page.getByRole("button", {
+  const slow = page.getByRole("radio", {
     name: "A slow payment looks failed",
   });
   await slow.scrollIntoViewIfNeeded();
@@ -270,7 +270,7 @@ try {
     if (tip)
       await page.waitForFunction(
         (selector) =>
-          getComputedStyle(document.querySelector(selector)!, "::after")
+          getComputedStyle(document.querySelector(selector), "::after")
             .opacity === "1",
         f.selector,
       );
