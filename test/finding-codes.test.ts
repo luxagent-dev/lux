@@ -21,7 +21,7 @@ import { migrate } from "../scripts/migrate.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { failure, hostedAPI } from "../src/hosted-api.ts";
-import { PostgresStore } from "../src/postgres.ts";
+import { migrationDatabase, PostgresStore } from "../src/postgres.ts";
 
 const MIGRATION = 91;
 const url = process.env.LUX_TEST_DATABASE_URL;
@@ -881,17 +881,63 @@ test(
       "INSERT INTO lux_preview_checks(id,owner,rule_id,repository,deployment_id,sha,preview_origin) VALUES(gen_random_uuid(),'one',$1,'a/b',1,'a','https://example.org')",
       [rule],
     );
-    const source = await readFile(new URL(files[index]!, migrations), "utf8");
+    const releaseUrl = new URL(url!);
+    const name = (await pool.query("SELECT current_schema() AS name")).rows[0]
+      .name;
+    assert.match(name, /^codes_[a-f0-9]+$/);
+    releaseUrl.searchParams.set("options", `-c search_path=${name}`);
+    const previous = process.env.LUX_MIGRATION_DATABASE_URL;
+    process.env.LUX_MIGRATION_DATABASE_URL = releaseUrl.href;
+    const release = migrationDatabase();
+    if (previous === undefined) delete process.env.LUX_MIGRATION_DATABASE_URL;
+    else process.env.LUX_MIGRATION_DATABASE_URL = previous;
+    t.after(() => release.end());
     const writer = await pool.connect();
-    const migration = await pool.connect();
     try {
-      await writer.query("BEGIN");
-      await writer.query(
-        "UPDATE lux_preview_checks SET attempts=1 WHERE rule_id=$1",
-        [rule],
+      async function holdCheck() {
+        await writer.query("BEGIN");
+        await writer.query(
+          "UPDATE lux_preview_checks SET attempts=1 WHERE rule_id=$1",
+          [rule],
+        );
+      }
+      await t.test(
+        "a long write leaves the previous schema intact",
+        async () => {
+          await holdCheck();
+          await Promise.all([
+            assert.rejects(migrate(release), {
+              code: "55P03",
+              message:
+                /could not lock records and preview checks within 5 seconds/,
+            }),
+            writer.query("SELECT pg_sleep(15)"),
+          ]);
+          await writer.query("ROLLBACK");
+          assert.deepEqual(
+            (
+              await pool.query(
+                `SELECT max(version) AS version,
+              to_regclass('lux_page_numbers') AS numbers,
+              to_regclass('lux_page_counters') AS counters,
+              to_regproc('lux_number_page') AS trigger_function
+            FROM lux_migrations`,
+              )
+            ).rows,
+            [
+              {
+                version: index,
+                numbers: null,
+                counters: null,
+                trigger_function: null,
+              },
+            ],
+          );
+        },
       );
+      await holdCheck();
       await Promise.all([
-        migration.query(source),
+        migrate(release),
         (async () => {
           await writer.query("SELECT pg_sleep(3)");
           await writer.query(
@@ -913,7 +959,6 @@ test(
       );
     } finally {
       writer.release(true);
-      migration.release(true);
     }
   },
 );

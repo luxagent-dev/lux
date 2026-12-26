@@ -74,17 +74,23 @@ SET LOCAL enable_mergejoin = off;
 DO $lock_pages$
 DECLARE
   previous_timeout text := current_setting('lock_timeout');
-  deadline timestamptz := clock_timestamp() + interval '29 seconds';
+  deadline timestamptz := clock_timestamp() + interval '5 seconds';
+  remaining_ms integer;
 BEGIN
-  SET LOCAL lock_timeout = '500ms';
   LOOP
+    -- Each table may take the full timeout. Leave time for both and the pause.
+    remaining_ms := floor(1000 * extract(epoch FROM deadline - clock_timestamp()));
+    IF remaining_ms <= 200 THEN
+      RAISE EXCEPTION 'Page numbering could not lock records and preview checks within 5 seconds'
+        USING ERRCODE = '55P03';
+    END IF;
+    PERFORM set_config('lock_timeout', least(500, remaining_ms / 2)::text, true);
     BEGIN
       LOCK TABLE lux_records, lux_preview_checks IN SHARE ROW EXCLUSIVE MODE;
       EXIT;
     EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
-      IF clock_timestamp() >= deadline THEN RAISE; END IF;
+      PERFORM pg_sleep(least(0.2, greatest(0, extract(epoch FROM deadline - clock_timestamp()))));
     END;
-    PERFORM pg_sleep(0.2);
   END LOOP;
   PERFORM set_config('lock_timeout', previous_timeout, true);
 END;
