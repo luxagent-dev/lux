@@ -115,6 +115,21 @@ try {
   assert(await signedIn(invited.context));
   checks.push("An invited person makes an account");
 
+  const existing = await early();
+  await submit(existing.page, signUp, { Password: first }, "Create account");
+  await existing.page
+    .getByText("This email has an account.", { exact: false })
+    .waitFor();
+  assert.equal(
+    await existing.page
+      .locator('input[aria-invalid="true"]')
+      .getAttribute("name"),
+    "email",
+  );
+  await existing.page.locator('input[name="email"]:focus').waitFor();
+  await existing.context.close();
+  checks.push("An existing account points to the invited email");
+
   const password = `${origin}/account/password`;
   await submit(
     invited.page,

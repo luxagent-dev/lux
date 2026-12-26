@@ -74,8 +74,7 @@ export default function LocalAuthForm({
         const { label, value, type, ...names } = field;
         const invalid =
           result.error &&
-          value === undefined &&
-          (!result.field || result.field === field.name);
+          (result.field ? result.field === field.name : value === undefined);
         const control = {
           ...names,
           id: `${id}-${field.name}`,

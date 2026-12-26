@@ -350,7 +350,8 @@ export async function createAccountFromInvitation(
   const invitation = await pendingInvitation(link, token);
   ensure(invitation, INVITATION_ENDED, 404);
   const chosen = chosenPassword(password);
-  ensure(!(await findPersonByEmail(invitation.email)), ALREADY_JOINED, 409);
+  if (await findPersonByEmail(invitation.email))
+    throw new FormFieldError("email", ALREADY_JOINED, 409);
   const person: LocalPerson = {
     id: randomUUID(),
     email: invitation.email,
@@ -365,7 +366,7 @@ export async function createAccountFromInvitation(
   } catch (error) {
     // Two tabs creating the same account: the unique email index decides.
     if ((error as { code?: string }).code === "23505")
-      throw new UserError(ALREADY_JOINED, 409);
+      throw new FormFieldError("email", ALREADY_JOINED, 409);
     throw error;
   }
   return startSession(person);
