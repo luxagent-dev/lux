@@ -111,8 +111,7 @@ test("validation waits for its artifacts without starving builds or omitting rec
     "${{ needs.admit.outputs.admitted_at }}",
   );
   assert.match(jobs.prepare["runs-on"], /LUX_APP_BUILD_RUNNER/);
-  // Only the build that reads release credentials stays on our own machine.
-  for (const name of ["unit", "checks", "services", "images"])
+  for (const name of ["prepare", "unit", "checks", "services", "images"])
     assert.match(
       jobs[name]["runs-on"],
       /^\$\{\{ vars\.\w+ \|\| 'ubuntu-24\.04/,
@@ -143,18 +142,8 @@ test("validation waits for its artifacts without starving builds or omitting rec
           step.if === "always()",
       ),
     );
-    // Only the build runs beside the store. The gate reads every other receipt
-    // from its job's outputs. Shards that share an output overwrite each other.
-    if (name === "prepare") {
-      assert(
-        steps.some(
-          (step: any) =>
-            step.with?.name?.startsWith("queue-validation-") &&
-            step.if === "always()",
-        ),
-      );
-      continue;
-    }
+    // The gate reads every receipt from its job's outputs. Shards that share an
+    // output overwrite each other.
     assert(
       steps.some(
         (step: any) =>
@@ -266,7 +255,8 @@ test("shards that share the Mac mini's store never save the same name twice", as
       )
         assert(
           step.with.name.includes("${{ matrix.shard }}") ||
-            step.with.overwrite === "true",
+            step.with.overwrite === "true" ||
+            step.with.keep === "true",
           `${job} saves ${step.with.name} once for every shard`,
         );
   }
@@ -286,16 +276,147 @@ test("the app is shared through GitHub's cache only without its private keys", a
   );
   assert.equal(saves.length, 1);
   assert.equal(saves[0].if, "hashFiles('scripts/ci-shared-app.mjs') != ''");
-  // Next's compiler cache holds the same keys.
-  const { steps } = jobs.prepare;
-  const compiler = steps.findIndex(
-    (step: any) =>
-      step.uses?.startsWith("actions/cache/save@") &&
-      step.with.path === ".next/cache",
+  // Next's compiler cache holds the same keys, so it stays on the Mac mini.
+  for (const step of Object.values<any>(jobs).flatMap(({ steps }) => steps))
+    if (step.uses?.startsWith("actions/cache/"))
+      assert(!step.with.path.includes(".next"), step.with.path);
+});
+
+// The build job runs every package of the app, and a runner keeps its job's
+// secrets in memory, so on GitHub's machines that job must not have the token.
+// The settings and the deployable build are private, and pull request workflows
+// can read GitHub's cache.
+test("the build never gets the Vercel token, and private files cross only encrypted", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
   );
+  const { settings, prepare, deployable, gate } = jobs;
+  const onMini = "runner.environment == 'self-hosted'";
+  const holdsToken = (value: unknown) =>
+    JSON.stringify(value).includes("secrets.VERCEL");
+  // The build reads production secrets only on the Mac mini, and only to
+  // download the settings, before the build runs.
   assert.equal(
-    steps[compiler - 1].run,
-    "rm -f .next/cache/.previewinfo .next/cache/.rscinfo",
+    prepare.environment,
+    "${{ startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-') && 'Production' || '' }}",
   );
-  assert.equal(steps[compiler - 1].if, "runner.environment != 'self-hosted'");
+  assert(!holdsToken({ ...prepare, steps: [] }));
+  const withToken = prepare.steps.filter(holdsToken);
+  assert.equal(withToken.length, 1);
+  assert.equal(withToken[0].if, onMini);
+  assert.equal(withToken[0].run, "node scripts/ci-vercel-build.mjs configure");
+  assert(
+    prepare.steps.indexOf(withToken[0]) <
+      prepare.steps.findIndex((step: any) =>
+        step.run?.includes("create-application"),
+      ),
+  );
+  // The job with the token installs none of the app's packages.
+  assert.equal(settings.if, "!startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')");
+  assert.deepEqual(
+    settings.steps.flatMap(({ uses }: any) => uses?.split("@")[0] ?? []),
+    [
+      "actions/checkout",
+      "oven-sh/setup-bun",
+      "actions/setup-node",
+      "actions/cache/restore",
+      "actions/cache/save",
+    ],
+  );
+  assert(!settings.steps.some((step: any) => /bun install/.test(step.run)));
+
+  // Everything these jobs share is public, encrypted, or stays on the Mac mini.
+  const shared = [settings, prepare].flatMap(({ steps }) =>
+    steps.filter((step: any) => {
+      assert(!step.uses?.startsWith("actions/upload-artifact@"));
+      if (step.uses === "./.github/actions/store")
+        assert(step.if.endsWith(onMini));
+      return step.uses?.startsWith("actions/cache/save@");
+    }),
+  );
+  assert.deepEqual(
+    shared.map((step: any) => step.with.path.trim().split("\n")),
+    [
+      ["sealed-settings.bin"],
+      ["settings-key.txt"],
+      ["next-build.tgz", "next-build.json"],
+      ["sealed-build.bin"],
+    ],
+  );
+  const saved = new Set(shared.map((step: any) => step.with.key));
+  for (const { steps } of [settings, prepare, deployable])
+    for (const step of steps)
+      if (step.uses?.startsWith("actions/cache/restore@")) {
+        assert(saved.has(step.with.key), step.with.key);
+        assert.equal(step.with["fail-on-cache-miss"], true);
+      }
+
+  // A build on GitHub needs the hand-over, even if its details are missing.
+  assert.equal(prepare.outputs.machine, "${{ runner.environment }}");
+  assert.equal(
+    deployable.if,
+    "needs.prepare.outputs.machine == 'github-hosted'",
+  );
+  assert(
+    gate.steps.some(
+      (step: any) =>
+        step.if ===
+        "always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')",
+    ),
+  );
+  // The removal waits for every reader and runs whatever happened to them.
+  const removal = jobs["remove-sealed"];
+  assert.deepEqual(removal.needs, ["settings", "prepare", "deployable"]);
+  assert.equal(
+    removal.if,
+    "always() && needs.prepare.outputs.machine != 'self-hosted'",
+  );
+  assert.deepEqual(removal.permissions, { actions: "write" });
+  assert.match(removal.steps[0].run, /key=queue-sealed-&/);
+  assert(!JSON.stringify(removal).includes("secrets."));
+  for (const step of shared)
+    if (step.with.path.startsWith("sealed-"))
+      assert(step.with.key.startsWith("queue-sealed-"));
+});
+
+// A stalled download may be tried once more. A file that fails its check may not.
+test("only the download of the encrypted build is tried a second time", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const { steps, "timeout-minutes": limit } = jobs.deployable;
+  const at = steps.findIndex((step: any) => step.id === "download");
+  const [first, report, second, check] = steps.slice(at);
+  assert.equal(first["continue-on-error"], true);
+  for (const step of [report, second])
+    assert.equal(step.if, "steps.download.outcome != 'success'");
+  assert.match(report.run, /::warning::/);
+  assert.deepEqual(second.with, first.with);
+  assert(first["timeout-minutes"] + second["timeout-minutes"] < limit);
+  assert.match(check.run, /ci-sealed-build\.mjs open/);
+  // Nothing else in these jobs may hide a failure.
+  for (const { steps } of [jobs.settings, jobs.prepare, jobs.deployable])
+    for (const step of steps)
+      assert.equal(Boolean(step["continue-on-error"]), step === first);
+});
+
+// Without this the jobs would fail only when both run on the Mac mini.
+test("a job on the Mac mini gets an app that was built on GitHub", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  for (const name of ["checks", "services"]) {
+    const steps = jobs[name].steps.filter(
+      (step: any) =>
+        step.name === "Wait until the app is built" ||
+        step.with?.path?.includes("next-build.tgz"),
+    );
+    assert.equal(steps.length, 3);
+    for (const step of steps)
+      assert.equal(
+        step.if,
+        "runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')",
+      );
+    assert.equal(steps[2].with.keep, "true");
+  }
 });

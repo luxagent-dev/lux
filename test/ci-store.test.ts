@@ -230,6 +230,68 @@ test("missing outputs, conflicts, retries, and other runs are explicit", async (
   }
 });
 
+test("jobs that save the same files at once all succeed, and a reader never misses them", async () => {
+  const f = await fixture();
+  try {
+    const save = () =>
+      cli(f, ["put"], {
+        INPUT_NAME: "queue-app",
+        INPUT_PATH: "receipt.json",
+        INPUT_KEEP: "true",
+      });
+    const saved = join(f.store, "runs/100/queue-app/.lux-store.json");
+    // Nothing is there yet, so all of these try to be first.
+    await Promise.all(Array.from({ length: 6 }, save));
+    const first = await readFile(saved, "utf8");
+    let writing = true;
+    const later = Promise.all(Array.from({ length: 6 }, save)).finally(() => {
+      writing = false;
+    });
+    let reads = 0;
+    while (writing) {
+      assert.equal(await readFile(saved, "utf8"), first);
+      reads++;
+      await new Promise((done) => setTimeout(done, 1));
+    }
+    await later;
+    assert(reads > 0);
+    assert.deepEqual(await readdir(join(f.store, "tmp")), []);
+    // A new attempt of the run still replaces the files.
+    await run("node", [script, "put"], {
+      cwd: f.workspace,
+      env: {
+        ...process.env,
+        LUX_CI_STORE: f.store,
+        GITHUB_RUN_ID: "100",
+        GITHUB_RUN_ATTEMPT: "2",
+        INPUT_NAME: "queue-app",
+        INPUT_PATH: "receipt.json",
+        INPUT_KEEP: "true",
+      },
+    });
+    assert.equal(JSON.parse(await readFile(saved, "utf8")).attempt, 2);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("cleanup leaves a new empty folder for the job that is saving into it", async () => {
+  const f = await fixture();
+  try {
+    const [fresh, old] = ["200", "201"].map((id) => join(f.store, "runs", id));
+    for (const folder of [fresh!, old!])
+      await mkdir(folder, { recursive: true });
+    const past = new Date(Date.now() - 7 * 3600000);
+    await utimes(old!, past, past);
+    // Every save also cleans up.
+    await cli(f, ["put"], { INPUT_NAME: "any", INPUT_PATH: "receipt.json" });
+    assert((await stat(fresh!)).isDirectory());
+    await assert.rejects(stat(old!), { code: "ENOENT" });
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
 test("pattern downloads keep one folder per artifact", async () => {
   const f = await fixture();
   try {

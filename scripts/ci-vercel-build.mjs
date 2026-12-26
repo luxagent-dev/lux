@@ -53,8 +53,10 @@ const digestFile = async (file) => {
 };
 export function productionBuildEnvironment(environment, configuration) {
   const build = { ...environment };
+  // Building needs no token, so the build and its packages never get it.
   for (const key of Object.keys(build))
-    if (key.startsWith("NEXT_PUBLIC_")) delete build[key];
+    if (key.startsWith("NEXT_PUBLIC_") || key === "VERCEL_TOKEN")
+      delete build[key];
   for (const [key, value] of Object.entries(configuration))
     if (key.startsWith("NEXT_PUBLIC_")) build[key] = value;
   return build;
@@ -355,18 +357,12 @@ async function readPublicConfiguration() {
 // while the deployable output of the same build is assembled.
 async function createApplication() {
   const identity = productionBuildIdentity();
-  const { VERCEL_PROJECT_ID, VERCEL_ORG_ID, VERCEL_TOKEN } = process.env;
-  assert(
-    VERCEL_PROJECT_ID && VERCEL_ORG_ID && VERCEL_TOKEN,
-    "Production build credentials are required.",
-  );
+  const { VERCEL_TOKEN } = process.env;
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
   assert.equal(identity.sha, process.env.CANDIDATE);
   run("git", ["diff", "--exit-code", "HEAD"]);
-  run("vercel", ["pull", "--yes", "--environment=production"], {
-    stdio: "inherit",
-  });
+  // An earlier step saved the settings. Only that step needs the Vercel token.
   if (process.env.LUX_EXPECTED_PUBLIC_CONFIGURATION) {
     assert.equal(
       publicEnvironmentHash(
@@ -394,7 +390,11 @@ async function createApplication() {
   const browserAssets = process.env.LUX_CI_SHARED_BROWSER_BUILD === "true";
   if (browserAssets)
     run(process.execPath, ["scripts/build-web.mjs"], {
-      env: { ...process.env, LUX_BUILD_SOURCE_SHA: identity.sha },
+      env: {
+        ...process.env,
+        VERCEL_TOKEN: undefined,
+        LUX_BUILD_SOURCE_SHA: identity.sha,
+      },
     });
   // Tests get a copy without the private keys and settings of this build.
   await saveProductionBuild({
@@ -405,7 +405,8 @@ async function createApplication() {
 }
 async function createDeployable() {
   const identity = productionBuildIdentity();
-  const { VERCEL_PROJECT_ID: projectId, VERCEL_ORG_ID: orgId } = process.env;
+  // The release compares these with its own project before it deploys.
+  const { projectId, orgId } = await json(".vercel/project.json");
   assert(projectId && orgId, "Production build settings are required.");
   assert.equal(identity.sha, process.env.CANDIDATE);
   run("git", ["diff", "--exit-code", "HEAD"]);
@@ -436,6 +437,24 @@ async function createDeployable() {
   await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
   console.log(`Deployable production build saved for ${identity.sha}.`);
 }
+// The build can read the downloaded settings, so they must not hold the token.
+export async function removeToken(directory, token) {
+  assert(token, "The Vercel token is required.");
+  const settings = join(directory, ".env.production.local");
+  await writeFile(
+    settings,
+    (await readFile(settings, "utf8")).replace(/^VERCEL_TOKEN=.*(\n|$)/gm, ""),
+  );
+  for (const entry of await readdir(directory, {
+    recursive: true,
+    withFileTypes: true,
+  }))
+    if (entry.isFile())
+      assert(
+        !(await readFile(join(entry.parentPath, entry.name))).includes(token),
+        `${entry.name} holds the Vercel token after the settings download.`,
+      );
+}
 async function configure() {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assertBuildRef();
@@ -443,6 +462,7 @@ async function configure() {
   run("vercel", ["pull", "--yes", "--environment=production"], {
     stdio: "inherit",
   });
+  await removeToken(".vercel", process.env.VERCEL_TOKEN);
   const publicSha = publicEnvironmentHash(
     parseEnv(await readFile(".vercel/.env.production.local", "utf8")),
   );
@@ -454,6 +474,7 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   if (process.argv[2] === "create") {
+    await configure();
     await createApplication();
     await createDeployable();
   } else if (process.argv[2] === "create-application")

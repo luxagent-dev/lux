@@ -19,6 +19,7 @@ next-env.d.ts
 /next-build.json
 /vercel-build.tgz
 /vercel-build.json
+/sealed-build.bin
 
 .lux-local/
 .lux-discord/

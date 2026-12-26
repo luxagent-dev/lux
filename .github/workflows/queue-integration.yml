@@ -34,12 +34,14 @@ env:
   LUX_CI_UI_SCOPE: candidate
   LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":3}'
 jobs:
-  prepare:
+  # Holds the Vercel token while the app is built on a GitHub machine. The build
+  # runs hundreds of packages, so it gets the settings from here, encrypted for
+  # it alone, and never the token. Nothing here installs a package of the app.
+  settings:
     needs: admit
+    if: "!startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')"
     environment: Production
-    # Built without emulation; the build pins and checks x86_64 functions. This
-    # runner has its own account, apart from pull request code and the queue key.
-    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'lux-mini-build-arm64' }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     env: &a4
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
@@ -91,24 +93,95 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - &cli
+        name: Install the pinned Vercel CLI when needed
+        run: |
+          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
+            bun add --global vercel@66.6.0
+          fi
+      - name: Download the production settings
+        run: node scripts/ci-vercel-build.mjs configure
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      - run: node scripts/ci-sealed-build.mjs wait queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }} prepare
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Encrypt the settings for the build
+        run: node scripts/ci-sealed-build.mjs settings settings-key.txt sealed-settings.bin
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+  prepare:
+    needs: admit
+    # Only the Mac mini reads the production secrets in this job.
+    environment: ${{ startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-') && 'Production' || '' }}
+    # Built without emulation; the build pins and checks x86_64 functions. To
+    # build on the Mac mini, set LUX_APP_BUILD_RUNNER to lux-mini-build-arm64.
+    # That runner has its own account, apart from pull request code and the queue
+    # key. It saves the build itself, so nothing has to cross encrypted.
+    runs-on: ${{ vars.LUX_APP_BUILD_RUNNER || 'ubuntu-24.04-arm' }}
+    outputs:
+      receipt-1: ${{ steps.receipt.outputs.receipt-1 }}
+      machine: ${{ runner.environment }}
+      sealed-sha256: ${{ steps.seal.outputs.sha256 }}
+    timeout-minutes: 5
+    env: *a4
+    steps:
+      - *a1
+      - *a2
+      # Ask early: the settings arrive while this job installs its packages.
+      - name: Make a one-time key for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs ask settings-key.txt
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: settings-key.txt
+          key: queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
       - &a3
         uses: ./.github/actions/dependencies
       - uses: ./.github/actions/browser-tools
         with:
           mode: browser
       - run: bun scripts/ci-partitions.mjs plan
-      - name: Install the pinned Vercel CLI when needed
-        run: |
-          if [ "$(vercel --version 2>/dev/null || true)" != 66.6.0 ]; then
-            bun add --global vercel@66.6.0
-          fi
-      - run: node scripts/ci-vercel-build.mjs configure
+      - *cli
+      - name: Download the production settings on the Mac mini
+        if: runner.environment == 'self-hosted'
+        run: node scripts/ci-vercel-build.mjs configure
         env:
-          CANDIDATE: ${{ inputs.candidate }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         id: public
+      - name: Wait for the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs wait queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }} settings
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-settings.bin
+          key: queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Decrypt the production settings
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs receive sealed-settings.bin
+        id: settings
+      # Only the Mac mini keeps the compiler cache. It comes from a build with
+      # the production settings, and pull requests can read GitHub's cache.
       - name: Restore the local compiler cache
         if: runner.environment == 'self-hosted' && inputs.cold_cache != true
         env:
@@ -124,22 +197,13 @@ jobs:
           if [ -d "$cache/design-thumbnails" ]; then
             cp -a "$cache/design-thumbnails" public/design-thumbnails
           fi
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: .next/cache
-          key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
-          restore-keys: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-
-        id: next-cache
-        if: runner.environment != 'self-hosted' && inputs.cold_cache != true
       - name: Build the exact production application before test fanout
         run: node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ inputs.candidate }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
       - uses: ./.github/actions/store
+        if: runner.environment == 'self-hosted'
         with:
           name: queue-app-${{ inputs.candidate }}
           path: |
@@ -162,8 +226,6 @@ jobs:
         run: node scripts/ci-vercel-build.mjs create-deployable
         env:
           CANDIDATE: ${{ inputs.candidate }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - name: Retain at most 3 GiB of local compiler cache
         if: runner.environment == 'self-hosted'
         env:
@@ -178,18 +240,22 @@ jobs:
             cp -a .next/cache "$cache/data"
             printf '%s\n' "$CACHE_KEY" > "$cache/key"
           fi
-      # Pull requests can read this cache. Next keeps the build's private keys in
-      # these two files and makes new ones when they are missing.
-      - name: Remove private keys from the compiler cache
-        if: runner.environment != 'self-hosted'
-        run: rm -f .next/cache/.previewinfo .next/cache/.rscinfo
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: .next/cache
-          key: ${{ inputs.diagnostic && 'next-diagnostic-v1' || 'next-v1' }}-${{ runner.os }}-${{ runner.arch }}-node24.19.0-${{ hashFiles('bun.lock', 'next.config.ts', 'tsconfig.production.json') }}-${{ steps.public.outputs.public-sha }}-${{ inputs.candidate }}
-        if: runner.environment != 'self-hosted' && (github.ref == 'refs/heads/main' || (inputs.diagnostic && startsWith(github.ref, 'refs/heads/ci/diagnostic/'))) && steps.next-cache.outputs.cache-hit != 'true'
       - run: node scripts/ci-release-contract.mjs
+      # The deployable build holds private keys, so it leaves this machine only
+      # encrypted, for the deployable job.
+      - name: Encrypt the deployable build
+        if: runner.environment == 'github-hosted'
+        run: node scripts/ci-sealed-build.mjs seal sealed-build.bin
+        env:
+          LUX_SEAL_KEY: ${{ steps.settings.outputs.seal-key }}
+        id: seal
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: runner.environment == 'github-hosted'
+        with:
+          path: sealed-build.bin
+          key: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: ./.github/actions/store
+        if: runner.environment == 'self-hosted'
         with:
           name: queue-deployable-${{ inputs.candidate }}
           path: |
@@ -200,13 +266,23 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      - uses: ./.github/actions/store
-        with:
-          name: queue-validation-prepare-1-${{ inputs.candidate }}
-          path: test-results/ci-partition.json
-          if-no-files-found: error
-          retention-days: 3
+      # GitHub's machines cannot reach the CI artifact store, so the receipt goes
+      # to the gate as a job output, compressed to stay far below size limits.
+      # This workflow comes from main and the scripts from the candidate, so only
+      # the workflow may know about these outputs.
+      - &send
+        name: Send the receipt to the gate
+        id: receipt
         if: always()
+        env:
+          SHARD: ${{ matrix.shard || 1 }}
+        run: |
+          node --input-type=module - <<'JS'
+          import {appendFileSync,readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
+          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
+          JS
       - uses: ./.github/actions/store
         with:
           name: queue-acceptance-prepare-1-${{ inputs.candidate }}
@@ -217,7 +293,93 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-        if: always()
+        if: always() && runner.environment == 'self-hosted'
+  # The release reads the deployable build from the CI artifact store, which only
+  # the Mac mini has. This job decrypts the build there and saves it.
+  deployable:
+    needs: [admit, prepare]
+    if: needs.prepare.outputs.machine == 'github-hosted'
+    environment: Production
+    runs-on: lux-mini-build-arm64
+    timeout-minutes: 5
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+    steps:
+      - *a1
+      - *a2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      # This download can stall on the Mac mini's network. Good ones take under 20
+      # seconds, so stop after a minute and try once more. A file that arrives but
+      # fails its check, in the next step, is never tried again.
+      - name: Download the encrypted build
+        id: download
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: &sealed-build
+          path: sealed-build.bin
+          key: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Report the stalled download
+        if: steps.download.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count || echo unknown)"
+          # This request can fail with the same connection. Then try anyway.
+          if [ "$found" = 0 ]; then
+            echo '::error::The encrypted build is missing.'
+            exit 1
+          fi
+          rm -f sealed-build.bin
+          echo '::warning::The download of the encrypted build stalled or lost its connection. Trying once more.'
+      - name: Download the encrypted build again
+        if: steps.download.outcome != 'success'
+        timeout-minutes: 1
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with: *sealed-build
+      - name: Decrypt the deployable build
+        run: node scripts/ci-sealed-build.mjs open sealed-build.bin
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          LUX_SEALED_SHA256: ${{ needs.prepare.outputs.sealed-sha256 }}
+      - uses: ./.github/actions/store
+        with:
+          name: queue-deployable-${{ inputs.candidate }}
+          path: |
+            vercel-build.tgz
+            vercel-build.json
+          if-no-files-found: error
+          retention-days: 3
+  # Runs after a failure or a cancellation too. Only one release runs at a time,
+  # so this also removes files that a force-cancelled run left behind.
+  remove-sealed:
+    needs: [settings, prepare, deployable]
+    if: always() && needs.prepare.outputs.machine != 'self-hosted'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the encrypted settings and build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          list() { gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=queue-sealed-&ref=$GITHUB_REF&per_page=100" --jq '.actions_caches[].id'; }
+          # GitHub can list a file for a moment after it is gone.
+          for _ in 1 2 3 4 5; do
+            left="$(list)"
+            [ -n "$left" ] || exit 0
+            for id in $left; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
+            done
+            sleep 3
+          done
+          left="$(list)"
+          [ -z "$left" ]
   # Ten minutes stops a runaway job without cutting a slow run short. Unit tests
   # need no build, so they leave the Mac mini to the jobs that do. To run them
   # there, set LUX_UNIT_RUNNER to lux-mini-arm64. The two halves then take turns,
@@ -266,23 +428,7 @@ jobs:
         if: always()
         env:
           CI_PARTITION_RESULT: ${{ job.status }}
-      # GitHub's machines cannot reach the CI artifact store, so the receipt goes
-      # to the gate as a job output, compressed to stay far below size limits.
-      # This workflow comes from main and the scripts from the candidate, so only
-      # the workflow may know about these outputs.
-      - &send
-        name: Send the receipt to the gate
-        id: receipt
-        if: always()
-        env:
-          SHARD: ${{ matrix.shard || 1 }}
-        run: |
-          node --input-type=module - <<'JS'
-          import {appendFileSync,readFileSync} from 'node:fs';
-          import {gzipSync} from 'node:zlib';
-          const receipt=gzipSync(readFileSync('test-results/ci-partition.json')).toString('base64');
-          appendFileSync(process.env.GITHUB_OUTPUT,`receipt-${process.env.SHARD}=${receipt}\n`);
-          JS
+      - *send
       - uses: ./.github/actions/store
         if: always() && runner.environment == 'self-hosted'
         with:
@@ -356,9 +502,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/lux-ci-store"
           echo "LUX_CI_STORE=$RUNNER_TEMP/lux-ci-store" >> "$GITHUB_ENV"
+      # On the Mac mini this is needed only when the app was built on GitHub.
       - &wait-app
         name: Wait until the app is built
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
         env:
           KEY: queue-app-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
@@ -386,7 +533,7 @@ jobs:
           JS
       - &copy-app
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
         with:
           path: |
             next-build.tgz
@@ -395,13 +542,15 @@ jobs:
           fail-on-cache-miss: true
       - &store-app
         uses: ./.github/actions/store
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' || !startsWith(vars.LUX_APP_BUILD_RUNNER, 'lux-')
         with:
           name: queue-app-${{ inputs.candidate }}
           path: |
             next-build.tgz
             next-build.json
           if-no-files-found: error
+          # On the Mac mini every job that copies the app saves it to one store.
+          keep: "true"
           retention-days: 1
       - run: node scripts/ci-artifact.mjs app
       - run: node scripts/ci-production-build.mjs restore
@@ -609,7 +758,17 @@ jobs:
       - id: admit
         run: bash scripts/ci-shared-machine.sh
   gate:
-    needs: [admit, prepare, unit, checks, images, services, server]
+    needs:
+      - admit
+      - settings
+      - prepare
+      - deployable
+      - remove-sealed
+      - unit
+      - checks
+      - images
+      - services
+      - server
     if: always()
     runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
     timeout-minutes: 3
@@ -619,12 +778,11 @@ jobs:
       - *a2
       - uses: ./.github/actions/dependencies
       - run: mkdir -p test-results
-      - name: Read every validation partition from the CI artifact store
-        run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
       # A job that never wrote its receipt leaves no output, and the next step
       # reports it as missing.
       - name: Read the receipts from the job outputs
         env:
+          PREPARE: ${{ toJSON(needs.prepare.outputs) }}
           UNIT: ${{ toJSON(needs.unit.outputs) }}
           CHECKS: ${{ toJSON(needs.checks.outputs) }}
           SERVICES: ${{ toJSON(needs.services.outputs) }}
@@ -633,7 +791,7 @@ jobs:
           node --input-type=module - <<'JS'
           import {mkdirSync,writeFileSync} from 'node:fs';
           import {gunzipSync} from 'node:zlib';
-          for(const job of ['UNIT','CHECKS','SERVICES','IMAGES'])
+          for(const job of ['PREPARE','UNIT','CHECKS','SERVICES','IMAGES'])
             for(const [name,receipt] of Object.entries(JSON.parse(process.env[job]||'{}'))) {
               if(!name.startsWith('receipt-')||!receipt) continue;
               const directory=`.cache/ci-results/job-output-${job}-${name}`;
@@ -642,6 +800,11 @@ jobs:
             }
           JS
       - run: bun scripts/ci-partitions.mjs verify
+      - name: Require the deployable build and the removal of its encrypted copy
+        if: always() && needs.prepare.outputs.machine != 'self-hosted' && (needs.deployable.result != 'success' || needs.remove-sealed.result != 'success')
+        run: |
+          echo 'See the deployable and remove-sealed jobs.' >&2
+          exit 1
       # Recorded like a failed test, so the release asks for a fix, not a retry.
       - name: Require the self-hosted server check
         if: always() && needs.server.result != 'success'

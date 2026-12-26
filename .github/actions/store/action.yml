@@ -13,6 +13,9 @@ inputs:
   overwrite:
     description: Replace an artifact with the same name from this attempt
     default: "false"
+  keep:
+    description: Keep an artifact with the same name from this attempt, when several jobs save the same files
+    default: "false"
   if-no-files-found:
     description: warn, error, or ignore
     default: warn
@@ -29,5 +32,6 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_RETENTION_DAYS: ${{ inputs.retention-days }}
         INPUT_OVERWRITE: ${{ inputs.overwrite }}
+        INPUT_KEEP: ${{ inputs.keep }}
         INPUT_IF_NO_FILES_FOUND: ${{ inputs.if-no-files-found }}
         INPUT_INCLUDE_HIDDEN_FILES: ${{ inputs.include-hidden-files }}

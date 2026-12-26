@@ -20,6 +20,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -258,6 +259,7 @@ export async function put(
     path,
     retentionDays = 14,
     overwrite = false,
+    keep = false,
     ifNoFilesFound = "warn",
     includeHidden = false,
   },
@@ -285,6 +287,14 @@ export async function put(
   const runDirectory = join(base, "runs", String(run));
   const target = join(runDirectory, name);
   const existing = await readMeta(target);
+  // Several jobs may save the same files. Replacing the first copy would leave a
+  // moment without one, which a reader can hit.
+  const kept = (meta) => {
+    console.log(`Kept the CI artifact ${name} that another job saved.`);
+    return publicEntry(meta);
+  };
+  if (keep && existing && !expired(existing) && existing.attempt === attempt)
+    return kept(existing);
   if (
     existing &&
     !expired(existing) &&
@@ -330,12 +340,18 @@ export async function put(
       mode: 0o660,
     });
     await chmod(join(staging, META), 0o660);
-    if (existing) {
-      const trash = join(base, "tmp", `${basename(staging)}-old`);
-      await rename(target, trash);
+    const trash = join(base, "tmp", `${basename(staging)}-old`);
+    try {
+      if (existing) await rename(target, trash);
       await rename(staging, target);
+    } catch (error) {
+      const other = keep && (await entry(run, name).catch(() => null));
+      if (other?.meta.attempt !== attempt) throw error;
+      await rm(staging, { recursive: true, force: true });
+      return kept(other.meta);
+    } finally {
       await rm(trash, { recursive: true, force: true });
-    } else await rename(staging, target);
+    }
     console.log(
       `Saved CI artifact ${name}: ${files.length} files, ${size} bytes.`,
     );
@@ -380,8 +396,11 @@ export async function prune({
       } else if (expired(meta, now)) await quietly(directory);
       else live.push({ directory, meta });
     }
-    if (!(await readdir(runDirectory).catch(() => [null])).length)
-      await rm(runDirectory, { recursive: true, force: true }).catch(() => {});
+    // Another job may be about to save into an empty folder, so leave new ones.
+    // rmdir never removes a folder that has files.
+    const info = await stat(runDirectory).catch(() => null);
+    if (info && now - info.mtimeMs > ABANDONED_MS)
+      await rmdir(runDirectory).catch(() => {});
   }
   let total = live.reduce((sum, item) => sum + item.meta.size, 0);
   for (const item of live.sort((a, b) =>
@@ -409,6 +428,7 @@ async function main(args) {
       path: process.env.INPUT_PATH || "",
       retentionDays: process.env.INPUT_RETENTION_DAYS || 14,
       overwrite: process.env.INPUT_OVERWRITE === "true",
+      keep: process.env.INPUT_KEEP === "true",
       ifNoFilesFound: process.env.INPUT_IF_NO_FILES_FOUND || "warn",
       includeHidden: process.env.INPUT_INCLUDE_HIDDEN_FILES === "true",
     });
