@@ -18,11 +18,11 @@ const OWN_DESIGN = /^app\/homepage\//;
 // Illustrations and charts, not icons, may draw their own SVG.
 const ILLUSTRATIONS = new Set([
   "web/admin-overview.tsx",
-  "web/home.tsx",
+  "web/activity.tsx",
   "web/run-log-timeline.tsx",
 ]);
 const ICON_PACKAGES =
-  /from\s+["'](@phosphor-icons\/|@primer\/octicons|lucide|react-icons|@heroicons|nucleo)/;
+  /from\s+["'](@phosphor-icons\/|@primer\/octicons|@hugeicons\/|lucide|react-icons|@heroicons|nucleo)/;
 const COLOR =
   /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|light-dark)\(|(?<![-\w])(?:white|black|Canvas|CanvasText|GrayText)(?![-\w])/i;
 
@@ -116,6 +116,11 @@ function checkCss(file) {
   let first = true;
   for (const rule of code.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
     const selector = rule[1].trim();
+    // A font file names itself here; everything else uses the token.
+    if (selector === "@font-face") {
+      first = false;
+      continue;
+    }
     const tokenRule = module
       ? first
       : file === TOKEN_FILE && selector === ":root";

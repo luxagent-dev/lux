@@ -52,7 +52,14 @@ export function findingViewLocation(
   const raw: Record<string, unknown> = {};
   for (const [key, value] of params) {
     if (key === "workspaceOwner") continue;
-    if (["includeClosed", "unreadOnly", "actionableOnly"].includes(key)) {
+    if (
+      [
+        "includeClosed",
+        "unreadOnly",
+        "actionableOnly",
+        "assignedToMe",
+      ].includes(key)
+    ) {
       if (!["true", "false"].includes(value))
         throw new Error("This finding view link has invalid filters.");
       raw[key] = value === "true";
