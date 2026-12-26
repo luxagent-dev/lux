@@ -71,6 +71,47 @@ const heading = (page: Page, name: string) =>
 
 const cases: Case[] = [
   {
+    name: "invalid-project",
+    hold: "**/api/findings/search",
+    path: "/#findings?projectId=broken",
+    check: async (page) => {
+      await page
+        .getByText("This finding view link has invalid filters.")
+        .waitFor();
+      assert.equal(await page.locator(".finding-list.pending").count(), 0);
+    },
+    loaded: async (page) => {
+      await page.getByRole("button", { name: "Reset view" }).click();
+      await page.locator('[data-inbox-ready="true"]').waitFor();
+    },
+  },
+  ...["create", "join"].map((flow): Case => ({
+    name: flow,
+    path: flow === "create" ? "/#new-workspace" : "/?workspaceInvite=missing",
+    hold: "**/chunks/workspace-onboarding-*.js",
+    setup: async (page) => {
+      await page.route("**/api/state*", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), hosted: true },
+        });
+      });
+    },
+    check: async (page) => {
+      await status(page, "Loading").waitFor();
+      const line = await page
+        .locator(".pending .placeholder-line")
+        .first()
+        .boundingBox();
+      assert(line && line.x > 0 && line.y > 0);
+    },
+    anchor: (page) => page.locator(".onboarding-body"),
+    loaded: async (page) => {
+      await page.locator(".onboarding-body h1").waitFor();
+    },
+  })),
+  {
     name: "workspace",
     hold: "**/api/state",
     // Findings has a fixed title; Home's title waits for its counts.
@@ -234,7 +275,16 @@ try {
           await page.screenshot({ path: `${output}/${name}-loading.png` });
           const before = await item.anchor?.(page).boundingBox();
           // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (!["findings-code", "section", "dialog"].includes(item.name)) {
+          if (
+            ![
+              "create",
+              "join",
+              "invalid-project",
+              "findings-code",
+              "section",
+              "dialog",
+            ].includes(item.name)
+          ) {
             await page.clock.runFor(8000);
             await page
               .getByText("This is taking longer than usual.")

@@ -428,6 +428,8 @@ try {
 } finally {
   releaseSDK();
   for (const client of clients) await client.close();
+  for (const context of browser.contexts())
+    await context.unrouteAll({ behavior: "ignoreErrors" });
   await browser.close();
   await app?.close();
   await database.close();
