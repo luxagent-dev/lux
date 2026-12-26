@@ -1,6 +1,6 @@
 // Failure cases: Runs says "No matching runs" when nothing was filtered,
 // offers no way to the agents that could run, or offers one when no agent
-// exists. Real app and store; workers are off, so no run work starts.
+// exists; a queued run's details show "undefined" for a value it lacks. Real app and store; workers are off, so no run work starts.
 // Evidence: test-results/runs-empty/*.png and receipt.json.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
@@ -68,6 +68,42 @@ try {
 
   // A search that matches nothing says so.
   const run = await app.runner.startRun(agent.id);
+
+  // A run that has only been queued shows the values it has, and no others.
+  const facts = async () => {
+    await page.goto(`${app.origin}/#run/${run.id}`);
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Run details", exact: true })
+      .click();
+    const details = page.locator("#run-details");
+    await details.getByText("Phase", { exact: true }).waitFor();
+    return details
+      .locator("dl.facts > div")
+      .evaluateAll((rows) =>
+        Object.fromEntries(
+          rows.map((row) => [
+            row.querySelector("dt")!.textContent,
+            row.querySelector("dd")!.textContent,
+          ]),
+        ),
+      );
+  };
+  assert.equal(app.store.get("run", run.id).state, "queued");
+  const queued = await facts();
+  assert.equal(queued.Phase, "Exploration");
+  assert(!("Clean passes" in queued));
+  for (const [label, value] of Object.entries(queued))
+    assert.doesNotMatch(
+      value || "undefined",
+      /undefined|null|NaN|Invalid/,
+      label,
+    );
+  await page.screenshot({ path: `${output}/queued-run.png` });
+  app.store.update("run", run.id, { cleanPasses: 0 });
+  assert.equal((await facts())["Clean passes"], "0");
+  checks.push("queued-run-details");
+
   app.store.update("run", run.id, { state: "completed" });
   await openRuns(page);
   await page

@@ -22,6 +22,7 @@ test(
     await admin.query(`CREATE SCHEMA ${schema}`);
     url.searchParams.set("options", "-c search_path=" + schema);
     process.env.DATABASE_URL = url.href;
+    process.env.APP_ORIGIN = "https://lux.example";
     const pool = database(),
       store = new PostgresStore("chat-project-probe", pool);
     try {

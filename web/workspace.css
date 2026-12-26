@@ -292,6 +292,30 @@ span.frame-action {
   height: calc(var(--u) * 1.0625);
   flex-shrink: 0;
 }
+/* The server renders Findings, whatever the address names. Until the right page
+   is there, placeholders that suit any page stand in for the wrong one. An error
+   is no page, so it stays. */
+.starting-page,
+[data-elsewhere="page"]
+  .lux-workspace.starting:not(:has(.load-failure))
+  .app-main:not(.starting-page) {
+  display: none;
+}
+[data-elsewhere="page"]
+  .lux-workspace.starting:not(:has(.load-failure))
+  .starting-page {
+  display: block;
+}
+[data-elsewhere]
+  .lux-workspace.starting
+  [data-sidebar="menu-button"][data-active] {
+  background: none;
+  color: var(--console-nav);
+}
+[data-elsewhere] .lux-workspace.starting .mobile-menu-bar a[data-active] {
+  background: none;
+  color: var(--text-color-kumo-subtle);
+}
 .nav-count {
   margin-left: auto;
   color: var(--console-sub);
@@ -303,7 +327,11 @@ span.frame-action {
 .lux-sidebar [data-sidebar="group"] {
   padding: 0;
 }
+/* The menu fades at an end that has more to show. Until its script measures
+   that, nothing is hidden, so the first row is not paler than the rest. */
 .lux-sidebar [data-sidebar="viewport"] {
+  --scroll-area-overflow-y-start: 0px;
+  --scroll-area-overflow-y-end: 0px;
   padding: 0 calc(var(--u) * 0.75);
 }
 .lux-sidebar [data-sidebar="menu"] {
@@ -540,7 +568,7 @@ span.frame-action {
   grid-auto-flow: column;
   gap: var(--space-2);
 }
-.mobile-menu-bar button {
+.mobile-menu-bar :is(a, button) {
   display: flex;
   min-width: 0;
   min-height: 54px;
@@ -555,7 +583,7 @@ span.frame-action {
   cursor: pointer;
   font-size: var(--text-xs);
 }
-.mobile-menu-bar button[aria-current],
+.mobile-menu-bar a[data-active],
 .mobile-menu-bar button[aria-expanded="true"] {
   color: var(--color-kumo-contrast);
   background: var(--color-kumo-fill);
@@ -569,11 +597,11 @@ span.frame-action {
   background: var(--color-kumo-fill);
 }
 .mobile-menu-row:hover,
-.mobile-menu-bar button:hover {
+.mobile-menu-bar :is(a, button):hover {
   background: var(--color-kumo-fill-hover);
 }
 .mobile-menu-row:focus-visible,
-.mobile-menu-bar button:focus-visible {
+.mobile-menu-bar :is(a, button):focus-visible {
   outline: 2px solid var(--color-kumo-focus);
   outline-offset: -2px;
 }
@@ -2064,6 +2092,28 @@ span.frame-action {
     opacity: 0;
   }
 }
+/* While the page starts, the server's copy replaces the loading frame. The wait
+   is counted on the root, so the new placeholders go on where the old were. */
+@property --waited {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+:root:has(.lux-workspace.starting) {
+  animation: waited 280ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+}
+@keyframes waited {
+  from {
+    --waited: 0;
+  }
+  to {
+    --waited: 1;
+  }
+}
+.starting .pending {
+  animation: none;
+  opacity: var(--waited);
+}
 .placeholder-line {
   display: flex;
   align-items: center;
@@ -2258,8 +2308,12 @@ span.frame-action {
   flex: 1;
 }
 @media (prefers-reduced-motion: reduce) {
+  :root:has(.lux-workspace.starting),
   .pending {
     animation: none;
+  }
+  .starting .pending {
+    opacity: 1;
   }
   .placeholder-line > span,
   .placeholder-button > span,
@@ -2286,9 +2340,14 @@ span.frame-action {
   background: var(--color-kumo-elevated);
   border-radius: var(--radius-lg);
 }
+/* Menus and dialogs are measured from the top of the page. From its end, where
+   they are in the document, a change of the page's height would move them. */
 [data-base-ui-portal] {
-  position: relative;
+  position: absolute;
   z-index: 50;
+  top: 0;
+  right: 0;
+  left: 0;
 }
 /* Create agent changes height as Examples come and go, and the plan review
    follows it. Anchor their tops so the field being typed in stays still and
@@ -3116,7 +3175,6 @@ textarea,
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: var(--space-4);
   min-height: 44px;
   padding: 0;
   border: 0;
@@ -8922,7 +8980,8 @@ body:has(.agent-list-resizer[data-dragging]) {
   height: 14px;
   color: var(--color-subtle);
 }
-@media (max-width: 600px) {
+/* Narrow on a phone, and in the list beside an open finding. */
+@container finding-empty (max-width: 548px) {
   .first-test {
     padding-top: var(--space-4);
   }
@@ -11161,9 +11220,6 @@ input[type="search"]::-webkit-search-cancel-button {
   width: auto;
   margin: var(--space-3) var(--space-4);
 }
-.finding-inbox {
-  container: findings / inline-size;
-}
 .finding-inbox .page-top {
   position: sticky;
   z-index: 10;
@@ -11173,7 +11229,8 @@ input[type="search"]::-webkit-search-cancel-button {
   height: calc(var(--u) * 3);
   min-height: 0;
   margin: 0;
-  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1);
+  /* On the titles' edge. */
+  padding: 0 calc(var(--u) * 0.5) 0 calc(var(--u) * 1.625);
   border-bottom: 1px solid var(--console-line);
   background: var(--console-bg);
 }
@@ -11230,10 +11287,22 @@ input[type="search"]::-webkit-search-cancel-button {
   opacity: 0.72;
   transition-delay: 400ms;
 }
+/* What stands in for the rows starts on the title's edge, with the same space
+   on the right. */
+.finding-inbox-empty,
+.finding-inbox-list > .empty-card {
+  padding-inline: calc(var(--u) * 1.625);
+}
+.finding-inbox-empty {
+  container: finding-empty / inline-size;
+}
 .inbox-feedback {
   margin: 0;
   padding: calc(var(--u) * 0.625) calc(var(--u) * 1);
   color: var(--color-default);
+}
+.finding-inbox .inbox-feedback {
+  padding-inline: calc(var(--u) * 1.625);
 }
 .inbox-feedback[role="alert"] {
   color: var(--console-danger);
@@ -11244,14 +11313,15 @@ input[type="search"]::-webkit-search-cancel-button {
   font-size: var(--text-console);
   list-style: none;
 }
-/* Two lines where the list is narrow: the console's own row. */
+/* Two lines: what is wrong, then how bad and where. The dot column is always
+   there, so every title starts on one edge. */
 .finding-list-row {
   position: relative;
   display: grid;
-  grid-template-columns: 1.15em minmax(0, 1fr) auto;
-  align-items: start;
-  gap: calc(var(--u) * 0.1875) calc(var(--em) * 0.7);
-  padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
+  grid-template-columns: calc(var(--u) * 0.5) minmax(0, 1fr) auto;
+  gap: calc(var(--u) * 0.1875) calc(var(--u) * 0.5);
+  padding: calc(var(--u) * 0.75) calc(var(--u) * 1) calc(var(--u) * 0.75)
+    calc(var(--u) * 0.625);
   border-bottom: 1px solid var(--console-row-rule);
   line-height: 1.45;
   cursor: pointer;
@@ -11260,17 +11330,14 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-list.pending .finding-list-row {
   cursor: default;
 }
-.finding-list-lead {
+.finding-list-dot,
+.finding-list-state {
   display: grid;
   height: 1.45em;
   align-items: center;
 }
-/* In the row's margin, where it can never push a title. */
-.finding-list-lead > .unread-dot {
-  position: absolute;
-  left: calc(var(--u) * 0.1875);
-  width: 5px;
-  height: 5px;
+.finding-list-state {
+  justify-items: end;
 }
 .finding-list-title {
   min-width: 0;
@@ -11295,8 +11362,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-list-facts {
   display: flex;
   min-width: 0;
-  grid-column: 2 / -1;
-  grid-row: 2;
+  grid-column: 2;
   gap: calc(var(--em) * 0.7);
   color: var(--color-subtle);
 }
@@ -11310,8 +11376,6 @@ input[type="search"]::-webkit-search-cancel-button {
   /* Above the row's menu, which is invisible until the age gives way to it. */
   position: relative;
   z-index: 1;
-  grid-column: 3;
-  grid-row: 1;
   color: var(--color-subtle);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -11338,12 +11402,14 @@ input[type="search"]::-webkit-search-cancel-button {
   outline: 2px solid var(--console-focus);
   outline-offset: -2px;
 }
-/* The row's own actions wait over its age until the row is reached. */
+/* The row's own actions wait over its age until the row is reached. Its state
+   stays, so a change made here shows at once. */
 .finding-list-row > .control-tooltip {
   position: absolute;
-  top: 50%;
   right: calc(var(--u) * 0.5);
-  translate: 0 -50%;
+  /* Centered on the second line. */
+  bottom: calc(var(--u) * 0.75 + 0.725em);
+  translate: 0 50%;
   pointer-events: none;
 }
 .finding-list-row:is(:hover, :focus-within) > .control-tooltip {
@@ -11373,31 +11439,6 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .finding-list-row:hover:has(.finding-list-more) > .finding-list-age {
     visibility: visible;
-  }
-}
-/* One line where it fits: the console's wide row, in quiet columns. */
-@container findings (min-width: 760px) {
-  .finding-list-row {
-    height: calc(var(--u) * 2.5);
-    grid-template-columns: 1.15em minmax(0, 1fr) minmax(0, max-content) 2.8em;
-    align-items: center;
-    gap: calc(var(--em) * 0.75);
-    padding: 0 calc(var(--u) * 1);
-  }
-  .finding-list-title a {
-    display: block;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .finding-list-facts {
-    display: grid;
-    grid-column: 3;
-    grid-row: 1;
-    grid-template-columns: 6em 13em;
-    gap: calc(var(--em) * 1);
-  }
-  .finding-list-age {
-    grid-column: 4;
   }
 }
 /* Search: the field is one line across the top of the panel, without a box,
@@ -11556,12 +11597,10 @@ input[type="search"]::-webkit-search-cancel-button {
 .finding-inbox > .finding-inbox-list > :has(> nav[aria-label="Pagination"]) {
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
 }
-/* On the rows' own columns. */
+/* Its name starts where the titles do. */
 .locked-feature.finding-locked {
-  display: grid;
-  grid-template-columns: 1.15em auto minmax(0, 1fr);
-  gap: calc(var(--em) * 0.7);
   padding: calc(var(--u) * 0.75) calc(var(--u) * 1);
+  padding-left: calc(var(--u) * 1.625);
   font-size: var(--text-console);
 }
 .finding-locked > svg {
@@ -11660,9 +11699,97 @@ input[type="search"]::-webkit-search-cancel-button {
   width: 160px;
 }
 
-/* One finding, on a page of its own. */
+/* Wide screens: the list on the left, the finding on the right. The window
+   scrolls the finding, and the list scrolls inside its own side. */
+@media (min-width: 1024px) {
+  .finding-split-page {
+    display: grid;
+    grid-template-columns: clamp(300px, 27vw, 400px) minmax(0, 1fr);
+    align-items: start;
+  }
+  .finding-split-page::before {
+    grid-row: 1;
+  }
+  .finding-list-pane {
+    position: sticky;
+    top: var(--inset);
+    display: flex;
+    height: calc(100dvh - var(--inset) * 2);
+    flex-direction: column;
+    grid-column: 1;
+    grid-row: 1;
+    border-right: 1px solid var(--console-line);
+  }
+  .finding-list-pane > .finding-inbox {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+  }
+  .finding-list-pane .page-top {
+    position: static;
+    flex: none;
+  }
+  .finding-list-pane .finding-inbox-list {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .finding-list-pane .finding-list-title a {
+    display: block;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .finding-list-pane .finding-inbox-bulk {
+    position: static;
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: var(--space-3);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+    translate: none;
+  }
+  .finding-list-pane .finding-inbox-bulk > span {
+    grid-column: 1 / -1;
+  }
+  .finding-pane {
+    min-width: 0;
+    min-height: calc(100dvh - var(--inset) * 2);
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+@media (max-width: 1023px) {
+  .finding-split-page > [data-wide-only] {
+    display: none;
+  }
+}
+.finding-none {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: calc(var(--u) * 1);
+  color: var(--color-subtle);
+  font-size: var(--text-console);
+}
+.finding-none > svg {
+  width: calc(var(--u) * 5.5);
+  height: calc(var(--u) * 5.5);
+  color: var(--console-closed);
+}
+.finding-none > p {
+  min-height: 1.5em;
+  margin: 0;
+}
+
+/* One finding: the right side of Findings, or a page of its own. */
 .finding-page-main {
   display: flex;
+  min-height: inherit;
   flex-direction: column;
 }
 .finding-page-main > .page-shell {

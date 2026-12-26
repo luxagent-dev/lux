@@ -39,7 +39,17 @@ import { FindingList } from "./finding-list.tsx";
 import { FINDINGS_PAGE } from "./finding-list-page.ts";
 import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
-import { savedFindingView, saveFindingView } from "./finding-view-memory.ts";
+import {
+  historyPage,
+  listShownAt,
+  rememberListAt,
+  savedFindingView,
+  savedListPage,
+  saveFindingView,
+  saveListPage,
+  updateFindingView,
+} from "./finding-view-memory.ts";
+import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { LockedFeature } from "./locked-feature.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
@@ -55,6 +65,7 @@ import type {
   FindingWorkspace,
   RequestFn,
 } from "./model.ts";
+import { routeFromLocation } from "./model.ts";
 
 type Filters = FindingDates & {
   state: string;
@@ -168,6 +179,30 @@ const roleLabel: Record<FindingWorkspace["role"], string> = {
   member: "Member",
 };
 
+const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue =>
+  queue.items.some((item) => ids.has(item.id) && !item.readAt)
+    ? {
+        ...queue,
+        items: queue.items.map((item) =>
+          ids.has(item.id) && !item.readAt
+            ? { ...item, readAt: new Date().toISOString() }
+            : item,
+        ),
+      }
+    : queue;
+
+/** The open findings, in the usual order. */
+const usualView = () =>
+  findingViewQuerySchema.parse({
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    snooze: "active",
+    feedStatus: "needs_review",
+  });
+
+/** Whether the address is still the list's, or a finding's beside it. */
+const onFindings = () =>
+  ["findings", "finding"].includes(routeFromLocation(window.location).name);
+
 export function FindingInbox({
   request,
   search,
@@ -178,6 +213,9 @@ export function FindingInbox({
   hasFindings,
   companyName,
   readOnly = false,
+  changed,
+  changes: outsideChanges = 0,
+  beside,
 }: {
   /** The open company workspace, or nothing in a personal one. */
   companyName?: string;
@@ -190,7 +228,21 @@ export function FindingInbox({
   hasFindings: boolean;
   /** The person's role may read findings but not change them. */
   readOnly?: boolean;
+  /** Called after a change that can move findings between lists. */
+  changed?: () => void;
+  /** Grows when a finding changes outside this list, so it is read again. */
+  changes?: number;
+  /** On wide screens the list stays beside the finding it opened. */
+  beside?: {
+    openId?: string;
+    /** The open finding as last loaded. */
+    finding?: FindingQueueItem;
+    /** The finding last saved as read. */
+    read?: { id: string };
+  };
 }) {
+  const split = !!beside;
+  const openId = beside?.openId;
   const [workspaces, setWorkspaces] = useState<FindingWorkspace[]>([]);
   const [workspaceOwner, setWorkspaceOwner] = useState("");
   const [members, setMembers] = useState<
@@ -220,6 +272,13 @@ export function FindingInbox({
   const shownHash = useRef("");
   // The row last opened, or the one the keyboard is on.
   const [cursor, setCursor] = useState(() => savedFindingView()?.selected);
+  // Rows read here, which a list of unread findings would drop from under the
+  // reader. They belong to one page of one view.
+  const [kept, setKept] = useState<{
+    view: string;
+    rows: { item: FindingQueueItem; index: number }[];
+  }>({ view: "", rows: [] });
+  const readTimes = useRef(new Map<string, number>());
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const sequence = useRef(0),
     alive = useRef(true),
@@ -237,6 +296,8 @@ export function FindingInbox({
   const workspaceLabel = (workspace: FindingWorkspace) =>
     workspace.current ? companyName || "Personal workspace" : workspace.name;
   const linkWorkspace = useRef("");
+  // The open workspace's own findings, once the workspaces have loaded.
+  const ownWorkspace = useRef("");
   const [locationReady, setLocationReady] = useState(false);
   const [locationError, setLocationError] = useState("");
   const applyView = (query: FindingViewQuery) => {
@@ -267,23 +328,72 @@ export function FindingInbox({
     setPage(1);
     setSelected([]);
   };
+  // Where the list is in the browser's history, and its address there. The
+  // address stays as it was opened until a person changes the list: writing it
+  // sooner could write over a page they have just chosen.
+  const listPage = useRef(savedListPage()?.page ?? "");
+  const listAddress = useRef("");
+  // The page and address that the filters on screen belong to.
+  const shownEntry = useRef("");
+  // Whether the next render shows what an address asked for, or an edit.
+  const applied = useRef(false);
+  const shownQuery = useRef<string>(undefined);
+  const edited = useRef(false);
   useEffect(() => {
-    const read = () => {
+    const read = (event?: HashChangeEvent) => {
+      if (!onFindings()) return;
       try {
         setLocationError("");
-        const { hash } = window.location;
-        // Leaving for a finding, or back to the list already on screen.
-        if (isFindingAddress(hash) || (hash && hash === shownHash.current))
-          return;
         const saved = savedFindingView();
-        const view = findingViewLocation(hash);
-        if (view) {
-          if (saved?.hash === hash) restore.current = saved;
-          linkWorkspace.current = view.workspaceOwner || "";
-          if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
-          applyView(view.query);
-          if (restore.current) setPage(restore.current.page);
+        let { hash } = window.location;
+        if (!isFindingAddress(hash)) {
+          listPage.current = historyPage();
+          const left = savedListPage();
+          // Back from a finding whose list changed beside it.
+          if (left?.hash && left.page === listPage.current) {
+            hash = left.hash;
+            window.history.replaceState(null, "", hash);
+            listPage.current = historyPage();
+          }
+          // What another page left is of no use from here on.
+          saveListPage({ page: listPage.current });
+          listAddress.current = hash;
+          const entry = listPage.current + hash;
+          // As this page last showed it: here before, or before a reload.
+          hash =
+            listShownAt(entry) ?? (saved?.entry === entry ? saved.hash : hash);
+          // Already on screen.
+          if (event && hash && hash === shownHash.current) {
+            shownEntry.current = entry;
+            return;
+          }
+        } else if (event) {
+          if (!isFindingAddress(event.oldURL))
+            saveListPage({ page: listPage.current });
+          return;
         }
+        // Beside a finding opened by its own address, the list as it was left.
+        if (isFindingAddress(hash)) {
+          hash = saved?.hash ?? "";
+          shownEntry.current = saved?.entry ?? "";
+        }
+        // An address without filters asks for the usual ones, not for those on
+        // screen: a filter nobody asked for would hide findings.
+        const view = findingViewLocation(hash) ?? { query: usualView() };
+        if (saved?.hash === hash) restore.current = saved;
+        linkWorkspace.current = view.workspaceOwner || "";
+        if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
+        // A project link names a project of the open workspace.
+        else if (view.query.projectId) {
+          localStorage.removeItem("lux-finding-workspace");
+          setWorkspaceOwner(ownWorkspace.current);
+        }
+        // The queue on screen may be one this workspace can't open.
+        else if (event)
+          window.dispatchEvent(new Event("lux:finding-workspace"));
+        applyView(view.query);
+        applied.current = true;
+        if (restore.current) setPage(restore.current.page);
       } catch (cause) {
         setLocationError(
           cause instanceof Error ? cause.message : "Could not open this view.",
@@ -321,54 +431,169 @@ export function FindingInbox({
   const viewHash = workspaceOwner
     ? findingViewHash(viewQuery, workspaceOwner)
     : "";
+  const query = JSON.stringify(viewQuery);
   useEffect(() => {
-    if (!locationReady || locationError || !viewHash || !workspaceOwner) return;
+    if (!locationReady || locationError) return;
+    if (applied.current) edited.current = false;
+    else if (shownQuery.current && shownQuery.current !== query)
+      edited.current = true;
+    applied.current = false;
+    shownQuery.current = query;
+    if (!viewHash) return;
     shownHash.current = viewHash;
+    // Opened beside a finding, the list still belongs to the page before it.
+    if (listAddress.current)
+      shownEntry.current = listPage.current + listAddress.current;
+    if (!edited.current) {
+      rememberListAt(shownEntry.current, viewHash);
+      return;
+    }
+    edited.current = false;
     // An open finding keeps its own address.
-    if (isFindingAddress(window.location.hash)) return;
-    const url = new URL(window.location.href);
-    url.hash = viewHash;
-    window.history.replaceState(null, "", url);
-  }, [locationReady, locationError, viewHash, workspaceOwner]);
+    if (isFindingAddress(window.location.hash)) {
+      updateFindingView({ hash: viewHash, page: 1, top: 0 });
+      const left = savedListPage();
+      if (left) saveListPage({ page: left.page, hash: viewHash });
+      rememberListAt(shownEntry.current, viewHash);
+      return;
+    }
+    // Any other address belongs to a page someone just chose.
+    if (!onFindings() || window.location.hash !== listAddress.current) return;
+    window.history.replaceState(null, "", viewHash);
+    listAddress.current = viewHash;
+    listPage.current = historyPage();
+    shownEntry.current = listPage.current + viewHash;
+    rememberListAt(shownEntry.current, viewHash);
+  });
   // Remember the list for a reload, a return from a finding, and the steps
   // from one finding to the next.
   const selectedRow = useRef(cursor);
   selectedRow.current = cursor;
+  const rows = useRef<HTMLDivElement>(null);
+  const shown = useRef<{ ids: string[]; total: number }>({ ids: [], total: 0 });
+  const saveView = useRef<() => void>(undefined);
+  const openRow = useRef(openId);
+  openRow.current = openId;
   useEffect(() => {
-    if (!viewHash || !queue) return;
-    let top = window.scrollY;
+    if (!viewHash || !queue || queue.page !== page) return;
+    // Beside a finding the rows scroll on their own.
+    const scroller = split ? rows.current! : window;
+    const position = () => (split ? rows.current?.scrollTop : window.scrollY);
+    const { ids, total } = shown.current;
+    let top = position() ?? 0;
     const save = () => {
+      // The finding being opened is on another page, already saved with these.
+      const saved = savedFindingView();
+      const route = routeFromLocation(window.location);
+      const opening = route.name === "finding" && route.id;
+      if (
+        opening &&
+        !ids.includes(opening) &&
+        saved?.hash === viewHash &&
+        [opening, ...ids].every((id) => saved.ids.includes(id))
+      )
+        return;
       saveFindingView({
         hash: viewHash,
+        entry: shownEntry.current,
         page,
         top,
-        ids: queue.items.map((item) => item.id),
+        ids,
         start: (page - 1) * FINDINGS_PAGE,
-        total: queue.total,
+        total,
         selected: selectedRow.current,
       });
     };
     const scrolled = () => {
-      top = window.scrollY;
+      top = position() ?? top;
     };
     const waiting = restore.current;
     if (waiting) {
       restore.current = undefined;
       top = waiting.top;
-      requestAnimationFrame(() => window.scrollTo({ top: waiting.top }));
+      requestAnimationFrame(() => scroller.scrollTo({ top: waiting.top }));
     }
     save();
-    window.addEventListener("scroll", scrolled, { passive: true });
+    saveView.current = save;
+    scroller.addEventListener("scroll", scrolled, { passive: true });
     window.addEventListener("pagehide", save);
     return () => {
-      window.removeEventListener("scroll", scrolled);
+      scroller.removeEventListener("scroll", scrolled);
       window.removeEventListener("pagehide", save);
+      // The open finding has moved on to another page, which is saved instead.
+      if (split && openRow.current && !ids.includes(openRow.current)) return;
       // Leaving Findings has already forgotten the list; keep it that way.
-      if (/^#findings?[/?]/.test(window.location.hash)) save();
+      if (/^#findings?([/?]|$)/.test(window.location.hash)) save();
     };
-  }, [viewHash, page, queue]);
+  }, [viewHash, page, queue, split, kept]);
+  // The list follows the finding beside it, onto its next page too, and only
+  // moves when that row is out of sight.
+  const followed = useRef<string>(undefined);
+  const [arrivedWith] = useState(savedFindingView);
+  const openFinding =
+    beside?.finding?.id === openId ? beside?.finding : undefined;
+  useEffect(() => {
+    if (!split || !openId) followed.current = undefined;
+    if (!split || !openId || !queue || followed.current === openId) return;
+    let index = shown.current.ids.indexOf(openId);
+    if (index < 0) {
+      const saved = [savedFindingView(), arrivedWith].find(
+        (view) => view?.hash === viewHash && view.ids.includes(openId),
+      );
+      if (!saved) {
+        followed.current = openId;
+        return;
+      }
+      const at = saved.start + saved.ids.indexOf(openId);
+      const next = Math.floor(at / FINDINGS_PAGE) + 1;
+      if (next !== page) {
+        setPage(next);
+        setSelected([]);
+        return;
+      }
+      // Read, then reloaded: a list of unread findings came back without it.
+      if (!openFinding) return;
+      index = at - (page - 1) * FINDINGS_PAGE;
+    }
+    followed.current = openId;
+    setCursor(openId);
+    selectedRow.current = openId;
+    saveView.current?.();
+    rows.current
+      ?.querySelector(`[data-finding-id="${CSS.escape(openId)}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+    const item = queue.items.find((row) => row.id === openId) ?? openFinding;
+    if (item && filters.unreadOnly)
+      setKept((current) => {
+        const view = `${viewHash} ${page}`;
+        const others = current.view === view ? current.rows : [];
+        return {
+          view,
+          rows: [
+            ...others.filter((row) => row.item.id !== openId),
+            { item, index },
+          ],
+        };
+      });
+  }, [
+    split,
+    openId,
+    openFinding,
+    arrivedWith,
+    queue,
+    viewHash,
+    page,
+    filters.unreadOnly,
+  ]);
+  // The dot goes as soon as the finding is saved as read.
+  const read = beside?.read;
+  useEffect(() => {
+    if (!read) return;
+    readTimes.current.set(read.id, Date.now());
+    setQueue((current) => current && markRead(current, new Set([read.id])));
+  }, [read]);
   const loadWorkspaces = useCallback(async () => {
-    const values = await request<FindingWorkspace[]>(
+    const all = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
     ).catch((cause) => {
       if (alive.current)
@@ -377,8 +602,13 @@ export function FindingInbox({
         );
       return null;
     });
-    if (!values) return;
+    if (!all) return;
     if (!alive.current) return;
+    // A company workspace opens only its own findings. Queues shared with the
+    // person stay behind in their personal workspace.
+    const own = all.find((w) => w.current);
+    ownWorkspace.current = own?.owner ?? "";
+    const values = own?.owner.startsWith("workspace:") ? [own] : all;
     setWorkspaces(values);
     setWorkspaceOwner((current) =>
       linkWorkspace.current || values.some((w) => w.owner === current)
@@ -427,6 +657,7 @@ export function FindingInbox({
     const timer = window.setTimeout(() => {
       setLoading(true);
       setError("");
+      const started = Date.now();
       const query = {
         ...listQuery(search, projectId, filters, sort, status, workspaceOwner),
         page,
@@ -435,7 +666,11 @@ export function FindingInbox({
       void request<FindingQueue>("/api/findings/search", "POST", query)
         .then((value) => {
           if (attempt !== sequence.current) return;
-          setQueue(value);
+          // An answer from before a finding was read still calls it unread.
+          const since = [...readTimes.current]
+            .filter(([, time]) => time > started)
+            .map(([id]) => id);
+          setQueue(markRead(value, new Set(since)));
         })
         .catch((cause) => {
           if (attempt === sequence.current)
@@ -464,6 +699,7 @@ export function FindingInbox({
     locationError,
     page,
     revision,
+    outsideChanges,
   ]);
   const searched = useRef({ search, projectId });
   useEffect(() => {
@@ -550,6 +786,7 @@ export function FindingInbox({
     setMembers([]);
     clear();
     linkWorkspace.current = "";
+    edited.current = true;
     setWorkspaceOwner(owner);
     setPage(1);
   };
@@ -570,14 +807,34 @@ export function FindingInbox({
   ) as [keyof Filters, string | boolean][];
   const hasDate = filters.createdPeriod !== "all";
   const hasFilters = !!(search || projectId || active.length || hasDate);
-  const items = queue?.items || [];
+  const items = [...(queue?.items || [])];
+  if (kept.view === `${viewHash} ${page}` && filters.unreadOnly)
+    for (const { item, index } of kept.rows) {
+      const row = item.id === beside?.finding?.id ? beside.finding : item;
+      const category = queue?.workflow.find(
+        ({ key }) => key === (row.queueState || "triage"),
+      )?.category;
+      // Reading keeps a row here. Closing or snoozing it does not.
+      const leaves =
+        ["needs_review", "mine"].includes(status) &&
+        (category !== "open" || isFindingSnoozed(row));
+      if (!leaves && !items.some(({ id }) => id === item.id))
+        items.splice(index, 0, {
+          ...row,
+          readAt: row.readAt ?? new Date().toISOString(),
+        });
+    }
+  shown.current = {
+    ids: items.map(({ id }) => id),
+    total: (queue?.total ?? 0) + items.length - (queue?.items.length ?? 0),
+  };
   // The keys work from anywhere on the page, not only from a focused row.
-  const rows = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const step = (event: globalThis.KeyboardEvent) => {
       const by = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[event.key];
       const target = event.target as Element;
-      const open = event.key === "Enter" && target === document.body;
+      // Beside a finding, only a row that shows its focus opens.
+      const open = !split && event.key === "Enter" && target === document.body;
       if ((!by && !open) || event.shiftKey || !pageKey(event)) return;
       const links = [
         ...(rows.current?.querySelectorAll<HTMLElement>(
@@ -607,7 +864,7 @@ export function FindingInbox({
     };
     document.addEventListener("keydown", step);
     return () => document.removeEventListener("keydown", step);
-  }, []);
+  }, [split]);
   const workflow = Object.fromEntries(
     (queue?.workflow || []).map((s) => [s.key, s.name]),
   );
@@ -755,6 +1012,7 @@ export function FindingInbox({
     setMutation({ state: "settled", message, failed: failed.length });
     setSelected(failed);
     refresh();
+    if (completed) changed?.();
     if (failed.length)
       setPanel((current) =>
         current && "ids" in current ? { ...current, ids: failed } : current,
@@ -774,6 +1032,7 @@ export function FindingInbox({
         message: "Marked fixed. Lux checks it after the next deploy.",
         failed: 0,
       });
+      changed?.();
     } catch (cause) {
       setMutation({
         state: "settled",
@@ -791,6 +1050,8 @@ export function FindingInbox({
           ids: [item.id],
           workspaceOwner: item.workspaceOwner,
         });
+      // The list stays beside the finding, so it won't take the window along.
+      close();
       window.location.hash = findingHref(item.findingId);
     } catch (cause) {
       setError(
@@ -837,6 +1098,8 @@ export function FindingInbox({
           <Button
             onClick={() => {
               setLocationError("");
+              // Also when the filters are the usual ones already.
+              edited.current = true;
               clear();
             }}
           >
@@ -920,14 +1183,16 @@ export function FindingInbox({
               </Menu.RadioGroup>
             </Menu.Group>
             <Menu.Separator />
-            <Menu.CheckItem
-              checked={filters.unreadOnly}
-              onCheckedChange={(unreadOnly) =>
-                changeFilters({ ...filters, unreadOnly })
-              }
-            >
-              Unread only
-            </Menu.CheckItem>
+            {readOnly ? null : (
+              <Menu.CheckItem
+                checked={filters.unreadOnly}
+                onCheckedChange={(unreadOnly) =>
+                  changeFilters({ ...filters, unreadOnly })
+                }
+              >
+                Unread only
+              </Menu.CheckItem>
+            )}
             <Menu.Sub
               label="Severity"
               value={
@@ -1052,6 +1317,7 @@ export function FindingInbox({
         ref={views}
         request={request}
         workspaceOwner={workspaceOwner}
+        readOnly={readOnly}
         query={viewQuery}
         apply={applyView}
         say={(message, failed) =>
@@ -1103,11 +1369,21 @@ export function FindingInbox({
             key={workspaceOwner}
             items={items}
             workflow={queue?.workflow || []}
-            selected={cursor}
+            selected={split ? undefined : cursor}
             onSelect={(item) => setCursor(item.id)}
-            onOpen={(item) => {
+            open={openId}
+            unreadMarks={!readOnly}
+            onOpen={(item, event) => {
               // Remembered before the page changes, for the way back.
               selectedRow.current = item.id;
+              if (!split || event.metaKey || event.ctrlKey || event.shiftKey)
+                return;
+              saveView.current?.();
+              if (!openId) return;
+              // One entry in the history for them all, so Back is the list.
+              event.preventDefault();
+              if (openId !== item.id)
+                window.location.replace(findingHref(item.id));
             }}
             actions={
               readOnly
@@ -1141,7 +1417,7 @@ export function FindingInbox({
             }
           />
         ) : null}
-        {queue && !queue.items.length && !loading && !error ? (
+        {queue && !items.length && !loading && !error ? (
           <div className="finding-inbox-empty">
             {hasFilters ? (
               <EmptyState
@@ -1192,6 +1468,7 @@ export function FindingInbox({
             setPage={(v) => {
               setPage(v);
               setSelected([]);
+              if (split) rows.current?.scrollTo({ top: 0 });
             }}
             controls="simple"
           />
@@ -1448,16 +1725,18 @@ export function FindingInbox({
                       })
                     }
                   />
-                  <Checkbox
-                    label="Unread only"
-                    checked={panel.draft.unreadOnly}
-                    onCheckedChange={(v) =>
-                      setPanel({
-                        ...panel,
-                        draft: { ...panel.draft, unreadOnly: v },
-                      })
-                    }
-                  />
+                  {readOnly ? null : (
+                    <Checkbox
+                      label="Unread only"
+                      checked={panel.draft.unreadOnly}
+                      onCheckedChange={(v) =>
+                        setPanel({
+                          ...panel,
+                          draft: { ...panel.draft, unreadOnly: v },
+                        })
+                      }
+                    />
+                  )}
                 </div>
               </div>
             ) : null}
@@ -1602,8 +1881,10 @@ export function FindingInbox({
             workspace={selectedWorkspace}
             request={request}
             close={() => setSettings(false)}
+            readOnly={readOnly}
             saved={() => {
               refresh();
+              changed?.();
               void loadWorkspaces();
             }}
           />

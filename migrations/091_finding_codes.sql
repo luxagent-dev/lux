@@ -39,7 +39,7 @@ CREATE OR REPLACE FUNCTION lux_reserved_slug(value text) RETURNS boolean LANGUAG
     '404 500 about abuse accept access account accounts accuracy activity admin agent agents alert alert-emails alerts '
     'analytics android api app apps approvals approve assets audit auth billing blog book brand bugs callback careers case-studies '
     'cdn changelog chat check checks cli community company compare connect connections connectors console contact content cookies '
-    'cost costs customers dashboard data de delete demo deployments design desktop dev developers docs documentation download '
+    'cost costs customers dashboard data de delete demo deployments design design-thumbnails desktop dev developers docs documentation download '
     'downloads edit embed en enterprise error es events evidence example examples explore faq favicon features feed feedback file '
     'files finding finding-invite findings fix fixes forum fr go graphql guide guides health help home homepage hooks icons image '
     'images import inbox index info install integrations invite invites invoice invoices ios issue issues ja jobs join landing learn '

@@ -47,6 +47,7 @@ export function workerLifecycle(options: {
   hardEnd: number;
   rpc: RPC;
   runner: Runner;
+  checkRun?: (run: Run) => void;
   shutdown?: AbortSignal;
 }) {
   const { runId, hardEnd, rpc, runner } = options;
@@ -125,6 +126,8 @@ export function workerLifecycle(options: {
           ),
         ),
       );
+      if (options.checkRun)
+        yield* operation("bootstrap", () => options.checkRun?.(boot.run));
       runner.publishRepair = (_run, payload) =>
         rpc("repair", "publish", [payload]);
       runner.executor.useRunAccess(boot.run.snapshot.project.id, {

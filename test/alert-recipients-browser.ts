@@ -32,6 +32,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { checkAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { agentSchema, projectSchema, type Finding } from "../src/domain.ts";
@@ -226,12 +227,15 @@ try {
       deviceScaleFactor: 2,
     });
     await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    // Read before the session is signed. Clerk sends a browser to its own site
+    // when the session is older than this.
+    const signedInAt = String(Math.floor(Date.now() / 1000));
     if (who)
       await context.addCookies([
         { name: "__session", value: app!.token(who.id), url: origin },
         {
           name: "__client_uat",
-          value: String(Math.floor(Date.now() / 1000)),
+          value: signedInAt,
           url: origin,
         },
         ...(workspace
@@ -254,6 +258,22 @@ try {
       [],
       name,
     );
+  };
+  // The page an email opens looks like the homepage, not like the dashboard.
+  const auditEmailPage = async (page: Page, name: string) => {
+    for (const [width, height] of [
+      [1440, 960],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const { failures, ...report } = await checkAccountPage(page, policy);
+      await page.screenshot({ path: `${output}/${name}-${width}.png` });
+      await writeFile(
+        `${output}/${name}-${width}.json`,
+        JSON.stringify(report, null, 2),
+      );
+      assert.deepEqual(failures, [], `${name}-${width}`);
+    }
   };
   const openConnections = async (page: Page) => {
     await page.goto(origin);
@@ -303,12 +323,12 @@ try {
 
   const visitor = await open(undefined, 1440, "dark");
   await visitor.page.goto(carolLink);
-  await audit(visitor.page, "confirm-1440");
+  await auditEmailPage(visitor.page, "confirm");
   await visitor.page.getByRole("button", { name: "Get alerts" }).click();
   await visitor.page
     .getByRole("heading", { name: "You get bugs by email" })
     .waitFor();
-  await audit(visitor.page, "confirmed-1440");
+  await auditEmailPage(visitor.page, "confirmed");
   assert.equal((await act(linkFor(dan), "confirm")).status, 303);
   assert.deepEqual(
     (await list(alice)).map((item) => item.state),
@@ -381,7 +401,7 @@ try {
     409,
   );
   await visitor.page.goto(carolLink);
-  await audit(visitor.page, "unsubscribed-1440");
+  await auditEmailPage(visitor.page, "unsubscribed");
   await visitor.page.getByRole("button", { name: "Subscribe again" }).click();
   await visitor.page.getByRole("button", { name: "Unsubscribe" }).click();
   await visitor.page
@@ -412,7 +432,7 @@ try {
   await visitor.page
     .getByRole("heading", { name: "This link expired" })
     .waitFor();
-  await audit(visitor.page, "expired-1440");
+  await auditEmailPage(visitor.page, "expired");
   const erinRow = (await list(alice)).find((item) => item.email === erin)!;
   assert.equal(erinRow.state, "expired");
   // Every state at once, at both widths and themes.
@@ -443,7 +463,7 @@ try {
             (await list(alice)).find((item) => item.state === "pending")!.email,
           ),
     );
-    await audit(phone.page, `link-${state}-390`);
+    await auditEmailPage(phone.page, `link-${state}`);
     await phone.context.close();
   }
   const again = await openEmail(page);
@@ -457,7 +477,7 @@ try {
   await visitor.page
     .getByRole("heading", { name: "This link no longer works" })
     .waitFor();
-  await audit(visitor.page, "removed-1440");
+  await auditEmailPage(visitor.page, "removed");
   assert.equal((await act(newLink)).status, 404);
   checks.push("Replaced, expired and removed links do not subscribe anyone.");
 

@@ -38,7 +38,13 @@ async function execute(
       undefined,
       async (context) => context.owner,
     );
-    const connection = chatOAuthState(cookie, owner, kind.data, state);
+    const connection = chatOAuthState(
+      cookie,
+      owner,
+      kind.data,
+      state,
+      identity.owner,
+    );
     agentId = connection.agentId;
     if (request.nextUrl.searchParams.has("error")) result = "cancelled";
     else {

@@ -86,7 +86,7 @@ try {
       const bar = page.getByRole("navigation", { name: "Mobile navigation" });
       await fills(page, width, names);
       for (const name of ["Agents", "Reviews", "Runs", "Findings"]) {
-        const button = bar.getByRole("button", { name, exact: true });
+        const button = bar.getByRole("link", { name, exact: true });
         await button.tap();
         await page.waitForFunction(
           (title) => document.title === title,
@@ -102,7 +102,7 @@ try {
       assert.deepEqual(report.findings, [], `${colorScheme} ${width}`);
       // Fewer buttons still fill the bar.
       await bar
-        .getByRole("button", { name: "Reviews", exact: true })
+        .getByRole("link", { name: "Reviews", exact: true })
         .evaluate((button) => button.remove());
       await fills(
         page,
@@ -118,7 +118,7 @@ try {
     hasTouch: true,
   });
   await zoomed.goto(`${app.origin}/#findings`);
-  const small = zoomed.locator(".mobile-menu-bar button");
+  const small = zoomed.locator(".mobile-menu-bar :is(a, button)");
   await small.last().waitFor();
   const boxes = await small.evaluateAll((buttons) =>
     buttons.map((button) => {

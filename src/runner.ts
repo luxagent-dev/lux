@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 import { APIError } from "openai";
 import type { Storage } from "./storage.ts";
 import { Executor } from "./executor.ts";
+import type { ConnectorTargetPolicy } from "./connector-target-policy.ts";
 import { AgentsAPI, providerTurnError } from "./provider.ts";
 import type { PendingAction, ToolResult } from "./provider.ts";
 import { schemas, toolDefinitions } from "./tools.ts";
@@ -95,7 +96,11 @@ export class Runner {
     }
   }
 
-  constructor(store: Storage, api = new AgentsAPI()) {
+  constructor(
+    store: Storage,
+    api = new AgentsAPI(),
+    policy?: ConnectorTargetPolicy,
+  ) {
     this.store = store;
     this.api = api;
     this.api.readImage = async (id) => {
@@ -104,7 +109,7 @@ export class Runner {
         ? null
         : evidence.observation.screenshot;
     };
-    this.executor = new Executor(store);
+    this.executor = new Executor(store, policy);
   }
   async startFix(findingId: string): Promise<Run> {
     const fix = await prepareVerification(this.store, findingId);

@@ -56,6 +56,7 @@
     },
   },
   "patchedDependencies": {
+    "playwright-core@1.63.0": "patches/playwright-core@1.63.0.patch",
     "lintapple@0.1.17": "patches/lintapple@0.1.17.patch",
   },
   "overrides": {

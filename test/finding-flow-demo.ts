@@ -7,6 +7,7 @@ import { chromium, type Page } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import {
   openFindingsMenu,
+  openFindingsSubmenu,
   pickInFindingMenu,
   pickInFindingsMenu,
 } from "./findings-page.ts";
@@ -264,7 +265,7 @@ if (process.argv.includes("--serve")) {
             response.ok(),
         );
         await openFindingsMenu(page);
-        await page.getByRole("menuitem", { name: /^Sort/ }).click();
+        await openFindingsSubmenu(page, /^Sort/);
         await page
           .getByRole("menuitemradio", { name: "Highest severity", exact: true })
           .click();

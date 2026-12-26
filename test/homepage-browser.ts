@@ -4,23 +4,26 @@
 // styles or fonts reach another page, or the product's reach it; a workspace
 // link stops leading to sign-in; search engines and link previews lose the
 // title, address, structured data, or picture; or an agent that reads the
-// homepage can't find llms.txt, or finds one that lacks the facts it needs.
+// homepage can't find llms.txt, or finds one that lacks the facts it needs; or a
+// section's address comes back after the page is left for "/".
 //
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
-// heading moves between the two, the loading form's buttons are empty, or a
-// blocked Clerk script leaves no message.
+// heading moves between the two, the loading form's buttons are empty, a
+// blocked Clerk script leaves no message, or the page breaks the UI policy.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
 const output = "test-results/homepage";
+const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 await mkdir(output, { recursive: true });
 const app = await startProductionApp();
 const browser = await chromium.launch(
@@ -352,6 +355,8 @@ try {
         .getByRole("alert")
         .getByText(/didn’t load/)
         .waitFor();
+      const { failures } = await checkAccountPage(page, policy);
+      assert.deepEqual(failures, [], `${path} on a ${name}`);
       await page.screenshot({ path: `${output}${path}-${name}.png` });
     }
     assert.equal(headings[0], headings[1], "The heading must not move.");
@@ -371,6 +376,37 @@ try {
     });
     assert.match(invite.headers.get("location") ?? "", /^[^?]*\/sign-in\?/);
     checks.push("workspace and invitation links lead to sign-in and back");
+    await context.close();
+  }
+
+  {
+    const { context, page, errors } = await homepage(desktop, "/#console");
+    const at = (address: string) =>
+      page.waitForURL(app.origin + address, { timeout: 10_000 });
+    await page.locator('footer a[href="/"]').first().click();
+    await at("/");
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await at("/");
+    await page.goBack();
+    await page.waitForLoadState("networkidle");
+    await at("/#console");
+    for (const way of ["replace", "push"]) {
+      await page.evaluate((way) => {
+        location.hash = "features";
+        const { router } = (
+          window as unknown as {
+            next: { router: Record<string, (url: string) => void> };
+          }
+        ).next;
+        router[way]!("/");
+      }, way);
+      await at("/");
+      await page.waitForTimeout(500);
+      await at("/");
+    }
+    assert.deepEqual(errors, []);
+    checks.push('a section stays left when the page goes to "/"');
     await context.close();
   }
 

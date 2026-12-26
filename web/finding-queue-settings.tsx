@@ -27,11 +27,14 @@ type Team = {
 export function FindingQueueSettingsDialog({
   workspace,
   request,
+  readOnly,
   close,
   saved,
 }: {
   workspace: FindingWorkspace;
   request: RequestFn;
+  /** The person's role may read findings but not change them or their team. */
+  readOnly: boolean;
   close: () => void;
   saved: () => void;
 }) {
@@ -45,7 +48,8 @@ export function FindingQueueSettingsDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const owner = workspace.owner;
-  const isAdmin = workspace.role === "admin" || workspace.role === "owner";
+  const isAdmin =
+    !readOnly && (workspace.role === "admin" || workspace.role === "owner");
   const query = `?workspaceOwner=${encodeURIComponent(owner)}`;
   const refresh = async () => {
     const [nextTeam, nextWorkflow] = await Promise.all([
@@ -122,7 +126,11 @@ export function FindingQueueSettingsDialog({
       <DialogFrame
         id="finding-queue-settings"
         title={workspace.current ? "Finding queue settings" : workspace.name}
-        description="Manage team access and queue states. Queue changes keep a history."
+        description={
+          isAdmin
+            ? "Manage team access and queue states. Queue changes keep a history."
+            : "Who can open this queue, and the states a finding can have."
+        }
         onClose={close}
         wide
         footer={
@@ -232,7 +240,7 @@ export function FindingQueueSettingsDialog({
             ) : (
               <p>An admin manages team access and queue states.</p>
             )}
-            {!workspace.current ? (
+            {!workspace.current && !readOnly ? (
               <Button
                 variant="danger"
                 disabled={busy}

@@ -249,7 +249,7 @@ try {
     await page.waitForLoadState("networkidle");
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => document.getAnimations().length === 0);
-    return navigation.locator("button[aria-current]").evaluate((tab) => {
+    return navigation.locator("a[aria-current]").evaluate((tab) => {
       const style = getComputedStyle(tab);
       const marker = getComputedStyle(tab, "::before");
       return `${style.backgroundColor} ${style.borderRadius} ${marker.content} ${marker.height}`;
@@ -262,7 +262,7 @@ try {
   await page.goto(`${app.origin}/#runs`);
   await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
   assert.equal(await activeTab(), agentsTab);
-  await navigation.getByRole("button", { name: "Agents", exact: true }).click();
+  await navigation.getByRole("link", { name: "Agents", exact: true }).click();
   await page
     .getByRole("link", { name: "Checkout journey", exact: true })
     .click();

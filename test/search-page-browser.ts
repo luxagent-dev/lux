@@ -3,7 +3,8 @@
 // fragment of an ID matches unrelated runs; another workspace's records show;
 // Enter opens a result of older words; the arrow keys, Back or a reload lose
 // the search or its filters; a filter looks only at the rows already loaded, or
-// stays on a type that doesn't have it; anything shows before someone types; a
+// stays on a type that doesn't have it; the filter menu leaves the screen when
+// the rows change; anything shows before someone types; a
 // failed type hides the others; searches an early version saved stay in the
 // browser; a view-only member can't search or filter.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
@@ -378,6 +379,24 @@ try {
         await new Promise((resolve) => setTimeout(resolve, slow));
         await route.fallback();
       });
+      // The open menu stays put when the rows under it go away.
+      await settled(page, "slow");
+      await page
+        .locator(".search-page-top")
+        .getByRole("button", { name: "Findings", exact: true })
+        .click();
+      await rows(page, 25);
+      await choose(page, "Project", "Help desk");
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      const menu = page.getByRole("menu");
+      const before = (await menu.boundingBox())!;
+      assert.equal(await page.locator("[data-search-row]").count(), 25);
+      await rows(page, 1);
+      assert(Math.abs((await menu.boundingBox())!.y - before.y) <= 1);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+      await page.getByRole("button", { name: /^Remove project/ }).click();
+      await page.getByRole("button", { name: "All", exact: true }).click();
       await settled(page, "zebra");
       await field(page).fill("slow page 3");
       await page.keyboard.press("ArrowDown");

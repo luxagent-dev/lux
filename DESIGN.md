@@ -135,23 +135,23 @@ Monospace is only for code and commands.
 
 **P1.** Reuse these. You must not make a second version of one.
 
-| Need                   | Copy                                            | Notes                                                                             |
-| ---------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- |
-| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other                     |
-| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                         |
-| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                 |
-| Text link on a page    | The link in `how-it-works.tsx`                  | Bright text and an arrow                                                          |
-| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                 |
-| Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                                 |
-| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                   |
-| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the list is full width and a finding opens as its own page (D3) |
-| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                  |
-| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                   |
-| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                 |
-| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                                           |
-| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                    |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check                      |
-| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                     |
+| Need                   | Copy                                            | Notes                                                                 |
+| ---------------------- | ----------------------------------------------- | --------------------------------------------------------------------- |
+| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other         |
+| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream             |
+| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                     |
+| Text link on a page    | The link in `how-it-works.tsx`                  | Bright text and an arrow                                              |
+| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                     |
+| Choose one of a few    | The segmented controls in `replay-player.tsx`   | Radix `ToggleGroup` with `.glide`                                     |
+| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                       |
+| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard, the status ring is at the right end of the row (D3) |
+| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                      |
+| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                       |
+| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px     |
+| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                               |
+| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                        |
+| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Open is a ring, in progress a half ring, fixed a green check          |
+| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                         |
 
 **P2.** A view must have at most one cream button.
 
@@ -185,9 +185,9 @@ Monospace is only for code and commands.
 
 **D1.** Colors, sizes, spacing and corners must come from the tokens in [web/style.css](web/style.css), and controls from `web/ui.tsx` or Kumo. `bun run lint` checks this.
 
-**D2.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. Unread is a neutral dot in its own column and a brighter title. Each color token in [web/style.css](web/style.css) holds its light and its dark value, and people choose light, dark or system.
+**D2.** The dashboard must match the homepage console: font, cream main button, blue focus outline, menu corners, and neutral unread and urgent marks. Unread is a neutral dot next to the title, in a column that stays when the dot goes, and a brighter title. Each color token in [web/style.css](web/style.css) holds its light and its dark value, and people choose light, dark or system.
 
-**D3.** The dashboard is inbox first. It must open on Findings, a full-width list with nothing open. A row is one line where it fits: state, title, severity, page, age. In a narrow list, severity and page go on a second line. A finding must open as its own page, with its place in the list ("2 of 7") and the steps to its neighbors at the top right. Everything else a list can do is in its one filter menu, and what is on shows as chips.
+**D3.** The dashboard is inbox first. It must open on Findings with nothing open. From 1024px, the list is on the left and the finding on the right, with a 1px line between them. Opening a finding must leave the list where it was. With nothing open, the right side has a large `BugIcon` and the number of unread findings, the same number as beside Findings in the sidebar. Below 1024px, the list and the finding are separate screens. A row has two lines: title and status ring, then severity, page and age. A finding has its place in the list ("2 of 7") and the steps to its neighbors at the top right. Everything else a list can do is in its one filter menu, and what is on shows as chips.
 
 **D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
 
@@ -203,7 +203,7 @@ Monospace is only for code and commands.
 | List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is (`app/report-eye.tsx`)                       |
 | Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors (`app/evidence.module.css`, `app/site-frame.module.css`) |
 | `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                      |
-| One title edge, with the status ring in its own column (`console-demo.tsx`)  | Put a dot in front of an unread title and push the text over                                    |
+| One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot                                              |
 
 ## Where today's code differs
 

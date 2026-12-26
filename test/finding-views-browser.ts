@@ -188,12 +188,20 @@ try {
           exact: true,
         })
         .waitFor();
-      await page
-        .getByRole("button", {
-          name: "Remove assignee filter: Unassigned",
-          exact: true,
-        })
-        .click();
+      // The rows already fit, so only the answer tells that this search ended.
+      await Promise.all([
+        page.waitForResponse((response) => {
+          if (!response.url().endsWith("/api/findings/search")) return false;
+          const query = response.request().postDataJSON();
+          return query.severity === "high" && query.assigneeId === undefined;
+        }),
+        page
+          .getByRole("button", {
+            name: "Remove assignee filter: Unassigned",
+            exact: true,
+          })
+          .click(),
+      ]);
       await audit("filtered");
       await page.screenshot({
         path: `${output}/${width}-${colorScheme}-view.png`,

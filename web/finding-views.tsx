@@ -52,6 +52,7 @@ export function FindingViews({
   ref,
   request,
   workspaceOwner,
+  readOnly,
   query,
   apply,
   say,
@@ -59,6 +60,8 @@ export function FindingViews({
   ref: Ref<FindingViewActions>;
   request: RequestFn;
   workspaceOwner: string;
+  /** The person's role may open saved views but not change them. */
+  readOnly: boolean;
   query: FindingViewQuery;
   apply: (query: FindingViewQuery) => void;
   /** Reports what happened to a copied link. */
@@ -265,41 +268,46 @@ export function FindingViews({
                       >
                         {view.name}
                       </Button>
-                      <Button
-                        variant="ghost"
-                        aria-label={`Rename ${view.name}`}
-                        onClick={() =>
-                          setPanel({
-                            kind: "edit",
-                            phase: "editing",
-                            id: view.id,
-                            name: view.name,
-                            query: view.query,
-                            rename: true,
-                          })
-                        }
-                      >
-                        Rename
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        aria-label={`Delete ${view.name}`}
-                        onClick={() =>
-                          setPanel({
-                            kind: "delete",
-                            phase: "confirming",
-                            view,
-                          })
-                        }
-                      >
-                        Delete
-                      </Button>
+                      {readOnly ? null : (
+                        <>
+                          <Button
+                            variant="ghost"
+                            aria-label={`Rename ${view.name}`}
+                            onClick={() =>
+                              setPanel({
+                                kind: "edit",
+                                phase: "editing",
+                                id: view.id,
+                                name: view.name,
+                                query: view.query,
+                                rename: true,
+                              })
+                            }
+                          >
+                            Rename
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            aria-label={`Delete ${view.name}`}
+                            onClick={() =>
+                              setPanel({
+                                kind: "delete",
+                                phase: "confirming",
+                                view,
+                              })
+                            }
+                          >
+                            Delete
+                          </Button>
+                        </>
+                      )}
                     </div>
                   ))
                 ) : (
                   <p>
-                    No saved views yet. Filter your findings, then choose Save
-                    this view.
+                    {readOnly
+                      ? "No saved views yet."
+                      : "No saved views yet. Filter your findings, then choose Save this view."}
                   </p>
                 )}
               </div>

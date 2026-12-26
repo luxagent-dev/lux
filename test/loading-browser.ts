@@ -157,9 +157,7 @@ const cases: Case[] = [
     path: "/#findings",
     check: async (page) => {
       await status(page, "Loading your workspace").waitFor();
-      await page.locator("#findings-nav .nav-count").waitFor({
-        state: "attached",
-      });
+      await page.locator(".sidebar-projects").waitFor({ state: "attached" });
       await heading(page, "Findings").waitFor();
     },
     anchor: (page) => heading(page, "Findings"),

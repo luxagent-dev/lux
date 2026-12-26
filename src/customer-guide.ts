@@ -1262,7 +1262,7 @@ export const customerGuide = {
       "GET",
       "/evidence/{id}",
       "read",
-      "Read private evidence. Screenshot bytes are left out; when observation.hasScreenshot is true, read the image from /evidence/{id}/screenshot.",
+      "Read private evidence. Screenshot bytes are left out; when observation.hasScreenshot is true, read the image from /evidence/{id}/screenshot. The contents of a generated file are left out too; observation.file has its name, size and hash, and /evidence/{id}/file downloads it.",
     ],
     [
       "GET",
