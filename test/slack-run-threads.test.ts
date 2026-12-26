@@ -230,7 +230,7 @@ test(
     assert.match(messages.at(-1)!.text, /Blocked:/);
     assert.match(
       messages.at(-1)!.text,
-      /usage_limit_exceeded: Provider billing limit reached/,
+      /\nTesting stopped early\. The reason is in Lux\.$/,
     );
     assert(!messages.at(-1)!.text.includes("about $0.00"));
     await store.update("run", blocked.id, {
@@ -239,6 +239,10 @@ test(
     });
     assert.equal(await deliverSlackRunThreads(1, send), 1);
     assert.match(messages.at(-1)!.text, /Run result: Failed/);
+    assert.match(
+      messages.at(-1)!.text,
+      /\nTesting stopped early\. The reason is in Lux\.$/,
+    );
     assert.equal(
       (
         await store.query(

@@ -24,6 +24,7 @@ import {
   previewMarker,
   previewResult,
   readPictures,
+  withPublicReason,
 } from "./preview-report.ts";
 import type {
   EarlierFinding,
@@ -656,12 +657,17 @@ async function advanceRunning(store: PostgresStore, check: Check) {
 async function publish(store: PostgresStore, check: Check) {
   const rule = await readRule(store, check);
   const token = await userAccessToken(store, Number(rule.installation_id));
+  const run = await store.get("run", check.run_id!).catch((error: unknown) => {
+    if (error instanceof UserError && error.status === 404) return undefined;
+    throw error;
+  });
+  const comment = withPublicReason(check.reason!, run);
   const path = `/repos/${check.repository}/issues`;
   const write = (target: string, method: "POST" | "PATCH") =>
     github(gh.savedComment, target, token, {
       method,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ body: check.reason }),
+      body: JSON.stringify({ body: comment }),
     });
   // Look for the marker each time instead of trusting a saved ID. This also
   // finds a comment whose creation response was lost.
