@@ -305,6 +305,8 @@ export function FindingInbox({
   const workspaceLabel = (workspace: FindingWorkspace) =>
     workspace.current ? companyName || "Personal workspace" : workspace.name;
   const linkWorkspace = useRef("");
+  // The open workspace's own findings, once the workspaces have loaded.
+  const ownWorkspace = useRef("");
   const [locationReady, setLocationReady] = useState(false);
   const [locationError, setLocationError] = useState("");
   const applyView = (query: FindingViewQuery) => {
@@ -391,8 +393,10 @@ export function FindingInbox({
         linkWorkspace.current = view.workspaceOwner || "";
         if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
         // A project link names a project of the open workspace.
-        else if (view.query.projectId)
+        else if (view.query.projectId) {
           localStorage.removeItem("lux-finding-workspace");
+          setWorkspaceOwner(ownWorkspace.current);
+        }
         // The queue on screen may be one this workspace can't open.
         else if (event)
           window.dispatchEvent(new Event("lux:finding-workspace"));
@@ -612,6 +616,7 @@ export function FindingInbox({
     // A company workspace opens only its own findings. Queues shared with the
     // person stay behind in their personal workspace.
     const own = all.find((w) => w.current);
+    ownWorkspace.current = own?.owner ?? "";
     const values = own?.owner.startsWith("workspace:") ? [own] : all;
     setWorkspaces(values);
     setWorkspaceOwner((current) =>

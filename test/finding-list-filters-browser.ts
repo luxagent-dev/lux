@@ -531,6 +531,11 @@ try {
       await shows("a shared queue", [], { queue: queues.shared });
       await first.reload();
       await shows("reload the shared queue", [], { queue: queues.shared });
+      // A project link without an owner names a project of this workspace.
+      await go(`findings?projectId=${mine.projects[shop]}&${usual}`);
+      await shows("a project link from the shared queue", [shop]);
+      await first.reload();
+      await shows("reload that project", [shop]);
 
       if (width === 1440) {
         await fresh();
