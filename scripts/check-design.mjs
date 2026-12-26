@@ -125,6 +125,20 @@ function checkCss(file) {
       ? first
       : file === TOKEN_FILE && selector === ":root";
     first = false;
+    // A window's close button has one size. A rule for every button in the
+    // heading once made it a 44px square on phones.
+    if (
+      /\.dialog-heading[^,]*\bbutton\b(?!:not\(\.dialog-close\))/.test(
+        selector,
+      ) &&
+      /\b(width|height|padding|border-radius)\s*:/.test(rule[2])
+    )
+      report(
+        file,
+        source,
+        rule.index + rule[1].search(/\S/),
+        ".dialog-heading button: add :not(.dialog-close), so the close button keeps its size.",
+      );
     const bodyStart = rule.index + rule[1].length + 1;
     for (const declaration of rule[2].matchAll(/([\w-]+)\s*:\s*([^;]+)/g)) {
       const property = declaration[1];
@@ -172,6 +186,15 @@ function checkTsx(file) {
         `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
       );
   if (file === COMPONENT_MODULE) return;
+  for (const match of source.matchAll(
+    /["\s](dialog-heading|dialog-close)["\s]/g,
+  ))
+    report(
+      file,
+      source,
+      match.index,
+      `${match[1]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+    );
   for (const match of source.matchAll(
     /<(button|input|select|textarea)\b([^>]*)/g,
   )) {

@@ -195,6 +195,8 @@ Monospace is only for code and commands.
 
 **D6.** Lengths in the dashboard are multiples of `--u`, the size the homepage gives one `rem` in the same window. Text uses `--text-console`, `--text-menu`, `--text-title`, `--text-page` or `--text-answer`, and `--text-xs` for a label. Corners use the `--radius-*` tokens. Buttons, menus, selects and inputs come from `web/arc`, and icons from [web/icons.tsx](web/icons.tsx).
 
+**D7.** Every window in the dashboard must use `DialogFrame` from [web/ui.tsx](web/ui.tsx), which has the title and the close button. The close button's square must be `2.125 × --u`, or `1.75 × --u` up to 900px, and its X must sit on the window's right padding, level with the title. A finger gets 44px, and the extra room must not be drawn. A window opened without the keyboard must show no focus outline and no "Close" label.
+
 ## Do and don't
 
 | Do                                                                           | Don't                                                                                           |
