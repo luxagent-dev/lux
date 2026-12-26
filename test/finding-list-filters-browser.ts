@@ -453,8 +453,14 @@ try {
       await first.reload();
       await says();
     }
+    const steps = await first.evaluate(() => window.history.length);
     await first.getByRole("button", { name: "Reset view" }).click();
     await shows("reset a damaged address", []);
+    // The address says so too, in the same step of the history.
+    assert.doesNotMatch(new URL(first.url()).hash, /projectId/, at);
+    assert.equal(await first.evaluate(() => window.history.length), steps, at);
+    await first.reload();
+    await shows("reload after the reset", []);
     await go(address(`severity=low&${usual}`));
     await shows("an address after damaged ones", ["Low"]);
     await change(first);

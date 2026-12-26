@@ -1109,6 +1109,8 @@ export function FindingInbox({
           <Button
             onClick={() => {
               setLocationError("");
+              // Also when the filters are the usual ones already.
+              edited.current = true;
               clear();
             }}
           >
