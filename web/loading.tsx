@@ -51,6 +51,21 @@ export function handOver() {
   queueMicrotask(() => (replacing = false));
 }
 
+/**
+ * For the end of the starting frame, where the wait is counted on the root.
+ * React may not have taken over the server's placeholders by then: they stay as
+ * they are, or go without a word to those that replace them.
+ */
+export function keepServerPlaceholders() {
+  const root = getComputedStyle(document.documentElement);
+  if (!Number(root.getPropertyValue("--waited"))) return;
+  for (const element of document.querySelectorAll<HTMLElement>(
+    ".starting .pending",
+  ))
+    element.style.animation = "none";
+  handOver();
+}
+
 /** Lets the placeholders that replace this element show without a wait. */
 export function useHandover(element: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
@@ -83,13 +98,7 @@ export function Pending({
   const Element = inline ? "span" : "div";
   const element = useRef<HTMLDivElement & HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const { current } = element;
-    // The server's placeholders stay when the frame stops starting.
-    if (
-      current &&
-      (replacing || (current.closest(".starting") && isShown(current)))
-    )
-      current.style.animation = "none";
+    if (replacing) element.current!.style.animation = "none";
   }, []);
   useHandover(element);
   return (

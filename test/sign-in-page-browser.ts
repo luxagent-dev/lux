@@ -5,6 +5,7 @@
 // the refresh builds the dashboard again, and typed text or the scroll is lost;
 // the page area is empty while the dashboard starts, for good when some of its
 // code never arrives, or again when other placeholders or the page take over;
+// the list's placeholders blink;
 // a page that isn't open is announced as the current one;
 // while the dashboard starts, one row of the menu is paler than the others.
 // Uses the production Next server and PostgreSQL. Clerk's own form needs Clerk,
@@ -195,7 +196,11 @@ try {
       [owner, kind, record.id, JSON.stringify(record)],
     );
   type Look = { address: string; page: string; mark: string };
-  type Shown = Window & { shown: Look[]; frames: string[]; drawn: boolean };
+  type Shown = Window & {
+    shown: Look[];
+    frames: string[];
+    drawn: boolean;
+  };
   /** Notes every page and navigation mark that is visible, at each change. */
   const watch = () => {
     const shown: Look[] = [];
@@ -233,6 +238,7 @@ try {
     // come last; the test holds the server to see that they are there.
     const frames: string[] = [];
     Object.assign(window, { frames, drawn: false });
+    let waiting = false;
     const opaque = (element: Element | null): boolean =>
       !element ||
       (getComputedStyle(element).opacity !== "0" &&
@@ -262,6 +268,21 @@ try {
           opaque(element)
         );
       });
+      const visible = (selector: string) =>
+        [...document.querySelectorAll(selector)].some(
+          (element) =>
+            element.checkVisibility({ visibilityProperty: true }) &&
+            opaque(element),
+        );
+      // The list's placeholders stay until its rows replace them.
+      if (visible(".finding-list.pending")) {
+        waiting = true;
+      } else if (
+        !visible(".finding-inbox") ||
+        visible(".finding-inbox-empty, .finding-list:not(.pending) > *")
+      )
+        waiting = false;
+      else if (waiting) frames.push("list blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
       if (!drawn && page.drawn) frames.push("empty");
@@ -506,6 +527,22 @@ try {
         assert.equal(await page.locator("html[data-elsewhere]").count(), 0);
       await page.reload();
       await check(page, "reloaded,", place);
+
+      if (place.name === "a project's findings") {
+        // Code the page asks for later comes after its data.
+        const html = await page.evaluate(async () =>
+          (await fetch(window.location.pathname)).text(),
+        );
+        await page.route("**/_next/static/**/*.js*", async (route) => {
+          const file = new URL(route.request().url()).pathname;
+          if (!html.includes(file))
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          await route.fallback();
+        });
+        await page.goto("about:blank");
+        await page.goto(origin + place.address);
+        await check(page, "opened with late code,", place);
+      }
       await context.close();
     }
 

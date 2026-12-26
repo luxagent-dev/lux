@@ -249,6 +249,7 @@ import {
   PlaceholderRows,
   SlowNotice,
   handOver,
+  keepServerPlaceholders,
   useHandover,
   useSlow,
   Waiting,
@@ -2478,6 +2479,7 @@ function WorkspaceFrame({
  * server's Findings when the address names another page.
  */
 function StartingPage() {
+  useLayoutEffect(() => keepServerPlaceholders, []);
   return (
     <div className="app-main starting-page">
       <div className="page-shell">
