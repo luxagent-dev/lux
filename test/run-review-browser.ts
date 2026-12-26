@@ -571,9 +571,21 @@ try {
         },
       }),
     );
-    await devtools.send("HeapProfiler.collectGarbage");
-    await devtools.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+
+    await devtools.detach();
     await pick("Copy report");
+    const started = Date.now();
+    const observations = [];
+    for (const elapsed of [0, 1000, 5000, 15000, 31000]) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.max(0, started + elapsed - Date.now())),
+      );
+      observations.push([
+        Date.now() - started,
+        await actionsPage.locator("#notice").allTextContents(),
+      ]);
+    }
+    console.log("Banner lifetime", width, JSON.stringify(observations));
     try {
       await actionsPage
         .getByText("The browser did not permit clipboard access.", {
