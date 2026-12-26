@@ -532,19 +532,68 @@ try {
     await actionsPage.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
     assert(await more.evaluate((e) => e === document.activeElement));
+    const devtools = await actionsPage.context().newCDPSession(actionsPage);
+    await actionsPage.evaluate(() => {
+      const events: string[] = [];
+      Object.assign(window, { events });
+      for (const name of ["pointerdown", "pointerup", "touchend", "click"]) {
+        document.addEventListener(
+          name,
+          (event) => {
+            const el = event.target as HTMLElement;
+            events.push(
+              name +
+                " " +
+                (el.closest("button,[role=menuitem]")?.textContent ||
+                  el.tagName),
+            );
+          },
+          true,
+        );
+      }
+      new MutationObserver(() => {
+        const notice =
+          "notice " + document.querySelector("#notice")?.textContent;
+        if (events.at(-1) !== notice) events.push(notice);
+      }).observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    });
     // Clipboard denial must still produce the existing failure feedback.
     await actionsPage.evaluate(() =>
       Object.defineProperty(navigator.clipboard, "writeText", {
         configurable: true,
-        value: () => Promise.reject(new Error("Clipboard denied")),
+        value: () => {
+          (window as any).events.push("denial invoked");
+          return Promise.reject(new Error("Clipboard denied"));
+        },
       }),
     );
+    await devtools.send("HeapProfiler.collectGarbage");
+    await devtools.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     await pick("Copy report");
-    await actionsPage
-      .getByText("The browser did not permit clipboard access.", {
-        exact: true,
-      })
-      .waitFor();
+    try {
+      await actionsPage
+        .getByText("The browser did not permit clipboard access.", {
+          exact: true,
+        })
+        .waitFor();
+    } finally {
+      console.log(
+        "Observed",
+        width,
+        JSON.stringify(
+          await actionsPage.evaluate(() => ({
+            events: (window as any).events,
+            notice: document.querySelector("#notice")?.textContent,
+            open: !!document.querySelector("[role=menu]"),
+            override: Object.hasOwn(navigator.clipboard, "writeText"),
+          })),
+        ),
+      );
+    }
     await actionsPage.close();
   }
   const plainFinding = app.store.insert("finding", {
