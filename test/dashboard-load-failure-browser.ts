@@ -4,6 +4,7 @@
 // else than the server sent; a person in a company workspace gets no way to
 // their personal one, or a person who isn't in one is offered it.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
@@ -30,7 +31,7 @@ try {
   );
   const { origin } = app;
   for (const width of [1440, 390])
-    for (const workspace of [undefined, "workspace:example"]) {
+    for (const workspace of [undefined, `workspace:${randomUUID()}`]) {
       const name = `${workspace ? "company" : "personal"} workspace at ${width}px`;
       const context = await browser.newContext({
         viewport: { width, height: width === 390 ? 844 : 900 },
@@ -62,12 +63,23 @@ try {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(origin);
-      await page.getByRole("button", { name: "Try again" }).waitFor();
+      const retry = page.getByRole("button", { name: "Try again" });
+      await retry.waitFor();
       const personal = page.getByRole("button", {
         name: "Open personal workspace",
       });
       if (workspace) await personal.waitFor();
-      else assert.equal(await personal.count(), 0, name);
+      else {
+        // The server never shows the switch. Wait for a client render before
+        // checking that it stays absent in a personal workspace.
+        const error = "The workspace is still unavailable.";
+        await page.route("**/api/state", (route) =>
+          route.fulfill({ status: 503, json: { error } }),
+        );
+        await retry.click();
+        await page.getByText(error, { exact: true }).waitFor();
+        assert.equal(await personal.count(), 0, name);
+      }
       assert.deepEqual(errors, [], name);
       await context.close();
     }
