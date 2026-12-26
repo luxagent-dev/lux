@@ -253,6 +253,32 @@ try {
       await page.screenshot({ path: `${output}/${state}.png`, fullPage: true });
       receipts.push({ state, report });
     };
+    // An answer arriving after the reviewer left must not reopen the review.
+    await page.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
+    await action("Request changes");
+    await page.getByLabel("What should change?").fill("Keep the selection.");
+    let finish = () => {};
+    const waiting = new Promise<void>((resolve) => (finish = resolve));
+    await page.route(
+      "**/api/reviews/decision",
+      async (route) => {
+        await waiting;
+        await route.fulfill({ json: { message: "Posted." } });
+      },
+      { times: 1 },
+    );
+    const pending = page.waitForRequest("**/api/reviews/decision");
+    await action("Send request");
+    await pending;
+    await page.evaluate(() => (location.hash = "runs"));
+    await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+    const received = page.waitForResponse("**/api/reviews/decision");
+    finish();
+    await received;
+    await page.waitForLoadState("networkidle");
+    assert.equal(new URL(page.url()).hash, "#runs");
+    await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();
+
     // Back from Reviews returns to the workspace page that opened it.
     await page.goto(`${app.origin}/#runs`);
     await page.getByRole("heading", { level: 1, name: "Runs" }).waitFor();

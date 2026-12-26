@@ -602,6 +602,7 @@ function ReviewSession({
     requestedNumber = bug ? undefined : number,
   ) {
     const version = ++revision.current;
+    const opened = window.location.href;
     setLoading(true);
     setError("");
     try {
@@ -633,7 +634,8 @@ function ReviewSession({
       const preferred = requestedNumber || selectedId;
       const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      navigate(reviewPath(repository, selected?.id), true);
+      if (window.location.href === opened)
+        navigate(reviewPath(repository, selected?.id), true);
     } catch (e) {
       if (version === revision.current) setError((e as Error).message);
     } finally {
@@ -674,6 +676,7 @@ function ReviewSession({
       setSubmitError("Enter the change you need.");
       return;
     }
+    const submitted = revision.current;
     lock.current = true;
     setBusy(true);
     setSubmitError("");
@@ -694,7 +697,7 @@ function ReviewSession({
       setHistory((old) => [...old, result.message]);
       setNotice(result.message);
       setDialog("");
-      await load();
+      if (revision.current === submitted && root.current) await load();
     } catch (e) {
       setSubmitError((e as Error).message);
     } finally {
