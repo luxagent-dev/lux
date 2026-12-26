@@ -21,6 +21,7 @@ import { chromium, type BrowserContextOptions } from "playwright";
 import { contentPages } from "../app/content-pages.ts";
 import { HOSTED_MARKUP_PERCENT } from "../src/pricing.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { checkAccountPage } from "./account-page-audit.ts";
 import { startProductionApp } from "./production-app.ts";
 
@@ -140,6 +141,49 @@ try {
       .getByText("Open the same link as someone else", { exact: true })
       .waitFor();
     assert.equal(new URL(page.url()).hash, "#console");
+    const back = product.getByRole("button", { name: "Back", exact: true });
+    if (name === "desktop") {
+      await back.hover();
+      const tip = await back.evaluate(async (button) => {
+        const style = getComputedStyle(button, "::after");
+        const delay = style.transitionDelay;
+        await Promise.all(
+          button
+            .getAnimations({ subtree: true })
+            .map((animation) => animation.finished),
+        );
+        return [style.content, style.visibility, style.opacity, delay];
+      });
+      assert.deepEqual(tip, ['"Back"', "visible", "1", "0.5s"]);
+    }
+
+    // The replay becomes interactive when it scrolls into view.
+    const choices = page.getByRole("radiogroup", {
+      name: "Finding",
+      exact: true,
+    });
+    await choices.scrollIntoViewIfNeeded();
+    await choices.and(page.locator("[data-glide-on]")).waitFor();
+    assert.equal(
+      await choices.getByRole("radio", { name: /Slow bank/i }).count(),
+      1,
+    );
+    const step = page.locator("#replay li button").first();
+    await step.press("Enter");
+    await step.and(page.locator('[aria-current="step"]')).waitFor();
+    await step.evaluate(async (button) =>
+      Promise.all(
+        button.getAnimations().map((animation) => animation.finished),
+      ),
+    );
+    // The lighting behind the replay prevents an automatic contrast reading.
+    await reviewUnmeasuredContrast(page, [
+      {
+        rule: "text-contrast",
+        status: "unresolved",
+        selector: '#replay button[aria-current="step"] > span:last-child',
+      },
+    ]);
     checks.push(`${name}: the console, its menus, and links into it work`);
     assert.deepEqual(errors, []);
     await context.close();
