@@ -34,9 +34,6 @@ const config: NextConfig = {
       "",
   },
   serverExternalPackages: ["playwright", "pg", "discord.js"],
-  async redirects() {
-    return [{ source: "/home", destination: "/", permanent: true }];
-  },
   async rewrites() {
     return [
       // Crawlers and feed readers ask for this address without reading the page.
