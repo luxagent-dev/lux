@@ -73,22 +73,6 @@ export function Nav({
     setPreview(null);
   }, [path]);
 
-  // Smooth scrolling starts only once the page has settled. During a reload it would carry the page off
-  // to the address's #section, over the place the browser had just put back.
-  useEffect(() => {
-    const smooth = () =>
-      window.setTimeout(
-        () => document.documentElement.setAttribute("data-smooth", ""),
-        300,
-      );
-    if (document.readyState === "complete") {
-      const timer = smooth();
-      return () => clearTimeout(timer);
-    }
-    window.addEventListener("load", smooth, { once: true });
-    return () => window.removeEventListener("load", smooth);
-  }, []);
-
   useEffect(() => {
     let raf = 0;
     const read = () => {

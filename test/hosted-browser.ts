@@ -422,7 +422,7 @@ async function verify() {
   await page.waitForURL((address) => address.pathname === "/", {
     waitUntil: "domcontentloaded",
   });
-  await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+  await page.locator("#agents-nav").filter({ visible: true }).waitFor();
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator(".lux-sidebar .workspace-switcher").waitFor();
   assert.equal(initialStateReads, 0, "The first view uses server state.");

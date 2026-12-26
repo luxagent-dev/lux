@@ -137,3 +137,19 @@ test("the real build receives exactly the pulled public production configuration
     publicEnvironmentHash({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "production" }),
   );
 });
+
+// A self-hosted build has no homepage, so its public pages don't link to one.
+test("luxagent.dev is never built as a self-hosted server", () => {
+  const local = { LUX_IDENTITY: "local" };
+  for (const [environment, configuration] of [
+    [local, {}],
+    [{}, local],
+  ] as const)
+    assert.throws(
+      () => productionBuildEnvironment(environment, configuration),
+      /LUX_IDENTITY=local/,
+    );
+  assert.deepEqual(productionBuildEnvironment({ LUX_IDENTITY: "clerk" }, {}), {
+    LUX_IDENTITY: "clerk",
+  });
+});

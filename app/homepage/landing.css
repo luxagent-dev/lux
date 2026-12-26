@@ -13,6 +13,44 @@
  */
 @import "tailwindcss/theme" theme(reference inline);
 
+/*
+ * What text shows in until its own font loads (typefaces.ts), scaled to the same width, so
+ * nothing moves. Liberation Sans and Arimo are as wide as Arial, and Roboto within 0.4%.
+ */
+@font-face {
+  font-family: "sans Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"),
+    local("Arimo Regular"), local("Arimo-Regular"), local("Roboto"),
+    local("Roboto Regular"), local("Roboto-Regular");
+  size-adjust: 103.22%;
+  ascent-override: 93.97%;
+  descent-override: 24.22%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "ui Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"),
+    local("Arimo Regular"), local("Arimo-Regular"), local("Roboto"),
+    local("Roboto Regular"), local("Roboto-Regular");
+  size-adjust: 107.89%;
+  ascent-override: 89.79%;
+  descent-override: 22.36%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "display Fallback";
+  src:
+    local("Arial"), local("Liberation Sans"), local("Arimo"),
+    local("Arimo Regular"), local("Arimo-Regular"), local("Roboto"),
+    local("Roboto Regular"), local("Roboto-Regular");
+  size-adjust: 100.99%;
+  ascent-override: 96.05%;
+  descent-override: 24.75%;
+  line-gap-override: 0%;
+}
+
 @theme reference inline {
   --font-sans:
     var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
@@ -101,6 +139,9 @@ html .landing .nav:not(:has(.nav-links)) {
   letter-spacing: normal;
   tab-size: 4;
   -webkit-text-size-adjust: 100%;
+  /* Chrome on Linux rounds each letter to whole pixels without this, so a word changes its
+     width when its font arrives. */
+  text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
