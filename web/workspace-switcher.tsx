@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { useSidebar } from "@cloudflare/kumo/components/sidebar";
+import type { ColorScheme } from "./theme-script.ts";
+import { Button } from "./arc/button.tsx";
+import { Menu } from "./arc/menu.tsx";
 import { workspaceRoleLabels } from "../src/workspace-roles.ts";
 import type { WorkspaceSummary } from "../src/workspace-inputs.ts";
 import { navigate, type RequestFn } from "./model.ts";
-import { PlusIcon, SettingsIcon, UpDownIcon, UserPlusIcon } from "./icons.tsx";
+import { DownIcon, PlusIcon } from "./icons.tsx";
 import { selectWorkspace } from "./workspace-selection.ts";
 import { useClientReady } from "./ui.tsx";
 
@@ -61,102 +63,122 @@ export function WorkspaceTile({
   );
 }
 
-/** Shows the current workspace and moves between workspaces. */
-export function WorkspaceSwitcher({
+/** The workspace's one menu: how Lux looks, its settings, where else to go. */
+export function WorkspaceMenu({
   list,
   accountEmail,
-  align = "start",
+  settings,
+  theme,
+  setTheme,
+  changePassword,
+  signOut,
 }: {
   list?: WorkspaceList;
   accountEmail?: string;
-  align?: "start" | "end";
+  /** The settings page this person's role opens first. */
+  settings?: { label: string; open: () => void };
+  /** Read when the menu opens, so it is always the saved choice. */
+  theme: () => ColorScheme | "system";
+  setTheme: (theme: ColorScheme | "system") => void;
+  changePassword?: () => void;
+  signOut?: () => void;
 }) {
+  const { isMobile, open: expanded, toggleSidebar } = useSidebar();
   const current = list?.workspaces.find((w) => w.owner === list.current);
   // The saved name exists only in the browser, so read it after hydration.
   const client = useClientReady();
-  const stored = client ? sessionStorage.getItem(LABEL_KEY) || "" : "";
-  const label = current ? workspaceName(current) : stored;
-  const company = current && !current.personal;
-  const go = (path: string) => navigate(path);
-  // Nothing to name yet: the list has not loaded and no name was saved.
-  if (!label) return null;
+  const stored = client ? sessionStorage.getItem(LABEL_KEY) : "";
+  const label = current ? workspaceName(current) : stored || "Lux";
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger
+    <Menu>
+      <Menu.Trigger
         render={
-          <Button variant="ghost" className="workspace-switcher">
+          <Button
+            variant="ghost"
+            className="workspace-switcher"
+            aria-label={label}
+            // Nothing can open it until the page handles clicks.
+            disabled={!client}
+          >
             <WorkspaceTile name={label} />
             <span className="workspace-switcher-name">{label}</span>
-            <UpDownIcon size={14} />
+            <DownIcon size={14} />
           </Button>
         }
       />
-      <DropdownMenu.Content align={align} className="workspace-switcher-menu">
-        {accountEmail ? (
-          <div className="workspace-switcher-account">{accountEmail}</div>
-        ) : null}
-        <DropdownMenu.RadioGroup
-          value={list?.current}
-          onValueChange={(owner) => {
-            const next = list?.workspaces.find((w) => w.owner === owner);
-            if (next && next.owner !== list?.current)
-              selectWorkspace(next.owner, next.personal);
-          }}
-        >
-          {list?.workspaces.map((workspace) => (
-            <DropdownMenu.RadioItem
-              key={workspace.owner}
-              value={workspace.owner}
-              icon={<WorkspaceTile name={workspaceName(workspace)} />}
+      <Menu.Content className="workspace-switcher-menu">
+        <Menu.Sub label="Preferences">
+          <Menu.Group>
+            <Menu.Label>Theme</Menu.Label>
+            <Menu.RadioGroup
+              value={client ? theme() : "system"}
+              onValueChange={(value) =>
+                setTheme(value as ColorScheme | "system")
+              }
             >
-              <span className="workspace-switcher-item">
-                {workspaceName(workspace)}
-              </span>
-              <span className="workspace-switcher-role">
-                {workspace.personal
-                  ? "Only you"
-                  : workspaceRoleLabels[
-                      workspace.role as keyof typeof workspaceRoleLabels
-                    ]}
-              </span>
-              <DropdownMenu.RadioItemIndicator className="workspace-switcher-indicator" />
-            </DropdownMenu.RadioItem>
-          ))}
-        </DropdownMenu.RadioGroup>
-        <DropdownMenu.Item
-          icon={<PlusIcon />}
-          onClick={() => go("new-workspace")}
-        >
-          Create company workspace
-        </DropdownMenu.Item>
-        {company ? (
-          <>
-            <DropdownMenu.Separator />
-            {current.role === "admin" ? (
-              <DropdownMenu.Item
-                icon={<UserPlusIcon />}
-                onClick={() => go("workspace/members?invite")}
-              >
-                Invite people
-              </DropdownMenu.Item>
-            ) : null}
-            {current.role === "billing" ? null : (
-              <DropdownMenu.Item
-                icon={<SettingsIcon />}
-                onClick={() =>
-                  go(
-                    current.role === "admin"
-                      ? "workspace/general"
-                      : "workspace/members",
-                  )
-                }
-              >
-                Workspace settings
-              </DropdownMenu.Item>
-            )}
-          </>
+              <Menu.RadioItem value="system">System</Menu.RadioItem>
+              <Menu.RadioItem value="light">Light</Menu.RadioItem>
+              <Menu.RadioItem value="dark">Dark</Menu.RadioItem>
+            </Menu.RadioGroup>
+          </Menu.Group>
+          {isMobile && !changePassword ? null : <Menu.Separator />}
+          {isMobile ? null : (
+            <Menu.Item onClick={toggleSidebar} aria-keyshortcuts="[">
+              {expanded ? "Collapse sidebar" : "Expand sidebar"}
+              <kbd className="arc-item-value">[</kbd>
+            </Menu.Item>
+          )}
+          {changePassword ? (
+            <Menu.Item onClick={changePassword}>Change password</Menu.Item>
+          ) : null}
+        </Menu.Sub>
+        {settings ? (
+          <Menu.Item onClick={settings.open}>{settings.label}</Menu.Item>
         ) : null}
-      </DropdownMenu.Content>
-    </DropdownMenu>
+        {list || signOut ? <Menu.Separator /> : null}
+        {list ? (
+          <Menu.Sub label="Switch workspace">
+            <Menu.Group>
+              {accountEmail ? <Menu.Label>{accountEmail}</Menu.Label> : null}
+              <Menu.RadioGroup
+                value={list.current}
+                onValueChange={(owner) => {
+                  const next = list.workspaces.find((w) => w.owner === owner);
+                  if (next && next.owner !== list.current)
+                    selectWorkspace(next.owner, next.personal);
+                }}
+              >
+                {list.workspaces.map((workspace) => (
+                  <Menu.RadioItem
+                    key={workspace.owner}
+                    value={workspace.owner}
+                    icon={<WorkspaceTile name={workspaceName(workspace)} />}
+                  >
+                    <span className="arc-item-text">
+                      {workspaceName(workspace)}
+                    </span>
+                    <span className="arc-item-value">
+                      {workspace.personal
+                        ? "Only you"
+                        : workspaceRoleLabels[
+                            workspace.role as keyof typeof workspaceRoleLabels
+                          ]}
+                    </span>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </Menu.Group>
+            <Menu.Separator />
+            <Menu.Item
+              icon={<PlusIcon className="workspace-add-icon" />}
+              onClick={() => navigate("new-workspace")}
+            >
+              Create company workspace
+            </Menu.Item>
+          </Menu.Sub>
+        ) : null}
+        {signOut ? <Menu.Item onClick={signOut}>Log out</Menu.Item> : null}
+      </Menu.Content>
+    </Menu>
   );
 }

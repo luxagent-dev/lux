@@ -1,3 +1,4 @@
+import { openSetting } from "./settings-page.ts";
 import { prepareVerification } from "../src/verification.ts";
 import { saveNativeCheck } from "../src/native-execution.ts";
 // E2E with real app, storage, and replay preparation. Workers are disabled;
@@ -136,13 +137,7 @@ try {
           });
       };
       await page.goto(`${app.origin}/#agent/${agent.id}`);
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-      await page
-        .getByRole(width === 390 ? "button" : "menuitem", {
-          name: "Workspace settings",
-          exact: true,
-        })
-        .click();
+      await openSetting(page, "Workspace settings");
       const workspace = page.locator("#workspace-dialog");
       await workspace
         .getByText("Advanced verification", { exact: true })
@@ -181,12 +176,19 @@ try {
       );
       await audit("reported");
       const countBefore = app.store.list("run").length;
-      await page
-        .getByRole("button", { name: "More finding actions", exact: true })
-        .click();
-      const verify = page.getByRole("button", { name: "Verify", exact: true });
-      if (width === 390) await verify.tap();
-      else {
+      const more = page.getByRole("button", {
+        name: "More actions",
+        exact: true,
+      });
+      const verify = page.getByRole("menuitem", {
+        name: "Verify",
+        exact: true,
+      });
+      if (width === 390) {
+        await more.tap();
+        await verify.tap();
+      } else {
+        await more.press("Enter");
         await verify.focus();
         await page.keyboard.press("Enter");
       }
@@ -225,6 +227,7 @@ try {
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(app.store.list("run").length, countBefore);
+      await more.click();
       await verify.click();
       await dialog.getByText("$0.25", { exact: true }).waitFor();
       app.store.update("project", project.id, {
@@ -329,7 +332,7 @@ try {
       await audit("reproduced-outcome");
       await page.goto(`${app.origin}/#finding/${finding.id}`);
       await page
-        .locator(".queue-facts")
+        .locator(".finding-facts")
         .getByText("Verified", { exact: true })
         .waitFor();
       await audit("verified-outcome");
@@ -339,7 +342,7 @@ try {
       });
       await page.reload();
       await page
-        .locator(".queue-facts")
+        .locator(".finding-facts")
         .getByText("Reproduced by a second agent", { exact: true })
         .waitFor();
       await audit("second-agent-reproduced");
@@ -372,7 +375,7 @@ try {
       });
       await page.goto(`${app.origin}/#finding/${finding.id}`);
       await page
-        .locator(".queue-facts")
+        .locator(".finding-facts")
         .getByText("A second agent couldn't reproduce this", { exact: true })
         .waitFor();
       await audit("second-agent-not-reproduced");

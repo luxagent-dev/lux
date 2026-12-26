@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { NATIVE_PLAYWRIGHT_VERSION } from "../src/native-browser-runtime.ts";
+import { browserRoutesRedirects } from "../src/browser-network.ts";
 import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 assert.equal(
   createRequire(import.meta.url)("playwright/package.json").version,
   NATIVE_PLAYWRIGHT_VERSION,
   "Keep the hosted browser package aligned with the lock file.",
+);
+// Bun only warns when a patch no longer fits the installed version.
+assert(
+  browserRoutesRedirects(),
+  "Playwright is missing the patch in patches/. Run bun install first. If Bun warns that the patch no longer applies, refresh it for this version.",
 );
 await mkdir("dist", { recursive: true });
 await build({

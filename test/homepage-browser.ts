@@ -4,7 +4,8 @@
 // styles or fonts reach another page, or the product's reach it; a workspace
 // link stops leading to sign-in; search engines and link previews lose the
 // title, address, structured data, or picture; or an agent that reads the
-// homepage can't find llms.txt, or finds one that lacks the facts it needs.
+// homepage can't find llms.txt, or finds one that lacks the facts it needs; or a
+// section's address comes back after the page is left for "/".
 //
 // Sign-in and sign-up share the homepage's look. They fail when a font falls
 // back, the page scrolls sideways, a link or the return address is lost, the
@@ -375,6 +376,37 @@ try {
     });
     assert.match(invite.headers.get("location") ?? "", /^[^?]*\/sign-in\?/);
     checks.push("workspace and invitation links lead to sign-in and back");
+    await context.close();
+  }
+
+  {
+    const { context, page, errors } = await homepage(desktop, "/#console");
+    const at = (address: string) =>
+      page.waitForURL(app.origin + address, { timeout: 10_000 });
+    await page.locator('footer a[href="/"]').first().click();
+    await at("/");
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    await at("/");
+    await page.goBack();
+    await page.waitForLoadState("networkidle");
+    await at("/#console");
+    for (const way of ["replace", "push"]) {
+      await page.evaluate((way) => {
+        location.hash = "features";
+        const { router } = (
+          window as unknown as {
+            next: { router: Record<string, (url: string) => void> };
+          }
+        ).next;
+        router[way]!("/");
+      }, way);
+      await at("/");
+      await page.waitForTimeout(500);
+      await at("/");
+    }
+    assert.deepEqual(errors, []);
+    checks.push('a section stays left when the page goes to "/"');
     await context.close();
   }
 
