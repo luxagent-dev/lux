@@ -865,11 +865,12 @@ span.frame-action {
 }
 /* The label of any field looks like Kumo's own. */
 .model-choice,
+.review-speed,
 #verification-settings form > label,
 .setup-section > legend {
   font-weight: var(--font-weight-medium);
 }
-:is(.model-choice, #verification-settings form > label)
+:is(.model-choice, .review-speed, #verification-settings form > label)
   :is(input, select) {
   font-weight: var(--font-weight-normal);
 }
