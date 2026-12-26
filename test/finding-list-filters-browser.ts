@@ -314,12 +314,10 @@ try {
     await list.waitFor({ state: "detached" });
     await first.goBack();
     await shows("Back from Runs", found);
-    if (width === 1440) await first.locator("#reviews-nav").click();
-    else
-      await first
-        .locator(".mobile-menu-bar")
-        .getByRole("link", { name: "Reviews" })
-        .click();
+    await first
+      .locator(width === 1440 ? ".lux-sidebar" : ".mobile-menu-bar")
+      .getByRole("link", { name: "Reviews" })
+      .click();
     await list.waitFor({ state: "detached" });
     await first.goBack();
     await shows("Back from Reviews", found);

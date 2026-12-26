@@ -23,6 +23,10 @@ type NextWindow = Window & {
 /** The dashboard, with its data, has taken the place of the loading frame. */
 const started = (page: Page) =>
   page.locator("main.app-main:not([aria-busy])").first().waitFor();
+/** React keeps what the server streams in a hidden copy, here of the page or of
+ * the list alone, until it takes its place. Call this once the page has loaded. */
+const settled = (page: Page) =>
+  page.waitForFunction(() => !document.querySelector('[hidden][id^="S:"]'));
 
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
@@ -512,6 +516,7 @@ try {
     await signIn();
     await page.goto(`${origin}/#findings`);
     await page.locator('[data-inbox-ready="true"]').waitFor();
+    await settled(page);
     const list = width === 1440 ? ".finding-inbox-list" : "html";
     const scroll = () =>
       page.locator(list).evaluate((element) => element.scrollTop);
@@ -557,6 +562,7 @@ try {
     const blank = await context.newPage();
     // The address names another page, so no row is marked yet.
     await page.goto(`${origin}/#agents`);
+    await settled(page);
     const strengths: Record<string, number> = {};
     for (const name of ["Findings", "Agents", "Reviews", "Runs"]) {
       const picture = await page
