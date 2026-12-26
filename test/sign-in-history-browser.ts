@@ -133,6 +133,36 @@ try {
       console.log(`ok   own accounts ${width}`);
     }
 
+    // Chromium automation disables its back-forward cache by default.
+    // Trigger the event that a browser sends when restoring the form.
+    const restored = await browser.newPage();
+    const signIn = local.origin + "/sign-in";
+    await restored.goto(signIn);
+    await form(restored).fill(email);
+    await restored
+      .getByLabel("Password", { exact: true })
+      .fill("wrong password");
+    await restored
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    await restored.getByRole("alert").waitFor();
+    await Promise.all([
+      restored.waitForEvent("load"),
+      restored.evaluate(() => {
+        window.dispatchEvent(
+          new PageTransitionEvent("pageshow", { persisted: true }),
+        );
+      }),
+    ]);
+    assert.equal(restored.url(), signIn);
+    assert.ok(
+      await restored
+        .getByRole("button", { name: "Sign in", exact: true })
+        .isEnabled(),
+    );
+    assert.equal(await restored.getByRole("alert").count(), 0);
+    await restored.close();
+
     const person = randomUUID();
     const token = randomUUID();
     await local.pool.query(
