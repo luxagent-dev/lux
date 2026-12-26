@@ -31983,11 +31983,19 @@
       "number": 1519,
       "head": "11a367dd4b9b50528a4e8be76bd096c35a808f7e",
       "devSha": "11a367dd4b9b50528a4e8be76bd096c35a808f7e",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-26T11:44:59.806Z",
       "requestedAt": "2026-12-26T11:44:41.000Z",
       "separateRelease": false,
-      "checkId": 160597555674
+      "checkId": 160597555674,
+      "base": "c7590a05d8bfa311ba22b9349741774f9140f2bd",
+      "candidate": {
+        "sha": "41a7faec6e437976dd8fdef3443a5d7979fbb510",
+        "tree": "4d942a7a54632e207c788318ea06dd57bdc117de",
+        "base": "c7590a05d8bfa311ba22b9349741774f9140f2bd",
+        "head": "11a367dd4b9b50528a4e8be76bd096c35a808f7e",
+        "branch": "lux-queue/candidate/1519-11a367dd4b9b-c7590a05d8bf"
+      }
     }
   ],
   "release": null,
