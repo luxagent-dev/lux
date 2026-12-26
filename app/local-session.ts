@@ -1,8 +1,8 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { UserError } from "../src/domain.ts";
+import { redirect, unstable_rethrow } from "next/navigation";
+import { FormFieldError, UserError } from "../src/user-error.ts";
 import { identityKind } from "../src/identity.ts";
 import type { LocalSession } from "../src/local-accounts.ts";
 import { log } from "../src/operational-logs.ts";
@@ -17,6 +17,7 @@ import type { ServerPerson } from "../web/admin-people.tsx";
 
 export interface FormResult {
   error?: string;
+  field?: string;
   done?: boolean;
   destination?: string;
   // What to put back in the form, by field name. A form empties when it is sent.
@@ -50,6 +51,10 @@ async function attempt(
     await work();
     return { done: true };
   } catch (error) {
+    // Next handles the redirect when a session ends during a submission.
+    unstable_rethrow(error);
+    if (error instanceof FormFieldError)
+      return { error: error.message, field: error.field };
     if (error instanceof UserError) return { error: error.message };
     log.error(failure, error);
     return { error: TRY_AGAIN };
@@ -148,8 +153,8 @@ export async function changeOwnPassword(
   form: FormData,
 ): Promise<FormResult> {
   return attempt(async () => {
+    const { personId } = await requireIdentity("/account/password");
     const { changePassword } = await accounts();
-    const { personId } = await requireIdentity("/");
     await keepSession(
       await changePassword(
         personId,

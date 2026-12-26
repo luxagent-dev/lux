@@ -4,6 +4,7 @@ import AuthPage from "../auth-page";
 import { look } from "../homepage/account-look.ts";
 import LocalAuthForm from "../local-auth-form";
 import { resetPasswordWithLink } from "../local-session";
+import { pageSso } from "../sso-sign-in";
 
 import { ResetView } from "./reset-view";
 
@@ -19,7 +20,11 @@ export default async function Page({
   if (identityKind() !== "local") notFound();
   const { token } = await searchParams;
   const { pendingReset } = await import("../../src/local-accounts.ts");
-  const reset = typeof token === "string" ? await pendingReset(token) : null;
+  const sso = await pageSso();
+  const reset =
+    !sso?.required && typeof token === "string"
+      ? await pendingReset(token)
+      : null;
   return (
     <AuthPage>
       <ResetView>
@@ -50,8 +55,9 @@ export default async function Page({
           <div>
             <h1 className={look.title}>Choose a new password</h1>
             <p className={look.note}>
-              This reset link has expired or was already used. Ask the server
-              owner for a new one.
+              {sso?.required
+                ? `Reset links are off. This server signs people in with ${sso.name}.`
+                : "This reset link has expired or was already used. Ask the server owner for a new one."}
             </p>
             <p className={look.note}>
               <a href="/sign-in">Sign in</a>
