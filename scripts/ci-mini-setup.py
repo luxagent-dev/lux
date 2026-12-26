@@ -96,7 +96,7 @@ cd /var/cache/lux-actions
 curl -fsSL {shlex.quote(archive['download_url'])} -o runner.tar.gz
 printf '%s\\n' {shlex.quote(archive['sha256_checksum'] + '  runner.tar.gz')} | sha256sum -c -
 apt-get update -qq
-apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
+apt-get -o DPkg::Lock::Timeout=60 install -y --no-install-recommends crun ffmpeg libnss3-tools podman passt python3 slirp4netns libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 fonts-liberation fonts-noto-color-emoji
 getent group {STORE_GROUP} >/dev/null || groupadd --system {STORE_GROUP}
 install -d -o root -g {STORE_GROUP} -m 2770 {STORE}
 cat > /etc/systemd/system/luxfast.slice <<'SLICE'
