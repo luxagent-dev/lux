@@ -134,6 +134,7 @@ try {
         await page.evaluate(() => (window as unknown as NextWindow).kept),
         `${at}: the page loaded again`,
       );
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${at}`);
     }
@@ -241,6 +242,7 @@ try {
     const frames: string[] = [];
     Object.assign(window, { frames, drawn: false });
     let waiting = false;
+    let list = "";
     const opaque = (element: Element | null): boolean =>
       !element ||
       (getComputedStyle(element).opacity !== "0" &&
@@ -249,12 +251,21 @@ try {
       requestAnimationFrame(frame);
       // A colour can still change after the last change to the page.
       look();
-      if (!document.querySelector(".lux-workspace")) return;
+      // A route error can replace the whole dashboard with a Reload button.
+      if (!document.querySelector(".lux-workspace, button")) return;
       const drawn = [
         ...document.querySelectorAll(
           'body :is(h1, h2, p, a, button, input, .placeholder-dot, [class*="placeholder"] > span)',
         ),
       ].some((element) => {
+        if (
+          !element.closest(".lux-workspace") &&
+          !(
+            element.matches("button") &&
+            element.textContent?.trim() === "Reload"
+          )
+        )
+          return false;
         // Everything but the navigation around the page.
         if (
           element.closest(
@@ -292,6 +303,18 @@ try {
       )
         waiting = false;
       else if (waiting) frames.push("list blinked");
+      const route = location.hash.match(/^#(agents|runs)$/)?.[1] ?? "";
+      if (route !== list) list = "";
+      if (route && visible(".placeholder-rows .placeholder-line > span"))
+        list = route;
+      if (
+        list &&
+        !visible(".placeholder-rows .placeholder-line > span") &&
+        !visible(
+          list === "agents" ? ".agent-list-row .name" : ".run-row .run-agent",
+        )
+      )
+        frames.push(list + " rows blinked");
       const page = window as unknown as Shown;
       page.drawn ||= drawn;
       if (!drawn && page.drawn) frames.push("empty");
@@ -563,6 +586,7 @@ try {
             `Placeholder titles at ${width}: ${JSON.stringify({ bar, title })}`,
           );
       }
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
 
@@ -604,6 +628,7 @@ try {
         }
       };
       await Promise.all([next(), next(), next(), next()]);
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
       console.log(`ok   ${width}: ${code.size} files of code, each blocked`);
     }
@@ -635,6 +660,7 @@ try {
     assert.equal(await field.inputValue(), "typed text");
     assert.equal(await scroll(), top, "The list kept its place");
     assert.equal(await page.locator(".app-main[data-same]").count(), 1);
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     assert.deepEqual(errors, [], `${width}: hydration`);
     console.log(`ok   a refresh keeps the page at ${width}`);
@@ -660,6 +686,22 @@ try {
     // The address names another page, so no row is marked yet.
     await page.goto(`${origin}/#agents`);
     await settled(page);
+    // Simulate an error in the server frame before any client script runs.
+    const fallback = page.locator(".starting-page");
+    assert(await fallback.isVisible());
+    const main = page.locator("main.app-main");
+    assert(!(await main.isVisible()));
+    await main.evaluate((element) => {
+      const error = document.createElement("div");
+      error.className = "load-failure";
+      error.textContent = "Request failed";
+      element.append(error);
+    });
+    assert(await main.locator(".load-failure").isVisible());
+    assert(!(await fallback.isVisible()));
+    await main.locator(".load-failure").evaluate((error) => error.remove());
+    assert(await fallback.isVisible());
+    assert(!(await main.isVisible()));
     const strengths: Record<string, number> = {};
     for (const name of ["Findings", "Agents", "Reviews", "Runs"]) {
       const picture = await page
@@ -697,6 +739,7 @@ try {
       Math.min(...all) > 50 && Math.max(...all) - Math.min(...all) <= 8,
       `Rows while the page starts, ${colorScheme}: ${JSON.stringify(strengths)}`,
     );
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
     console.log(`ok   the menu while the page starts, ${colorScheme}`);
   }

@@ -1538,7 +1538,7 @@ export function Dashboard({
 
   if (inviteToken && state)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <JoinWorkspace
           request={request}
           token={inviteToken}
@@ -1549,7 +1549,7 @@ export function Dashboard({
     );
   if (route.name === "new-workspace" && state?.hosted)
     return (
-      <DeferredContent>
+      <DeferredContent placeholder={<OnboardingPlaceholder />}>
         <CreateWorkspace request={request} step={route.step} />
       </DeferredContent>
     );
@@ -2486,6 +2486,20 @@ function StartingPage() {
         <BootTitle width={120} />
         <PlaceholderRows label="Loading your workspace" />
       </div>
+    </div>
+  );
+}
+
+function OnboardingPlaceholder() {
+  return (
+    <div className="onboarding">
+      <div className="onboarding-top" />
+      <main className="onboarding-body">
+        <Pending label="Loading">
+          <Placeholder width="64%" />
+          <Placeholder width="42%" />
+        </Pending>
+      </main>
     </div>
   );
 }
@@ -3865,6 +3879,7 @@ function AgentsView({
       {state.bounded ? (
         <PagedHistory<AgentListItem>
           kind="agent"
+          placeholder={<PlaceholderRows label="Loading agents" />}
           compactControls
           refreshTarget={compact ? null : refreshSlot}
           resetOnRevision
@@ -4757,6 +4772,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         {tabs}
         <PagedHistory<RunSummary>
           kind="run"
+          placeholder={<PlaceholderRows label="Loading runs" />}
           compactControls
           refreshTarget={props.refreshSlot}
           revision={props.state.revision}
