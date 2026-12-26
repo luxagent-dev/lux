@@ -9,7 +9,6 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
-import { newTab } from "./new-tab.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore, database as appDatabase } from "../src/postgres.ts";
@@ -227,14 +226,11 @@ try {
         { modifiers: ["ControlOrMeta" as const] },
         { button: "middle" as const },
       ]) {
-        const { address } = await newTab(
-          page,
-          () => press.click(click),
-          (address) =>
-            URL.canParse(address) && opened.test(new URL(address).hash),
-        );
-        const tab = await context.newPage();
-        await tab.goto(address);
+        const [tab] = await Promise.all([
+          page.waitForEvent("popup"),
+          press.click(click),
+        ]);
+        await tab.waitForURL((url) => opened.test(url.hash));
         await stays("a link opened in a new tab", tab);
         await tab.close();
         assert.equal(new URL(page.url()).hash, "#findings", at);
